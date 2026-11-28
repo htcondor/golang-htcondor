@@ -652,10 +652,16 @@ var reconfigParams = []reconfigParam{
 	// into the MCP server it builds, both at startup.
 	fromKnob(knobs.SpoolMaxUploadBytes.Knob),
 
-	// The inbound HTCondor port. Restart-required: the listener is
-	// bound once, and the advertised address is computed from it then.
-	fromKnob(knobs.SharedPort.Knob),
-	fromKnob(knobs.SharedPortAddress.Knob),
+	// Reaching daemons behind CCB. Restart-required: the dialer is
+	// built once at startup. Listed so a change says so -- before
+	// these a change to either was neither applied nor reported.
+	fromKnob(knobs.CCBStreaming.Knob),
+	fromKnob(knobs.CCBLearnedTTL.Knob),
+
+	// Runtime estimates. Also restart-required: the refresh ticker and
+	// the first backfill pass are started once.
+	fromKnob(knobs.RuntimeEstimateInterval.Knob),
+	fromKnob(knobs.RuntimeEstimateBackfill.Knob),
 
 	// Placement onboarding, read when the handler is built.
 	{name: "HTTP_API_PLACEMENT_IDENTITY_CLAIMS"},

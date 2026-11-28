@@ -131,6 +131,29 @@ var BuildRequirements = config.DefineString("HTTP_API_BUILD_REQUIREMENTS", "", c
 var BuildStagingBase = config.DefineString("HTTP_API_BUILD_STAGING_BASE", "", config.Startup,
 	"Where built images are published when the caller gives a bare name. Unset means every call has to name its own destination. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user staging area can be written osdf:///chtc/staging/{initial}/{user}. A base with no placeholder is used verbatim.")
 
+// CCBLearnedTTL is HTTP_API_CCB_LEARNED_TTL.
+//
+// How long what this server learned about a broker -- whether execute
+// nodes can reach it, whether it can relay -- is reused before being
+// rechecked. A value that is not a POSITIVE duration refuses to start:
+// a bare number is ambiguous by a factor of sixty, and zero would mean
+// rechecking on every dial. See "Reaching jobs behind CCB" in the
+// operator guide.
+var CCBLearnedTTL = config.DefineDuration("HTTP_API_CCB_LEARNED_TTL", time.Duration(0) /* 0s */, config.Startup,
+	"How long what this server learned about a broker -- whether execute nodes can reach it, whether it can relay -- is reused before being rechecked. A value that is not a POSITIVE duration refuses to start: a bare number is ambiguous by a factor of sixty, and zero would mean rechecking on every dial. See \"Reaching jobs behind CCB\" in the operator guide.")
+
+// CCBStreaming is HTTP_API_CCB_STREAMING.
+//
+// Allow asking the broker to relay a CCB connection instead of being
+// dialed back. Unset follows how the server was started -- on
+// standalone, off under condor_master -- which is the right answer for
+// both; set it only to work around a reachability problem the default
+// gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK
+// rather than the first choice. A non-boolean refuses to start. See
+// "Reaching jobs behind CCB" in the operator guide.
+var CCBStreaming = config.DefineBool("HTTP_API_CCB_STREAMING", false, config.Startup,
+	"Allow asking the broker to relay a CCB connection instead of being dialed back. Unset follows how the server was started -- on standalone, off under condor_master -- which is the right answer for both; set it only to work around a reachability problem the default gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK rather than the first choice. A non-boolean refuses to start. See \"Reaching jobs behind CCB\" in the operator guide.")
+
 // ConnectorOutputSweepInterval is HTTP_API_CONNECTOR_OUTPUT_SWEEP_INTERVAL.
 //
 // How often finished jobs are swept for output to deliver to a
@@ -979,6 +1002,29 @@ var ReservationEPConstraint = config.DefineString("HTTP_API_RESERVATION_EP_CONST
 var ReservationStampBudget = config.DefineInt("HTTP_API_RESERVATION_STAMP_BUDGET", 0, config.Startup,
 	"How many cluster ads one stamping pass writes. The write is per cluster rather than per job, so the default covers an idle queue far larger than most access points have; this exists for a queue that is pathological rather than merely large. A value that is not a non-negative whole number refuses to start.")
 
+// RuntimeEstimateBackfill is HTTP_API_RUNTIME_ESTIMATE_BACKFILL.
+//
+// How much job history runtime estimates read at startup, and how long
+// a group of similar jobs is remembered without a new completion. At
+// most 500,000 of the newest records are read however far back this
+// reaches; the log says when that cap is hit. A malformed value
+// refuses to start, as above. See "Runtime estimates" in the operator
+// guide.
+var RuntimeEstimateBackfill = config.DefineDuration("HTTP_API_RUNTIME_ESTIMATE_BACKFILL", time.Duration(0) /* 0s */, config.Startup,
+	"How much job history runtime estimates read at startup, and how long a group of similar jobs is remembered without a new completion. At most 500,000 of the newest records are read however far back this reaches; the log says when that cap is hit. A malformed value refuses to start, as above. See \"Runtime estimates\" in the operator guide.")
+
+// RuntimeEstimateInterval is HTTP_API_RUNTIME_ESTIMATE_INTERVAL.
+//
+// How often runtime estimates read newly completed jobs from the
+// htcondordb mirror. A literal 0 turns runtime estimates off entirely,
+// and is the one value exempt from the unit rule since there is no
+// ambiguity in zero; anything else malformed refuses to start, as
+// HTTP_API_PING_INTERVAL does. WITHOUT A MIRROR THEY ARE OFF whatever
+// this says, so setting it on a deployment that has none changes
+// nothing. See "Runtime estimates" in the operator guide.
+var RuntimeEstimateInterval = config.DefineDuration("HTTP_API_RUNTIME_ESTIMATE_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often runtime estimates read newly completed jobs from the htcondordb mirror. A literal 0 turns runtime estimates off entirely, and is the one value exempt from the unit rule since there is no ambiguity in zero; anything else malformed refuses to start, as HTTP_API_PING_INTERVAL does. WITHOUT A MIRROR THEY ARE OFF whatever this says, so setting it on a deployment that has none changes nothing. See \"Runtime estimates\" in the operator guide.")
+
 // SandboxCacheDir is HTTP_API_SANDBOX_CACHE_DIR.
 //
 // Where the +jobs file service keeps sandbox output it has already
@@ -1004,26 +1050,6 @@ var SandboxCacheMB = config.DefineInt("HTTP_API_SANDBOX_CACHE_MB", 0, config.Sta
 // it is not a whole number.
 var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup,
 	"The largest job sandbox the +jobs file service will serve, in GiB. A negative number means no limit. Refused the same way as above when it is not a whole number.")
-
-// SharedPort is HTTP_API_SHARED_PORT.
-//
-// Open an inbound HTCondor port, as a port or host:port, so this
-// server can be reached by execute nodes behind a Condor Connection
-// Broker. Off by default. With it set, relaying through the broker
-// becomes the fallback rather than the first choice. See "Reaching
-// jobs behind CCB" in the operator guide.
-var SharedPort = config.DefineString("HTTP_API_SHARED_PORT", "", config.Startup,
-	"Open an inbound HTCondor port, as a port or host:port, so this server can be reached by execute nodes behind a Condor Connection Broker. Off by default. With it set, relaying through the broker becomes the fallback rather than the first choice. See \"Reaching jobs behind CCB\" in the operator guide.")
-
-// SharedPortAddress is HTTP_API_SHARED_PORT_ADDRESS.
-//
-// The host or host:port execute nodes should dial to reach that port,
-// for when it differs from what this process binds -- behind NAT, a
-// container port map, or a Kubernetes Service. Unset uses
-// TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen
-// port. See "Reaching jobs behind CCB" in the operator guide.
-var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", config.Startup,
-	"The host or host:port execute nodes should dial to reach that port, for when it differs from what this process binds -- behind NAT, a container port map, or a Kubernetes Service. Unset uses TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port. See \"Reaching jobs behind CCB\" in the operator guide.")
 
 // SpoolBufferDir is HTTP_API_SPOOL_BUFFER_DIR.
 //
@@ -1327,7 +1353,7 @@ func Connector(instance string) ConnectorSettings {
 }
 
 // ConnectorInstances is the parameter naming every Connector that exists.
-var ConnectorInstances = config.DefineList("HTTP_API_CONNECTORS", nil, config.Reconfig,
+var ConnectorInstances = config.DefineCommaList("HTTP_API_CONNECTORS", nil, config.Reconfig,
 	"Names the external accounts this access point offers to connect. Each is then configured by the HTTP_API_CONNECTOR_<instance>_* settings.")
 
 // Kind is HTTP_API_CONNECTOR_<instance>_KIND.
@@ -1382,10 +1408,13 @@ func (s ConnectorSettings) TokenURL() config.StringKnob {
 
 // Scopes is HTTP_API_CONNECTOR_<instance>_SCOPES.
 //
-// The scopes requested when a user connects this account.
+// The scopes requested when a user connects this account, separated by
+// spaces as RFC 6749 delimits them -- the spelling a provider's own
+// documentation uses, so it can be pasted. HTTP_API_OAUTH2_SCOPES is
+// read the same way.
 func (s ConnectorSettings) Scopes() config.ListKnob {
 	return config.DefineList("HTTP_API_CONNECTOR_"+s.id+"_SCOPES", nil, config.Reconfig,
-		"The scopes requested when a user connects this account.")
+		"The scopes requested when a user connects this account, separated by spaces as RFC 6749 delimits them -- the spelling a provider's own documentation uses, so it can be pasted. HTTP_API_OAUTH2_SCOPES is read the same way.")
 }
 
 // Groups is HTTP_API_CONNECTOR_<instance>_GROUPS.
@@ -1397,8 +1426,8 @@ func (s ConnectorSettings) Scopes() config.ListKnob {
 // Membership is re-read on each use rather than recorded when the
 // account was connected, so removing somebody from the group takes
 // their access away.
-func (s ConnectorSettings) Groups() config.ListKnob {
-	return config.DefineList("HTTP_API_CONNECTOR_"+s.id+"_GROUPS", nil, config.Reconfig,
+func (s ConnectorSettings) Groups() config.CommaListKnob {
+	return config.DefineCommaList("HTTP_API_CONNECTOR_"+s.id+"_GROUPS", nil, config.Reconfig,
 		"Group(s) whose members may connect this account. A connector with none may be connected by NOBODY, the same way a site app with no groups is not published: an empty value is far more often a mistake than a deliberate \"nobody\". Write \"*\" for every signed-in user. Membership is re-read on each use rather than recorded when the account was connected, so removing somebody from the group takes their access away.")
 }
 
@@ -1437,7 +1466,7 @@ func Picker(instance string) PickerSettings {
 }
 
 // PickerInstances is the parameter naming every Picker that exists.
-var PickerInstances = config.DefineList("HTTP_API_PICKERS", nil, config.Reconfig,
+var PickerInstances = config.DefineCommaList("HTTP_API_PICKERS", nil, config.Reconfig,
 	"Names the file choosers this access point offers. Each is then configured by the HTTP_API_PICKER_<instance>_* settings.")
 
 // Provider is HTTP_API_PICKER_<instance>_PROVIDER.
@@ -1506,8 +1535,8 @@ func SiteApp(instance string) SiteAppSettings {
 // Group(s) whose members this app is published to. An app with none is
 // not published at all -- an empty value is far more often a mistake
 // than a deliberate "nobody".
-func (s SiteAppSettings) Groups() config.ListKnob {
-	return config.DefineList("HTTP_API_SITE_APP_"+s.id+"_GROUPS", nil, config.Reconfig,
+func (s SiteAppSettings) Groups() config.CommaListKnob {
+	return config.DefineCommaList("HTTP_API_SITE_APP_"+s.id+"_GROUPS", nil, config.Reconfig,
 		"Group(s) whose members this app is published to. An app with none is not published at all -- an empty value is far more often a mistake than a deliberate \"nobody\".")
 }
 
@@ -1572,6 +1601,8 @@ var All = []config.Knob{
 	BuildMaxMemoryMB.Knob,
 	BuildRequirements.Knob,
 	BuildStagingBase.Knob,
+	CCBLearnedTTL.Knob,
+	CCBStreaming.Knob,
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	EnableIDP.Knob,
@@ -1656,11 +1687,11 @@ var All = []config.Knob{
 	ReservationClaims.Knob,
 	ReservationEPConstraint.Knob,
 	ReservationStampBudget.Knob,
+	RuntimeEstimateBackfill.Knob,
+	RuntimeEstimateInterval.Knob,
 	SandboxCacheDir.Knob,
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
-	SharedPort.Knob,
-	SharedPortAddress.Knob,
 	SpoolBufferDir.Knob,
 	SpoolMaxUploadBytes.Knob,
 	SSHCAKeyFile.Knob,
