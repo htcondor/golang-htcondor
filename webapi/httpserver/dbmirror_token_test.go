@@ -2,10 +2,15 @@ package httpserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -107,5 +112,97 @@ func TestMirrorTokenIsShortLived(t *testing.T) {
 	exp, _ := claims["exp"].(float64)
 	if lifetime := exp - iat; lifetime > 3600 {
 		t.Errorf("token lifetime is %.0fs; it authenticates one connection and should be short", lifetime)
+	}
+}
+
+// One token serves every dial until it is half spent, so cedar can resume
+// the session it negotiated with it; then the next is minted. A failed mint
+// is not cached, and a clock that steps backwards mints afresh rather than
+// trusting an age it cannot measure.
+func TestCachedTokenSourceReusesUntilRefresh(t *testing.T) {
+	clock := time.Unix(1_800_000_000, 0)
+	mints := 0
+	fail := false
+	src := cachedTokenSource(func(now time.Time) (string, error) {
+		if fail {
+			return "", errors.New("signing key unreadable")
+		}
+		mints++
+		return fmt.Sprintf("token-%d@%d", mints, now.Unix()), nil
+	}, 5*time.Minute, func() time.Time { return clock })
+
+	get := func() string {
+		t.Helper()
+		tok, err := src(context.Background())
+		if err != nil {
+			t.Fatalf("token source: %v", err)
+		}
+		return tok
+	}
+	first := get()
+	clock = clock.Add(4*time.Minute + 59*time.Second)
+	if got := get(); got != first || mints != 1 {
+		t.Fatalf("within the refresh window: got %q after %d mints, want %q after 1", got, mints, first)
+	}
+	clock = clock.Add(time.Second)
+	second := get()
+	if second == first || mints != 2 {
+		t.Fatalf("at the refresh boundary: got %q after %d mints, want a new token after 2", second, mints)
+	}
+
+	clock = clock.Add(10 * time.Minute)
+	fail = true
+	if _, err := src(context.Background()); err == nil {
+		t.Fatal("a failed mint was not reported")
+	}
+	fail = false
+	if got := get(); got == second || mints != 3 {
+		t.Fatalf("after a failed mint: got %q after %d mints, want a fresh token after 3", got, mints)
+	}
+
+	clock = clock.Add(-time.Hour)
+	if get(); mints != 4 {
+		t.Fatalf("after the clock stepped back: %d mints, want 4", mints)
+	}
+}
+
+// Concurrent callers that find the token stale mint it once between them.
+func TestCachedTokenSourceMintsOnceUnderConcurrency(t *testing.T) {
+	var mints atomic.Int32
+	src := cachedTokenSource(func(time.Time) (string, error) {
+		mints.Add(1)
+		time.Sleep(10 * time.Millisecond)
+		return "tok", nil
+	}, time.Minute, time.Now)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := src(context.Background()); err != nil {
+				t.Errorf("token source: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := mints.Load(); n != 1 {
+		t.Fatalf("%d mints for 16 concurrent callers, want 1", n)
+	}
+}
+
+// The real source hands back the same token on consecutive calls.
+func TestMirrorTokenSourceReusesItsToken(t *testing.T) {
+	h := &Handler{signingKeyPath: writeSigningKey(t), trustDomain: "flock.example.org"}
+	src := h.mirrorTokenSource()
+	a, err := src(context.Background())
+	if err != nil {
+		t.Fatalf("minting: %v", err)
+	}
+	b, err := src(context.Background())
+	if err != nil {
+		t.Fatalf("minting: %v", err)
+	}
+	if a != b {
+		t.Fatal("consecutive calls minted different tokens; cedar can resume no session")
 	}
 }

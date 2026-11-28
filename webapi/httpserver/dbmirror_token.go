@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -30,11 +31,21 @@ import (
 // is most likely to already admit.
 const dbMirrorTokenSubject = "condor"
 
-// dbMirrorTokenLifetime is short on purpose: the token authenticates one
-// connection, is never handed to anyone, and cedar caches the resulting
-// session, so a brief expiry costs nothing and limits the damage if one
-// leaks into a log.
+// dbMirrorTokenLifetime is short on purpose: the token authenticates
+// connections and is never handed to anyone, so a brief expiry limits the
+// damage if one leaks into a log.
 const dbMirrorTokenLifetime = 10 * time.Minute
+
+// dbMirrorTokenRefresh is how long one minted token is reused before the
+// next is minted: half its lifetime, so a token handed to a dial always has
+// at least that long left to authenticate it.
+//
+// Reusing the token is what lets cedar resume a session. cedar files a
+// session it negotiated with a token under a hash of that token, so a token
+// minted afresh for every dial (with a new jti and iat each time) finds no
+// session to resume and pays a full TCP plus TOKEN/ECDH handshake on every
+// connection. It also spares re-reading the signing key, as root, per dial.
+const dbMirrorTokenRefresh = dbMirrorTokenLifetime / 2
 
 // mirrorTokenSource returns a function that mints an IDTOKEN for the
 // htcondordb mirror, or nil when this daemon cannot mint one.
@@ -55,9 +66,9 @@ func (h *Handler) mirrorTokenSource() func(context.Context) (string, error) {
 	keyDir := filepath.Dir(h.signingKeyPath)
 	keyID := filepath.Base(h.signingKeyPath)
 
-	return func(_ context.Context) (string, error) {
-		iat := time.Now().Unix()
-		exp := time.Now().Add(dbMirrorTokenLifetime).Unix()
+	mint := func(now time.Time) (string, error) {
+		iat := now.Unix()
+		exp := now.Add(dbMirrorTokenLifetime).Unix()
 		// generateMCPAccessJWT rather than cedar's GenerateJWT for the
 		// same reason the schedd path uses it: it backdates nbf to
 		// absorb clock skew between this pod and the peer, which has
@@ -66,6 +77,34 @@ func (h *Handler) mirrorTokenSource() func(context.Context) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("minting an htcondordb token for %q: %w", subject, err)
 		}
+		return token, nil
+	}
+	return cachedTokenSource(mint, dbMirrorTokenRefresh, time.Now)
+}
+
+// cachedTokenSource returns a token source that reuses the token mint last
+// produced until refresh has passed since it was minted, then mints the
+// next. A failed mint is returned and not cached, so the next call tries
+// again. Safe for concurrent use; concurrent callers that find the token
+// stale mint it once between them.
+func cachedTokenSource(mint func(now time.Time) (string, error), refresh time.Duration, now func() time.Time) func(context.Context) (string, error) {
+	var (
+		mu       sync.Mutex
+		token    string
+		mintedAt time.Time
+	)
+	return func(_ context.Context) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		t := now()
+		if token != "" && t.Sub(mintedAt) < refresh && !t.Before(mintedAt) {
+			return token, nil
+		}
+		tok, err := mint(t)
+		if err != nil {
+			return "", err
+		}
+		token, mintedAt = tok, t
 		return token, nil
 	}
 }
