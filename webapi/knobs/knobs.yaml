@@ -1723,6 +1723,146 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Routing job-queue reads to an htcondordb mirror instead of the
+  # schedd. Each is read through its own Name(): the two ceilings warn
+  # and keep their default on a value that is not a positive integer,
+  # while REQUIRED is fatal on one that is not a boolean. The asymmetry
+  # is deliberate -- a bad ceiling costs a caller records it can page
+  # for, where a bad REQUIRED would silently change which daemon takes
+  # the load.
+  - name: HTTP_API_DBMIRROR_NAME
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Mirror routing
+        url: ../../webapi/httpserver/README.md#configuration
+    doc: >
+      Pin job-queue routing to the htcondordb mirror advertising this
+      Name. Set it when more than one mirror advertises to the pool:
+      nothing in the ad says which schedd each one mirrors, so without a
+      pin the freshest is chosen, which is a guess.
+
+  - name: HTTP_API_DBMIRROR_ADDRESS
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Dial this sinful string instead of the mirror's advertised
+      MyAddress, for a mirror reachable only over NAT, a tunnel, or a
+      Kubernetes Service. Freshness still comes from the collector ad --
+      this changes where to connect, not whether the mirror is current
+      enough to trust -- and it applies whether the mirror was found
+      through the collector or not.
+
+  - name: HTTP_API_DBMIRROR_REQUIRED
+    type: bool
+    default: false
+    scope: startup
+    see:
+      - text: Which failures are 503 and which are 400
+        url: ../../webapi/httpserver/README.md#configuration
+    doc: >
+      Never fall back to the schedd. A read the mirror cannot serve
+      fails instead of becoming load on the access point it was meant to
+      spare.
+
+  - name: HTTP_API_DBMIRROR_MAX_LIMIT
+    type: int
+    default: 2000
+    scope: startup
+    doc: >
+      The most records one mirror-served response carries when the
+      request asks for whole records. A larger match set is not an
+      error: the response sets has_more and the rest is fetched a page
+      at a time. Raise it for a reporting client that would rather make
+      one big request than many small ones.
+
+  - name: HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT
+    type: int
+    default: 10000
+    scope: startup
+    doc: >
+      The same ceiling for a request that names a projection. Higher
+      than the one above because a projected row is a few hundred bytes
+      rather than tens of kilobytes.
+
+  # Which federation hub multi-AP mode reads from, and when it gives up
+  # on one. The four selection settings are read through each knob's
+  # Name() and refuse to start on a value that is not a whole
+  # non-negative number: a hub that silently kept a default would be
+  # found out by a stale answer rather than by an operator. All of them
+  # are ignored outside multi-AP mode, and with one hub there is nothing
+  # to select.
+  - name: HTTP_API_HUB_NAME
+    type: list
+    default: ""
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      Name the federation hubs to read from, instead of discovering
+      every HTCondorDB ad that carries FederationConstraint.
+
+  - name: HTTP_API_HUB_ADDRESS
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      Dial one hub at this sinful string rather than finding it in the
+      collector. It goes with at most one name: an address with several
+      names is refused rather than guessed at.
+
+  - name: HTTP_API_HUB_FAIL_AFTER
+    type: int
+    default: 2
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How many federation_sources reads of the active hub must fail in a
+      row before reads move to another.
+
+  - name: HTTP_API_HUB_SWITCH_SECONDS
+    type: int
+    default: 120
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How long another hub must hold more fresh access points before
+      reads move to it, and the least time between two such switches.
+
+  - name: HTTP_API_HUB_SWITCH_MARGIN
+    type: int
+    default: 1
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How many more fresh access points another hub must hold to count
+      as fresher.
+
+  - name: HTTP_API_HUB_SETTLE_SECONDS
+    type: int
+    default: 90
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How long after a switch the new hub's access points are reported
+      settling rather than fresh, and a by-id miss on it is asked of the
+      access point as well. The default is htcondordb's own fresh
+      threshold of 60 seconds and a margin.
+
   # Runtime estimates: how often the model is refreshed, and how much
   # history it is built from.
   - name: HTTP_API_RUNTIME_ESTIMATE_INTERVAL

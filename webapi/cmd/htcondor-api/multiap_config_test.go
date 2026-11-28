@@ -21,7 +21,7 @@ func TestLoadMultiAPConfig(t *testing.T) {
 	cfg.Set("HTTP_API_JOB_ID_CODEC", "at")
 	mc, err = loadMultiAPConfig(cfg, "", "")
 	if err != nil || !mc.Enabled() || mc.ScheddConstraint != `regexp("^ap", Name)` ||
-		mc.HubName != "hub@db" || mc.Stale != "exclude" || mc.JobIDCodec != "at" {
+		strings.Join(mc.HubNames, ",") != "hub@db" || mc.Stale != "exclude" || mc.JobIDCodec != "at" {
 		t.Fatalf("multi: %+v, %v", mc, err)
 	}
 
@@ -51,7 +51,7 @@ func TestLoadMultiAPConfig(t *testing.T) {
 	cfg.Set("HTTP_API_HUB_SWITCH_MARGIN", "2")
 	cfg.Set("HTTP_API_HUB_FAIL_AFTER", "3")
 	cfg.Set("HTTP_API_HUB_SETTLE_SECONDS", "45")
-	if mc, err = loadMultiAPConfig(cfg, "", ""); err != nil || mc.HubName != "hub-a@db, hub-b@db" ||
+	if mc, err = loadMultiAPConfig(cfg, "", ""); err != nil || strings.Join(mc.HubNames, ",") != "hub-a@db,hub-b@db" ||
 		mc.HubSwitchAfter != 90*time.Second || mc.HubSwitchMargin != 2 || mc.HubFailAfter != 3 || mc.HubSettle != 45*time.Second {
 		t.Errorf("hub selection: %+v, %v", mc, err)
 	}

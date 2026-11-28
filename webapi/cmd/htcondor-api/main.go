@@ -2233,8 +2233,8 @@ func getScheddConfig(cfg *config.Config) (scheddNameValue, scheddAddrValue, sche
 func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (httpserver.MultiAPConfig, error) {
 	mc := httpserver.MultiAPConfig{
 		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT")),
-		HubName:          strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_HUB_NAME")),
-		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_HUB_ADDRESS")),
+		HubNames:         knobs.HubName.Get(cfg),
+		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, knobs.HubAddress.Name())),
 		Stale:            strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_MULTI_AP_STALE")),
 		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_JOB_ID_CODEC")),
 	}
@@ -2255,10 +2255,10 @@ func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (https
 		name string
 		into func(n int)
 	}{
-		{"HTTP_API_HUB_SWITCH_SECONDS", func(n int) { mc.HubSwitchAfter = time.Duration(n) * time.Second }},
-		{"HTTP_API_HUB_SWITCH_MARGIN", func(n int) { mc.HubSwitchMargin = n }},
-		{"HTTP_API_HUB_FAIL_AFTER", func(n int) { mc.HubFailAfter = n }},
-		{"HTTP_API_HUB_SETTLE_SECONDS", func(n int) { mc.HubSettle = time.Duration(n) * time.Second }},
+		{knobs.HubSwitchSeconds.Name(), func(n int) { mc.HubSwitchAfter = time.Duration(n) * time.Second }},
+		{knobs.HubSwitchMargin.Name(), func(n int) { mc.HubSwitchMargin = n }},
+		{knobs.HubFailAfter.Name(), func(n int) { mc.HubFailAfter = n }},
+		{knobs.HubSettleSeconds.Name(), func(n int) { mc.HubSettle = time.Duration(n) * time.Second }},
 	} {
 		v := strings.TrimSpace(firstConfigValue(cfg, k.name))
 		if v == "" {
@@ -4349,16 +4349,16 @@ func isConfigDisabled(v string) bool {
 }
 
 func loadDBMirrorConfig(cfg *config.Config, logger *logging.Logger) (name, address string, required bool) {
-	name, _ = cfg.Get("HTTP_API_DBMIRROR_NAME")
-	address, _ = cfg.Get("HTTP_API_DBMIRROR_ADDRESS")
-	if raw, ok := cfg.Get("HTTP_API_DBMIRROR_REQUIRED"); ok && raw != "" {
+	name, _ = cfg.Get(knobs.DBMirrorName.Name())
+	address, _ = cfg.Get(knobs.DBMirrorAddress.Name())
+	if raw, ok := cfg.Get(knobs.DBMirrorRequired.Name()); ok && raw != "" {
 		v, err := strconv.ParseBool(strings.TrimSpace(raw))
 		if err != nil {
 			// Fatal rather than defaulting: an operator who set this
 			// meant to change the failure mode, and silently ignoring a
 			// typo would leave reads quietly falling back to the very
 			// schedd they were trying to protect.
-			log.Fatalf("invalid HTTP_API_DBMIRROR_REQUIRED=%q: must be a boolean", raw)
+			log.Fatalf("invalid %s=%q: must be a boolean", knobs.DBMirrorRequired.Name(), raw)
 		}
 		required = v
 	}
@@ -4367,9 +4367,9 @@ func loadDBMirrorConfig(cfg *config.Config, logger *logging.Logger) (name, addre
 			"htcondordb mirror is REQUIRED: job and history reads that the mirror cannot serve will fail instead of using the schedd",
 			"name", name, "address", address)
 	}
-	dbmirror.MaxLimit = dbMirrorCeiling(cfg, logger, "HTTP_API_DBMIRROR_MAX_LIMIT", dbmirror.MaxLimit)
+	dbmirror.MaxLimit = dbMirrorCeiling(cfg, logger, knobs.DBMirrorMaxLimit.Name(), dbmirror.MaxLimit)
 	dbmirror.MaxProjectedLimit = dbMirrorCeiling(cfg, logger,
-		"HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT", dbmirror.MaxProjectedLimit)
+		knobs.DBMirrorMaxProjectedLimit.Name(), dbmirror.MaxProjectedLimit)
 	return name, address, required
 }
 

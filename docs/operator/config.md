@@ -313,6 +313,56 @@ it when fronting a remote schedd that does not advertise one, since a
 credd that is not the submitting schedd's accepts credentials and
 leaves jobs held anyway.
 
+### `HTTP_API_DBMIRROR_ADDRESS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Dial this sinful string instead of the mirror's advertised MyAddress,
+for a mirror reachable only over NAT, a tunnel, or a Kubernetes
+Service. Freshness still comes from the collector ad -- this changes
+where to connect, not whether the mirror is current enough to trust --
+and it applies whether the mirror was found through the collector or
+not.
+
+### `HTTP_API_DBMIRROR_MAX_LIMIT`
+
+**Whole number.** Default `2000`. Changing it needs a restart.
+
+The most records one mirror-served response carries when the request
+asks for whole records. A larger match set is not an error: the
+response sets has_more and the rest is fetched a page at a time. Raise
+it for a reporting client that would rather make one big request than
+many small ones.
+
+### `HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT`
+
+**Whole number.** Default `10000`. Changing it needs a restart.
+
+The same ceiling for a request that names a projection. Higher than
+the one above because a projected row is a few hundred bytes rather
+than tens of kilobytes.
+
+### `HTTP_API_DBMIRROR_NAME`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Pin job-queue routing to the htcondordb mirror advertising this Name.
+Set it when more than one mirror advertises to the pool: nothing in
+the ad says which schedd each one mirrors, so without a pin the
+freshest is chosen, which is a guess.
+
+See [Mirror routing](../../webapi/httpserver/README.md#configuration).
+
+### `HTTP_API_DBMIRROR_REQUIRED`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Never fall back to the schedd. A read the mirror cannot serve fails
+instead of becoming load on the access point it was meant to spare.
+
+See [Which failures are 503 and which are
+400](../../webapi/httpserver/README.md#configuration).
+
 ### `HTTP_API_DBMIRROR_TOKEN_SUBJECT`
 
 **String.** Unset asserts condor@<trust domain>. Changing it needs a restart.
@@ -366,6 +416,63 @@ default and the only option in a container, where there is no account
 database to read. Independent of `HTTP_API_IDENTITY_MAP`.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
+
+### `HTTP_API_HUB_ADDRESS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Dial one hub at this sinful string rather than finding it in the
+collector. It goes with at most one name: an address with several
+names is refused rather than guessed at.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_FAIL_AFTER`
+
+**Whole number.** Default `2`. Changing it needs a restart.
+
+How many federation_sources reads of the active hub must fail in a row
+before reads move to another.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_NAME`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Name the federation hubs to read from, instead of discovering every
+HTCondorDB ad that carries FederationConstraint.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SETTLE_SECONDS`
+
+**Whole number.** Default `90`. Changing it needs a restart.
+
+How long after a switch the new hub's access points are reported
+settling rather than fresh, and a by-id miss on it is asked of the
+access point as well. The default is htcondordb's own fresh threshold
+of 60 seconds and a margin.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SWITCH_MARGIN`
+
+**Whole number.** Default `1`. Changing it needs a restart.
+
+How many more fresh access points another hub must hold to count as
+fresher.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SWITCH_SECONDS`
+
+**Whole number.** Default `120`. Changing it needs a restart.
+
+How long another hub must hold more fresh access points before reads
+move to it, and the least time between two such switches.
+
+See [Two hubs](multi-ap.md#two-hubs).
 
 ### `HTTP_API_IDEMPOTENCY_KEY_CHECK`
 
@@ -1886,17 +1993,7 @@ each one.
 | `HTTP_API_TOOL_STATS_MAX_SERIES` | Cap on distinct call combinations held in memory and in the database, per kind. Default `10000`; past it new combinations fold into `other`. This is what bounds memory and disk. |
 | `HTTP_API_TOOL_STATS_OMIT_USER` | `true` renders every `/metrics` user label as `omitted`, for a site that does not want account names on a scrapeable endpoint. The database still records them. See [Usernames on /metrics](metrics.md#usernames-on-metrics). |
 | `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
-| `HTTP_API_DBMIRROR_NAME` | Pin job-queue routing to the htcondordb mirror advertising this `Name`. Set it when more than one mirror advertises to the pool: nothing in the ad says which schedd each one mirrors, so without a pin the freshest is chosen, which is a guess. |
-| `HTTP_API_DBMIRROR_ADDRESS` | Dial this sinful string instead of the mirror's advertised `MyAddress`, for one reachable only over NAT, a tunnel, or a Kubernetes Service. Freshness still comes from the collector ad — this changes where to connect, not whether the mirror is current enough to trust — and it applies whether the mirror was found through the collector or not. |
-| `HTTP_API_DBMIRROR_REQUIRED` | Never fall back to the schedd. A read the mirror cannot serve fails instead of becoming load on the access point you were trying to protect. See [the routing notes](../../webapi/httpserver/README.md#configuration) for which failures are 503 and which are 400. |
-| `HTTP_API_DBMIRROR_MAX_LIMIT` | Most records one mirror-served response carries when the request asks for whole records. Default 2000. A larger match set is not an error: the response sets `has_more`, and the rest is fetched a page at a time. Raise it for a reporting client that would rather make one big request than many small ones. |
-| `HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT` | The same ceiling for a request that names a `projection`. Default 10000, higher because a projected row is a few hundred bytes rather than tens of kilobytes. |
 | `HTTP_API_SCHEDD_CONSTRAINT` | ScheddAd constraint selecting the access points of [multi-AP mode](multi-ap.md). Unset = one schedd. Read at startup. |
-| `HTTP_API_HUB_NAME` / `HTTP_API_HUB_ADDRESS` | Name the federation hubs (one `Name`, or several separated by commas or spaces), or dial one at this sinful string, instead of discovering every `HTCondorDB` ad that carries `FederationConstraint`. The address goes with at most one name. Multi-AP mode only. Read at startup. |
-| `HTTP_API_HUB_FAIL_AFTER` | With [two hubs](multi-ap.md#two-hubs), how many `federation_sources` reads of the active hub must fail in a row before reads move to another. Default 2. Read at startup. |
-| `HTTP_API_HUB_SWITCH_SECONDS` | With two hubs, how long another hub must hold more fresh access points before reads move to it, and the least time between two such switches. Default 120. Read at startup. |
-| `HTTP_API_HUB_SWITCH_MARGIN` | With two hubs, how many more fresh access points another hub must hold to count as fresher. Default 1. Read at startup. |
-| `HTTP_API_HUB_SETTLE_SECONDS` | With two hubs, how long after a switch the new hub's access points are reported `settling` and a by-id miss on it is asked of the access point. Default 90. Read at startup. |
 | `HTTP_API_MULTI_AP_STALE` | `include` (default) or `exclude` a degraded access point's rows in list reads. Either way it is named in `sources.degraded`. |
 | `HTTP_API_JOB_ID_CODEC` | Text form of a job id in URLs and SSH gateway usernames. Default and only built-in: `at` (`123.0@ap40.example.org`). |
 | `HTTP_API_BULK_FRESH_SECONDS` | Opt in to letting a multi-AP bulk action skip an access point on the hub's word that nothing there matches, when the hub's copy is at most this many seconds behind. Default 0: every access point is contacted. |

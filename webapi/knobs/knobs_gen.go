@@ -198,6 +198,54 @@ var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi",
 var CreddAddress = config.DefineString("HTTP_API_CREDD_ADDRESS", "", config.Startup,
 	"Pin the credd this server talks to, as a sinful address, overriding discovery. Single-AP mode only -- refused in multi-AP mode, where each access point's schedd names its own. Normally unnecessary: the credd is read from the schedd itself, which publishes CredDIpAddr in its ad and address file, the same binding DCSchedd::getCreddAddress uses. Set it when fronting a remote schedd that does not advertise one, since a credd that is not the submitting schedd's accepts credentials and leaves jobs held anyway.")
 
+// DBMirrorAddress is HTTP_API_DBMIRROR_ADDRESS.
+//
+// Dial this sinful string instead of the mirror's advertised
+// MyAddress, for a mirror reachable only over NAT, a tunnel, or a
+// Kubernetes Service. Freshness still comes from the collector ad --
+// this changes where to connect, not whether the mirror is current
+// enough to trust -- and it applies whether the mirror was found
+// through the collector or not.
+var DBMirrorAddress = config.DefineString("HTTP_API_DBMIRROR_ADDRESS", "", config.Startup,
+	"Dial this sinful string instead of the mirror's advertised MyAddress, for a mirror reachable only over NAT, a tunnel, or a Kubernetes Service. Freshness still comes from the collector ad -- this changes where to connect, not whether the mirror is current enough to trust -- and it applies whether the mirror was found through the collector or not.")
+
+// DBMirrorMaxLimit is HTTP_API_DBMIRROR_MAX_LIMIT.
+//
+// The most records one mirror-served response carries when the request
+// asks for whole records. A larger match set is not an error: the
+// response sets has_more and the rest is fetched a page at a time.
+// Raise it for a reporting client that would rather make one big
+// request than many small ones.
+var DBMirrorMaxLimit = config.DefineInt("HTTP_API_DBMIRROR_MAX_LIMIT", 2000, config.Startup,
+	"The most records one mirror-served response carries when the request asks for whole records. A larger match set is not an error: the response sets has_more and the rest is fetched a page at a time. Raise it for a reporting client that would rather make one big request than many small ones.")
+
+// DBMirrorMaxProjectedLimit is HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT.
+//
+// The same ceiling for a request that names a projection. Higher than
+// the one above because a projected row is a few hundred bytes rather
+// than tens of kilobytes.
+var DBMirrorMaxProjectedLimit = config.DefineInt("HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT", 10000, config.Startup,
+	"The same ceiling for a request that names a projection. Higher than the one above because a projected row is a few hundred bytes rather than tens of kilobytes.")
+
+// DBMirrorName is HTTP_API_DBMIRROR_NAME.
+//
+// Pin job-queue routing to the htcondordb mirror advertising this
+// Name. Set it when more than one mirror advertises to the pool:
+// nothing in the ad says which schedd each one mirrors, so without a
+// pin the freshest is chosen, which is a guess. See "Mirror routing"
+// in the operator guide.
+var DBMirrorName = config.DefineString("HTTP_API_DBMIRROR_NAME", "", config.Startup,
+	"Pin job-queue routing to the htcondordb mirror advertising this Name. Set it when more than one mirror advertises to the pool: nothing in the ad says which schedd each one mirrors, so without a pin the freshest is chosen, which is a guess. See \"Mirror routing\" in the operator guide.")
+
+// DBMirrorRequired is HTTP_API_DBMIRROR_REQUIRED.
+//
+// Never fall back to the schedd. A read the mirror cannot serve fails
+// instead of becoming load on the access point it was meant to spare.
+// See "Which failures are 503 and which are 400" in the operator
+// guide.
+var DBMirrorRequired = config.DefineBool("HTTP_API_DBMIRROR_REQUIRED", false, config.Startup,
+	"Never fall back to the schedd. A read the mirror cannot serve fails instead of becoming load on the access point it was meant to spare. See \"Which failures are 503 and which are 400\" in the operator guide.")
+
 // DBMirrorTokenSubject is HTTP_API_DBMIRROR_TOKEN_SUBJECT.
 //
 // The identity the token this server presents to the htcondordb mirror
@@ -248,6 +296,56 @@ var EnableMCP = config.DefineBool("HTTP_API_ENABLE_MCP", false, config.Startup,
 // "Local identity mapping" in the operator guide.
 var GroupSource = config.DefineString("HTTP_API_GROUP_SOURCE", "", config.Startup,
 	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide.")
+
+// HubAddress is HTTP_API_HUB_ADDRESS.
+//
+// Dial one hub at this sinful string rather than finding it in the
+// collector. It goes with at most one name: an address with several
+// names is refused rather than guessed at. See "Two hubs" in the
+// operator guide.
+var HubAddress = config.DefineString("HTTP_API_HUB_ADDRESS", "", config.Startup,
+	"Dial one hub at this sinful string rather than finding it in the collector. It goes with at most one name: an address with several names is refused rather than guessed at. See \"Two hubs\" in the operator guide.")
+
+// HubFailAfter is HTTP_API_HUB_FAIL_AFTER.
+//
+// How many federation_sources reads of the active hub must fail in a
+// row before reads move to another. See "Two hubs" in the operator
+// guide.
+var HubFailAfter = config.DefineInt("HTTP_API_HUB_FAIL_AFTER", 2, config.Startup,
+	"How many federation_sources reads of the active hub must fail in a row before reads move to another. See \"Two hubs\" in the operator guide.")
+
+// HubName is HTTP_API_HUB_NAME.
+//
+// Name the federation hubs to read from, instead of discovering every
+// HTCondorDB ad that carries FederationConstraint. See "Two hubs" in
+// the operator guide.
+var HubName = config.DefineList("HTTP_API_HUB_NAME", nil, config.Startup,
+	"Name the federation hubs to read from, instead of discovering every HTCondorDB ad that carries FederationConstraint. See \"Two hubs\" in the operator guide.")
+
+// HubSettleSeconds is HTTP_API_HUB_SETTLE_SECONDS.
+//
+// How long after a switch the new hub's access points are reported
+// settling rather than fresh, and a by-id miss on it is asked of the
+// access point as well. The default is htcondordb's own fresh
+// threshold of 60 seconds and a margin. See "Two hubs" in the operator
+// guide.
+var HubSettleSeconds = config.DefineInt("HTTP_API_HUB_SETTLE_SECONDS", 90, config.Startup,
+	"How long after a switch the new hub's access points are reported settling rather than fresh, and a by-id miss on it is asked of the access point as well. The default is htcondordb's own fresh threshold of 60 seconds and a margin. See \"Two hubs\" in the operator guide.")
+
+// HubSwitchMargin is HTTP_API_HUB_SWITCH_MARGIN.
+//
+// How many more fresh access points another hub must hold to count as
+// fresher. See "Two hubs" in the operator guide.
+var HubSwitchMargin = config.DefineInt("HTTP_API_HUB_SWITCH_MARGIN", 1, config.Startup,
+	"How many more fresh access points another hub must hold to count as fresher. See \"Two hubs\" in the operator guide.")
+
+// HubSwitchSeconds is HTTP_API_HUB_SWITCH_SECONDS.
+//
+// How long another hub must hold more fresh access points before reads
+// move to it, and the least time between two such switches. See "Two
+// hubs" in the operator guide.
+var HubSwitchSeconds = config.DefineInt("HTTP_API_HUB_SWITCH_SECONDS", 120, config.Startup,
+	"How long another hub must hold more fresh access points before reads move to it, and the least time between two such switches. See \"Two hubs\" in the operator guide.")
 
 // IdempotencyKeyCheck is HTTP_API_IDEMPOTENCY_KEY_CHECK.
 //
@@ -1936,11 +2034,22 @@ var All = []config.Knob{
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	CreddAddress.Knob,
+	DBMirrorAddress.Knob,
+	DBMirrorMaxLimit.Knob,
+	DBMirrorMaxProjectedLimit.Knob,
+	DBMirrorName.Knob,
+	DBMirrorRequired.Knob,
 	DBMirrorTokenSubject.Knob,
 	DBPath.Knob,
 	EnableIDP.Knob,
 	EnableMCP.Knob,
 	GroupSource.Knob,
+	HubAddress.Knob,
+	HubFailAfter.Knob,
+	HubName.Knob,
+	HubSettleSeconds.Knob,
+	HubSwitchMargin.Knob,
+	HubSwitchSeconds.Knob,
 	IdempotencyKeyCheck.Knob,
 	IdempotencyKeyHistoryWindow.Knob,
 	IdempotencyKeyRetention.Knob,

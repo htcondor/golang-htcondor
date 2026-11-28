@@ -714,24 +714,24 @@ var reconfigParams = []reconfigParam{
 	{name: "PLACEMENTD_HOST"},
 
 	// Mirror routing, resolved into a discovery locator at startup.
-	{name: "HTTP_API_DBMIRROR_NAME"},
-	{name: "HTTP_API_DBMIRROR_ADDRESS"},
-	{name: "HTTP_API_DBMIRROR_REQUIRED"},
-	{name: "HTTP_API_DBMIRROR_MAX_LIMIT"},
-	{name: "HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT"},
+	fromKnob(knobs.DBMirrorName.Knob),
+	fromKnob(knobs.DBMirrorAddress.Knob),
+	fromKnob(knobs.DBMirrorRequired.Knob),
+	fromKnob(knobs.DBMirrorMaxLimit.Knob),
+	fromKnob(knobs.DBMirrorMaxProjectedLimit.Knob),
 
 	// Multi-AP mode: which mode the server runs in, and what it reads
 	// from, are decided when the handler is built.
 	{name: "HTTP_API_SCHEDD_CONSTRAINT"},
-	{name: "HTTP_API_HUB_NAME"},
-	{name: "HTTP_API_HUB_ADDRESS"},
+	fromKnob(knobs.HubName.Knob),
+	fromKnob(knobs.HubAddress.Knob),
 	{name: "HTTP_API_MULTI_AP_STALE"},
 	{name: "HTTP_API_JOB_ID_CODEC"},
 	{name: "HTTP_API_BULK_FRESH_SECONDS"},
-	{name: "HTTP_API_HUB_SWITCH_SECONDS"},
-	{name: "HTTP_API_HUB_SWITCH_MARGIN"},
-	{name: "HTTP_API_HUB_FAIL_AFTER"},
-	{name: "HTTP_API_HUB_SETTLE_SECONDS"},
+	fromKnob(knobs.HubSwitchSeconds.Knob),
+	fromKnob(knobs.HubSwitchMargin.Knob),
+	fromKnob(knobs.HubFailAfter.Knob),
+	fromKnob(knobs.HubSettleSeconds.Knob),
 	// The assignment chain is built at startup; the mapfile's and token
 	// file's contents are re-read on every reconfigure (see reconfigure).
 	{name: "HTTP_API_AP_ASSIGNMENT"},
