@@ -372,7 +372,7 @@ func (s *Handler) mintNote(ctx context.Context, creator string, scopes []string,
 	if service || len(heldEntitlements(scopes)) == 0 {
 		return ""
 	}
-	if _, answered := s.liveGroupEntitlement(ctx, creator); answered {
+	if _, answered := s.liveCrossUserGrant(ctx, creator, jobScopeRead); answered {
 		return ""
 	}
 	return fmt.Sprintf(

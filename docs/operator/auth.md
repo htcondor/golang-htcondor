@@ -488,7 +488,7 @@ required". Matching is case-insensitive.
 | --- | --- |
 | `HTTP_API_WEBUI_ACCESS_GROUPS` | Logging in to the web interface. Naming nobody falls back to `HTTP_API_MCP_ACCESS_GROUPS`. |
 | `HTTP_API_MCP_ACCESS_GROUPS` | Driving this access point through MCP. |
-| `HTTP_API_WEBUI_ADMIN_GROUP` | The admin pages. Unset disables the admin UI. |
+| `HTTP_API_WEBUI_ADMIN_GROUP` | The admin pages. Unset disables the admin UI. **Also carries cross-user job access** where neither `HTTP_API_ANYUSER_READ_*` nor `HTTP_API_ANYUSER_WRITE_*` is set — see below. |
 | `HTTP_API_SUPERUSER_GROUP` | Superuser mode (see below). Unset disables the feature. |
 
 `HTTP_API_MCP_READ_GROUPS` and `HTTP_API_MCP_WRITE_GROUPS` narrow MCP
@@ -606,10 +606,29 @@ which one is missing:
   under, so without a key there is nothing to act with.
 
 `HTTP_API_SUPERUSER_GROUP` is deliberately **not**
-`HTTP_API_WEBUI_ADMIN_GROUP`. That group means "may read the admin pages";
-this one means "may act as anyone on this access point". Point it at your
-web-admin group if you want them to match — the difference is that it is then
-a decision rather than a side effect.
+`HTTP_API_WEBUI_ADMIN_GROUP`. This one means "may act **as** anyone on this
+access point": the server mints a credential for the other identity, which is
+why it needs a signing key and the cross-user entitlements do not. Point it at
+your web-admin group if you want them to match — the difference is that it is
+then a decision rather than a side effect.
+
+### What the admin group carries
+
+On a deployment that has configured **neither** `HTTP_API_ANYUSER_READ_GROUPS`
+/ `_USERS` nor `HTTP_API_ANYUSER_WRITE_GROUPS` / `_USERS`, membership of
+`HTTP_API_WEBUI_ADMIN_GROUP` also carries cross-user job access: its members
+read **and change** every user's jobs. That is what the setting has always
+done, and it is kept so that upgrading takes nothing away.
+
+It is rarely what the name suggests. A group named for "who may reach the
+API-keys page" is usually not the list you would write for "who may remove
+anybody's job", and nothing in the setting's name distinguishes them.
+
+Setting **either** anyuser pair ends it. The admin group then gates the admin
+pages alone, and cross-user access is whatever those settings name — including
+a single person by name, which the admin group could never express without
+inventing a group for them. The startup log says which of the two a deployment
+is on.
 
 **Using it.** A permitted operator turns the mode on from the sidebar and
 confirms. A red banner then appears on every page, cannot be dismissed, and

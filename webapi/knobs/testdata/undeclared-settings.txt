@@ -12,6 +12,3 @@
 # parameter name from, and some are labels passed to a function for its
 # messages. Those come off the list by not being spelled by hand either,
 # not by being declared.
-HTTP_API_SUPERUSER_GROUP
-HTTP_API_WEBUI_ADMIN_GROUP
-HTTP_API_WEBUI_APP_ONLY_GROUP

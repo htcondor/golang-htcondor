@@ -2533,14 +2533,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	}
 
 	// Web UI admin group (empty disables admin pages — see PR (c)).
-	webuiAdminGroup, _ := cfg.Get("HTTP_API_WEBUI_ADMIN_GROUP")
+	webuiAdminGroup, _ := cfg.Get(knobs.WebUIAdminGroup.Name())
 
 	// Site apps: a directory of <id>.zip bundles, each with an
 	// <id>.yaml policy file beside it naming the groups that may see
 	// it. Unset leaves the feature out of the server entirely.
 	// Groups whose members land in their site app rather than the
 	// dashboard. Presentation only -- it restricts nothing.
-	webuiAppOnlyGroup, _ := cfg.Get("HTTP_API_WEBUI_APP_ONLY_GROUP")
+	webuiAppOnlyGroup, _ := cfg.Get(knobs.WebUIAppOnlyGroup.Name())
 
 	// Site branding. Every one of these is optional; unset leaves the
 	// web UI exactly as it ships. See webapi/httpserver/branding.go.
@@ -2562,7 +2562,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Superuser mode is gated on its own group, not on the admin-UI group:
 	// reading the admin pages and acting as any user on the access point are
 	// different privileges and an operator has to opt into the second one.
-	superuserGroup, _ := cfg.Get("HTTP_API_SUPERUSER_GROUP")
+	superuserGroup, _ := cfg.Get(knobs.SuperuserGroup.Name())
 	// Only needed where the schedd does not run as "condor" -- see
 	// HandlerConfig.SuperuserFallbackIdentity.
 	superuserFallback, _ := cfg.Get(knobs.SuperuserFallbackIdentity.Name())
@@ -3217,7 +3217,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 	// writing a configuration file.
 	demoSiteApps := loadSiteAppsConfig(cfg, logger)
 	demoWebhooks := loadWebhookSettings(cfg, logger)
-	demoAppOnlyGroup, _ := cfg.Get("HTTP_API_WEBUI_APP_ONLY_GROUP")
+	demoAppOnlyGroup, _ := cfg.Get(knobs.WebUIAppOnlyGroup.Name())
 
 	// The SSH gateway, when this demo is asked for one.
 	//

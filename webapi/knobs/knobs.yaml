@@ -2375,6 +2375,59 @@ knobs:
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
 
+  # The last three group gates. None is a groups-and-users pair: the
+  # admin and app-only groups predate that shape, and superuser mode is
+  # a different privilege from the cross-user entitlements rather than
+  # another spelling of one.
+  - name: HTTP_API_WEBUI_ADMIN_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    default_doc: Unset disables the admin pages entirely.
+    see:
+      - text: What the admin group carries
+        url: auth.md#what-the-admin-group-carries
+    doc: >
+      Group(s) whose members reach the web UI's admin pages. Read as a
+      raw string and split downstream. On a deployment that has
+      configured NEITHER HTTP_API_ANYUSER_READ_* nor
+      HTTP_API_ANYUSER_WRITE_*, membership also carries cross-user job
+      access -- its members read and change every user's job -- which is
+      what this setting has always done and is kept so that upgrading
+      takes nothing away. Setting either anyuser pair ends that, and
+      this then gates the admin pages alone. The startup log says which
+      of the two a deployment is on.
+
+  - name: HTTP_API_SUPERUSER_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    default_doc: >
+      Unset leaves superuser mode off unless project leads are
+      configured, which enable it for their own projects.
+    see:
+      - text: Superuser mode
+        url: auth.md#superuser-mode
+    doc: >
+      Group(s) whose members may use superuser mode, acting on another
+      user's jobs AS that user. Distinct from the anyuser entitlements,
+      which act as the caller: superuser mode mints a credential for the
+      other identity, so it also needs a pool signing key and stays off
+      without one however this is set. It is ignored in multi-AP mode.
+
+  - name: HTTP_API_WEBUI_APP_ONLY_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: App-only sessions
+        url: site-apps.md#app-only-sessions
+    doc: >
+      Group(s) whose members land in their site app rather than the
+      dashboard, with the console navigation collapsed. Presentation
+      only: it restricts nothing, and a member who navigates to a
+      console page reaches it.
+
   # Who may read the pool, and how much of it. Both read at startup
   # through their own Name().
   - name: HTTP_API_POOL_QUERY_IDENTITY

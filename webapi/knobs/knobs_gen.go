@@ -1841,6 +1841,17 @@ var SubmitFileOverrides = config.DefineString("HTTP_API_SUBMIT_FILE_OVERRIDES", 
 var SuperuserFallbackIdentity = config.DefineString("HTTP_API_SUPERUSER_FALLBACK_IDENTITY", "", config.Startup,
 	"The identity superuser mode acts under when the operator is not themselves a usable queue superuser. The default suits a schedd running as the condor user, where real_owner_is_condor matches the daemon's own OS user. It does NOT suit a personal condor, where that branch is disabled and the equivalent identity is the user the pool runs as -- so a deployment running the schedd as anything else needs this. See \"Superuser mode\" in the operator guide.")
 
+// SuperuserGroup is HTTP_API_SUPERUSER_GROUP.
+//
+// Group(s) whose members may use superuser mode, acting on another
+// user's jobs AS that user. Distinct from the anyuser entitlements,
+// which act as the caller: superuser mode mints a credential for the
+// other identity, so it also needs a pool signing key and stays off
+// without one however this is set. It is ignored in multi-AP mode. See
+// "Superuser mode" in the operator guide.
+var SuperuserGroup = config.DefineString("HTTP_API_SUPERUSER_GROUP", "", config.Reconfig,
+	"Group(s) whose members may use superuser mode, acting on another user's jobs AS that user. Distinct from the anyuser entitlements, which act as the caller: superuser mode mints a credential for the other identity, so it also needs a pool signing key and stays off without one however this is set. It is ignored in multi-AP mode. See \"Superuser mode\" in the operator guide.")
+
 // TemplateGlobalPath is HTTP_API_TEMPLATE_GLOBAL_PATH.
 //
 // A YAML file of operator-curated batch-submission templates. Unset
@@ -2058,6 +2069,29 @@ var WebUIAccessGroups = config.DefineString("HTTP_API_WEBUI_ACCESS_GROUPS", "", 
 // See "Authorization groups" in the operator guide.
 var WebUIAccessUsers = config.DefineString("HTTP_API_WEBUI_ACCESS_USERS", "", config.Reconfig,
 	"Users who may log in to the web interface, named individually rather than through a group. Identities are compared as for HTTP_API_MCP_ACCESS_USERS. Naming somebody here is enough to make the web interface answer to its own gate rather than the MCP one. See \"Authorization groups\" in the operator guide.")
+
+// WebUIAdminGroup is HTTP_API_WEBUI_ADMIN_GROUP.
+//
+// Group(s) whose members reach the web UI's admin pages. Read as a raw
+// string and split downstream. On a deployment that has configured
+// NEITHER HTTP_API_ANYUSER_READ_* nor HTTP_API_ANYUSER_WRITE_*,
+// membership also carries cross-user job access -- its members read
+// and change every user's job -- which is what this setting has always
+// done and is kept so that upgrading takes nothing away. Setting
+// either anyuser pair ends that, and this then gates the admin pages
+// alone. The startup log says which of the two a deployment is on. See
+// "What the admin group carries" in the operator guide.
+var WebUIAdminGroup = config.DefineString("HTTP_API_WEBUI_ADMIN_GROUP", "", config.Reconfig,
+	"Group(s) whose members reach the web UI's admin pages. Read as a raw string and split downstream. On a deployment that has configured NEITHER HTTP_API_ANYUSER_READ_* nor HTTP_API_ANYUSER_WRITE_*, membership also carries cross-user job access -- its members read and change every user's job -- which is what this setting has always done and is kept so that upgrading takes nothing away. Setting either anyuser pair ends that, and this then gates the admin pages alone. The startup log says which of the two a deployment is on. See \"What the admin group carries\" in the operator guide.")
+
+// WebUIAppOnlyGroup is HTTP_API_WEBUI_APP_ONLY_GROUP.
+//
+// Group(s) whose members land in their site app rather than the
+// dashboard, with the console navigation collapsed. Presentation only:
+// it restricts nothing, and a member who navigates to a console page
+// reaches it. See "App-only sessions" in the operator guide.
+var WebUIAppOnlyGroup = config.DefineString("HTTP_API_WEBUI_APP_ONLY_GROUP", "", config.Reconfig,
+	"Group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only: it restricts nothing, and a member who navigates to a console page reaches it. See \"App-only sessions\" in the operator guide.")
 
 // WebUIBrandingDir is HTTP_API_WEBUI_BRANDING_DIR.
 //
@@ -2585,6 +2619,7 @@ var All = []config.Knob{
 	SubmitFileDefaults.Knob,
 	SubmitFileOverrides.Knob,
 	SuperuserFallbackIdentity.Knob,
+	SuperuserGroup.Knob,
 	TemplateGlobalPath.Knob,
 	TLSCACert.Knob,
 	TLSCert.Knob,
@@ -2606,6 +2641,8 @@ var All = []config.Knob{
 	WebUIAccessGroup.Knob,
 	WebUIAccessGroups.Knob,
 	WebUIAccessUsers.Knob,
+	WebUIAdminGroup.Knob,
+	WebUIAppOnlyGroup.Knob,
 	WebUIBrandingDir.Knob,
 	WebUICustomCSS.Knob,
 	WebUIFavicon.Knob,

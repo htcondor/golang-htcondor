@@ -330,11 +330,11 @@ var reconfigParams = []reconfigParam{
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAccessUsers(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_APP_ONLY_GROUP",
+		name:  knobs.WebUIAppOnlyGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAppOnlyGroups(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_ADMIN_GROUP",
+		name:  knobs.WebUIAdminGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAdminGroups(v) },
 	},
 
@@ -390,7 +390,7 @@ var reconfigParams = []reconfigParam{
 	// Membership only: superuser mode is built at startup, so this cannot
 	// switch it on in a running daemon. Emptying it does switch it off.
 	{
-		name:  "HTTP_API_SUPERUSER_GROUP",
+		name:  knobs.SuperuserGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetSuperuserGroups(v) },
 	},
 	// Project leads. Membership tests only, like the groups above, with

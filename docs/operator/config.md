@@ -2072,6 +2072,18 @@ this.
 
 See [Superuser mode](auth.md#superuser-mode).
 
+### `HTTP_API_SUPERUSER_GROUP`
+
+**String.** Unset leaves superuser mode off unless project leads are configured, which enable it for their own projects. A change is installed by `condor_reconfig`.
+
+Group(s) whose members may use superuser mode, acting on another
+user's jobs AS that user. Distinct from the anyuser entitlements,
+which act as the caller: superuser mode mints a credential for the
+other identity, so it also needs a pool signing key and stays off
+without one however this is set. It is ignored in multi-AP mode.
+
+See [Superuser mode](auth.md#superuser-mode).
+
 ### `HTTP_API_TEMPLATE_GLOBAL_PATH`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -2291,6 +2303,33 @@ the web interface answer to its own gate rather than the MCP one.
 
 See [Authorization groups](auth.md#authorization-groups).
 
+### `HTTP_API_WEBUI_ADMIN_GROUP`
+
+**String.** Unset disables the admin pages entirely. A change is installed by `condor_reconfig`.
+
+Group(s) whose members reach the web UI's admin pages. Read as a raw
+string and split downstream. On a deployment that has configured
+NEITHER `HTTP_API_ANYUSER_READ_*` nor `HTTP_API_ANYUSER_WRITE_*`,
+membership also carries cross-user job access -- its members read and
+change every user's job -- which is what this setting has always done
+and is kept so that upgrading takes nothing away. Setting either
+anyuser pair ends that, and this then gates the admin pages alone. The
+startup log says which of the two a deployment is on.
+
+See [What the admin group
+carries](auth.md#what-the-admin-group-carries).
+
+### `HTTP_API_WEBUI_APP_ONLY_GROUP`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Group(s) whose members land in their site app rather than the
+dashboard, with the console navigation collapsed. Presentation only:
+it restricts nothing, and a member who navigates to a console page
+reaches it.
+
+See [App-only sessions](site-apps.md#app-only-sessions).
+
 ### `HTTP_API_WEBUI_BRANDING_DIR`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
@@ -2404,8 +2443,6 @@ each one.
 
 | Knob | Purpose |
 | --- | --- |
-| `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
 | `PRIVATE_NETWORK_NAME` | This host's private network name. When it equals a daemon's advertised `PrivNet`, that daemon is dialed directly instead of through its CCB broker. Defaults to `$(FULL_HOSTNAME)`, as in C++. See [Reaching jobs behind CCB](networking.md). |
 | `HOST_ALIAS` | The host name a client verifies this server's SSL certificate against, published as `alias=` on the advertised address. Defaults to `$(FULL_HOSTNAME)`, as in C++. Behind a shared port the address itself carries only the shared-port server's IP, and HTCondor host certificates have no IP SANs, so without the alias SSL authentication from another host fails the certificate check. Set it only when the certificate names something else — a load balancer, a CNAME. |
 

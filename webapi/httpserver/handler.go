@@ -1299,10 +1299,12 @@ type HandlerConfig struct {
 	// SuperuserGroup gates superuser mode, in which an administrator acts
 	// on another user's jobs as that user. Empty (the default) disables it.
 	//
-	// Intentionally separate from WebUIAdminGroup. That group means "may
-	// read the admin pages"; this one means "may act as anyone on this
-	// access point", a categorically larger privilege that deserves its own
-	// decision and its own off switch.
+	// Intentionally separate from WebUIAdminGroup. This one means "may
+	// act AS anyone on this access point": superuser mode mints a
+	// credential for the other identity, which is why it needs a pool
+	// signing key and the cross-user entitlements do not. anyuser:write
+	// is the neighbouring power -- changing another user's jobs as
+	// yourself -- and neither implies the other.
 	//
 	// Superuser mode additionally requires a pool signing key: without one
 	// this server cannot mint the credential it would act under, so the
@@ -1461,7 +1463,17 @@ type HandlerConfig struct {
 	// restriction, which is what HTTP_API_POOL_QUERY_IDENTITY defaults
 	// to. See webapi/poolpolicy.
 	PoolQueryPolicy *poolpolicy.Policy
-	WebUIAdminGroup string // Group(s) required for Web UI admin pages (empty disables admin UI). Comma-separated; HTTP_API_WEBUI_ADMIN_GROUP.
+	// WebUIAdminGroup names who reaches the Web UI admin pages. Empty
+	// disables the admin UI. Comma-separated;
+	// HTTP_API_WEBUI_ADMIN_GROUP.
+	//
+	// On a deployment that configures neither AnyUserRead* nor
+	// AnyUserWrite*, it ALSO carries cross-user job access -- its
+	// members read and change every user's jobs. That is the
+	// compatibility path and it is what this setting has always done;
+	// configuring either anyuser pair ends it and leaves this gating
+	// the admin pages alone. See allowsCrossUser.
+	WebUIAdminGroup string
 
 	// WebUIAccessGroups and WebUIAccessUsers gate logging in to the web
 	// interface, separately from MCP. HTTP_API_WEBUI_ACCESS_GROUPS and
@@ -1850,13 +1862,15 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.webuiAdminGroups.configured() {
 		logger.Info(logging.DestinationHTTP, "Web UI admin group configured", "admin_groups", h.webuiAdminGroups.String())
 	}
+	h.logCrossUserPolicy(logger)
 
 	// Superuser mode. Runs after the signing key and domains are set,
 	// because it refuses to enable without them.
 	if multi == nil {
 		h.initSuperuserMode(cfg, logger)
 	} else if strings.TrimSpace(cfg.SuperuserGroup) != "" {
-		logger.Warn(logging.DestinationHTTP, "Superuser mode is not available in multi-AP mode; HTTP_API_SUPERUSER_GROUP is ignored")
+		logger.Warn(logging.DestinationHTTP,
+			"Superuser mode is not available in multi-AP mode; "+knobs.SuperuserGroup.Name()+" is ignored")
 	}
 
 	// Operator-supplied extra submit-file directives. The value is

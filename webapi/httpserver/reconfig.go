@@ -345,7 +345,7 @@ func (h *Handler) SetWebUITermsURL(v string) {
 // check goes through the group list.
 func (h *Handler) SetSuperuserGroups(raw string) {
 	h.superuserGroups.set(raw)
-	h.warnIfSuperuserNeedsRestart("HTTP_API_SUPERUSER_GROUP")
+	h.warnIfSuperuserNeedsRestart(knobs.SuperuserGroup.Name())
 }
 
 // SetProjectLeadsFile installs HTTP_API_PROJECT_LEADS_FILE and re-reads it.
