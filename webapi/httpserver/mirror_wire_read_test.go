@@ -15,6 +15,7 @@ import (
 	"github.com/PelicanPlatform/classad/db"
 	"github.com/PelicanPlatform/classad/dbrpc"
 
+	"github.com/htcondor/golang-htcondor/webapi/batches"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
@@ -305,4 +306,46 @@ func wireDiffJSON(t *testing.T, v any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(b)
+}
+
+// TestWireBatchMatchesText: the batch page's decoder makes the same
+// records, rows and summary from wire rows as from text.
+func TestWireBatchMatchesText(t *testing.T) {
+	wireClient, textClient := wireDiffMirror(t)
+	ctx := context.Background()
+	constraint := fmt.Sprintf("(true) && EnteredHistoryTime >= %d", wireDiffBase)
+
+	wdec := newBatchDecoder()
+	if err := dbmirror.StreamEvaluatedWire(ctx, wireClient(), "history", constraint, batchProjection, 0, func(row []byte) bool {
+		wdec.wire(row)
+		return true
+	}); err != nil {
+		t.Fatalf("wire read: %v", err)
+	}
+	tdec := newBatchDecoder()
+	if err := textClient().QueryRawProjectRefsStream(ctx, "history", constraint, batchProjection, 0, func(row string) bool {
+		tdec.row(row)
+		return true
+	}); err != nil {
+		t.Fatalf("text read: %v", err)
+	}
+	sorted := func(recs []batchRecord) []batchRecord {
+		slices.SortFunc(recs, func(a, b batchRecord) int {
+			ra, rb := a.row(), b.row()
+			return cmp.Or(cmp.Compare(ra.Cluster, rb.Cluster), cmp.Compare(ra.Proc, rb.Proc))
+		})
+		return recs
+	}
+	wrecs, trecs := sorted(wdec.finish()), sorted(tdec.finish())
+	if len(trecs) != wireDiffRecords {
+		t.Fatalf("text read decoded %d records, want %d", len(trecs), wireDiffRecords)
+	}
+	ident := batches.Identity{Kind: batches.KindCluster, ID: 1, Owner: "alice"}
+	w, x := summarizeBatch(ident, wrecs, nil), summarizeBatch(ident, trecs, nil)
+	if a, b := wireDiffJSON(t, w.rows), wireDiffJSON(t, x.rows); a != b {
+		t.Errorf("rows differ:\nwire %s\ntext %s", a, b)
+	}
+	if a, b := wireDiffJSON(t, w.summary), wireDiffJSON(t, x.summary); a != b {
+		t.Errorf("summaries differ:\nwire %s\ntext %s", a, b)
+	}
 }
