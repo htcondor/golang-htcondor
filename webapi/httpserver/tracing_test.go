@@ -38,6 +38,8 @@ func tracedMux(t *testing.T, sawSpan *trace.SpanContext) (http.Handler, *tracete
 	}
 	mux.HandleFunc("/api/v1/jobs/", ok)
 	mux.HandleFunc("/idp/authorize", ok)
+	mux.HandleFunc("/healthz", ok)
+	mux.HandleFunc("/readyz", ok)
 	between := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, 1)))
 	})
@@ -147,5 +149,25 @@ func TestTracingOffInstallsNoMiddleware(t *testing.T) {
 	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil))
 	if n := len(rec.Ended()); n != 1 {
 		t.Errorf("tracing on recorded %d spans, want 1", n)
+	}
+}
+
+// Health probes get no span; every other request still does, including paths
+// that merely start with a probe's name.
+func TestTracingSkipsHealthProbes(t *testing.T) {
+	h, rec := tracedMux(t, nil)
+	for _, target := range []string{"/healthz", "/readyz", "/healthz?verbose=1"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example"+target, nil)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if n := len(rec.Ended()); n != 0 {
+		t.Fatalf("health probes produced %d spans, want 0", n)
+	}
+	for _, target := range []string{"/api/v1/jobs/1.0", "/healthzz", "/readyz/extra"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example"+target, nil)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if n := len(rec.Ended()); n != 3 {
+		t.Fatalf("non-probe requests produced %d spans, want 3", n)
 	}
 }
