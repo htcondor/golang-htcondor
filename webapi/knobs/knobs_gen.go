@@ -1672,6 +1672,43 @@ var TLSKey = config.DefineString("HTTP_API_TLS_KEY", "", config.Startup,
 var TokenRetention = config.DefineString("HTTP_API_TOKEN_RETENTION", "", config.Startup,
 	"How long rows for dead OAuth2 tokens are kept before being swept, as a duration with a unit, or off (equivalently 0) to keep them forever. A bare number is refused rather than read as nanoseconds, which is what parsing \"90\" would otherwise mean and is never what anybody intends; so is anything else that does not parse, and the server refuses to start rather than sweeping on a figure nobody chose. Only rows that are already dead -- revoked or expired -- are ever removed, because a live grant is somebody's session whatever its age.")
 
+// ToolStatsFlushInterval is HTTP_API_TOOL_STATS_FLUSH_INTERVAL.
+//
+// How often the usage counters are written to the application
+// database. They are also written at shutdown whatever this says, so
+// this decides how much a crash loses rather than whether the numbers
+// are kept. See "Usage statistics" in the operator guide.
+var ToolStatsFlushInterval = config.DefineDuration("HTTP_API_TOOL_STATS_FLUSH_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often the usage counters are written to the application database. They are also written at shutdown whatever this says, so this decides how much a crash loses rather than whether the numbers are kept. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsMaxLabelValues is HTTP_API_TOOL_STATS_MAX_LABEL_VALUES.
+//
+// The most distinct values any single /metrics label may take. Past it
+// the quietest values render as "other". The durable table is
+// unaffected and keeps every one, so this narrows the scrape and not
+// the record. See "Usage statistics" in the operator guide.
+var ToolStatsMaxLabelValues = config.DefineInt("HTTP_API_TOOL_STATS_MAX_LABEL_VALUES", 0, config.Startup,
+	"The most distinct values any single /metrics label may take. Past it the quietest values render as \"other\". The durable table is unaffected and keeps every one, so this narrows the scrape and not the record. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsMaxSeries is HTTP_API_TOOL_STATS_MAX_SERIES.
+//
+// The most distinct call combinations held per kind, in memory and in
+// the database alike. Past it a new combination folds into "other".
+// This is the cap that bounds memory and disk, rather than just what a
+// scrape renders. See "Usage statistics" in the operator guide.
+var ToolStatsMaxSeries = config.DefineInt("HTTP_API_TOOL_STATS_MAX_SERIES", 0, config.Startup,
+	"The most distinct call combinations held per kind, in memory and in the database alike. Past it a new combination folds into \"other\". This is the cap that bounds memory and disk, rather than just what a scrape renders. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsOmitUser is HTTP_API_TOOL_STATS_OMIT_USER.
+//
+// Render every /metrics user label as a single placeholder, for a site
+// that does not want account names on a scrapeable endpoint. The
+// database still records the real name, so this is about who can read
+// them rather than whether they are kept. See "Usernames on /metrics"
+// in the operator guide.
+var ToolStatsOmitUser = config.DefineBool("HTTP_API_TOOL_STATS_OMIT_USER", false, config.Startup,
+	"Render every /metrics user label as a single placeholder, for a site that does not want account names on a scrapeable endpoint. The database still records the real name, so this is about who can read them rather than whether they are kept. See \"Usernames on /metrics\" in the operator guide.")
+
 // TrustedProxies is HTTP_API_TRUSTED_PROXIES.
 //
 // CIDRs, or bare addresses, whose forwarding headers this server
@@ -1729,6 +1766,16 @@ var UserHeaderTrustedProxies = config.DefineString("HTTP_API_USER_HEADER_TRUSTED
 // a real person has an account.
 var UserHeaderTrustAny = config.DefineBool("HTTP_API_USER_HEADER_TRUST_ANY", false, config.Startup,
 	"Accept the user header from any source address. Written true, t, 1, yes or on -- the last two are accepted here although HTCondor configuration does not take them generally, because this setting always has. For demonstration and testing only: with it on, anything that can reach this server can claim to be any user, so it undoes authentication rather than relaxing it. Off by default, and the server logs a warning for as long as it is on. Leave it off anywhere a real person has an account.")
+
+// UtilizationMaxJobs is HTTP_API_UTILIZATION_MAX_JOBS.
+//
+// The most finished jobs one utilization analysis may read; a larger
+// limit in the request is clamped to it. An analysis holds roughly 250
+// bytes per job while it runs, so the default peaks around a quarter
+// of a gigabyte; what is cached afterwards is the answer, not the
+// jobs. See "Usage statistics" in the operator guide.
+var UtilizationMaxJobs = config.DefineInt("HTTP_API_UTILIZATION_MAX_JOBS", 0, config.Startup,
+	"The most finished jobs one utilization analysis may read; a larger limit in the request is clamped to it. An analysis holds roughly 250 bytes per job while it runs, so the default peaks around a quarter of a gigabyte; what is cached afterwards is the answer, not the jobs. See \"Usage statistics\" in the operator guide.")
 
 // VSCodeImage is HTTP_API_VSCODE_IMAGE.
 //
@@ -2304,11 +2351,16 @@ var All = []config.Knob{
 	TLSCert.Knob,
 	TLSKey.Knob,
 	TokenRetention.Knob,
+	ToolStatsFlushInterval.Knob,
+	ToolStatsMaxLabelValues.Knob,
+	ToolStatsMaxSeries.Knob,
+	ToolStatsOmitUser.Knob,
 	TrustedProxies.Knob,
 	UpstreamRefresh.Knob,
 	UserHeader.Knob,
 	UserHeaderTrustedProxies.Knob,
 	UserHeaderTrustAny.Knob,
+	UtilizationMaxJobs.Knob,
 	VSCodeImage.Knob,
 	Webhooks.Knob,
 	WebhookFanoutLimit.Knob,

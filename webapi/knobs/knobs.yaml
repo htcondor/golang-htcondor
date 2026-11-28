@@ -1723,6 +1723,83 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Usage statistics: MCP tool calls and REST API requests, counted the
+  # same way. All five have working defaults and exist for an operator
+  # who has measured a reason to change one. Each is read through its
+  # own Name() and keeps its own parsing, which warns and keeps the
+  # default rather than refusing to start -- a bad cap costs a coarser
+  # /metrics page, never a wrong answer, so it is not worth a daemon
+  # that will not come up.
+  - name: HTTP_API_TOOL_STATS_FLUSH_INTERVAL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset writes them every 5 minutes.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      How often the usage counters are written to the application
+      database. They are also written at shutdown whatever this says, so
+      this decides how much a crash loses rather than whether the
+      numbers are kept.
+
+  - name: HTTP_API_TOOL_STATS_MAX_SERIES
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset holds 10000 per kind.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most distinct call combinations held per kind, in memory and
+      in the database alike. Past it a new combination folds into
+      "other". This is the cap that bounds memory and disk, rather than
+      just what a scrape renders.
+
+  - name: HTTP_API_TOOL_STATS_MAX_LABEL_VALUES
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset allows 1000 values per label.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most distinct values any single /metrics label may take. Past
+      it the quietest values render as "other". The durable table is
+      unaffected and keeps every one, so this narrows the scrape and not
+      the record.
+
+  - name: HTTP_API_TOOL_STATS_OMIT_USER
+    type: bool
+    default: false
+    scope: startup
+    see:
+      - text: Usernames on /metrics
+        url: metrics.md#usernames-on-metrics
+    doc: >
+      Render every /metrics user label as a single placeholder, for a
+      site that does not want account names on a scrapeable endpoint.
+      The database still records the real name, so this is about who can
+      read them rather than whether they are kept.
+
+  - name: HTTP_API_UTILIZATION_MAX_JOBS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset reads at most a million jobs.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most finished jobs one utilization analysis may read; a larger
+      limit in the request is clamped to it. An analysis holds roughly
+      250 bytes per job while it runs, so the default peaks around a
+      quarter of a gigabyte; what is cached afterwards is the answer,
+      not the jobs.
+
   # Multi-AP mode itself: what turns it on, and the three settings that
   # shape what a read of several access points returns. All four are
   # read through each knob's Name() and refuse to start on a value they

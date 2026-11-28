@@ -656,14 +656,14 @@ var reconfigParams = []reconfigParam{
 	// Tool-usage statistics. The flush ticker is started once and the
 	// collector is registered once, both when the handler is built, so
 	// every one of these is read at startup and nowhere else.
-	{name: "HTTP_API_TOOL_STATS_FLUSH_INTERVAL"},
-	{name: "HTTP_API_TOOL_STATS_MAX_LABEL_VALUES"},
-	{name: "HTTP_API_TOOL_STATS_MAX_SERIES"},
-	{name: "HTTP_API_TOOL_STATS_OMIT_USER"},
+	fromKnob(knobs.ToolStatsFlushInterval.Knob),
+	fromKnob(knobs.ToolStatsMaxLabelValues.Knob),
+	fromKnob(knobs.ToolStatsMaxSeries.Knob),
+	fromKnob(knobs.ToolStatsOmitUser.Knob),
 
 	// The utilization page's ceiling on jobs per analysis, read when the
 	// handler is built.
-	{name: "HTTP_API_UTILIZATION_MAX_JOBS"},
+	fromKnob(knobs.UtilizationMaxJobs.Knob),
 
 	// The ceiling on one upload command, copied into the handler and
 	// into the MCP server it builds, both at startup.

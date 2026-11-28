@@ -2707,38 +2707,38 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// knobs have working defaults and govern both kinds; they exist
 	// for an operator who has measured a reason to change them.
 	usageStatsFlush := time.Duration(0)
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_FLUSH_INTERVAL"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsFlushInterval.Name()); ok {
 		d, err := time.ParseDuration(strings.TrimSpace(v))
 		if err != nil || d <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_FLUSH_INTERVAL; expected a positive duration like 5m",
+				"Ignoring "+knobs.ToolStatsFlushInterval.Name()+"; expected a positive duration like 5m",
 				"value", v, "error", err)
 		} else {
 			usageStatsFlush = d
 		}
 	}
 	usageStatsOmitUser := false
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_OMIT_USER"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsOmitUser.Name()); ok {
 		usageStatsOmitUser = strings.EqualFold(strings.TrimSpace(v), "true") ||
 			strings.TrimSpace(v) == "1"
 	}
 	usageStatsMaxSeries := 0
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_MAX_SERIES"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsMaxSeries.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_MAX_SERIES; expected a positive integer",
+				"Ignoring "+knobs.ToolStatsMaxSeries.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			usageStatsMaxSeries = n
 		}
 	}
 	utilizationMaxJobs := 0
-	if v, ok := cfg.Get("HTTP_API_UTILIZATION_MAX_JOBS"); ok {
+	if v, ok := cfg.Get(knobs.UtilizationMaxJobs.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_UTILIZATION_MAX_JOBS; expected a positive integer",
+				"Ignoring "+knobs.UtilizationMaxJobs.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			utilizationMaxJobs = n
@@ -2753,11 +2753,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		restStatsEnabled = !strings.EqualFold(t, "false") && t != "0"
 	}
 	usageStatsMaxLabels := 0
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_MAX_LABEL_VALUES"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsMaxLabelValues.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_MAX_LABEL_VALUES; expected a positive integer",
+				"Ignoring "+knobs.ToolStatsMaxLabelValues.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			usageStatsMaxLabels = n

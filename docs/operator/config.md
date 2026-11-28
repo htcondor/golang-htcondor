@@ -1881,6 +1881,48 @@ start rather than sweeping on a figure nobody chose. Only rows that
 are already dead -- revoked or expired -- are ever removed, because a
 live grant is somebody's session whatever its age.
 
+### `HTTP_API_TOOL_STATS_FLUSH_INTERVAL`
+
+**Duration.** Unset writes them every 5 minutes. Changing it needs a restart.
+
+How often the usage counters are written to the application database.
+They are also written at shutdown whatever this says, so this decides
+how much a crash loses rather than whether the numbers are kept.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_MAX_LABEL_VALUES`
+
+**Whole number.** Unset allows 1000 values per label. Changing it needs a restart.
+
+The most distinct values any single /metrics label may take. Past it
+the quietest values render as "other". The durable table is unaffected
+and keeps every one, so this narrows the scrape and not the record.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_MAX_SERIES`
+
+**Whole number.** Unset holds 10000 per kind. Changing it needs a restart.
+
+The most distinct call combinations held per kind, in memory and in
+the database alike. Past it a new combination folds into "other". This
+is the cap that bounds memory and disk, rather than just what a scrape
+renders.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_OMIT_USER`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Render every /metrics user label as a single placeholder, for a site
+that does not want account names on a scrapeable endpoint. The
+database still records the real name, so this is about who can read
+them rather than whether they are kept.
+
+See [Usernames on /metrics](metrics.md#usernames-on-metrics).
+
 ### `HTTP_API_TRUSTED_PROXIES`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1938,6 +1980,17 @@ that can reach this server can claim to be any user, so it undoes
 authentication rather than relaxing it. Off by default, and the server
 logs a warning for as long as it is on. Leave it off anywhere a real
 person has an account.
+
+### `HTTP_API_UTILIZATION_MAX_JOBS`
+
+**Whole number.** Unset reads at most a million jobs. Changing it needs a restart.
+
+The most finished jobs one utilization analysis may read; a larger
+limit in the request is clamped to it. An analysis holds roughly 250
+bytes per job while it runs, so the default peaks around a quarter of
+a gigabyte; what is cached afterwards is the answer, not the jobs.
+
+See [Usage statistics](metrics.md#usage-statistics).
 
 ### `HTTP_API_VSCODE_IMAGE`
 
@@ -2122,11 +2175,6 @@ each one.
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
 | `HTTP_API_PROJECT_LEADS_FILE` | File naming each project's leads, who may use superuser mode on jobs whose `ProjectName` they lead. Re-read when it changes and on SIGHUP. See [Project leads](auth.md#project-leads). |
 | `HTTP_API_PROJECT_LEADS_GROUP` | Group-name pattern containing `{project}`, e.g. `{project}-leads`; members of the group it names for a project lead that project. Reloaded on SIGHUP. See [Project leads](auth.md#project-leads). |
-| `HTTP_API_TOOL_STATS_FLUSH_INTERVAL` | How often the usage counters are written to the application database (e.g. `5m`). Default `5m`; they are also written at shutdown. Governs both kinds. See [Usage statistics](metrics.md#usage-statistics). |
-| `HTTP_API_TOOL_STATS_MAX_LABEL_VALUES` | Cap on distinct values per `/metrics` label for usage statistics. Default `1000`; past it the quietest values render as `other`, while the database keeps them all. |
-| `HTTP_API_UTILIZATION_MAX_JOBS` | Most finished jobs one Utilization analysis (`GET /api/v1/utilization`) may read; a larger `limit` is clamped to it. Default `1000000`. An analysis holds about 250 bytes per job while it runs, so the default is about a quarter of a gigabyte at peak; the cached result is the answer, not the jobs. Read at startup. |
-| `HTTP_API_TOOL_STATS_MAX_SERIES` | Cap on distinct call combinations held in memory and in the database, per kind. Default `10000`; past it new combinations fold into `other`. This is what bounds memory and disk. |
-| `HTTP_API_TOOL_STATS_OMIT_USER` | `true` renders every `/metrics` user label as `omitted`, for a site that does not want account names on a scrapeable endpoint. The database still records them. See [Usernames on /metrics](metrics.md#usernames-on-metrics). |
 | `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
 | `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
 | `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
