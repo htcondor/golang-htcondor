@@ -2232,19 +2232,19 @@ func getScheddConfig(cfg *config.Config) (scheddNameValue, scheddAddrValue, sche
 // contradiction: it is refused rather than silently winning.
 func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (httpserver.MultiAPConfig, error) {
 	mc := httpserver.MultiAPConfig{
-		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT")),
+		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, knobs.ScheddConstraint.Name())),
 		HubNames:         knobs.HubName.Get(cfg),
 		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, knobs.HubAddress.Name())),
-		Stale:            strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_MULTI_AP_STALE")),
-		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_JOB_ID_CODEC")),
+		Stale:            strings.TrimSpace(firstConfigValue(cfg, knobs.MultiAPStale.Name())),
+		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, knobs.JobIDCodec.Name())),
 	}
 	if !mc.Enabled() {
 		return mc, nil
 	}
-	if v := strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_BULK_FRESH_SECONDS")); v != "" {
+	if v := strings.TrimSpace(firstConfigValue(cfg, knobs.BulkFreshSeconds.Name())); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return mc, fmt.Errorf("HTTP_API_BULK_FRESH_SECONDS must be a whole number of seconds, not %q", v)
+			return mc, fmt.Errorf("%s must be a whole number of seconds, not %q", knobs.BulkFreshSeconds.Name(), v)
 		}
 		// Zero, like unset, never skips an AP on the hub's word.
 		mc.BulkFresh = time.Duration(n) * time.Second

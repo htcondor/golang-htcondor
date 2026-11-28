@@ -1723,6 +1723,71 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Multi-AP mode itself: what turns it on, and the three settings that
+  # shape what a read of several access points returns. All four are
+  # read through each knob's Name() and refuse to start on a value they
+  # do not recognise -- the mode a server runs in is not something to
+  # guess at, and an operator who mistyped it would otherwise find out
+  # from a wrong answer rather than from a log line.
+  - name: HTTP_API_SCHEDD_CONSTRAINT
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset serves one schedd, which is single-AP mode.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      A ScheddAd constraint selecting the access points this server
+      serves. Setting it IS what turns multi-AP mode on, so naming a
+      single schedd as well is a contradiction and is refused rather
+      than resolved in either direction.
+
+  - name: HTTP_API_MULTI_AP_STALE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset includes them, as "include" does.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      Whether a degraded access point's rows are included in or excluded
+      from list reads: "include" or "exclude". Either way the access
+      point is named in the response's sources.degraded, so a caller
+      that cares can tell -- this decides only whether the rows it did
+      return come with it.
+
+  - name: HTTP_API_JOB_ID_CODEC
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses "at".
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      The text form of a job id in URLs and SSH gateway usernames. The
+      one built-in codec is "at", which spells a job
+      123.0@ap40.example.org. An unknown name refuses to start.
+
+  - name: HTTP_API_BULK_FRESH_SECONDS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: >
+      Unset, or 0, contacts every access point and never skips one on
+      the hub's word.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      Opt in to letting a bulk action skip an access point when the hub
+      says nothing there matches, as long as the hub's copy of that
+      access point is at most this many seconds behind. It trades a
+      round trip for the chance of missing a job the hub has not heard
+      about yet, which is why it is off until a site asks for it.
+
   # Which access point a user's new work goes to, in multi-AP mode. The
   # chain is built at startup and the whole group is read through each
   # knob's Name(): an unknown backend name, or a backend whose own

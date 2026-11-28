@@ -727,12 +727,12 @@ var reconfigParams = []reconfigParam{
 
 	// Multi-AP mode: which mode the server runs in, and what it reads
 	// from, are decided when the handler is built.
-	{name: "HTTP_API_SCHEDD_CONSTRAINT"},
+	fromKnob(knobs.ScheddConstraint.Knob),
 	fromKnob(knobs.HubName.Knob),
 	fromKnob(knobs.HubAddress.Knob),
-	{name: "HTTP_API_MULTI_AP_STALE"},
-	{name: "HTTP_API_JOB_ID_CODEC"},
-	{name: "HTTP_API_BULK_FRESH_SECONDS"},
+	fromKnob(knobs.MultiAPStale.Knob),
+	fromKnob(knobs.JobIDCodec.Knob),
+	fromKnob(knobs.BulkFreshSeconds.Knob),
 	fromKnob(knobs.HubSwitchSeconds.Knob),
 	fromKnob(knobs.HubSwitchMargin.Knob),
 	fromKnob(knobs.HubFailAfter.Knob),
@@ -837,7 +837,7 @@ func (w *reconfigWatcher) reconfigure(cfg *config.Config) {
 	// configuration too, and editing the mapfile is the usual reason to
 	// reconfigure a multi-AP server. The backends themselves are built
 	// at startup; their files are re-read here.
-	if configValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT") != "" {
+	if configValue(cfg, knobs.ScheddConstraint.Name()) != "" {
 		w.srv.ReloadAPAssignment()
 	}
 

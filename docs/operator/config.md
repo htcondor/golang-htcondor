@@ -226,6 +226,18 @@ the first letter of that name, so a per-user staging area can be
 written osdf:///chtc/staging/{initial}/{user}. A base with no
 placeholder is used verbatim.
 
+### `HTTP_API_BULK_FRESH_SECONDS`
+
+**Whole number.** Unset, or 0, contacts every access point and never skips one on the hub's word. Changing it needs a restart.
+
+Opt in to letting a bulk action skip an access point when the hub says
+nothing there matches, as long as the hub's copy of that access point
+is at most this many seconds behind. It trades a round trip for the
+chance of missing a job the hub has not heard about yet, which is why
+it is off until a site asks for it.
+
+See [Multi-AP mode](multi-ap.md).
+
 ### `HTTP_API_CCB_LEARNED_TTL`
 
 **Duration.** Unset keeps a learned route for 15 minutes. Changing it needs a restart.
@@ -701,6 +713,16 @@ which starts the same thing.
 
 Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+### `HTTP_API_JOB_ID_CODEC`
+
+**String.** Unset uses "at". Changing it needs a restart.
+
+The text form of a job id in URLs and SSH gateway usernames. The one
+built-in codec is "at", which spells a job 123.0@ap40.example.org. An
+unknown name refuses to start.
+
+See [Multi-AP mode](multi-ap.md).
+
 ### `HTTP_API_JOB_QUEUE_LOG`
 
 **String.** Unset uses JOB_QUEUE_LOG when that file is actually present. Changing it needs a restart.
@@ -1082,6 +1104,18 @@ Remove the API-key gate on /metrics. Off by default, so Prometheus
 must present an API key carrying the metrics scope.
 
 See [Metrics and usage statistics](metrics.md).
+
+### `HTTP_API_MULTI_AP_STALE`
+
+**String.** Unset includes them, as "include" does. Changing it needs a restart.
+
+Whether a degraded access point's rows are included in or excluded
+from list reads: "include" or "exclude". Either way the access point
+is named in the response's sources.degraded, so a caller that cares
+can tell -- this decides only whether the rows it did return come with
+it.
+
+See [Multi-AP mode](multi-ap.md).
 
 ### `HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN`
 
@@ -1492,6 +1526,17 @@ value that is not a whole number refuses to start.
 The largest job sandbox the +jobs file service will serve, in GiB. A
 negative number means no limit. Refused the same way as above when it
 is not a whole number.
+
+### `HTTP_API_SCHEDD_CONSTRAINT`
+
+**String.** Unset serves one schedd, which is single-AP mode. Changing it needs a restart.
+
+A ScheddAd constraint selecting the access points this server serves.
+Setting it IS what turns multi-AP mode on, so naming a single schedd
+as well is a contradiction and is refused rather than resolved in
+either direction.
+
+See [Multi-AP mode](multi-ap.md).
 
 ### `HTTP_API_SHARED_PORT`
 
@@ -2083,10 +2128,6 @@ each one.
 | `HTTP_API_TOOL_STATS_MAX_SERIES` | Cap on distinct call combinations held in memory and in the database, per kind. Default `10000`; past it new combinations fold into `other`. This is what bounds memory and disk. |
 | `HTTP_API_TOOL_STATS_OMIT_USER` | `true` renders every `/metrics` user label as `omitted`, for a site that does not want account names on a scrapeable endpoint. The database still records them. See [Usernames on /metrics](metrics.md#usernames-on-metrics). |
 | `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
-| `HTTP_API_SCHEDD_CONSTRAINT` | ScheddAd constraint selecting the access points of [multi-AP mode](multi-ap.md). Unset = one schedd. Read at startup. |
-| `HTTP_API_MULTI_AP_STALE` | `include` (default) or `exclude` a degraded access point's rows in list reads. Either way it is named in `sources.degraded`. |
-| `HTTP_API_JOB_ID_CODEC` | Text form of a job id in URLs and SSH gateway usernames. Default and only built-in: `at` (`123.0@ap40.example.org`). |
-| `HTTP_API_BULK_FRESH_SECONDS` | Opt in to letting a multi-AP bulk action skip an access point on the hub's word that nothing there matches, when the hub's copy is at most this many seconds behind. Default 0: every access point is contacted. |
 | `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
 | `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
 | `HTTP_API_SSH_TO_JOB` | Allow anything to reach into a running job. Default `true`. `false` withdraws the SSH gateway, the job page's terminal, the job proxy and the VS Code and Terminal applications, and the MCP tools that run commands in a job; JupyterLab, job output and the live tail are unaffected. Read at startup; changing it needs a restart. See [Sites that forbid condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job). |

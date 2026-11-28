@@ -196,6 +196,17 @@ var BuildRequirements = config.DefineString("HTTP_API_BUILD_REQUIREMENTS", "", c
 var BuildStagingBase = config.DefineString("HTTP_API_BUILD_STAGING_BASE", "", config.Startup,
 	"Where built images are published when the caller gives a bare name. Unset means every call has to name its own destination. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user staging area can be written osdf:///chtc/staging/{initial}/{user}. A base with no placeholder is used verbatim.")
 
+// BulkFreshSeconds is HTTP_API_BULK_FRESH_SECONDS.
+//
+// Opt in to letting a bulk action skip an access point when the hub
+// says nothing there matches, as long as the hub's copy of that access
+// point is at most this many seconds behind. It trades a round trip
+// for the chance of missing a job the hub has not heard about yet,
+// which is why it is off until a site asks for it. See "Multi-AP mode"
+// in the operator guide.
+var BulkFreshSeconds = config.DefineInt("HTTP_API_BULK_FRESH_SECONDS", 0, config.Startup,
+	"Opt in to letting a bulk action skip an access point when the hub says nothing there matches, as long as the hub's copy of that access point is at most this many seconds behind. It trades a round trip for the chance of missing a job the hub has not heard about yet, which is why it is off until a site asks for it. See \"Multi-AP mode\" in the operator guide.")
+
 // CCBLearnedTTL is HTTP_API_CCB_LEARNED_TTL.
 //
 // How long what this server learned about a broker -- whether execute
@@ -565,6 +576,15 @@ var InteractiveTerminal = config.DefineBool("HTTP_API_INTERACTIVE_TERMINAL", tru
 // above.
 var InteractiveVSCode = config.DefineBool("HTTP_API_INTERACTIVE_VSCODE", true, config.Reconfig,
 	"Offer VS Code sessions. On by default, and otherwise exactly as above.")
+
+// JobIDCodec is HTTP_API_JOB_ID_CODEC.
+//
+// The text form of a job id in URLs and SSH gateway usernames. The one
+// built-in codec is "at", which spells a job 123.0@ap40.example.org.
+// An unknown name refuses to start. See "Multi-AP mode" in the
+// operator guide.
+var JobIDCodec = config.DefineString("HTTP_API_JOB_ID_CODEC", "", config.Startup,
+	"The text form of a job id in URLs and SSH gateway usernames. The one built-in codec is \"at\", which spells a job 123.0@ap40.example.org. An unknown name refuses to start. See \"Multi-AP mode\" in the operator guide.")
 
 // JobQueueLog is HTTP_API_JOB_QUEUE_LOG.
 //
@@ -1003,6 +1023,16 @@ var MCPWriteUsers = config.DefineString("HTTP_API_MCP_WRITE_USERS", "", config.R
 var MetricsPublic = config.DefineBool("HTTP_API_METRICS_PUBLIC", false, config.Startup,
 	"Remove the API-key gate on /metrics. Off by default, so Prometheus must present an API key carrying the metrics scope. See \"Metrics and usage statistics\" in the operator guide.")
 
+// MultiAPStale is HTTP_API_MULTI_AP_STALE.
+//
+// Whether a degraded access point's rows are included in or excluded
+// from list reads: "include" or "exclude". Either way the access point
+// is named in the response's sources.degraded, so a caller that cares
+// can tell -- this decides only whether the rows it did return come
+// with it. See "Multi-AP mode" in the operator guide.
+var MultiAPStale = config.DefineString("HTTP_API_MULTI_AP_STALE", "", config.Startup,
+	"Whether a degraded access point's rows are included in or excluded from list reads: \"include\" or \"exclude\". Either way the access point is named in the response's sources.degraded, so a caller that cares can tell -- this decides only whether the rows it did return come with it. See \"Multi-AP mode\" in the operator guide.")
+
 // OAuth2AccessTokenLifespan is HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN.
 //
 // How long an access token this server issues as an OAuth2
@@ -1348,6 +1378,16 @@ var SandboxCacheMB = config.DefineInt("HTTP_API_SANDBOX_CACHE_MB", 0, config.Sta
 // it is not a whole number.
 var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup,
 	"The largest job sandbox the +jobs file service will serve, in GiB. A negative number means no limit. Refused the same way as above when it is not a whole number.")
+
+// ScheddConstraint is HTTP_API_SCHEDD_CONSTRAINT.
+//
+// A ScheddAd constraint selecting the access points this server
+// serves. Setting it IS what turns multi-AP mode on, so naming a
+// single schedd as well is a contradiction and is refused rather than
+// resolved in either direction. See "Multi-AP mode" in the operator
+// guide.
+var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
+	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
 
 // SharedPort is HTTP_API_SHARED_PORT.
 //
@@ -2116,6 +2156,7 @@ var All = []config.Knob{
 	BuildMaxMemoryMB.Knob,
 	BuildRequirements.Knob,
 	BuildStagingBase.Knob,
+	BulkFreshSeconds.Knob,
 	CCBLearnedTTL.Knob,
 	CCBStreaming.Knob,
 	ConnectorOutputSweepInterval.Knob,
@@ -2154,6 +2195,7 @@ var All = []config.Knob{
 	InteractiveRequirements.Knob,
 	InteractiveTerminal.Knob,
 	InteractiveVSCode.Knob,
+	JobIDCodec.Knob,
 	JobQueueLog.Knob,
 	JupyterKernelIdleSec.Knob,
 	JupyterMaxLifetimeSec.Knob,
@@ -2196,6 +2238,7 @@ var All = []config.Knob{
 	MCPWriteGroups.Knob,
 	MCPWriteUsers.Knob,
 	MetricsPublic.Knob,
+	MultiAPStale.Knob,
 	OAuth2AccessTokenLifespan.Knob,
 	OAuth2AuthURL.Knob,
 	OAuth2ClientID.Knob,
@@ -2231,6 +2274,7 @@ var All = []config.Knob{
 	SandboxCacheDir.Knob,
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
+	ScheddConstraint.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
 	SiteAppsGitHub.Knob,

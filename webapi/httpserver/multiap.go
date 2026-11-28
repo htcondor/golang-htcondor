@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
 
@@ -136,11 +137,11 @@ func newMultiAPMode(cfg HandlerConfig, logger *logging.Logger) (*multiAPMode, er
 	}
 	codec, err := jobid.Lookup(mc.JobIDCodec)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP_API_JOB_ID_CODEC: %w", err)
+		return nil, fmt.Errorf("%s: %w", knobs.JobIDCodec.Name(), err)
 	}
 	stale, err := multiap.ParseStaleMode(mc.Stale)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", knobs.MultiAPStale.Name(), err)
 	}
 	m := &multiAPMode{constraint: strings.TrimSpace(mc.ScheddConstraint), codec: codec, bulkFresh: mc.BulkFresh,
 		credds: &apCredds{clientConfig: cfg.ClientConfig, override: mc.creddFor}}
