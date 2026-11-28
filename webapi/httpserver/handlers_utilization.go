@@ -341,7 +341,7 @@ func (s *Handler) computeUtilization(ctx context.Context, c *utilizationCaller, 
 	now := time.Now().Unix()
 	since := now - int64(uq.days)*24*3600
 
-	var chunks [][]utilization.Job
+	var jobs *utilization.Grouped
 	var truncated bool
 	var err error
 	var machines []utilization.Machine
@@ -349,25 +349,25 @@ func (s *Handler) computeUtilization(ctx context.Context, c *utilizationCaller, 
 	if s.multi != nil {
 		t.source = "hub"
 		start := time.Now()
-		var jobs []utilization.Job
-		jobs, truncated, err = s.multiUtilizationJobs(ctx, c.user, uq.narrow("true"), uq.accessPoint, since, uq.limit)
-		chunks, t.read, t.rows = [][]utilization.Job{jobs}, time.Since(start), len(jobs)
+		var list []utilization.Job
+		list, truncated, err = s.multiUtilizationJobs(ctx, c.user, uq.narrow("true"), uq.accessPoint, since, uq.limit)
+		jobs, t.read, t.rows = utilization.GroupChunks([][]utilization.Job{list}), time.Since(start), len(list)
 	} else {
-		chunks, truncated, t, err = s.utilizationJobs(ctx, uq.narrow(c.scope), since, uq.limit, c.mirror)
+		jobs, truncated, t, err = s.utilizationJobs(ctx, uq.narrow(c.scope), since, uq.limit, c.mirror)
 		machines = s.utilizationMachines(ctx)
 	}
 	if err != nil {
 		return nil, t, err
 	}
 	start := time.Now()
-	resp := utilization.AnalyzeChunks(chunks, utilization.Options{
+	resp := jobs.Analyze(utilization.Options{
 		Since: since, Until: now, Days: uq.days, Truncated: truncated, ShowOwner: c.showOwner,
 		Limit: uq.limit, MaxLimit: s.utilizationMaxLimit(),
 		Machines: machines,
 	})
 	t.analyze = time.Since(start)
 	s.logger.Info(logging.DestinationHTTP, "utilization analysed",
-		"source", t.source, "jobs", utilization.Count(chunks), "truncated", truncated, "days", uq.days,
+		"source", t.source, "jobs", jobs.Count(), "truncated", truncated, "days", uq.days,
 		"read_ms", t.read.Milliseconds(), "decode_wait_ms", t.decodeWait.Milliseconds(),
 		"analyse_ms", t.analyze.Milliseconds())
 	return resp, t, nil
@@ -399,22 +399,22 @@ const scheddEnteredHistory = `ifThenElse(isUndefined(EnteredHistoryTime), ` +
 // "attribute op literal" conjuncts, so the plain comparison skips whole
 // segments outside the window while an ifThenElse would scan the entire
 // archive. The schedd has no such index, and needs the fallback.
-func (s *Handler) utilizationJobs(ctx context.Context, scope string, since int64, limit int, mirror bool) ([][]utilization.Job, bool, utilizationTiming, error) {
+func (s *Handler) utilizationJobs(ctx context.Context, scope string, since int64, limit int, mirror bool) (*utilization.Grouped, bool, utilizationTiming, error) {
 	mirrorConstraint, scheddConstraint := utilizationWindow(scope, since)
 	if mirror {
-		chunks, truncated, t, err := s.utilizationFromMirror(ctx, mirrorConstraint, limit)
+		jobs, truncated, t, err := s.utilizationFromMirror(ctx, mirrorConstraint, limit)
 		if err == nil {
 			t.source = "htcondordb"
-			return chunks, truncated, t, nil
+			return jobs, truncated, t, nil
 		}
 		s.logger.Debug(logging.DestinationHTTP, "utilization: the mirror could not answer", "error", err)
 	}
 	if s.dbMirror.Required() {
 		return nil, false, utilizationTiming{}, errMirrorRequiredUtilization
 	}
-	chunks, truncated, t, err := s.utilizationFromSchedd(ctx, scheddConstraint, since, limit)
+	jobs, truncated, t, err := s.utilizationFromSchedd(ctx, scheddConstraint, since, limit)
 	t.source = "schedd"
-	return chunks, truncated, t, err
+	return jobs, truncated, t, err
 }
 
 // utilizationWindow is the history constraint for scope's jobs since a
@@ -428,7 +428,7 @@ func utilizationWindow(scope string, since int64) (mirror, schedd string) {
 // which returns matches newest first with the limit pushed down. One past
 // the cap is asked for, so that hitting the cap and having exactly the
 // cap are told apart.
-func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, limit int) ([][]utilization.Job, bool, utilizationTiming, error) {
+func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, limit int) (*utilization.Grouped, bool, utilizationTiming, error) {
 	var t utilizationTiming
 	info, err := s.dbMirror.Discover(ctx)
 	if err != nil {
@@ -454,7 +454,7 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 	// counts them and hands them over.
 	proj := utilization.Projection()
 	// take admits one more row, or reports the cap reached.
-	read := func(stream func(dec *utilization.Decoder, take func() bool) error) ([][]utilization.Job, bool, error) {
+	read := func(stream func(dec *utilization.Decoder, take func() bool) error) (*utilization.Grouped, bool, error) {
 		dec := utilization.NewDecoder(0)
 		rows, truncated := 0, false
 		start := time.Now()
@@ -467,14 +467,14 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 			return true
 		})
 		t.read, t.rows = time.Since(start), rows
-		chunks, busy := dec.Finish()
+		jobs, busy := dec.FinishGrouped()
 		t.decode, t.decodeWait = busy, time.Since(start)-t.read
-		return chunks, truncated, err
+		return jobs, truncated, err
 	}
 	// Wire-form rows where the mirror serves them: the same closure as the
 	// reference-chasing text projection below, without rendering every
 	// record to text on the mirror and parsing it back here.
-	chunks, truncated, err := read(func(dec *utilization.Decoder, take func() bool) error {
+	jobs, truncated, err := read(func(dec *utilization.Decoder, take func() bool) error {
 		return dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, proj, limit+1, func(row []byte) bool {
 			if !take() {
 				return false
@@ -499,23 +499,23 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 	// old for it gets the plain projection, where such a request drops
 	// out of the numbers rather than being guessed at.
 	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
-		chunks, truncated, err = read(text(dbc.QueryRawProjectRefsStream))
+		jobs, truncated, err = read(text(dbc.QueryRawProjectRefsStream))
 	}
 	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
-		chunks, truncated, err = read(text(dbc.QueryRawProjectStream))
+		jobs, truncated, err = read(text(dbc.QueryRawProjectStream))
 	}
 	if err != nil {
 		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonQueryFailed, Note: err.Error()})
 		return nil, false, t, err
 	}
 	s.recordMirror("history", d)
-	return chunks, truncated, t, nil
+	return jobs, truncated, t, nil
 }
 
 // utilizationFromSchedd reads the jobs from the schedd's history file,
 // newest first. The backwards walk stops at the first record older than
 // the window rather than reading the rest of the file to find nothing.
-func (s *Handler) utilizationFromSchedd(ctx context.Context, constraint string, since int64, limit int) ([][]utilization.Job, bool, utilizationTiming, error) {
+func (s *Handler) utilizationFromSchedd(ctx context.Context, constraint string, since int64, limit int) (*utilization.Grouped, bool, utilizationTiming, error) {
 	var t utilizationTiming
 	opts := &htcondor.HistoryQueryOptions{
 		Source:        htcondor.HistorySourceJobHistory,
@@ -551,12 +551,12 @@ func (s *Handler) utilizationFromSchedd(ctx context.Context, constraint string, 
 		}
 	}
 	t.read, t.rows = time.Since(start), rows
-	chunks, busy := dec.Finish()
+	jobs, busy := dec.FinishGrouped()
 	t.decode, t.decodeWait = busy, time.Since(start)-t.read
 	if streamErr != nil {
 		return nil, false, t, streamErr
 	}
-	return chunks, truncated, t, nil
+	return jobs, truncated, t, nil
 }
 
 // multiUtilizationJobs pages through the hub's history for one user.

@@ -31,7 +31,7 @@ func TestWorkflowsStripDAGSuffixAndSplitByExecutable(t *testing.T) {
 		// DAGMan itself reserves nothing.
 		{Cluster: 101, Owner: "alice", Cmd: "/usr/bin/condor_dagman", Universe: 7, Status: statusCompleted, BatchName: "pipeline.dag+101", Wall: 0},
 	}
-	resp := Analyze(jobs, Options{Days: 7})
+	resp := analyzeChecked(t, jobs, Options{Days: 7})
 	if resp.JobsConsidered != 5 {
 		t.Errorf("jobs_considered = %d, want 5 (DAGMan's own job excluded)", resp.JobsConsidered)
 	}
@@ -63,7 +63,7 @@ func TestWorkflowsStripDAGSuffixAndSplitByExecutable(t *testing.T) {
 		t.Errorf("keys %q and %q should be distinct 12-character ids", prep.Key, got["pipeline.dag|analyze.py"].Key)
 	}
 	// Stable across calls.
-	again := Analyze(jobs, Options{Days: 7})
+	again := analyzeChecked(t, jobs, Options{Days: 7})
 	for _, w := range again.Workflows {
 		if got[w.Name+"|"+w.Executable].Key != w.Key {
 			t.Errorf("key for %s changed between calls", w.Name)
@@ -97,10 +97,10 @@ func TestWorkflowFallsBackToExecutable(t *testing.T) {
 // Owners only appear when the scope covers more than one person.
 func TestShowOwner(t *testing.T) {
 	jobs := []Job{completed(1, 900, 1024, 3600)}
-	if w := Analyze(jobs, Options{}).Workflows[0]; w.Owner != "" {
+	if w := analyzeChecked(t, jobs, Options{}).Workflows[0]; w.Owner != "" {
 		t.Errorf("owner shown in a personal scope: %q", w.Owner)
 	}
-	if w := Analyze(jobs, Options{ShowOwner: true}).Workflows[0]; w.Owner != "alice" {
+	if w := analyzeChecked(t, jobs, Options{ShowOwner: true}).Workflows[0]; w.Owner != "alice" {
 		t.Errorf("owner = %q, want alice", w.Owner)
 	}
 }
@@ -176,7 +176,7 @@ func TestShortJobsAndRestarts(t *testing.T) {
 		j.NumJobStarts = 2
 		jobs = append(jobs, j)
 	}
-	resp := Analyze(jobs, Options{})
+	resp := analyzeChecked(t, jobs, Options{})
 	w = resp.Workflows[0]
 	if w.Restarts.Jobs != 10 || w.Restarts.LostHours != 5 {
 		t.Errorf("restarts = %+v, want 10 jobs and 5 hours", w.Restarts)
@@ -199,7 +199,7 @@ func TestOutcomesAndBadput(t *testing.T) {
 	removed := completed(4, 900, 1024, 1800)
 	removed.Status, removed.ExitCode = statusRemoved, 0
 
-	resp := Analyze([]Job{ok, failed, signalled, removed}, Options{})
+	resp := analyzeChecked(t, []Job{ok, failed, signalled, removed}, Options{})
 	w := resp.Workflows[0]
 	if w.Succeeded != 1 || w.Failed != 2 || w.Removed != 1 {
 		t.Errorf("succeeded/failed/removed = %d/%d/%d", w.Succeeded, w.Failed, w.Removed)
@@ -217,7 +217,7 @@ func TestGPUAdvice(t *testing.T) {
 		j.GPUsAverageUsage = f(0.001)
 		jobs = append(jobs, j)
 	}
-	resp := Analyze(jobs, Options{})
+	resp := analyzeChecked(t, jobs, Options{})
 	w := resp.Workflows[0]
 	if a := adviceByResource(w, ResourceGPU); a == nil || a.ID != "gpu-unused" || a.Saves == nil || a.Saves.Amount != 20 {
 		t.Errorf("gpu advice = %+v", a)
@@ -229,13 +229,13 @@ func TestGPUAdvice(t *testing.T) {
 	for i := range jobs {
 		jobs[i].GPUsAverageUsage = f(0.1)
 	}
-	w = Analyze(jobs, Options{}).Workflows[0]
+	w = analyzeChecked(t, jobs, Options{}).Workflows[0]
 	if a := adviceByResource(w, ResourceGPU); a == nil || a.ID != "gpu-idle" {
 		t.Errorf("gpu advice = %+v", a)
 	}
 
 	// No GPU requested: no GPU summary at all.
-	if r := Analyze(jobsAt(3, 1, 900, 1024), Options{}).Overall.Resources; len(r) != 3 {
+	if r := analyzeChecked(t, jobsAt(3, 1, 900, 1024), Options{}).Overall.Resources; len(r) != 3 {
 		t.Errorf("resources = %+v, want cpu, memory, disk only", r)
 	}
 }
@@ -337,7 +337,7 @@ func TestSamplesAndBatchesAreBounded(t *testing.T) {
 
 // Nothing to analyse is still a whole answer, and every list is a list.
 func TestEmptyResponseMarshalsAsArrays(t *testing.T) {
-	resp := Analyze(nil, Options{Since: 1, Until: 2, Days: 1})
+	resp := analyzeChecked(t, nil, Options{Since: 1, Until: 2, Days: 1})
 	raw, err := json.Marshal(resp)
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +389,7 @@ func TestOwnersList(t *testing.T) {
 		bob[i].Owner, bob[i].Wall = "bob", 7200
 	}
 	jobs = append(jobs, bob...)
-	resp := Analyze(jobs, Options{ShowOwner: true, Limit: 50000, MaxLimit: 1000000})
+	resp := analyzeChecked(t, jobs, Options{ShowOwner: true, Limit: 50000, MaxLimit: 1000000})
 	want := []OwnerSummary{{Owner: "bob", Jobs: 2, WallHours: 4}, {Owner: "alice", Jobs: 3, WallHours: 3}}
 	if !reflect.DeepEqual(resp.Owners, want) {
 		t.Errorf("owners = %+v, want %+v", resp.Owners, want)
@@ -397,7 +397,7 @@ func TestOwnersList(t *testing.T) {
 	if resp.Limit != 50000 || resp.MaxLimit != 1000000 {
 		t.Errorf("limit = %d / %d", resp.Limit, resp.MaxLimit)
 	}
-	if personal := Analyze(jobs, Options{}); personal.Owners != nil {
+	if personal := analyzeChecked(t, jobs, Options{}); personal.Owners != nil {
 		t.Errorf("owners listed for a personal scope: %+v", personal.Owners)
 	}
 }

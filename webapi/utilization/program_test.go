@@ -86,7 +86,7 @@ func TestWorkflowsSplitByProgram(t *testing.T) {
 		ad(5, "/bin/bash", "call.sh sample1"),
 	}
 	var got []string
-	for _, w := range Analyze(jobs, Options{}).Workflows {
+	for _, w := range analyzeChecked(t, jobs, Options{}).Workflows {
 		got = append(got, w.Executable+":"+strconv.Itoa(w.Jobs))
 	}
 	slices.Sort(got)

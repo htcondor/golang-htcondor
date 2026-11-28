@@ -30,7 +30,7 @@ func jobsAt(n int, startCluster int64, peak, request float64) []Job {
 
 func onlyWorkflow(t *testing.T, jobs []Job) Workflow {
 	t.Helper()
-	resp := Analyze(jobs, Options{Days: 7})
+	resp := analyzeChecked(t, jobs, Options{Days: 7})
 	if len(resp.Workflows) != 1 {
 		t.Fatalf("got %d workflows, want 1", len(resp.Workflows))
 	}
@@ -335,7 +335,7 @@ func TestRunningJobsNeverReachTheAnalysis(t *testing.T) {
 	held.HeldForMemory, held.ExceededMemory = true, true
 	jobs = append(jobs, idle, held)
 
-	resp := Analyze(jobs, Options{Days: 7})
+	resp := analyzeChecked(t, jobs, Options{Days: 7})
 	if resp.JobsConsidered != 25 {
 		t.Errorf("jobs_considered = %d, want 25", resp.JobsConsidered)
 	}
@@ -575,7 +575,7 @@ func TestMemoryCurveMatchesAdvice(t *testing.T) {
 	}
 
 	for name, jobs := range fixtures {
-		for _, w := range Analyze(jobs, Options{}).Workflows {
+		for _, w := range analyzeChecked(t, jobs, Options{}).Workflows {
 			assertCurveMatchesAdvice(t, name, w)
 		}
 	}

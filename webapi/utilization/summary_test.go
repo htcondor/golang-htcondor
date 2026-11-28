@@ -19,7 +19,7 @@ func TestSummarize(t *testing.T) {
 	for i := range mem {
 		mem[i].BatchName = "sweep"
 	}
-	resp := Analyze(append(gpu, mem...), Options{ShowOwner: true, Machines: machines(2, 32, 256*1024, 4)})
+	resp := analyzeChecked(t, append(gpu, mem...), Options{ShowOwner: true, Machines: machines(2, 32, 256*1024, 4)})
 	s := Summarize(resp)
 	if len(s.Workflows) != 2 || s.JobsConsidered != 40 || s.Owners == nil {
 		t.Fatalf("summary = %+v", s)
@@ -62,7 +62,7 @@ func TestSummarizeCapsSuggestions(t *testing.T) {
 			jobs = append(jobs, j)
 		}
 	}
-	if s := Summarize(Analyze(jobs, Options{})); len(s.Suggestions) != maxSuggestions || len(s.Workflows) != 600 {
+	if s := Summarize(analyzeChecked(t, jobs, Options{})); len(s.Suggestions) != maxSuggestions || len(s.Workflows) != 600 {
 		t.Errorf("suggestions %d workflows %d", len(s.Suggestions), len(s.Workflows))
 	}
 }
