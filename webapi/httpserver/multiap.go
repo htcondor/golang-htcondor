@@ -235,6 +235,17 @@ func (m *multiAPMode) setTokenSource(src func(ctx context.Context) (string, erro
 	}
 }
 
+// closeMirrors closes the hub and spoke locators' pooled connections.
+func (m *multiAPMode) closeMirrors() {
+	if m == nil {
+		return
+	}
+	if m.hubLocs != nil {
+		m.hubLocs.closeAll()
+	}
+	m.spokeLoc.Close()
+}
+
 // singleAPMirror is the single-AP mirror locator. In multi-AP mode it is
 // a disabled locator: the hub and the spokes replace it, and the
 // single-mirror paths that consult it are not reachable.

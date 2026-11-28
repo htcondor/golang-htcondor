@@ -102,7 +102,9 @@ func (s *Handler) mirrorRows(ctx context.Context, table, constraint string, proj
 	}
 	defer closer()
 
-	rows, err := dbc.QueryRawProject(ctx, table, constraint, projection, limit)
+	qctx, span := startDBRPCSpan(ctx, "QueryRawProject", table, projection)
+	rows, err := dbc.QueryRawProject(qctx, table, constraint, projection, limit)
+	endDBRPCSpan(span, tallyOf(span, rows), err)
 	if err != nil {
 		return nil, err
 	}

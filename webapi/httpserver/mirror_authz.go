@@ -7,6 +7,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
 // A read served from the htcondordb mirror is a read the schedd never
@@ -83,7 +84,12 @@ func (h *Handler) mirrorReadVerifiedAsUser(ctx context.Context) bool {
 	if actor, ok := h.mirrorReaders.get(user); ok {
 		return actor != ""
 	}
-	result, err := h.pingAsCaller(ctx)
+	// A cache miss pings the schedd as the caller: traced, as in
+	// resolveActor.
+	pingCtx, span := startSpan(ctx, "identity.verify_reader")
+	result, err := h.pingAsCaller(pingCtx)
+	tracing.SetError(span, err)
+	span.End()
 	if err != nil || result.User == "" {
 		h.logger.Info(logging.DestinationHTTP, "The schedd did not accept this caller at READ; their reads will not be served from the htcondordb mirror",
 			"user", user, "error", err)

@@ -225,6 +225,8 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 	}
 	defer closer()
 
+	// The rows are encoded and written to the response as they arrive, so
+	// the dbrpc client span below covers that writing as well as the read.
 	rows := &mirrorRowStream{h: s, w: w, table: table, key: key, limit: effLimit, note: note,
 		// After normalizing, an empty projection is every attribute.
 		wholeAd: len(projection) == 0}
@@ -234,7 +236,11 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 		// hands back where to continue, so a page costs a resume rather
 		// than a re-scan and page two sees the queue as page one did.
 		var page *dbrpc.SeqPage
-		page, err = dbc.QueryRawProjectedFromSeqStream(ctx, table, constraint, projection, *cursor, effLimit, rows.write)
+		err = tracedRead(ctx, "QueryRawProjectedFromSeq", table, projection, rows.write, func(ctx context.Context, yield func(string) bool) error {
+			var perr error
+			page, perr = dbc.QueryRawProjectedFromSeqStream(ctx, table, constraint, projection, *cursor, effLimit, yield)
+			return perr
+		})
 		switch {
 		case errors.Is(err, dbrpc.ErrPaginationUnsupported):
 			// A mirror too old for the opcode. Nothing has been written
@@ -255,7 +261,9 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 	} else {
 		// One past the limit, so a full page can report whether more
 		// matched without a second round trip. The extra row is not written.
-		err = dbc.QueryRawProjectStream(ctx, table, constraint, projection, effLimit+1, rows.write)
+		err = tracedRead(ctx, "QueryRawProject", table, projection, rows.write, func(ctx context.Context, yield func(string) bool) error {
+			return dbc.QueryRawProjectStream(ctx, table, constraint, projection, effLimit+1, yield)
+		})
 	}
 
 	if declined := rows.readFailed(err); declined != nil {

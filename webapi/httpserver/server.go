@@ -23,7 +23,10 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 	"github.com/ory/fosite"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Server represents the HTTP API server
@@ -1444,7 +1447,50 @@ func (s *Handler) sessionCookieUser(r *http.Request) (string, bool) {
 
 // createAuthenticatedContext creates a context with both token and SecurityConfig set
 // This is a helper to avoid duplicating security setup code in every handler
+//
+// Traced as http.auth, with http.auth.method saying which kind of
+// credential the request carried; the identity it resolved to is not
+// recorded. The context returned keeps the caller's span as its current
+// one, so the handler's own spans are not parented under a finished
+// http.auth.
 func (s *Handler) createAuthenticatedContext(r *http.Request) (context.Context, error) {
+	ctx, span := startSpan(r.Context(), "http.auth")
+	defer span.End()
+	if !span.IsRecording() {
+		return s.authenticateRequest(r)
+	}
+	parent := trace.SpanFromContext(r.Context())
+	span.SetAttributes(attribute.String("http.auth.method", s.authMethodOf(r)))
+	out, err := s.authenticateRequest(r.WithContext(ctx))
+	if err != nil {
+		tracing.SetError(span, err)
+		return nil, err
+	}
+	return trace.ContextWithSpan(out, parent), nil
+}
+
+// authMethodOf names the kind of credential r carries, in the order
+// authenticateRequest tries them: "api_key", "bearer", "session_cookie",
+// "user_header", or "none". It reads only which is present, never the
+// credential.
+func (s *Handler) authMethodOf(r *http.Request) string {
+	if raw, err := extractBearerToken(r); err == nil {
+		if apikey.LooksLikeKey(raw) {
+			return "api_key"
+		}
+		return "bearer"
+	}
+	if _, err := getSessionCookie(r); err == nil {
+		return "session_cookie"
+	}
+	if s.userHeader != "" && r.Header.Get(s.userHeader) != "" {
+		return "user_header"
+	}
+	return "none"
+}
+
+// authenticateRequest is createAuthenticatedContext, untraced.
+func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) {
 	// API-key short-circuit. Bearer tokens beginning with the
 	// distinctive `htca-v1-` prefix are this server's own admin-
 	// minted API keys; we resolve them to a user identity + scope

@@ -21,7 +21,9 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/batches"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/issues"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // The batch page: one row of the /jobs page -- a DAG, a named batch, or a
@@ -410,6 +412,9 @@ func (s *Handler) handleBatch(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the batch: %v", err))
 		return
 	}
+	// Encoding and writing the answer, after the reads.
+	_, span := startSpan(ctx, "batch.respond")
+	defer span.End()
 	if sub == "" {
 		s.writeJSON(w, http.StatusOK, snap.summary)
 		return
@@ -443,14 +448,21 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 	}
 	s.logger.Debug(logging.DestinationHTTP, "batch resolved", "id", id, "kind", ident.Kind, "batch", ident.ID, "from", source)
 	return s.batchCache().get(ctx, batchScope, func(computeCtx context.Context) (*batchSnapshot, error) {
-		return s.computeBatch(computeCtx, r, ident, batchScope, f.QDate)
+		// Present only when the cache had no fresh answer.
+		computeCtx, span := startSpan(computeCtx, "batch.compute")
+		defer span.End()
+		snap, err := s.computeBatch(computeCtx, r, ident, batchScope, f.QDate)
+		tracing.SetError(span, err)
+		return snap, err
 	})
 }
 
 // findBatchJob reads one job matching scope: from the queue, else from
 // history (the mirror, else the schedd). nil when there is none.
 func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope string, projection []string) (*classad.ClassAd, string, error) {
-	ads, _, err := s.getSchedd().QueryWithOptions(ctx, scope, &htcondor.QueryOptions{Projection: projection, Limit: 1})
+	qctx, span := startScheddSpan(ctx, "schedd.find_job", 1)
+	ads, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: projection, Limit: 1})
+	endCountSpan(span, len(ads), err)
 	if err != nil {
 		return nil, "", err
 	}
@@ -466,10 +478,12 @@ func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope strin
 			return ads[0], sourceHistory, nil
 		}
 	}
-	ads, err = s.getSchedd().QueryHistoryWithOptions(ctx, scope, &htcondor.HistoryQueryOptions{
+	hctx, span := startScheddSpan(ctx, "schedd.find_history", 1)
+	ads, err = s.getSchedd().QueryHistoryWithOptions(hctx, scope, &htcondor.HistoryQueryOptions{
 		Source: htcondor.HistorySourceJobHistory, Limit: 1, ScanLimit: utilizationScanLimit(1),
 		Projection: projection, Backwards: true,
 	})
+	endCountSpan(span, len(ads), err)
 	if err != nil {
 		return nil, "", err
 	}
@@ -482,7 +496,9 @@ func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope strin
 // computeBatch reads the batch: its queue, its root DAGMan job, its
 // history; and summarizes it.
 func (s *Handler) computeBatch(ctx context.Context, r *http.Request, ident batches.Identity, scope string, qdate *int64) (*batchSnapshot, error) {
-	live, _, err := s.getSchedd().QueryWithOptions(ctx, scope, &htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1})
+	qctx, span := startScheddSpan(ctx, "schedd.query_live", batchLiveLimit+1)
+	live, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1})
+	endCountSpan(span, len(live), err)
 	if err != nil {
 		return nil, err
 	}
@@ -518,6 +534,9 @@ func (s *Handler) computeBatch(ctx context.Context, r *http.Request, ident batch
 		return nil, err
 	}
 
+	// Building the answer from the rows read.
+	_, sumSpan := startSpan(ctx, "batch.summarize")
+	defer sumSpan.End()
 	recs := make([]batchRecord, 0, len(live)+len(history))
 	var reader utilization.JobReader
 	for _, ad := range live {
@@ -606,12 +625,13 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 			return true
 		})
 		if err == nil || n > 0 {
-			recs := dec.finish()
+			recs := finishDecode(ctx, dec)
 			return recs, truncated, err
 		}
 		s.logger.Debug(logging.DestinationHTTP, "batch history: the mirror could not answer", "error", err)
 	}
-	results, err := s.getSchedd().QueryHistoryStream(ctx, fmt.Sprintf("(%s) && %s >= %d", scope, scheddEnteredHistory, since),
+	hctx, span := startScheddSpan(ctx, "schedd.query_history", batchHistoryLimit+1)
+	results, err := s.getSchedd().QueryHistoryStream(hctx, fmt.Sprintf("(%s) && %s >= %d", scope, scheddEnteredHistory, since),
 		&htcondor.HistoryQueryOptions{
 			Source: htcondor.HistorySourceJobHistory, Limit: batchHistoryLimit + 1, ScanLimit: utilizationScanLimit(batchHistoryLimit),
 			Projection: batchProjection, Backwards: true, StreamResults: true,
@@ -619,6 +639,7 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 		},
 		&htcondor.StreamOptions{BufferSize: s.streamBufferSize, WriteTimeout: s.streamWriteTimeout})
 	if err != nil {
+		endCountSpan(span, 0, err)
 		dec.finish()
 		return nil, false, err
 	}
@@ -635,11 +656,24 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 			}
 		}
 	}
-	recs := dec.finish()
+	endCountSpan(span, n, streamErr)
+	recs := finishDecode(ctx, dec)
 	if streamErr != nil {
 		return nil, false, streamErr
 	}
 	return recs, truncated, nil
+}
+
+// finishDecode is dec.finish traced as batch.decode: the parsing still
+// in flight once the last row has arrived.
+func finishDecode(ctx context.Context, dec *batchDecoder) []batchRecord {
+	_, span := startSpan(ctx, "batch.decode")
+	recs := dec.finish()
+	if span.IsRecording() {
+		span.SetAttributes(attribute.Int("batch.records", len(recs)))
+	}
+	span.End()
+	return recs
 }
 
 // batchMirrorHistory streams the mirror's history rows matching

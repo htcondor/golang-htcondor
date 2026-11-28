@@ -124,10 +124,27 @@ func newFakeReadSchedd(t *testing.T, cfg *config.Config) *fakeReadSchedd {
 
 // fakeMirror is an htcondordb with a caught-up jobs table and history
 // archive, each holding one job for each of the given owners. sessions
-// counts reads: every query the API server makes of it opens one.
+// counts the requests it is sent: the API server reuses its connections,
+// so sessions opened no longer count reads.
 type fakeMirror struct {
 	addr     string
 	sessions atomic.Int32
+}
+
+// countedConn counts the requests a mirror connection receives. A request
+// is read before it is answered, so the count is current by the time the
+// API server has its reply.
+type countedConn struct {
+	dbrpc.MsgConn
+	n *atomic.Int32
+}
+
+func (c countedConn) ReadMsg() ([]byte, error) {
+	b, err := c.MsgConn.ReadMsg()
+	if err == nil {
+		c.n.Add(1)
+	}
+	return b, err
 }
 
 func newFakeMirror(t *testing.T, cfg *config.Config, owners ...string) *fakeMirror {
@@ -211,8 +228,7 @@ func newFakeMirrorAds(t *testing.T, cfg *config.Config, jobs, history []string) 
 		return out.FinishMessage(ctx)
 	}, "READ")
 	srv.Handle(dbmirror.SessionCommand, func(ctx context.Context, c *cedarserver.Conn) error {
-		f.sessions.Add(1)
-		return rpc.ServeConnOpts(dbrpc.NewCedarConn(ctx, c.Stream), dbrpc.ServeOptions{ReadOnly: true})
+		return rpc.ServeConnOpts(countedConn{dbrpc.NewCedarConn(ctx, c.Stream), &f.sessions}, dbrpc.ServeOptions{ReadOnly: true})
 	}, "READ")
 	f.addr = startTokenDaemon(t, srv)
 	return f

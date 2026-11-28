@@ -2,6 +2,8 @@ package tracing
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -112,5 +114,60 @@ func TestDBRPCTraceContext(t *testing.T) {
 	got, ok := DBRPCTraceContext(trace.ContextWithSpanContext(context.Background(), sc))
 	if !ok || got.TraceID != [16]byte(sc.TraceID()) || got.SpanID != [8]byte(sc.SpanID()) || !got.Sampled() {
 		t.Errorf("DBRPCTraceContext = %+v, %v; want %v sampled", got, ok, sc)
+	}
+}
+
+// Off, Start hands back the caller's context and a span that records
+// nothing, and allocates nothing doing it.
+func TestStartOffIsFree(t *testing.T) {
+	restore := SetEnabledForTest(false)
+	defer restore()
+	ctx := context.Background()
+	got, span := Start(ctx, "scope", "name", trace.SpanKindClient)
+	if got != ctx || span.IsRecording() {
+		t.Errorf("Start with tracing off changed the context or recorded")
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		_, s := Start(ctx, "scope", "name", trace.SpanKindInternal)
+		SetError(s, context.Canceled)
+		s.End()
+	}); n != 0 {
+		t.Errorf("Start with tracing off: %v allocations, want 0", n)
+	}
+}
+
+// SetError marks the span failed with a coarse class, and never exports
+// the error's text.
+func TestSetErrorKeepsTheTextOut(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()), sdktrace.WithSpanProcessor(rec))
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New(`parse error near Owner == "secret"`), "error"},
+		{fmt.Errorf("query: %w", context.DeadlineExceeded), "deadline_exceeded"},
+		{context.Canceled, "canceled"},
+	} {
+		_, span := tp.Tracer("t").Start(context.Background(), "x")
+		SetError(span, tc.err)
+		span.End()
+		got := rec.Ended()[len(rec.Ended())-1]
+		if got.Status().Code != codes.Error || got.Status().Description != "" || len(got.Events()) != 0 {
+			t.Errorf("%v: status %+v, %d events", tc.err, got.Status(), len(got.Events()))
+		}
+		var class string
+		for _, kv := range got.Attributes() {
+			if kv.Key == "error.type" {
+				class = kv.Value.AsString()
+			}
+			if strings.Contains(kv.Value.String(), "secret") {
+				t.Errorf("attribute %s carries the error text", kv.Key)
+			}
+		}
+		if class != tc.want {
+			t.Errorf("%v: error.type = %q, want %q", tc.err, class, tc.want)
+		}
 	}
 }
