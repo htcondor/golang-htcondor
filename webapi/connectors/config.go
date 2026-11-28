@@ -2,10 +2,11 @@ package connectors
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"sort"
 	"strings"
 
+	"github.com/htcondor/golang-htcondor/droppriv"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"golang.org/x/oauth2"
 )
@@ -75,11 +76,14 @@ type Definition struct {
 // each use so a rotated secret at an unchanged path takes effect without
 // a restart -- a diff of the configuration cannot see an edit to a file
 // the configuration merely names.
+//
+// The secret is a credential, so it is read as root: root whenever the
+// process can become root, the process itself only when it cannot.
 func (d Definition) ClientSecret() ([]byte, error) {
 	if d.ClientSecretFile == "" {
 		return nil, fmt.Errorf("connector %s has no %s", d.ID, d.ID.ConfigKey("CLIENT_SECRET_FILE"))
 	}
-	b, err := os.ReadFile(d.ClientSecretFile)
+	b, err := readAsRoot(d.ClientSecretFile)
 	if err != nil {
 		return nil, fmt.Errorf("connector %s: reading %s: %w",
 			d.ID, d.ID.ConfigKey("CLIENT_SECRET_FILE"), err)
@@ -266,4 +270,14 @@ func splitList(raw string) []string {
 		}
 	}
 	return out
+}
+
+// readAsRoot reads a credential file with droppriv.OpenAsRoot.
+func readAsRoot(path string) ([]byte, error) {
+	f, err := droppriv.OpenAsRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
 }
