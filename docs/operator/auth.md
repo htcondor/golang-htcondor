@@ -489,7 +489,7 @@ required". Matching is case-insensitive.
 | `HTTP_API_WEBUI_ACCESS_GROUPS` | Logging in to the web interface. Naming nobody falls back to `HTTP_API_MCP_ACCESS_GROUPS`. |
 | `HTTP_API_MCP_ACCESS_GROUPS` | Driving this access point through MCP. |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | The admin pages. Unset disables the admin UI. **Also carries cross-user job access** where neither `HTTP_API_ANYUSER_READ_*` nor `HTTP_API_ANYUSER_WRITE_*` is set — see below. |
-| `HTTP_API_SUPERUSER_GROUP` | Superuser mode (see below). Unset disables the feature. |
+| [`HTTP_API_SUPERUSER_GROUP`](config.md#http_api_superuser_group) | Superuser mode (see below). Unset leaves it off unless [project leads](#project-leads) are configured, which enable it for their own projects. |
 
 `HTTP_API_MCP_READ_GROUPS` and `HTTP_API_MCP_WRITE_GROUPS` narrow MCP
 further, and take lists on the same terms. The write group also decides
@@ -595,7 +595,7 @@ hold, release, tail output, and ssh-to-job. Off unless configured.
 
 | Config | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_SUPERUSER_GROUP` | *(unset)* | Group(s) whose members may use superuser mode. Unset disables the feature. |
+| [`HTTP_API_SUPERUSER_GROUP`](config.md#http_api_superuser_group) | *(unset)* | Group(s) whose members may use superuser mode globally. Unset leaves the mode off unless project leads are configured, which enable it for their own projects. |
 | `HTTP_API_SUPERUSER_FALLBACK_IDENTITY` | `condor@$(UID_DOMAIN)` | Identity used when the operator is not themselves a usable queue superuser. Only needs setting where the schedd does not run as `condor`. |
 
 Two things must both be true or the feature stays off, and the server logs
@@ -797,7 +797,7 @@ waiting for their refresh token to lapse. Three knobs:
 | Config | Default | Effect |
 | --- | --- | --- |
 | `HTTP_API_OAUTH2_MAX_GRANT_LIFETIME` | `720h` (30d) | How long a grant may go **unused** before it must be consented again. Measured from the grant's last use, not from consent: a client that refreshes inside the window keeps its grant indefinitely, which is what lets an unattended integration keep working. An abandoned grant still expires. What bounds a grant in active use is the revocation oracles below, which run on every refresh. Requires a unit suffix. |
-| `HTTP_API_OAUTH2_REVOCATION_ORACLES` | `schedd-userrec` | Comma-separated oracle list consulted on each refresh. |
+| [`HTTP_API_OAUTH2_REVOCATION_ORACLES`](config.md#http_api_oauth2_revocation_oracles) | `schedd-userrec` | Comma-separated oracle list consulted on each refresh: `schedd-userrec`, `schedd-userrec-strict`, `schedd-acl`, or `none`. |
 | `HTTP_API_OAUTH2_REFRESH_TOKEN_LIFESPAN` | `720h` (30d) | Unchanged: how long one refresh token lives. Every refresh resets it, which is why the cap above exists. |
 
 Recognized oracles:

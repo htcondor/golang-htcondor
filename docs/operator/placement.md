@@ -212,7 +212,7 @@ hourly; pending ones are kept. Nothing is sent by email.
 
 | Knob | Purpose |
 | --- | --- |
-| [`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains) | Comma-separated identity domains (the part after the last `@`, case-insensitive) whose requests get an account suggested. Empty, the default, suggests none. List only domains where the part before the `@` is the person's own login name. Read at startup. |
+| [`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains) | Identity domains (the part after the last `@`, case-insensitive), separated by commas or whitespace, whose requests get an account suggested. Empty, the default, suggests none. List only domains where the part before the `@` is the person's own login name. Read at startup. |
 | [`HTTP_API_PLACEMENT_REQUEST_RETENTION`](config.md#http_api_placement_request_retention) | How long approved, denied and withdrawn requests are kept, as a duration with a unit (`2160h`). Default 90 days. A value without a unit refuses to start. Read at startup. |
 
 
