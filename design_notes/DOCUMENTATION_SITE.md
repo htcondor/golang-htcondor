@@ -747,8 +747,10 @@ capability the page names was checked against the tools the server
 actually registers, and every limit against a setting a site really
 has.
 
-`user/workflows.md` is the second page written rather than moved, and it
-came out of the knob conversion rather than from a survey: declaring
+`user/workflows.md` is the third page written rather than moved --
+`user/connectors.md` is the other, and is covered under the connectors
+section below -- and it came out of the knob conversion rather than from
+a survey: declaring
 HTTP_API_DAGMAN_PATH and HTTP_API_DAGMAN_ENVIRONMENT meant looking for
 the user page they support, and there was none. DAG submission is a
 first-class surface here -- POST /api/v1/jobs/dag and the submit_dag
@@ -777,38 +779,59 @@ version is that `/docs` was already the Swagger UI, that the links out
 of the tree needed somewhere to go, and that the guides had to be made
 public before they would render at all.
 
-## The largest remaining gap: connectors
+## The connectors gap: closed
 
-`webapi/connectors` is a shipped feature with **no page in `docs/` at
-all** -- not user, not operator. A user grants this server access to
-their own Google account; their job's input can come out of Drive and
-its results can be written to a Sheet; an administrator configures each
-connector with a dozen settings and a per-connector group gate. The
-only prose about it is `design_notes/CONNECTORS.md`, which is a design
-note written for whoever builds the two bootstraps that are still
-unbuilt, not for either audience.
+*This section described `webapi/connectors` as a shipped feature with
+no page in `docs/` at all. Both pages are now written, and the
+paragraph below records what the writing found rather than what it was
+waiting for.*
 
-It is the largest gap because of what it asks of the user. Every other
+It was the largest gap because of what it asks of the user. Every other
 undocumented thing here is a mechanism; this one is a consent decision
 about an account that is not ours, made by somebody who has to
 understand what they are granting and how to take it back. That is the
 one place prose is not a convenience.
 
-It wants two pages. A user page: what a connector is, what granting one
-lets this access point do as you, that the grant outlives the browser
-session, and how to revoke it. An operator page: the kinds, the group
-gate, `transfer: spool` versus `direct` and why spool is the default
-that keeps a third-party token off every execute node.
+`user/connectors.md` is built around that: what you are granting,
+connecting one, **taking it back**, using it in a job, and what it means
+when a connector is not offered to you. The revocation section is the
+one that earns the page. There are two halves and the access point owns
+only one of them -- disconnecting here drops this server's copy of the
+grant, and the authorization at the provider is the user's to withdraw
+separately. A page that said "disconnect" and stopped would leave
+somebody believing they had revoked something they had not.
 
-Neither is written here because both need their claims checked against
-`handlers_connect.go` and the store the way the two user-guide pages
-were, and that is a session's work rather than a paragraph's.
+`operator/connectors.md` carries the catalogue, the per-connector group
+gate, where the credentials live, how a job gets a file, and
+`transfer: spool` versus `direct` -- including that spool is the default
+because it keeps a third-party token off every execute node.
+
+Both were checked against `handlers_connect.go` and the store rather
+than against `design_notes/CONNECTORS.md`, which is written for whoever
+builds the two bootstraps that are still unbuilt and is not an account
+of what ships. The checking found two things the feature's own prose had
+backwards, both recorded under "What the conversion keeps finding in
+shipped artifacts": a connector's `_GROUPS` gate documented as if unset
+meant everybody when it means nobody, and `_CLIENT_SECRET_FILE`
+documented as optional when a connector without one is listed and then
+fails at connect with a 503.
 
 ## What the conversion keeps finding in shipped artifacts
 
 The knob work's record -- forty-three settings in `reconfigParams`
 nowhere -- is the same shape as what documenting a surface turns up in
 it, and two more came out of writing the user guide.
+
+Writing the connector pages found two settings documented backwards,
+which is the kind of error that only surfaces when somebody writes down
+what a setting does and then checks. A connector's `_GROUPS` gate read
+as though leaving it unset admitted everybody; unset names **nobody**,
+so an operator following the prose would have configured a connector
+nobody could use and had no reason to suspect the gate. And
+`_CLIENT_SECRET_FILE` read as optional: a connector configured without
+one is listed to the user as available and then fails at connect with a
+503, so the failure arrives at somebody who cannot act on it rather
+than at the operator who configured it.
 
 `DELETE /jobs/{jobId}` and `PATCH /jobs/{jobId}` were described in
 `openapi.json` as "NOT YET IMPLEMENTED" with a single 501 response,
