@@ -231,7 +231,12 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	}
 	// The pool still holds the connection the first read dialed.
 	assertMirrorConnection(t, st, st.one(t, compute, "dbmirror.client"), true, true)
-	assertDBRPCCall(t, st.one(t, compute, "dbrpc.client QueryRawProjectRefs"), "QueryRawProjectRefs", "QueryRawProjectRefs", 2, m)
+	// The wire read, which replaced the text projection as the primary
+	// one. Its span is this repo's (dbmirror.StreamEvaluatedWire), not
+	// the dbrpc client's: the client traces its unary calls and not its
+	// streams, so without that span the read a batch page is mostly
+	// waiting on is the one read the trace does not show.
+	assertDBRPCCall(t, st.one(t, compute, "dbrpc.client QueryRawWireRefs"), "QueryRawWireRefs", "QueryRawWireOpts", 2, m)
 	if n := attrOf(st.one(t, compute, "batch.decode"), "batch.records").AsInt64(); n != 2 {
 		t.Errorf("batch.decode: %d records, want 2", n)
 	}
