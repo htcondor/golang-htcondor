@@ -546,6 +546,7 @@ var initialisms = map[string]string{
 	"DCR":      "DCR",      // dynamic client registration, the other one
 	"EP":       "EP",       // HTCondor's word for an execute point
 	"GB":       "GB",
+	"GITHUB":   "GitHub", // two words the service spells as one
 	"ID":       "ID",
 	"IDP":      "IDP",
 	"KEK":      "KEK",
