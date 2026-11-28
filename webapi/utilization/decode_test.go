@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/PelicanPlatform/classad/collections/wire"
 )
 
 // A Decoder returns every record it was given, whether as text or as an
@@ -43,6 +45,41 @@ func TestDecoder(t *testing.T) {
 	for i, c := range clusters {
 		if c != i {
 			t.Fatalf("job %d decoded as cluster %d", i, c)
+		}
+	}
+}
+
+// A wire row is decoded like the text it encodes, and is copied when it
+// is queued: the row a stream hands over aliases a buffer it goes on to
+// reuse, and the workers decode it later. One buffer is overwritten for
+// every record here, so a Decoder that kept the slice would decode the
+// last record many times over.
+func TestDecoderWire(t *testing.T) {
+	const n = decodeBatch + 9
+	d := NewDecoder(2)
+	var buf []byte
+	for i := range n {
+		ad := parseAd(t, fmt.Sprintf("ClusterId = %d\nProcId = 0\nJobStatus = 4\n"+
+			"ResidentSetSize = %d\nMemoryUsage = ((ResidentSetSize + 1023) / 1024)", i, 2048*(i+1)))
+		buf = wire.EncodeInline(buf[:0], ad.AST())
+		d.Wire(buf)
+	}
+	d.Wire([]byte("not a wire row"))
+	chunks, _ := d.Finish()
+	var jobs []Job
+	for _, c := range chunks {
+		jobs = append(jobs, c...)
+	}
+	if len(jobs) != n {
+		t.Fatalf("decoded %d jobs, want %d", len(jobs), n)
+	}
+	slices.SortFunc(jobs, func(a, b Job) int { return int(a.Cluster - b.Cluster) })
+	for i, j := range jobs {
+		if j.Cluster != int64(i) {
+			t.Fatalf("job %d decoded as cluster %d", i, j.Cluster)
+		}
+		if v, ok := j.MemoryUsage.V(), j.MemoryUsage.OK(); !ok || v != float64(2*(i+1)) {
+			t.Errorf("job %d: MemoryUsage %v %v, want %d", i, v, ok, 2*(i+1))
 		}
 	}
 }
