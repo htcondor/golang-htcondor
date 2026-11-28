@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -617,13 +618,21 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 		n, truncated = 0, false
 	}
 	if s.mirrorAllowed(ctx, r) == nil {
-		err := s.batchMirrorHistory(ctx, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), reset, func(row string) bool {
-			if !take() {
-				return false
-			}
-			dec.row(row)
-			return true
-		})
+		err := s.batchMirrorHistory(ctx, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), reset,
+			func(row []byte) bool {
+				if !take() {
+					return false
+				}
+				dec.wire(row)
+				return true
+			},
+			func(row string) bool {
+				if !take() {
+					return false
+				}
+				dec.row(row)
+				return true
+			})
 		if err == nil || n > 0 {
 			recs := finishDecode(ctx, dec)
 			return recs, truncated, err
@@ -677,8 +686,11 @@ func finishDecode(ctx context.Context, dec *batchDecoder) []batchRecord {
 }
 
 // batchMirrorHistory streams the mirror's history rows matching
-// constraint, newest first, if the mirror may answer.
-func (s *Handler) batchMirrorHistory(ctx context.Context, constraint string, reset func(), yield func(string) bool) error {
+// constraint, newest first, if the mirror may answer: to wireRow as
+// wire-form rows where the mirror serves them, otherwise to textRow as
+// old-ClassAd text.
+func (s *Handler) batchMirrorHistory(ctx context.Context, constraint string, reset func(),
+	wireRow func([]byte) bool, textRow func(string) bool) error {
 	info, err := s.dbMirror.Discover(ctx)
 	if err != nil {
 		return err
@@ -693,8 +705,17 @@ func (s *Handler) batchMirrorHistory(ctx context.Context, constraint string, res
 	defer closer()
 	// batchProjection carries utilization.Projection(), and the records go to
 	// utilization.JobReader -- the same evaluator the Utilization page feeds,
-	// which has always read these with the closure.
-	return streamEvaluatedRows(ctx, dbc, "history", constraint, batchProjection, batchHistoryLimit+1, reset, yield)
+	// which has always read these with the closure. Both reads below return
+	// that closure.
+	//
+	// Wire rows first: the text read renders every record to text on the
+	// mirror and parses it back here. A mirror that cannot serve them says
+	// so before any row, so there is nothing to reset.
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, batchProjection, batchHistoryLimit+1, wireRow)
+	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		return err
+	}
+	return streamEvaluatedRows(ctx, dbc, "history", constraint, batchProjection, batchHistoryLimit+1, reset, textRow)
 }
 
 // batchDecoder parses history rows into records on every core. Parsing
@@ -709,7 +730,10 @@ type batchDecoder struct {
 
 type batchItem struct {
 	text string
-	ad   *classad.ClassAd
+	// wire is the record when isWire, which an empty row also is.
+	wire   []byte
+	isWire bool
+	ad     *classad.ClassAd
 }
 
 const batchDecodeChunk = 256
@@ -726,7 +750,13 @@ func newBatchDecoder() *batchDecoder {
 				for _, it := range items {
 					ad := it.ad
 					if ad == nil {
-						parsed, err := classad.ParseOld(it.text)
+						var parsed *classad.ClassAd
+						var err error
+						if it.isWire {
+							parsed, err = dbmirror.DecodeWireRow(it.wire)
+						} else {
+							parsed, err = classad.ParseOld(it.text)
+						}
 						if err != nil {
 							continue
 						}
@@ -742,6 +772,9 @@ func newBatchDecoder() *batchDecoder {
 
 func (d *batchDecoder) row(text string)        { d.add(batchItem{text: text}) }
 func (d *batchDecoder) ad(ad *classad.ClassAd) { d.add(batchItem{ad: ad}) }
+
+// wire queues a wire-form row. It is copied: the stream reuses its buffer.
+func (d *batchDecoder) wire(row []byte) { d.add(batchItem{wire: slices.Clone(row), isWire: true}) }
 
 func (d *batchDecoder) add(it batchItem) {
 	d.batch = append(d.batch, it)

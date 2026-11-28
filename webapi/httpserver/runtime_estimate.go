@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 	"github.com/prometheus/client_golang/prometheus"
 
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -99,12 +100,37 @@ func (m mirrorRuntimeHistory) History(ctx context.Context, since int64, limit in
 		return err
 	}
 	defer closer()
+	return readRuntimeHistory(ctx, dbc, since, limit, reset, yield)
+}
+
+// readRuntimeHistory is History's read, given a connection.
+//
+// HistoryAttrs carries RequestMemory and the peak-memory attributes, which
+// the estimator evaluates; PeakMemoryAttrs already hand-carries
+// ResidentSetSize because MemoryUsage is normally an expression over it.
+// The closure does that generally, and for whatever else this site stores
+// as an expression.
+//
+// The records come as wire-form rows where the mirror serves them, which
+// is the same closure without rendering every record to text on the mirror
+// and parsing it back here: a backfill reads a week of completions, 215k
+// records on ap2001. The text read remains for a mirror that cannot.
+func readRuntimeHistory(ctx context.Context, dbc *dbrpc.Client, since int64, limit int, reset func(), yield func(*classad.ClassAd)) error {
 	constraint := fmt.Sprintf("EnteredHistoryTime >= %d && JobStatus == 4", since)
-	// HistoryAttrs carries RequestMemory and the peak-memory attributes, which
-	// the estimator evaluates; PeakMemoryAttrs already hand-carries
-	// ResidentSetSize because MemoryUsage is normally an expression over it.
-	// The closure does that generally, and for whatever else this site stores
-	// as an expression.
+	err := dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, runtimeest.HistoryAttrs, limit, func(row []byte) bool {
+		if ad, derr := dbmirror.DecodeWireRow(row); derr == nil {
+			yield(ad)
+		}
+		return true
+	})
+	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		return err
+	}
+	// Refused before any row, so there is nothing to discard; reset anyway,
+	// because the text read below takes the same reset for its own retry.
+	if reset != nil {
+		reset()
+	}
 	return streamEvaluatedRows(ctx, dbc, "history", constraint, runtimeest.HistoryAttrs, limit, reset, func(row string) bool {
 		if ad, perr := classad.ParseOld(row); perr == nil {
 			yield(ad)

@@ -284,21 +284,31 @@ func (s *Server) utilizationFromMirror(ctx context.Context, selection string, si
 	var jobs []utilization.Job
 	var reader utilization.JobReader
 	truncated := false
-	yield := func(row string) bool {
+	add := func(ad *classad.ClassAd, err error) bool {
 		if len(jobs) >= limit {
 			truncated = true
 			return false
 		}
-		if ad, perr := classad.ParseOld(row); perr == nil {
+		if err == nil {
 			jobs = append(jobs, reader.FromAd(ad, ""))
 		}
 		return true
 	}
+	yield := func(row string) bool { return add(classad.ParseOld(row)) }
 	proj := utilization.Projection()
+	// Wire-form rows where the mirror serves them: the same closure as the
+	// reference-chasing text projection, without rendering every record to
+	// text on the mirror and parsing it back here.
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, historyArchiveTable, constraint, proj, limit+1, func(row []byte) bool {
+		return add(dbmirror.DecodeWireRow(row))
+	})
 	// The reference-chasing projection evaluates a request written as an
 	// expression over another attribute; a mirror too old for it gets
 	// the plain one.
-	err = dbc.QueryRawProjectRefsStream(ctx, historyArchiveTable, constraint, proj, limit+1, yield)
+	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		jobs, truncated = nil, false
+		err = dbc.QueryRawProjectRefsStream(ctx, historyArchiveTable, constraint, proj, limit+1, yield)
+	}
 	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
 		jobs, truncated = nil, false
 		err = dbc.QueryRawProjectStream(ctx, historyArchiveTable, constraint, proj, limit+1, yield)

@@ -2,11 +2,23 @@ package utilization
 
 import (
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/collections/wire"
 )
+
+// decodeWire is dbmirror.DecodeWireRow, which this package cannot import
+// without importing everything dbmirror does.
+func decodeWire(row []byte) (*classad.ClassAd, error) {
+	a, err := wire.DecodeInline(row)
+	if err != nil {
+		return nil, err
+	}
+	return classad.FromAST(a), nil
+}
 
 // Decoder turns history records into Jobs on several cores while they
 // are still being read.
@@ -32,7 +44,10 @@ type Decoder struct {
 }
 
 type decodeItem struct {
-	text   string
+	text string
+	// wire is the record when isWire, which an empty row also is.
+	wire   []byte
+	isWire bool
 	ad     *classad.ClassAd
 	schedd string
 }
@@ -66,7 +81,13 @@ func (d *Decoder) run(w int) {
 		for _, it := range items {
 			ad := it.ad
 			if ad == nil {
-				parsed, err := classad.ParseOld(it.text)
+				var parsed *classad.ClassAd
+				var err error
+				if it.isWire {
+					parsed, err = decodeWire(it.wire)
+				} else {
+					parsed, err = classad.ParseOld(it.text)
+				}
 				if err != nil {
 					continue // an unparseable record costs one sample
 				}
@@ -80,6 +101,10 @@ func (d *Decoder) run(w int) {
 
 // Row queues an old-ClassAd text record.
 func (d *Decoder) Row(text string) { d.add(decodeItem{text: text}) }
+
+// Wire queues a wire-form record (see dbmirror.StreamEvaluatedWire). The
+// row is copied, so it may alias a buffer the caller reuses.
+func (d *Decoder) Wire(row []byte) { d.add(decodeItem{wire: slices.Clone(row), isWire: true}) }
 
 // Ad queues a record already parsed.
 func (d *Decoder) Ad(ad *classad.ClassAd, schedd string) { d.add(decodeItem{ad: ad, schedd: schedd}) }

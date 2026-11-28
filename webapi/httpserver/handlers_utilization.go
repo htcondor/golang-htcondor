@@ -452,17 +452,18 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 	// Rows are parsed and decoded on every core while the stream is
 	// still arriving (see utilization.Decoder); this goroutine only
 	// counts them and hands them over.
-	read := func(stream func(yield func(string) bool) error) ([][]utilization.Job, bool, error) {
+	proj := utilization.Projection()
+	// take admits one more row, or reports the cap reached.
+	read := func(stream func(dec *utilization.Decoder, take func() bool) error) ([][]utilization.Job, bool, error) {
 		dec := utilization.NewDecoder(0)
 		rows, truncated := 0, false
 		start := time.Now()
-		err := stream(func(row string) bool {
+		err := stream(dec, func() bool {
 			if rows >= limit {
 				truncated = true
 				return false
 			}
 			rows++
-			dec.Row(row)
 			return true
 		})
 		t.read, t.rows = time.Since(start), rows
@@ -470,18 +471,38 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 		t.decode, t.decodeWait = busy, time.Since(start)-t.read
 		return chunks, truncated, err
 	}
-	proj := utilization.Projection()
+	// Wire-form rows where the mirror serves them: the same closure as the
+	// reference-chasing text projection below, without rendering every
+	// record to text on the mirror and parsing it back here.
+	chunks, truncated, err := read(func(dec *utilization.Decoder, take func() bool) error {
+		return dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, proj, limit+1, func(row []byte) bool {
+			if !take() {
+				return false
+			}
+			dec.Wire(row)
+			return true
+		})
+	})
+	text := func(stream func(context.Context, string, string, []string, int, func(string) bool) error) func(*utilization.Decoder, func() bool) error {
+		return func(dec *utilization.Decoder, take func() bool) error {
+			return stream(ctx, "history", constraint, proj, limit+1, func(row string) bool {
+				if !take() {
+					return false
+				}
+				dec.Row(row)
+				return true
+			})
+		}
+	}
 	// The reference-chasing projection, so that a request written as an
 	// expression over some other attribute still evaluates. A mirror too
 	// old for it gets the plain projection, where such a request drops
 	// out of the numbers rather than being guessed at.
-	chunks, truncated, err := read(func(yield func(string) bool) error {
-		return dbc.QueryRawProjectRefsStream(ctx, "history", constraint, proj, limit+1, yield)
-	})
+	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		chunks, truncated, err = read(text(dbc.QueryRawProjectRefsStream))
+	}
 	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
-		chunks, truncated, err = read(func(yield func(string) bool) error {
-			return dbc.QueryRawProjectStream(ctx, "history", constraint, proj, limit+1, yield)
-		})
+		chunks, truncated, err = read(text(dbc.QueryRawProjectStream))
 	}
 	if err != nil {
 		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonQueryFailed, Note: err.Error()})
