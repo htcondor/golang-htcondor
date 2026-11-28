@@ -160,7 +160,7 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 	if token != nil && !h.mcpOAuth2 {
 		h.logger.Warn(logging.DestinationHTTP,
 			"MCP request refused: this server's MCP endpoint accepts only a forwarded HTCondor token",
-			"setting", "HTTP_API_MCP_OAUTH2")
+			"setting", knobs.MCPOAuth2.Name())
 		h.writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
 			"This server's MCP endpoint accepts only a forwarded HTCondor token")
 		return nil, nil, false

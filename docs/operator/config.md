@@ -87,6 +87,17 @@ Users who may request the anyuser:write entitlement, named
 individually rather than through a group. Identities are compared as
 for `HTTP_API_ANYUSER_READ_USERS`.
 
+### `HTTP_API_API_KEY_ENTITLEMENT_TTL`
+
+**Duration.** Unset keeps an unconfirmed entitlement for an hour. Changing it needs a restart.
+
+How long an ordinary API key keeps an entitlement that nothing has
+been able to confirm, after which it lapses. It does not apply to a
+service key, which carries its entitlement until it expires.
+
+See [Service keys and
+entitlements](auth.md#service-keys-and-entitlements).
+
 ### `HTTP_API_AP_ASSIGNMENT`
 
 **List, separated by commas or spaces.** Unset is the static backend alone. Changing it needs a restart.
@@ -395,6 +406,30 @@ and address file, the same binding DCSchedd::getCreddAddress uses. Set
 it when fronting a remote schedd that does not advertise one, since a
 credd that is not the submitting schedd's accepts credentials and
 leaves jobs held anyway.
+
+### `HTTP_API_DAGMAN_ENVIRONMENT`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Extra environment for the DAGMan manager job, as whitespace-separated
+KEY=VALUE pairs. A scheduler-universe job gets only the environment
+its ad carries, and getenv cannot help because it would capture THIS
+server's environment rather than the access point's. PATH is set for
+you. Set CONDOR_CONFIG here if the access point keeps its
+configuration somewhere other than the default. A DAG's own ENV SET
+pairs merge in underneath, so what is configured here wins and a
+workflow cannot redirect CONDOR_CONFIG by writing one line of DAG. A
+malformed entry is logged and skipped rather than fatal: losing one
+variable is a smaller failure than an access point that will not
+start.
+
+### `HTTP_API_DAGMAN_PATH`
+
+**String.** Unset asks the schedd for BIN once and uses $(BIN)/condor_dagman, falling back to /usr/bin/condor_dagman when that query is refused. Changing it needs a restart.
+
+An absolute path to condor_dagman on the ACCESS POINT. Normally
+unnecessary: set it only where the schedd refuses the READ-level
+config query that discovery uses.
 
 ### `HTTP_API_DBMIRROR_ADDRESS`
 
@@ -998,6 +1033,20 @@ how long a deliberately waiting tool may wait. A request that stops
 making progress is still cut off on its last window; this is the
 backstop for one that never finishes at all. It needs a unit, and a
 value without one refuses to start.
+
+### `HTTP_API_MCP_OAUTH2`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Whether MCP offers OAuth2 at all. False serves MCP by the
+forwarded-HTCondor-token path alone: no authorize, token or
+registration endpoint, no protected-resource document for /mcp, no
+/mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp is
+refused. For a deployment behind a gateway that forwards a per-user
+IDTOKEN on every request and holds no pool signing key. A web UI keeps
+its own OAuth2 either way.
+
+See [MCP without OAuth2](auth.md#mcp-without-oauth2).
 
 ### `HTTP_API_MCP_READ_GROUPS`
 
@@ -1624,6 +1673,17 @@ either direction.
 
 See [Multi-AP mode](multi-ap.md).
 
+### `HTTP_API_SERVICE_KEY_MAX_LIFETIME`
+
+**Duration.** Unset allows a year. Changing it needs a restart.
+
+The furthest out a service key carrying an entitlement may set its
+expires_at. A request for longer is refused rather than quietly
+shortened, so whoever asked finds out.
+
+See [Service keys and
+entitlements](auth.md#service-keys-and-entitlements).
+
 ### `HTTP_API_SHARED_PORT`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1656,6 +1716,15 @@ set this only where the server reads a different copy of it.
 
 See [Sealed secrets](index.md#sealed-secrets).
 
+### `HTTP_API_SITE_APPS_DIR`
+
+**String.** Unset leaves site apps out of the server entirely; no /site/ routes are registered. Changing it needs a restart.
+
+A directory of <id>.zip bundles, each with an <id>.yaml policy file
+beside it naming the groups that may see it.
+
+See [Site apps](site-apps.md).
+
 ### `HTTP_API_SITE_APPS_GITHUB`
 
 **Boolean.** Default `true`. Changing it needs a restart.
@@ -1665,6 +1734,17 @@ attached. On by default: it publishes nothing the upload grant above
 does not already allow. The reason to turn it off is an access point
 with no egress, where the alternative is a button that only ever times
 out.
+
+See [Site apps](site-apps.md).
+
+### `HTTP_API_SITE_APPS_RELOAD_INTERVAL`
+
+**Duration.** Unset rescans every minute. Changing it needs a restart.
+
+How often that directory is rescanned. Deploying a bundle is an scp by
+somebody who is about to reload the page, and nothing outside this
+process can signal the daemon, so the daemon looks. A value that is
+not a positive duration is reported and the default kept.
 
 See [Site apps](site-apps.md).
 
@@ -1894,6 +1974,19 @@ The host key clients pin. Unset, one is generated and kept sealed in
 the application database, which is what most deployments want. Holds
 or names a credential: keep it readable only by the account the server
 runs as.
+
+### `HTTP_API_SSH_TO_JOB`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Whether anything may reach into a running job. False withdraws the SSH
+gateway, the job page's terminal, the job proxy, the VS Code and
+Terminal applications, and the MCP tools that run commands in a job.
+JupyterLab, job output and the live tail are unaffected, since none of
+them enters the job.
+
+See [Sites that forbid
+condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job).
 
 ### `HTTP_API_SUBMIT_FILE_DEFAULTS`
 
@@ -2262,15 +2355,9 @@ each one.
 | Knob | Purpose |
 | --- | --- |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
-| `HTTP_API_SITE_APPS_DIR` | Directory of `<id>.zip` site-app bundles and their `<id>.yaml` policy files. Unset disables site apps entirely. See [Site apps](site-apps.md). |
-| `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration. Default one minute. |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
 | `HTTP_API_PROJECT_LEADS_FILE` | File naming each project's leads, who may use superuser mode on jobs whose `ProjectName` they lead. Re-read when it changes and on SIGHUP. See [Project leads](auth.md#project-leads). |
 | `HTTP_API_PROJECT_LEADS_GROUP` | Group-name pattern containing `{project}`, e.g. `{project}-leads`; members of the group it names for a project lead that project. Reloaded on SIGHUP. See [Project leads](auth.md#project-leads). |
-| `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
-| `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
-| `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
-| `HTTP_API_SSH_TO_JOB` | Allow anything to reach into a running job. Default `true`. `false` withdraws the SSH gateway, the job page's terminal, the job proxy and the VS Code and Terminal applications, and the MCP tools that run commands in a job; JupyterLab, job output and the live tail are unaffected. Read at startup; changing it needs a restart. See [Sites that forbid condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job). |
 | `PRIVATE_NETWORK_NAME` | This host's private network name. When it equals a daemon's advertised `PrivNet`, that daemon is dialed directly instead of through its CCB broker. Defaults to `$(FULL_HOSTNAME)`, as in C++. See [Reaching jobs behind CCB](networking.md). |
 | `HOST_ALIAS` | The host name a client verifies this server's SSL certificate against, published as `alias=` on the advertised address. Defaults to `$(FULL_HOSTNAME)`, as in C++. Behind a shared port the address itself carries only the shared-port server's IP, and HTCondor host certificates have no IP SANs, so without the alias SSL authentication from another host fails the certificate check. Set it only when the certificate names something else — a load balancer, a CNAME. |
 

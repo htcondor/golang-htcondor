@@ -187,7 +187,7 @@ var reconfigParams = []reconfigParam{
 	// closed the tool surface while leaving the port open would be the
 	// worst of both. An operator turning this off restarts the daemon,
 	// and is told so rather than left to discover it.
-	{name: "HTTP_API_SSH_TO_JOB"},
+	fromKnob(knobs.SSHToJob.Knob),
 
 	// Which built-in interactive applications this access point offers.
 	// Dynamic because nothing is built from them: each is a check made
@@ -572,7 +572,7 @@ var reconfigParams = []reconfigParam{
 	// Whether MCP serves OAuth2 at all. It decides which routes the mux
 	// is built with and whether the provider is constructed, both of
 	// which happen once.
-	{name: "HTTP_API_MCP_OAUTH2"},
+	fromKnob(knobs.MCPOAuth2.Knob),
 
 	// OAuth2 / IDP wiring, captured when the provider was constructed.
 	fromKnob(knobs.OAuth2Issuer.Knob),
@@ -618,8 +618,8 @@ var reconfigParams = []reconfigParam{
 
 	// API-key entitlement policy, read per request but off the Handler's
 	// own fields, which are set once at construction.
-	{name: "HTTP_API_API_KEY_ENTITLEMENT_TTL"},
-	{name: "HTTP_API_SERVICE_KEY_MAX_LIFETIME"},
+	fromKnob(knobs.APIKeyEntitlementTTL.Knob),
+	fromKnob(knobs.ServiceKeyMaxLifetime.Knob),
 
 	// Pool query policy, compiled into the attribute allowlist at startup.
 	{name: "HTTP_API_POOL_QUERY_IDENTITY"},
@@ -639,8 +639,8 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.IdempotencyKeyTimeout.Knob),
 	fromKnob(knobs.IdempotencyKeyHistoryWindow.Knob),
 	fromKnob(knobs.InteractiveRequirements.Knob),
-	{name: "HTTP_API_DAGMAN_PATH"},
-	{name: "HTTP_API_DAGMAN_ENVIRONMENT"},
+	fromKnob(knobs.DagmanPath.Knob),
+	fromKnob(knobs.DagmanEnvironment.Knob),
 	fromKnob(knobs.InteractiveExtraSubmit.Knob),
 	fromKnob(knobs.BuildExtraSubmit.Knob),
 	fromKnob(knobs.BuildRequirements.Knob),
@@ -751,7 +751,7 @@ var reconfigParams = []reconfigParam{
 	// not one parameter per app, and a new app brings parameters this
 	// table could not have been watching, so it is re-read whole on
 	// every reconfigure (see reconfigure).
-	{name: "HTTP_API_SITE_APPS_DIR"},
+	fromKnob(knobs.SiteAppsDir.Knob),
 	// The two grants that decide where a bundle may come from. Both
 	// restart-required: the upload route and the GitHub client are
 	// built once. Before these entries a change to either was neither
@@ -765,7 +765,7 @@ var reconfigParams = []reconfigParam{
 	// rather than being silently ignored.
 	fromKnob(knobs.Webhooks.Knob),
 	fromKnob(knobs.WebhookFanoutLimit.Knob),
-	{name: "HTTP_API_SITE_APPS_RELOAD_INTERVAL"},
+	fromKnob(knobs.SiteAppsReloadInterval.Knob),
 }
 
 // reconfigWatcher remembers what each known parameter was set to, so a

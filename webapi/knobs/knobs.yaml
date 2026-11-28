@@ -2375,6 +2375,137 @@ knobs:
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
 
+  # Site apps: operator-deployed static bundles, served under /site/.
+  - name: HTTP_API_SITE_APPS_DIR
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset leaves site apps out of the server entirely; no /site/
+      routes are registered.
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      A directory of <id>.zip bundles, each with an <id>.yaml policy
+      file beside it naming the groups that may see it.
+
+  - name: HTTP_API_SITE_APPS_RELOAD_INTERVAL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset rescans every minute.
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      How often that directory is rescanned. Deploying a bundle is an
+      scp by somebody who is about to reload the page, and nothing
+      outside this process can signal the daemon, so the daemon looks.
+      A value that is not a positive duration is reported and the
+      default kept.
+
+  # The DAGMan manager job: which binary runs it, and what environment
+  # it is given. Both matter because this server submits to a schedd it
+  # shares no filesystem with, so neither can be discovered the way
+  # condor_submit_dag would discover them locally.
+  - name: HTTP_API_DAGMAN_PATH
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset asks the schedd for BIN once and uses $(BIN)/condor_dagman,
+      falling back to /usr/bin/condor_dagman when that query is
+      refused.
+    doc: >
+      An absolute path to condor_dagman on the ACCESS POINT. Normally
+      unnecessary: set it only where the schedd refuses the READ-level
+      config query that discovery uses.
+
+  - name: HTTP_API_DAGMAN_ENVIRONMENT
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Extra environment for the DAGMan manager job, as
+      whitespace-separated KEY=VALUE pairs. A scheduler-universe job
+      gets only the environment its ad carries, and getenv cannot help
+      because it would capture THIS server's environment rather than
+      the access point's. PATH is set for you. Set CONDOR_CONFIG here
+      if the access point keeps its configuration somewhere other than
+      the default. A DAG's own ENV SET pairs merge in underneath, so
+      what is configured here wins and a workflow cannot redirect
+      CONDOR_CONFIG by writing one line of DAG. A malformed entry is
+      logged and skipped rather than fatal: losing one variable is a
+      smaller failure than an access point that will not start.
+
+  # Two surfaces a site can withdraw. Both default to on and are read
+  # through featureOffered, which is fatal on a value that is not a
+  # boolean: an operator setting either meant to turn something off,
+  # and a typo that silently left it on would be the wrong way round.
+  - name: HTTP_API_MCP_OAUTH2
+    type: bool
+    default: true
+    scope: startup
+    see:
+      - text: MCP without OAuth2
+        url: auth.md#mcp-without-oauth2
+    doc: >
+      Whether MCP offers OAuth2 at all. False serves MCP by the
+      forwarded-HTCondor-token path alone: no authorize, token or
+      registration endpoint, no protected-resource document for /mcp,
+      no /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp
+      is refused. For a deployment behind a gateway that forwards a
+      per-user IDTOKEN on every request and holds no pool signing key.
+      A web UI keeps its own OAuth2 either way.
+
+  - name: HTTP_API_SSH_TO_JOB
+    type: bool
+    default: true
+    scope: startup
+    see:
+      - text: Sites that forbid condor_ssh_to_job
+        url: interactive.md#sites-that-forbid-condor_ssh_to_job
+    doc: >
+      Whether anything may reach into a running job. False withdraws
+      the SSH gateway, the job page's terminal, the job proxy, the VS
+      Code and Terminal applications, and the MCP tools that run
+      commands in a job. JupyterLab, job output and the live tail are
+      unaffected, since none of them enters the job.
+
+  # How long a key keeps a power it can no longer prove. Both are read
+  # through loadPositiveDuration, which refuses to start on a value
+  # without a unit or one that is not positive: a bare number is
+  # ambiguous by a factor of sixty, and a typo that silently reverted
+  # to the default would widen an authorization window without saying
+  # so.
+  - name: HTTP_API_API_KEY_ENTITLEMENT_TTL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps an unconfirmed entitlement for an hour.
+    see:
+      - text: Service keys and entitlements
+        url: auth.md#service-keys-and-entitlements
+    doc: >
+      How long an ordinary API key keeps an entitlement that nothing
+      has been able to confirm, after which it lapses. It does not
+      apply to a service key, which carries its entitlement until it
+      expires.
+
+  - name: HTTP_API_SERVICE_KEY_MAX_LIFETIME
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset allows a year.
+    see:
+      - text: Service keys and entitlements
+        url: auth.md#service-keys-and-entitlements
+    doc: >
+      The furthest out a service key carrying an entitlement may set
+      its expires_at. A request for longer is refused rather than
+      quietly shortened, so whoever asked finds out.
+
   # The four settings a deployment sets before any feature: where the
   # server listens, what URL the outside world reaches it by, and the
   # two keys it signs and seals with. All read once at startup.

@@ -375,11 +375,11 @@ staff that is usually an easy call. It should still be a knowing one.
 
 | Knob | Effect |
 | --- | --- |
-| `HTTP_API_SITE_APPS_DIR` | Directory holding `<id>.zip` bundles. Unset disables site apps entirely — no `/site/` routes are registered. Changing it needs a restart. |
-| `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration (`30s`, `5m`). Default one minute. Changing it needs a restart. |
+| [`HTTP_API_SITE_APPS_DIR`](config.md#http_api_site_apps_dir) | Directory holding `<id>.zip` bundles. Unset disables site apps entirely — no `/site/` routes are registered. Changing it needs a restart. |
+| [`HTTP_API_SITE_APPS_RELOAD_INTERVAL`](config.md#http_api_site_apps_reload_interval) | How often that directory is rescanned, as a Go duration (`30s`, `5m`). Default one minute. Changing it needs a restart. |
 | `HTTP_API_SITE_APP_<ID>_*` | One app's policy; see [The parameters](#the-parameters). Re-read on every `condor_reconfig`, which also rescans the directory. |
-| `HTTP_API_SITE_APPS_UPLOAD` | Whether administrators may publish a bundle from the web interface. Off by default; see [Publishing from the web interface](#publishing-from-the-web-interface). |
-| `HTTP_API_SITE_APPS_GITHUB` | Whether a bundle may be fetched from a GitHub release rather than attached. On by default, and only consulted where `HTTP_API_SITE_APPS_UPLOAD` is already on; see [Installing from a GitHub release](#installing-from-a-github-release). |
+| [`HTTP_API_SITE_APPS_UPLOAD`](config.md#http_api_site_apps_upload) | Whether administrators may publish a bundle from the web interface. Off by default; see [Publishing from the web interface](#publishing-from-the-web-interface). |
+| [`HTTP_API_SITE_APPS_GITHUB`](config.md#http_api_site_apps_github) | Whether a bundle may be fetched from a GitHub release rather than attached. On by default, and only consulted where `HTTP_API_SITE_APPS_UPLOAD` is already on; see [Installing from a GitHub release](#installing-from-a-github-release). |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated groups whose members land in their app rather than the dashboard. Reloaded on SIGHUP. |
 
 An unpacked directory works in place of a zip, with the same layout, for

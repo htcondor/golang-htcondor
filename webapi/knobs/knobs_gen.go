@@ -64,6 +64,15 @@ var AnyUserWriteGroups = config.DefineString("HTTP_API_ANYUSER_WRITE_GROUPS", ""
 var AnyUserWriteUsers = config.DefineString("HTTP_API_ANYUSER_WRITE_USERS", "", config.Reconfig,
 	"Users who may request the anyuser:write entitlement, named individually rather than through a group. Identities are compared as for HTTP_API_ANYUSER_READ_USERS.")
 
+// APIKeyEntitlementTTL is HTTP_API_API_KEY_ENTITLEMENT_TTL.
+//
+// How long an ordinary API key keeps an entitlement that nothing has
+// been able to confirm, after which it lapses. It does not apply to a
+// service key, which carries its entitlement until it expires. See
+// "Service keys and entitlements" in the operator guide.
+var APIKeyEntitlementTTL = config.DefineDuration("HTTP_API_API_KEY_ENTITLEMENT_TTL", time.Duration(0) /* 0s */, config.Startup,
+	"How long an ordinary API key keeps an entitlement that nothing has been able to confirm, after which it lapses. It does not apply to a service key, which carries its entitlement until it expires. See \"Service keys and entitlements\" in the operator guide.")
+
 // APAssignment is HTTP_API_AP_ASSIGNMENT.
 //
 // The ordered chain of assignment backends: static, mapfile and rest.
@@ -272,6 +281,30 @@ var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi",
 // credentials and leaves jobs held anyway.
 var CreddAddress = config.DefineString("HTTP_API_CREDD_ADDRESS", "", config.Startup,
 	"Pin the credd this server talks to, as a sinful address, overriding discovery. Single-AP mode only -- refused in multi-AP mode, where each access point's schedd names its own. Normally unnecessary: the credd is read from the schedd itself, which publishes CredDIpAddr in its ad and address file, the same binding DCSchedd::getCreddAddress uses. Set it when fronting a remote schedd that does not advertise one, since a credd that is not the submitting schedd's accepts credentials and leaves jobs held anyway.")
+
+// DagmanEnvironment is HTTP_API_DAGMAN_ENVIRONMENT.
+//
+// Extra environment for the DAGMan manager job, as
+// whitespace-separated KEY=VALUE pairs. A scheduler-universe job gets
+// only the environment its ad carries, and getenv cannot help because
+// it would capture THIS server's environment rather than the access
+// point's. PATH is set for you. Set CONDOR_CONFIG here if the access
+// point keeps its configuration somewhere other than the default. A
+// DAG's own ENV SET pairs merge in underneath, so what is configured
+// here wins and a workflow cannot redirect CONDOR_CONFIG by writing
+// one line of DAG. A malformed entry is logged and skipped rather than
+// fatal: losing one variable is a smaller failure than an access point
+// that will not start.
+var DagmanEnvironment = config.DefineString("HTTP_API_DAGMAN_ENVIRONMENT", "", config.Startup,
+	"Extra environment for the DAGMan manager job, as whitespace-separated KEY=VALUE pairs. A scheduler-universe job gets only the environment its ad carries, and getenv cannot help because it would capture THIS server's environment rather than the access point's. PATH is set for you. Set CONDOR_CONFIG here if the access point keeps its configuration somewhere other than the default. A DAG's own ENV SET pairs merge in underneath, so what is configured here wins and a workflow cannot redirect CONDOR_CONFIG by writing one line of DAG. A malformed entry is logged and skipped rather than fatal: losing one variable is a smaller failure than an access point that will not start.")
+
+// DagmanPath is HTTP_API_DAGMAN_PATH.
+//
+// An absolute path to condor_dagman on the ACCESS POINT. Normally
+// unnecessary: set it only where the schedd refuses the READ-level
+// config query that discovery uses.
+var DagmanPath = config.DefineString("HTTP_API_DAGMAN_PATH", "", config.Startup,
+	"An absolute path to condor_dagman on the ACCESS POINT. Normally unnecessary: set it only where the schedd refuses the READ-level config query that discovery uses.")
 
 // DBMirrorAddress is HTTP_API_DBMIRROR_ADDRESS.
 //
@@ -893,6 +926,19 @@ var MCPListenAddr = config.DefineString("HTTP_API_MCP_LISTEN_ADDR", "", config.S
 var MCPMaxRequestDuration = config.DefineDuration("HTTP_API_MCP_MAX_REQUEST_DURATION", time.Duration(0) /* 0s */, config.Startup,
 	"Hard stop on an MCP request that is still making progress. While one runs its write deadline is moved forward, so HTTP_API_WRITE_TIMEOUT -- an absolute deadline meant for ordinary replies -- does not decide how long a deliberately waiting tool may wait. A request that stops making progress is still cut off on its last window; this is the backstop for one that never finishes at all. It needs a unit, and a value without one refuses to start.")
 
+// MCPOAuth2 is HTTP_API_MCP_OAUTH2.
+//
+// Whether MCP offers OAuth2 at all. False serves MCP by the
+// forwarded-HTCondor-token path alone: no authorize, token or
+// registration endpoint, no protected-resource document for /mcp, no
+// /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp is
+// refused. For a deployment behind a gateway that forwards a per-user
+// IDTOKEN on every request and holds no pool signing key. A web UI
+// keeps its own OAuth2 either way. See "MCP without OAuth2" in the
+// operator guide.
+var MCPOAuth2 = config.DefineBool("HTTP_API_MCP_OAUTH2", true, config.Startup,
+	"Whether MCP offers OAuth2 at all. False serves MCP by the forwarded-HTCondor-token path alone: no authorize, token or registration endpoint, no protected-resource document for /mcp, no /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp is refused. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 either way. See \"MCP without OAuth2\" in the operator guide.")
+
 // MCPReadGroup is HTTP_API_MCP_READ_GROUP.
 //
 // Obsolete: superseded by HTTP_API_MCP_READ_GROUPS. An older spelling
@@ -1468,6 +1514,15 @@ var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup
 var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
 	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
 
+// ServiceKeyMaxLifetime is HTTP_API_SERVICE_KEY_MAX_LIFETIME.
+//
+// The furthest out a service key carrying an entitlement may set its
+// expires_at. A request for longer is refused rather than quietly
+// shortened, so whoever asked finds out. See "Service keys and
+// entitlements" in the operator guide.
+var ServiceKeyMaxLifetime = config.DefineDuration("HTTP_API_SERVICE_KEY_MAX_LIFETIME", time.Duration(0) /* 0s */, config.Startup,
+	"The furthest out a service key carrying an entitlement may set its expires_at. A request for longer is refused rather than quietly shortened, so whoever asked finds out. See \"Service keys and entitlements\" in the operator guide.")
+
 // SharedPort is HTTP_API_SHARED_PORT.
 //
 // Open an inbound HTCondor port, as a port or host:port, so this
@@ -1497,6 +1552,14 @@ var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", 
 var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
 	"The pool signing key this server mints per-request tokens with. It is the pool's own key, so the default is the one HTCondor already names; set this only where the server reads a different copy of it. See \"Sealed secrets\" in the operator guide.")
 
+// SiteAppsDir is HTTP_API_SITE_APPS_DIR.
+//
+// A directory of <id>.zip bundles, each with an <id>.yaml policy file
+// beside it naming the groups that may see it. See "Site apps" in the
+// operator guide.
+var SiteAppsDir = config.DefineString("HTTP_API_SITE_APPS_DIR", "", config.Startup,
+	"A directory of <id>.zip bundles, each with an <id>.yaml policy file beside it naming the groups that may see it. See \"Site apps\" in the operator guide.")
+
 // SiteAppsGitHub is HTTP_API_SITE_APPS_GITHUB.
 //
 // Whether a bundle may be fetched from a GitHub release instead of
@@ -1506,6 +1569,16 @@ var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
 // times out. See "Site apps" in the operator guide.
 var SiteAppsGitHub = config.DefineBool("HTTP_API_SITE_APPS_GITHUB", true, config.Startup,
 	"Whether a bundle may be fetched from a GitHub release instead of attached. On by default: it publishes nothing the upload grant above does not already allow. The reason to turn it off is an access point with no egress, where the alternative is a button that only ever times out. See \"Site apps\" in the operator guide.")
+
+// SiteAppsReloadInterval is HTTP_API_SITE_APPS_RELOAD_INTERVAL.
+//
+// How often that directory is rescanned. Deploying a bundle is an scp
+// by somebody who is about to reload the page, and nothing outside
+// this process can signal the daemon, so the daemon looks. A value
+// that is not a positive duration is reported and the default kept.
+// See "Site apps" in the operator guide.
+var SiteAppsReloadInterval = config.DefineDuration("HTTP_API_SITE_APPS_RELOAD_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often that directory is rescanned. Deploying a bundle is an scp by somebody who is about to reload the page, and nothing outside this process can signal the daemon, so the daemon looks. A value that is not a positive duration is reported and the default kept. See \"Site apps\" in the operator guide.")
 
 // SiteAppsUpload is HTTP_API_SITE_APPS_UPLOAD.
 //
@@ -1678,6 +1751,17 @@ var SSHGatewaySessionMemoryMB = config.DefineInt("HTTP_API_SSH_GATEWAY_SESSION_M
 // server runs as.
 var SSHHostKeyFile = config.DefineString("HTTP_API_SSH_HOST_KEY_FILE", "", config.Startup,
 	"The host key clients pin. Unset, one is generated and kept sealed in the application database, which is what most deployments want. Holds or names a credential: keep it readable only by the account the server runs as.")
+
+// SSHToJob is HTTP_API_SSH_TO_JOB.
+//
+// Whether anything may reach into a running job. False withdraws the
+// SSH gateway, the job page's terminal, the job proxy, the VS Code and
+// Terminal applications, and the MCP tools that run commands in a job.
+// JupyterLab, job output and the live tail are unaffected, since none
+// of them enters the job. See "Sites that forbid condor_ssh_to_job" in
+// the operator guide.
+var SSHToJob = config.DefineBool("HTTP_API_SSH_TO_JOB", true, config.Startup,
+	"Whether anything may reach into a running job. False withdraws the SSH gateway, the job page's terminal, the job proxy, the VS Code and Terminal applications, and the MCP tools that run commands in a job. JupyterLab, job output and the live tail are unaffected, since none of them enters the job. See \"Sites that forbid condor_ssh_to_job\" in the operator guide.")
 
 // SubmitFileDefaults is HTTP_API_SUBMIT_FILE_DEFAULTS.
 //
@@ -2276,6 +2360,7 @@ var All = []config.Knob{
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,
 	AnyUserWriteUsers.Knob,
+	APIKeyEntitlementTTL.Knob,
 	APAssignment.Knob,
 	APAssignmentDefault.Knob,
 	APAssignmentMapfile.Knob,
@@ -2298,6 +2383,8 @@ var All = []config.Knob{
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	CreddAddress.Knob,
+	DagmanEnvironment.Knob,
+	DagmanPath.Knob,
 	DBMirrorAddress.Knob,
 	DBMirrorMaxLimit.Knob,
 	DBMirrorMaxProjectedLimit.Knob,
@@ -2360,6 +2447,7 @@ var All = []config.Knob{
 	MCPDisabledTools.Knob,
 	MCPListenAddr.Knob,
 	MCPMaxRequestDuration.Knob,
+	MCPOAuth2.Knob,
 	MCPReadGroup.Knob,
 	MCPReadGroups.Knob,
 	MCPReadOnly.Knob,
@@ -2418,10 +2506,13 @@ var All = []config.Knob{
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
 	ScheddConstraint.Knob,
+	ServiceKeyMaxLifetime.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
 	SigningKey.Knob,
+	SiteAppsDir.Knob,
 	SiteAppsGitHub.Knob,
+	SiteAppsReloadInterval.Knob,
 	SiteAppsUpload.Knob,
 	SpoolBufferDir.Knob,
 	SpoolMaxUploadBytes.Knob,
@@ -2440,6 +2531,7 @@ var All = []config.Knob{
 	SSHGatewaySessionDiskMB.Knob,
 	SSHGatewaySessionMemoryMB.Knob,
 	SSHHostKeyFile.Knob,
+	SSHToJob.Knob,
 	SubmitFileDefaults.Knob,
 	SubmitFileOverrides.Knob,
 	SuperuserFallbackIdentity.Knob,
