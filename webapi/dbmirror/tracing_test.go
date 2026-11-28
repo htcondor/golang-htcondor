@@ -31,7 +31,7 @@ func tracedPair(t *testing.T) (*dbrpc.Client, func() []dbrpc.TracedRequest) {
 	c, s := net.Pipe()
 	go func() {
 		_ = srv.ServeConnOpts(dbrpc.NewStreamConn(s), dbrpc.ServeOptions{
-			TraceRequest: func(_ context.Context, req dbrpc.TracedRequest) func() {
+			TraceRequest: func(_ context.Context, req dbrpc.TracedRequest) func(dbrpc.TraceResult) {
 				mu.Lock()
 				got = append(got, req)
 				mu.Unlock()
