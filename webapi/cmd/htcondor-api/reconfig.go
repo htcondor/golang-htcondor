@@ -739,12 +739,12 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.HubSettleSeconds.Knob),
 	// The assignment chain is built at startup; the mapfile's and token
 	// file's contents are re-read on every reconfigure (see reconfigure).
-	{name: "HTTP_API_AP_ASSIGNMENT"},
-	{name: "HTTP_API_AP_ASSIGNMENT_DEFAULT"},
-	{name: "HTTP_API_AP_ASSIGNMENT_MAPFILE"},
-	{name: "HTTP_API_AP_ASSIGNMENT_REST_URL"},
-	{name: "HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE"},
-	{name: "HTTP_API_AP_ASSIGNMENT_STALE_SECONDS"},
+	fromKnob(knobs.APAssignment.Knob),
+	fromKnob(knobs.APAssignmentDefault.Knob),
+	fromKnob(knobs.APAssignmentMapfile.Knob),
+	fromKnob(knobs.APAssignmentRESTURL.Knob),
+	fromKnob(knobs.APAssignmentRESTTokenFile.Knob),
+	fromKnob(knobs.APAssignmentStaleSeconds.Knob),
 	// The site app library and its rescan timer are built at startup,
 	// so moving the directory or changing the interval needs a
 	// restart. The POLICY in HTTP_API_SITE_APP_* is not here: it is

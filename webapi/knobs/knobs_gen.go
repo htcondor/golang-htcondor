@@ -64,6 +64,61 @@ var AnyUserWriteGroups = config.DefineString("HTTP_API_ANYUSER_WRITE_GROUPS", ""
 var AnyUserWriteUsers = config.DefineString("HTTP_API_ANYUSER_WRITE_USERS", "", config.Reconfig,
 	"Users who may request the anyuser:write entitlement, named individually rather than through a group. Identities are compared as for HTTP_API_ANYUSER_READ_USERS.")
 
+// APAssignment is HTTP_API_AP_ASSIGNMENT.
+//
+// The ordered chain of assignment backends: static, mapfile and rest.
+// The first to answer wins. An unknown name refuses to start, because
+// a chain with a backend silently dropped from it would send users to
+// the wrong access point rather than fail. See "AP assignment" in the
+// operator guide.
+var APAssignment = config.DefineList("HTTP_API_AP_ASSIGNMENT", nil, config.Startup,
+	"The ordered chain of assignment backends: static, mapfile and rest. The first to answer wins. An unknown name refuses to start, because a chain with a backend silently dropped from it would send users to the wrong access point rather than fail. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentDefault is HTTP_API_AP_ASSIGNMENT_DEFAULT.
+//
+// The access point for a user no backend has an answer for, and the
+// one the static backend assigns to everybody. See "AP assignment" in
+// the operator guide.
+var APAssignmentDefault = config.DefineString("HTTP_API_AP_ASSIGNMENT_DEFAULT", "", config.Startup,
+	"The access point for a user no backend has an answer for, and the one the static backend assigns to everybody. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentMapfile is HTTP_API_AP_ASSIGNMENT_MAPFILE.
+//
+// The mapfile backend's file, in HTCondor mapfile syntax. Re-read when
+// it changes and on a reconfigure. One that does not parse at startup
+// refuses to start; a bad edit afterwards keeps the last good map
+// rather than emptying it, since a map that suddenly matches nobody
+// would look exactly like a map that matched nobody on purpose. See
+// "AP assignment" in the operator guide.
+var APAssignmentMapfile = config.DefineString("HTTP_API_AP_ASSIGNMENT_MAPFILE", "", config.Startup,
+	"The mapfile backend's file, in HTCondor mapfile syntax. Re-read when it changes and on a reconfigure. One that does not parse at startup refuses to start; a bad edit afterwards keeps the last good map rather than emptying it, since a map that suddenly matches nobody would look exactly like a map that matched nobody on purpose. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentRESTTokenFile is HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE.
+//
+// A file whose contents are sent to the assignment service as
+// Authorization: Bearer. Re-read when it changes, so rotating the
+// token does not need a restart. See "AP assignment" in the operator
+// guide.
+var APAssignmentRESTTokenFile = config.DefineString("HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE", "", config.Startup,
+	"A file whose contents are sent to the assignment service as Authorization: Bearer. Re-read when it changes, so rotating the token does not need a restart. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentRESTURL is HTTP_API_AP_ASSIGNMENT_REST_URL.
+//
+// Base URL of the site's assignment service, for the rest backend.
+// /v1/assignment is appended. https unless it is loopback. See "AP
+// assignment" in the operator guide.
+var APAssignmentRESTURL = config.DefineString("HTTP_API_AP_ASSIGNMENT_REST_URL", "", config.Startup,
+	"Base URL of the site's assignment service, for the rest backend. /v1/assignment is appended. https unless it is loopback. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentStaleSeconds is HTTP_API_AP_ASSIGNMENT_STALE_SECONDS.
+//
+// How long a user's last known good assignment is used while a backend
+// is failing. A literal 0 never uses one, so a failing backend refuses
+// the submission instead; anything that is not a whole non-negative
+// number refuses to start. See "AP assignment" in the operator guide.
+var APAssignmentStaleSeconds = config.DefineInt("HTTP_API_AP_ASSIGNMENT_STALE_SECONDS", 0, config.Startup,
+	"How long a user's last known good assignment is used while a backend is failing. A literal 0 never uses one, so a failing backend refuses the submission instead; anything that is not a whole non-negative number refuses to start. See \"AP assignment\" in the operator guide.")
+
 // BuildDefaultCPUs is HTTP_API_BUILD_DEFAULT_CPUS.
 //
 // CPUs a container build requests when the caller does not say. A
@@ -2046,6 +2101,12 @@ var All = []config.Knob{
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,
 	AnyUserWriteUsers.Knob,
+	APAssignment.Knob,
+	APAssignmentDefault.Knob,
+	APAssignmentMapfile.Knob,
+	APAssignmentRESTTokenFile.Knob,
+	APAssignmentRESTURL.Knob,
+	APAssignmentStaleSeconds.Knob,
 	BuildDefaultCPUs.Knob,
 	BuildDefaultDiskMB.Knob,
 	BuildDefaultMemoryMB.Knob,

@@ -87,6 +87,68 @@ Users who may request the anyuser:write entitlement, named
 individually rather than through a group. Identities are compared as
 for `HTTP_API_ANYUSER_READ_USERS`.
 
+### `HTTP_API_AP_ASSIGNMENT`
+
+**List, separated by commas or spaces.** Unset is the static backend alone. Changing it needs a restart.
+
+The ordered chain of assignment backends: static, mapfile and rest.
+The first to answer wins. An unknown name refuses to start, because a
+chain with a backend silently dropped from it would send users to the
+wrong access point rather than fail.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_DEFAULT`
+
+**String.** Unset means a user no backend answered for cannot submit, and is refused with 403. Changing it needs a restart.
+
+The access point for a user no backend has an answer for, and the one
+the static backend assigns to everybody.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_MAPFILE`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The mapfile backend's file, in HTCondor mapfile syntax. Re-read when
+it changes and on a reconfigure. One that does not parse at startup
+refuses to start; a bad edit afterwards keeps the last good map rather
+than emptying it, since a map that suddenly matches nobody would look
+exactly like a map that matched nobody on purpose.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE`
+
+**String.** Unset sends no Authorization header. Changing it needs a restart.
+
+A file whose contents are sent to the assignment service as
+Authorization: Bearer. Re-read when it changes, so rotating the token
+does not need a restart.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_REST_URL`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Base URL of the site's assignment service, for the rest backend.
+/v1/assignment is appended. https unless it is loopback.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_STALE_SECONDS`
+
+**Whole number.** Unset keeps a last known good assignment for an hour. Changing it needs a restart.
+
+How long a user's last known good assignment is used while a backend
+is failing. A literal 0 never uses one, so a failing backend refuses
+the submission instead; anything that is not a whole non-negative
+number refuses to start.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
 ### `HTTP_API_BUILD_DEFAULT_CPUS`
 
 **Whole number.** Unset requests 8 CPUs. Changing it needs a restart.
@@ -2025,12 +2087,6 @@ each one.
 | `HTTP_API_MULTI_AP_STALE` | `include` (default) or `exclude` a degraded access point's rows in list reads. Either way it is named in `sources.degraded`. |
 | `HTTP_API_JOB_ID_CODEC` | Text form of a job id in URLs and SSH gateway usernames. Default and only built-in: `at` (`123.0@ap40.example.org`). |
 | `HTTP_API_BULK_FRESH_SECONDS` | Opt in to letting a multi-AP bulk action skip an access point on the hub's word that nothing there matches, when the hub's copy is at most this many seconds behind. Default 0: every access point is contacted. |
-| `HTTP_API_AP_ASSIGNMENT` | Multi-AP mode: ordered chain of [AP assignment](multi-ap.md#ap-assignment) backends, `static`, `mapfile` and `rest`, separated by commas or spaces. Default `static`. An unknown name refuses to start. Read at startup. |
-| `HTTP_API_AP_ASSIGNMENT_DEFAULT` | Access point for a user no backend has an answer for, and the one `static` assigns. Unset = such a user cannot submit (403). |
-| `HTTP_API_AP_ASSIGNMENT_MAPFILE` | The `mapfile` backend's file. Re-read when it changes and on reconfigure; one that does not parse at startup refuses to start, and a bad edit keeps the last good map. |
-| `HTTP_API_AP_ASSIGNMENT_REST_URL` | Base URL of the site's assignment service, for the `rest` backend; `/v1/assignment` is appended. `https` unless loopback. |
-| `HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE` | File whose contents are sent as `Authorization: Bearer` to the assignment service. Re-read when it changes. Unset = no header. |
-| `HTTP_API_AP_ASSIGNMENT_STALE_SECONDS` | How long a user's last known good assignment is used while a backend is failing. Default 3600; `0` never uses one. |
 | `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
 | `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
 | `HTTP_API_SSH_TO_JOB` | Allow anything to reach into a running job. Default `true`. `false` withdraws the SSH gateway, the job page's terminal, the job proxy and the VS Code and Terminal applications, and the MCP tools that run commands in a job; JupyterLab, job output and the live tail are unaffected. Read at startup; changing it needs a restart. See [Sites that forbid condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job). |

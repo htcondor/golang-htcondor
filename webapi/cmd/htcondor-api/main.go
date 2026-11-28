@@ -2288,19 +2288,19 @@ func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (https
 // knobs are missing or wrong, which apassign.Build reports.
 func loadAPAssignmentConfig(cfg *config.Config) (apassign.Config, error) {
 	var out apassign.Config
-	backends, err := apassign.ParseBackends(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT"))
+	backends, err := apassign.ParseBackends(knobs.APAssignment.Get(cfg))
 	if err != nil {
 		return out, err
 	}
 	out.Backends = backends
-	out.Default = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_DEFAULT"))
-	out.Mapfile = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_MAPFILE"))
-	out.RESTURL = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_REST_URL"))
-	out.RESTTokenFile = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE"))
-	if v := strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_STALE_SECONDS")); v != "" {
+	out.Default = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentDefault.Name()))
+	out.Mapfile = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentMapfile.Name()))
+	out.RESTURL = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentRESTURL.Name()))
+	out.RESTTokenFile = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentRESTTokenFile.Name()))
+	if v := strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentStaleSeconds.Name())); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return out, fmt.Errorf("HTTP_API_AP_ASSIGNMENT_STALE_SECONDS must be a whole number of seconds, not %q", v)
+			return out, fmt.Errorf("%s must be a whole number of seconds, not %q", knobs.APAssignmentStaleSeconds.Name(), v)
 		}
 		out.Stale = time.Duration(n) * time.Second
 		if n == 0 {

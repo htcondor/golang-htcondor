@@ -1723,6 +1723,92 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Which access point a user's new work goes to, in multi-AP mode. The
+  # chain is built at startup and the whole group is read through each
+  # knob's Name(): an unknown backend name, or a backend whose own
+  # settings are missing, refuses to start rather than falling back to
+  # a chain the operator did not ask for.
+  - name: HTTP_API_AP_ASSIGNMENT
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset is the static backend alone.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The ordered chain of assignment backends: static, mapfile and
+      rest. The first to answer wins. An unknown name refuses to start,
+      because a chain with a backend silently dropped from it would
+      send users to the wrong access point rather than fail.
+
+  - name: HTTP_API_AP_ASSIGNMENT_DEFAULT
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset means a user no backend answered for cannot submit, and is
+      refused with 403.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The access point for a user no backend has an answer for, and the
+      one the static backend assigns to everybody.
+
+  - name: HTTP_API_AP_ASSIGNMENT_MAPFILE
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The mapfile backend's file, in HTCondor mapfile syntax. Re-read
+      when it changes and on a reconfigure. One that does not parse at
+      startup refuses to start; a bad edit afterwards keeps the last
+      good map rather than emptying it, since a map that suddenly
+      matches nobody would look exactly like a map that matched nobody
+      on purpose.
+
+  - name: HTTP_API_AP_ASSIGNMENT_REST_URL
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      Base URL of the site's assignment service, for the rest backend.
+      /v1/assignment is appended. https unless it is loopback.
+
+  - name: HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset sends no Authorization header.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      A file whose contents are sent to the assignment service as
+      Authorization: Bearer. Re-read when it changes, so rotating the
+      token does not need a restart.
+
+  - name: HTTP_API_AP_ASSIGNMENT_STALE_SECONDS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset keeps a last known good assignment for an hour.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      How long a user's last known good assignment is used while a
+      backend is failing. A literal 0 never uses one, so a failing
+      backend refuses the submission instead; anything that is not a
+      whole non-negative number refuses to start.
+
   # Routing job-queue reads to an htcondordb mirror instead of the
   # schedd. Each is read through its own Name(): the two ceilings warn
   # and keep their default on a value that is not a positive integer,

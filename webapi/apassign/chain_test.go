@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 )
 
 // fakeBackend answers from a function and counts its calls.
@@ -428,13 +431,25 @@ func TestStaticBackend(t *testing.T) {
 	}
 }
 
+// ParseBackends validates; config.ParseList separates. The separating
+// is tested where it lives, so what is pinned here is the lowercasing,
+// the preserved order, and that an unknown name is an error rather than
+// a backend quietly dropped from the chain.
 func TestParseBackends(t *testing.T) {
-	got, err := ParseBackends(" Mapfile, rest  static")
+	got, err := ParseBackends([]string{"Mapfile", "rest", "static"})
 	if err != nil || strings.Join(got, ",") != "mapfile,rest,static" {
 		t.Fatalf("%v %v", got, err)
 	}
-	if _, err := ParseBackends("mapfile, ldap"); err == nil || !strings.Contains(err.Error(), `"ldap"`) {
+	if _, err := ParseBackends([]string{"mapfile", "ldap"}); err == nil || !strings.Contains(err.Error(), `"ldap"`) {
 		t.Fatalf("unknown backend: %v", err)
+	}
+	// The whole setting read end to end, through the knob that owns the
+	// separator rule: one spelling an operator can actually write.
+	cfg := config.NewEmpty()
+	cfg.Set(knobs.APAssignment.Name(), " Mapfile, rest  static")
+	got, err = ParseBackends(knobs.APAssignment.Get(cfg))
+	if err != nil || strings.Join(got, ",") != "mapfile,rest,static" {
+		t.Fatalf("through the knob: %v %v", got, err)
 	}
 }
 
