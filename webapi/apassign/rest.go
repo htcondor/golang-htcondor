@@ -9,10 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/droppriv"
 )
 
 // The rest backend: a site service answers.
@@ -132,20 +133,29 @@ func loopbackHost(h string) bool {
 // bearer returns the token file's contents, re-read when the file
 // changes, or always when force is set. A read that fails keeps the token
 // already read, if there is one, and returns the error with it.
+//
+// The token is a credential, so the file is opened as root (the process
+// itself only when it cannot become root), and the change check stats
+// that descriptor rather than the path.
 func (r *REST) bearer(force bool) (string, error) {
 	if r.tokenFile == "" {
 		return "", nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	info, err := os.Stat(r.tokenFile)
+	f, err := droppriv.OpenAsRoot(r.tokenFile)
+	if err != nil {
+		return r.token, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return r.token, err
 	}
 	if !force && r.token != "" && info.ModTime().Equal(r.tokenMod) && info.Size() == r.tokenSz {
 		return r.token, nil
 	}
-	b, err := os.ReadFile(r.tokenFile)
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return r.token, err
 	}
