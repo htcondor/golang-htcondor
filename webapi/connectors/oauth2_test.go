@@ -48,6 +48,15 @@ func newHarness(t *testing.T) *harness {
 	}
 }
 
+// bindingFor is the browser nonce a test user's browser holds.
+func bindingFor(subject string) string { return "binding-for-" + subject }
+
+// started is the Starter for a test user beginning a flow in their own
+// browser.
+func started(subject string) Starter {
+	return Starter{Subject: subject, Binding: bindingFor(subject), Session: "session-of-" + subject}
+}
+
 // browse follows an authorization URL as a browser would and returns
 // the query the provider redirected back with.
 func (h *harness) browse(t *testing.T, authURL string) url.Values {
@@ -74,13 +83,13 @@ func (h *harness) browse(t *testing.T, authURL string) url.Values {
 // connect runs a whole flow for one user.
 func (h *harness) connect(t *testing.T, subject string) Grant {
 	t.Helper()
-	authURL, err := h.flow.Begin(h.def, testClientSecret, subject, testRedirectURI)
+	authURL, err := h.flow.Begin(h.def, testClientSecret, started(subject), testRedirectURI)
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
 	q := h.browse(t, authURL)
-	g, err := h.flow.Complete(t.Context(), h.def, testClientSecret, subject,
-		q.Get("state"), q.Get("code"), testRedirectURI)
+	_, g, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor(subject))
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
@@ -114,7 +123,7 @@ func TestFlowProducesARefreshToken(t *testing.T) {
 // token expires, which is a failure detached from its cause.
 func TestAuthorizationAsksForOfflineAccessAndConsent(t *testing.T) {
 	h := newHarness(t)
-	authURL, err := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +158,7 @@ func TestExchangeWithoutARefreshTokenIsRefused(t *testing.T) {
 
 	// Begin builds the URL with access_type=offline; strip it, which is
 	// what a provider that silently approves does to the outcome.
-	authURL, err := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +168,8 @@ func TestExchangeWithoutARefreshTokenIsRefused(t *testing.T) {
 	u.RawQuery = q.Encode()
 
 	cb := h.browse(t, u.String())
-	_, err = h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		cb.Get("state"), cb.Get("code"), testRedirectURI)
+	_, _, err = h.flow.Complete(t.Context(), h.def, testClientSecret,
+		cb.Get("state"), cb.Get("code"), testRedirectURI, bindingFor("alice"))
 
 	if !errors.Is(err, ErrNoRefreshToken) {
 		t.Fatalf("err = %v, want ErrNoRefreshToken", err)
@@ -195,39 +204,68 @@ func TestTwoUsersGetSeparateGrants(t *testing.T) {
 
 // --- state: the part that is ours -------------------------------------
 
-// A callback presented by a different session is refused. The state
+// A callback presented by a different browser is refused. The state
 // travels through a browser and a query string; binding it to the
-// session that began the flow is what stops a stolen or planted one
-// from attaching somebody else's provider account to this user.
-func TestACallbackFromAnotherSessionIsRefused(t *testing.T) {
+// browser that began the flow is what stops a callback URL produced by
+// one person's flow from attaching another person's provider account to
+// the first person's connector.
+func TestACallbackFromAnotherBrowserIsRefused(t *testing.T) {
+	for name, binding := range map[string]string{
+		"another browser's nonce": bindingFor("mallory"),
+		"no nonce at all":         "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			authURL, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := h.browse(t, authURL)
+
+			_, _, err = h.flow.Complete(t.Context(), h.def, testClientSecret,
+				q.Get("state"), q.Get("code"), testRedirectURI, binding)
+			if err == nil {
+				t.Fatal("another browser completed alice's authorization")
+			}
+			if !strings.Contains(err.Error(), "not started in this browser") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
+
+// Complete hands back exactly what Begin recorded: the handler takes the
+// user from here, not from the request, so this is what decides whose
+// grant it is.
+func TestCompleteReturnsTheStarter(t *testing.T) {
 	h := newHarness(t)
-	authURL, err := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := h.browse(t, authURL)
 
-	_, err = h.flow.Complete(t.Context(), h.def, testClientSecret, "mallory",
-		q.Get("state"), q.Get("code"), testRedirectURI)
-	if err == nil {
-		t.Fatal("another session completed alice's authorization")
+	s, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "not started by you") {
-		t.Errorf("err = %v", err)
+	if s != started("alice") {
+		t.Errorf("Complete returned %+v, want %+v", s, started("alice"))
 	}
 }
 
 func TestStateIsSingleUse(t *testing.T) {
 	h := newHarness(t)
-	authURL, _ := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, _ := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	q := h.browse(t, authURL)
 
-	if _, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		q.Get("state"), q.Get("code"), testRedirectURI); err != nil {
+	if _, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice")); err != nil {
 		t.Fatalf("first completion: %v", err)
 	}
-	_, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		q.Get("state"), q.Get("code"), testRedirectURI)
+	_, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice"))
 	if err == nil {
 		t.Fatal("the same state was accepted twice")
 	}
@@ -237,11 +275,11 @@ func TestStateIsSingleUse(t *testing.T) {
 // would leave a replayable one behind.
 func TestStateIsConsumedEvenWhenTheExchangeFails(t *testing.T) {
 	h := newHarness(t)
-	authURL, _ := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, _ := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	q := h.browse(t, authURL)
 
-	if _, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		q.Get("state"), "not-a-real-code", testRedirectURI); err == nil {
+	if _, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), "not-a-real-code", testRedirectURI, bindingFor("alice")); err == nil {
 		t.Fatal("a bogus code was accepted")
 	}
 	if h.flow.Pending() != 0 {
@@ -251,8 +289,8 @@ func TestStateIsConsumedEvenWhenTheExchangeFails(t *testing.T) {
 
 func TestAnUnknownStateIsRefused(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		"never-issued", "code", testRedirectURI)
+	_, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		"never-issued", "code", testRedirectURI, bindingFor("alice"))
 	if err == nil {
 		t.Fatal("an unissued state was accepted")
 	}
@@ -260,13 +298,13 @@ func TestAnUnknownStateIsRefused(t *testing.T) {
 
 func TestStateExpires(t *testing.T) {
 	h := newHarness(t)
-	authURL, _ := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, _ := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	q := h.browse(t, authURL)
 
 	h.flow.now = func() time.Time { return time.Now().Add(FlowTTL + time.Minute) }
 
-	_, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		q.Get("state"), q.Get("code"), testRedirectURI)
+	_, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice"))
 	if err == nil {
 		t.Fatal("an expired authorization was completed")
 	}
@@ -279,7 +317,7 @@ func TestStateIsUnguessable(t *testing.T) {
 	h := newHarness(t)
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {
-		authURL, err := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+		authURL, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,25 +336,34 @@ func TestStateIsUnguessable(t *testing.T) {
 
 func TestBeginRefusesAnUnauthenticatedCaller(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.flow.Begin(h.def, testClientSecret, "", testRedirectURI); err == nil {
+	if _, err := h.flow.Begin(h.def, testClientSecret, started(""), testRedirectURI); err == nil {
 		t.Fatal("a flow was begun with no user to bind it to")
 	}
 }
 
+func TestBeginRefusesAFlowWithNoBrowserBinding(t *testing.T) {
+	h := newHarness(t)
+	unbound := started("alice")
+	unbound.Binding = ""
+	if _, err := h.flow.Begin(h.def, testClientSecret, unbound, testRedirectURI); err == nil {
+		t.Fatal("a flow was begun that no browser could be checked against")
+	}
+}
+
 // A state issued for one connector cannot complete another. Both are
-// this user's, so the session check passes; the connector check is what
+// this user's, so the browser check passes; the connector check is what
 // stops a grant for a narrow connector being filed as one for a wide
 // one.
 func TestAStateCannotCrossConnectors(t *testing.T) {
 	h := newHarness(t)
-	authURL, _ := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, _ := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	q := h.browse(t, authURL)
 
 	other := h.def
 	other.ID = MustParse("site:other")
 
-	_, err := h.flow.Complete(t.Context(), other, testClientSecret, "alice",
-		q.Get("state"), q.Get("code"), testRedirectURI)
+	_, _, err := h.flow.Complete(t.Context(), other, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice"))
 	if err == nil {
 		t.Fatal("a state issued for builtin:gdrive completed site:other")
 	}
@@ -437,7 +484,7 @@ func TestUserCancellingIsNotAGrant(t *testing.T) {
 	h := newHarness(t)
 	h.google.DenyAuthorization(true)
 
-	authURL, _ := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI)
+	authURL, _ := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI)
 	q := h.browse(t, authURL)
 
 	if q.Get("error") != "access_denied" {
@@ -445,8 +492,8 @@ func TestUserCancellingIsNotAGrant(t *testing.T) {
 	}
 	// The caller sees no code, so Complete is reached only with an
 	// empty one; it must not produce a grant.
-	if _, err := h.flow.Complete(t.Context(), h.def, testClientSecret, "alice",
-		q.Get("state"), q.Get("code"), testRedirectURI); err == nil {
+	if _, _, err := h.flow.Complete(t.Context(), h.def, testClientSecret,
+		q.Get("state"), q.Get("code"), testRedirectURI, bindingFor("alice")); err == nil {
 		t.Fatal("a cancelled authorization produced a grant")
 	}
 }
@@ -456,13 +503,13 @@ func TestBeginRefusesAConnectorWithNoEndpointsOrClient(t *testing.T) {
 
 	noEndpoints := h.def
 	noEndpoints.TokenURL = ""
-	if _, err := h.flow.Begin(noEndpoints, testClientSecret, "alice", testRedirectURI); err == nil {
+	if _, err := h.flow.Begin(noEndpoints, testClientSecret, started("alice"), testRedirectURI); err == nil {
 		t.Error("a connector with no token endpoint began a flow")
 	}
 
 	noClient := h.def
 	noClient.ClientID = ""
-	_, err := h.flow.Begin(noClient, testClientSecret, "alice", testRedirectURI)
+	_, err := h.flow.Begin(noClient, testClientSecret, started("alice"), testRedirectURI)
 	if err == nil {
 		t.Fatal("a connector with no client id began a flow")
 	}
@@ -475,7 +522,7 @@ func TestBeginRefusesAConnectorWithNoEndpointsOrClient(t *testing.T) {
 func TestAbandonedFlowsAreSweptOut(t *testing.T) {
 	h := newHarness(t)
 	for i := 0; i < 5; i++ {
-		if _, err := h.flow.Begin(h.def, testClientSecret, "alice", testRedirectURI); err != nil {
+		if _, err := h.flow.Begin(h.def, testClientSecret, started("alice"), testRedirectURI); err != nil {
 			t.Fatal(err)
 		}
 	}
