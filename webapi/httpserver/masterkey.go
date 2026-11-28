@@ -80,15 +80,35 @@ func signingKEKs(cfg *config.Config) ([]crypt.KEK, error) {
 // nothing to key an envelope with, and the caller must do without whatever
 // the master would have protected rather than inventing a key that any
 // reader of the database could also derive.
+//
+// Load, open-or-generate and save are one transaction, so two servers
+// starting together on a fresh database cannot each mint a master. (The
+// loser's insert would have been dropped by ON CONFLICT DO NOTHING while
+// it went on using a master nothing stores.) See inKeySetupTx.
 func openOrCreateMaster(ctx context.Context, db *sql.DB, keks []crypt.KEK) ([]byte, error) {
 	if db == nil || len(keks) == 0 {
 		return nil, nil
 	}
-
-	rows, err := loadMasterKeyRows(ctx, db)
+	var master []byte
+	err := inKeySetupTx(ctx, db, func(tx *sql.Tx) error {
+		var err error
+		master, err = openOrCreateMasterIn(ctx, tx, keks)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
+	return master, nil
+}
+
+// openOrCreateMasterIn is openOrCreateMaster's work against q, the setup
+// transaction.
+func openOrCreateMasterIn(ctx context.Context, q sqlQuerier, keks []crypt.KEK) ([]byte, error) {
+	rows, err := loadMasterKeyRows(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	afterKeyRowsRead("master_keys")
 
 	var master []byte
 	switch {
@@ -126,14 +146,14 @@ func openOrCreateMaster(ctx context.Context, db *sql.DB, keks []crypt.KEK) ([]by
 		if err != nil {
 			return nil, fmt.Errorf("wrapping the master key under %q: %w", k.ID, err)
 		}
-		if err := saveMasterKeyRow(ctx, db, row); err != nil {
+		if err := saveMasterKeyRow(ctx, q, row); err != nil {
 			return nil, err
 		}
 	}
 	return master, nil
 }
 
-func loadMasterKeyRows(ctx context.Context, db *sql.DB) ([]crypt.MasterKeyRow, error) {
+func loadMasterKeyRows(ctx context.Context, db sqlQuerier) ([]crypt.MasterKeyRow, error) {
 	rows, err := db.QueryContext(ctx, `SELECT key_id, salt, nonce, wrapped FROM master_keys`)
 	if err != nil {
 		return nil, fmt.Errorf("reading master keys: %w", err)
@@ -154,7 +174,7 @@ func loadMasterKeyRows(ctx context.Context, db *sql.DB) ([]crypt.MasterKeyRow, e
 	return out, nil
 }
 
-func saveMasterKeyRow(ctx context.Context, db *sql.DB, r crypt.MasterKeyRow) error {
+func saveMasterKeyRow(ctx context.Context, db sqlQuerier, r crypt.MasterKeyRow) error {
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO master_keys (key_id, salt, nonce, wrapped, created_at)
 		 VALUES (?, ?, ?, ?, ?)

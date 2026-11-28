@@ -124,7 +124,7 @@ func unwrapDBKEK(rows []dbKEKWrap, keys []crypt.KEK) (dbKEK []byte, opened []boo
 	return dbKEK, opened, nil
 }
 
-func loadDBKEKWraps(ctx context.Context, db *sql.DB) ([]dbKEKWrap, error) {
+func loadDBKEKWraps(ctx context.Context, db sqlQuerier) ([]dbKEKWrap, error) {
 	rows, err := db.QueryContext(ctx, `SELECT key_id, salt, nonce, wrapped FROM db_kek_wraps ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("reading db_kek_wraps: %w", err)
@@ -146,7 +146,7 @@ func loadDBKEKWraps(ctx context.Context, db *sql.DB) ([]dbKEKWrap, error) {
 
 // addDBKEKWraps wraps dbKEK under every key that did not open an
 // existing row and returns the names it added.
-func addDBKEKWraps(ctx context.Context, db *sql.DB, dbKEK []byte, keys []crypt.KEK, opened []bool) ([]string, error) {
+func addDBKEKWraps(ctx context.Context, db sqlQuerier, dbKEK []byte, keys []crypt.KEK, opened []bool) ([]string, error) {
 	var added []string
 	for i, k := range keys {
 		if i < len(opened) && opened[i] {
@@ -168,7 +168,7 @@ func addDBKEKWraps(ctx context.Context, db *sql.DB, dbKEK []byte, keys []crypt.K
 
 // readKEKSalt reports the kek_metadata salt without creating one. A
 // salt is the mark of a database that HTTP_API_KEK_FILE has sealed.
-func readKEKSalt(ctx context.Context, db *sql.DB) ([]byte, error) {
+func readKEKSalt(ctx context.Context, db sqlQuerier) ([]byte, error) {
 	var salt []byte
 	err := db.QueryRowContext(ctx, `SELECT salt FROM kek_metadata WHERE id = 1`).Scan(&salt)
 	if errors.Is(err, sql.ErrNoRows) {
