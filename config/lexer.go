@@ -380,6 +380,25 @@ func (l *Lexer) readMacro() string {
 // A '#' is NOT a comment here: HTCondor only treats '#' as a comment at the
 // start of a line, so a '#' inside a value (e.g. "K = v # note") is literal
 // and kept.
+//
+// A CONTINUATION line that begins with '#' is the one exception, and it does
+// something odd enough to be worth stating outright: it collapses to its LAST
+// character. getline_implementation means to treat such a line as whitespace
+// -- the comment above the code says so -- but implements it as
+// `ptr = end_ptr-1`, which points at the final character rather than past it,
+// and then copies from there. So
+//
+//	+V = a\\
+//	#cde
+//
+// is "ae", not "a" and not "a#cde". An empty comment line keeps the '#'
+// itself, because that is then the last character. Trailing whitespace is
+// trimmed before any of this, so "#  cd  " keeps "d".
+//
+// The clipped character is kept, not dropped, which matters when it is a
+// backslash: the line goes on continuing. HTCondor also clears its in_comment
+// flag here, so the "a comment does not continue" rule applies only to a line
+// that opened the logical line, never to one in the middle of it.
 func (l *Lexer) readUntilNewline() string {
 	l.buf.Reset()
 
@@ -396,6 +415,7 @@ func (l *Lexer) readUntilNewline() string {
 	// an empty continuation line leaves the previous line's last character
 	// as the one tested.
 	lineStart := 0
+	firstLine := true
 	for {
 		for l.ch != '\n' && l.ch != 0 {
 			l.buf.WriteRune(l.ch)
@@ -403,6 +423,23 @@ func (l *Lexer) readUntilNewline() string {
 		}
 		line := l.buf.String()
 		line = line[:lineStart] + strings.TrimRight(line[lineStart:], lineSpace)
+		// Only a line that did NOT open this logical line. In
+		// getline_implementation the test is `line_ptr == buf`, and its
+		// buf holds the whole line from the key onwards, so that is true
+		// for the first physical line and no other -- including when the
+		// first line left nothing behind, as `K = \` does. Testing the
+		// offset here would get that case wrong, because this function's
+		// buffer starts after the '=' and so is empty at that point.
+		if !firstLine && strings.HasPrefix(line[lineStart:], "#") {
+			// The last BYTE, not the last rune: end_ptr-1 is a char*
+			// decrement, so a multi-byte character is cut in half and
+			// HTCondor keeps the trailing byte. Reproduced rather than
+			// tidied -- the value it stores is what the schedd gets.
+			seg := line[lineStart:]
+			line = line[:lineStart] + seg[len(seg)-1:]
+			l.buf.Reset()
+			l.buf.WriteString(line)
+		}
 		if l.ch == 0 || !strings.HasSuffix(line, "\\") {
 			// End of input continues nothing: there is no next line to
 			// join on.
@@ -413,6 +450,7 @@ func (l *Lexer) readUntilNewline() string {
 		l.buf.Reset()
 		l.buf.WriteString(line)
 		lineStart = len(line)
+		firstLine = false
 		l.readChar() // skip the newline
 		for isLineSpace(l.ch) {
 			l.readChar()
