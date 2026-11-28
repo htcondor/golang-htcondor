@@ -535,8 +535,20 @@ func TestCancellationDoesNotTearDownConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.Close()
-	if _, err := held.QueryTable(context.Background(), "jobs", "true", 10); err == nil {
-		t.Error("a checked-out connection survived Close")
+	// Close cancels the connection's context; the transport tears the socket
+	// down when it sees that, which is asynchronous (cedar's stream and the
+	// fake here both watch the context). So the connection must stop working
+	// soon after Close, not on the instant it returns.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := held.QueryTable(context.Background(), "jobs", "true", 10); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Error("a checked-out connection survived Close")
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	heldCloser()
 	read(context.Background(), t, l)
