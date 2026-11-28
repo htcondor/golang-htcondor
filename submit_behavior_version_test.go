@@ -38,7 +38,8 @@ func TestSubmitBehaviorForKnownReleases(t *testing.T) {
 		"26.0.1":                              {},             // 26 LTS, before its boundary
 		"26.0.2":                              backportedOnly, // 26 LTS release that got the backports
 		"26.0.99":                             backportedOnly, // LTS stays without the main-only ones
-		"26.1.0":                              {},             // 26 feature line, before 26.2
+		"26.1.0":                              backportedOnly, // cut AFTER the backports, despite the number
+		"26.1.9":                              backportedOnly, // later on that line
 		"26.2.0":                              newest,         // everything lands here
 		"26.3.0":                              newest,         // later on that line
 		"27.0.0":                              newest,         // a line opened after the changes
