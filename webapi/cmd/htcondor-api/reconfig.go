@@ -684,6 +684,21 @@ var reconfigParams = []reconfigParam{
 	// bound once, and the advertised address is computed from it then.
 	fromKnob(knobs.SharedPort.Knob),
 	fromKnob(knobs.SharedPortAddress.Knob),
+	// Settings with no siblings. All restart-required: each is read
+	// once into the Handler or into a client built at startup. Listed
+	// so a change to any of them says so rather than being ignored.
+	fromKnob(knobs.Advertise.Knob),
+	fromKnob(knobs.CreddAddress.Knob),
+	fromKnob(knobs.DBMirrorTokenSubject.Knob),
+	fromKnob(knobs.DBPath.Knob),
+	fromKnob(knobs.EnableMCP.Knob),
+	fromKnob(knobs.MetricsPublic.Knob),
+	fromKnob(knobs.OAuth2RevocationOracles.Knob),
+	fromKnob(knobs.RequiredCredentials.Knob),
+	fromKnob(knobs.RESTStats.Knob),
+	fromKnob(knobs.SuperuserFallbackIdentity.Knob),
+	fromKnob(knobs.TemplateGlobalPath.Knob),
+	fromKnob(knobs.UpstreamRefresh.Knob),
 
 	// Placement onboarding, read when the handler is built.
 	{name: "HTTP_API_PLACEMENT_IDENTITY_CLAIMS"},
