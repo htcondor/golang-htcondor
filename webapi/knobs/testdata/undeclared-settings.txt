@@ -12,10 +12,6 @@
 # parameter name from, and some are labels passed to a function for its
 # messages. Those come off the list by not being spelled by hand either,
 # not by being declared.
-HTTP_API_POOL_QUERY_EXTRA_ATTRS
-HTTP_API_POOL_QUERY_IDENTITY
-HTTP_API_PROJECT_LEADS_FILE
-HTTP_API_PROJECT_LEADS_GROUP
 HTTP_API_SUPERUSER_GROUP
 HTTP_API_WEBUI_ADMIN_GROUP
 HTTP_API_WEBUI_APP_ONLY_GROUP

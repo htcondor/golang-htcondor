@@ -398,11 +398,11 @@ var reconfigParams = []reconfigParam{
 	// that started without it. The file is also re-read unconditionally
 	// in reconfigure(), since editing it is the usual reason to send one.
 	{
-		name:  "HTTP_API_PROJECT_LEADS_FILE",
+		name:  knobs.ProjectLeadsFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetProjectLeadsFile(v) },
 	},
 	{
-		name:  "HTTP_API_PROJECT_LEADS_GROUP",
+		name:  knobs.ProjectLeadsGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetProjectLeadsGroup(v) },
 	},
 
@@ -622,8 +622,8 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.ServiceKeyMaxLifetime.Knob),
 
 	// Pool query policy, compiled into the attribute allowlist at startup.
-	{name: "HTTP_API_POOL_QUERY_IDENTITY"},
-	{name: "HTTP_API_POOL_QUERY_EXTRA_ATTRS"},
+	fromKnob(knobs.PoolQueryIdentity.Knob),
+	fromKnob(knobs.PoolQueryExtraAttrs.Knob),
 
 	// Submit-time policy, compiled into the submit policy at startup.
 	fromKnob(knobs.SubmitFileDefaults.Knob),
@@ -826,10 +826,10 @@ func (w *reconfigWatcher) reconfigure(cfg *config.Config) {
 
 	// Same for the project leads file: its contents live outside the
 	// configuration, so a diff of the path cannot see an edit to it.
-	if path := configValue(cfg, "HTTP_API_PROJECT_LEADS_FILE"); path != "" {
-		if !slices.Contains(applied, "HTTP_API_PROJECT_LEADS_FILE") {
+	if path := configValue(cfg, knobs.ProjectLeadsFile.Name()); path != "" {
+		if !slices.Contains(applied, knobs.ProjectLeadsFile.Name()) {
 			w.srv.SetProjectLeadsFile(path)
-			applied = append(applied, "HTTP_API_PROJECT_LEADS_FILE")
+			applied = append(applied, knobs.ProjectLeadsFile.Name())
 		}
 	}
 

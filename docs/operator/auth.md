@@ -684,8 +684,8 @@ does, and while it is on may act on other users' jobs whose `ProjectName` is P
 
 | Config | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_PROJECT_LEADS_FILE` | *(unset)* | File naming each project's leads (format below). |
-| `HTTP_API_PROJECT_LEADS_GROUP` | *(unset)* | Group-name pattern containing `{project}`: members of the group it names for P lead P. |
+| [`HTTP_API_PROJECT_LEADS_FILE`](config.md#http_api_project_leads_file) | *(unset)* | File naming each project's leads (format below). |
+| [`HTTP_API_PROJECT_LEADS_GROUP`](config.md#http_api_project_leads_group) | *(unset)* | Group-name pattern containing `{project}`: members of the group it names for P lead P. |
 
 The file has one project per line, then its leads, separated by whitespace or
 commas. A lead starting with `%` is a group (the sudoers convention); anything

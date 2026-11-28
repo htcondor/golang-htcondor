@@ -1536,6 +1536,56 @@ so it is separate from how this server reaches the schedd.
 
 See [Placement](placement.md).
 
+### `HTTP_API_POOL_QUERY_EXTRA_ATTRS`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Machine attributes to add to the allowlist used under "restricted". It
+is an allowlist rather than a list to strip, because a site advertises
+whatever it likes through STARTD_ATTRS and no denylist could be
+complete; an attribute nobody listed is withheld, which is the safe
+direction to be wrong in. Has no effect under the other two modes.
+
+See [Pool queries and other users'
+identities](agents.md#pool-queries-and-other-users-identities).
+
+### `HTTP_API_POOL_QUERY_IDENTITY`
+
+**String.** Unset is "open": every authorized caller reads what condor_status would show them, so upgrading changes nothing until this is set. Changing it needs a restart.
+
+How much of the pool a caller may read: "open", "restricted" or
+"admin". Restricted confines callers WITHOUT the cross-user read
+privilege to attributes that describe machines rather than the people
+on them; admin requires that privilege for any pool query at all. A
+value this server does not understand restricts pool queries to
+administrators until it is corrected, rather than falling back to
+open: this setting exists to withhold data, so a typo that left the
+pool readable is the one failure that matters. Refusing is noticed and
+fixed in minutes; quietly publishing identities is not noticed at all.
+
+See [Pool queries and other users'
+identities](agents.md#pool-queries-and-other-users-identities).
+
+### `HTTP_API_PROJECT_LEADS_FILE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A file naming each project's leads. Re-read when it changes and on a
+reconfigure, since editing it is the usual reason to send one.
+
+See [Project leads](auth.md#project-leads).
+
+### `HTTP_API_PROJECT_LEADS_GROUP`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A group-name pattern containing {project}, such as "{project}-leads":
+members of the group it names for a project lead that project. A
+pattern rather than a list, which is why it is one setting and not a
+groups-and-users pair.
+
+See [Project leads](auth.md#project-leads).
+
 ### `HTTP_API_READ_TIMEOUT`
 
 **Duration.** Default `30s`. Changing it needs a restart.
@@ -2356,8 +2406,6 @@ each one.
 | --- | --- |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
-| `HTTP_API_PROJECT_LEADS_FILE` | File naming each project's leads, who may use superuser mode on jobs whose `ProjectName` they lead. Re-read when it changes and on SIGHUP. See [Project leads](auth.md#project-leads). |
-| `HTTP_API_PROJECT_LEADS_GROUP` | Group-name pattern containing `{project}`, e.g. `{project}-leads`; members of the group it names for a project lead that project. Reloaded on SIGHUP. See [Project leads](auth.md#project-leads). |
 | `PRIVATE_NETWORK_NAME` | This host's private network name. When it equals a daemon's advertised `PrivNet`, that daemon is dialed directly instead of through its CCB broker. Defaults to `$(FULL_HOSTNAME)`, as in C++. See [Reaching jobs behind CCB](networking.md). |
 | `HOST_ALIAS` | The host name a client verifies this server's SSL certificate against, published as `alias=` on the advertised address. Defaults to `$(FULL_HOSTNAME)`, as in C++. Behind a shared port the address itself carries only the shared-port server's IP, and HTCondor host certificates have no IP SANs, so without the alias SSL authentication from another host fails the certificate check. Set it only when the certificate names something else — a load balancer, a CNAME. |
 

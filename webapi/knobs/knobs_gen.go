@@ -1380,6 +1380,52 @@ var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUES
 var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
 	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
 
+// PoolQueryExtraAttrs is HTTP_API_POOL_QUERY_EXTRA_ATTRS.
+//
+// Machine attributes to add to the allowlist used under "restricted".
+// It is an allowlist rather than a list to strip, because a site
+// advertises whatever it likes through STARTD_ATTRS and no denylist
+// could be complete; an attribute nobody listed is withheld, which is
+// the safe direction to be wrong in. Has no effect under the other two
+// modes. See "Pool queries and other users' identities" in the
+// operator guide.
+var PoolQueryExtraAttrs = config.DefineList("HTTP_API_POOL_QUERY_EXTRA_ATTRS", nil, config.Startup,
+	"Machine attributes to add to the allowlist used under \"restricted\". It is an allowlist rather than a list to strip, because a site advertises whatever it likes through STARTD_ATTRS and no denylist could be complete; an attribute nobody listed is withheld, which is the safe direction to be wrong in. Has no effect under the other two modes. See \"Pool queries and other users' identities\" in the operator guide.")
+
+// PoolQueryIdentity is HTTP_API_POOL_QUERY_IDENTITY.
+//
+// How much of the pool a caller may read: "open", "restricted" or
+// "admin". Restricted confines callers WITHOUT the cross-user read
+// privilege to attributes that describe machines rather than the
+// people on them; admin requires that privilege for any pool query at
+// all. A value this server does not understand restricts pool queries
+// to administrators until it is corrected, rather than falling back to
+// open: this setting exists to withhold data, so a typo that left the
+// pool readable is the one failure that matters. Refusing is noticed
+// and fixed in minutes; quietly publishing identities is not noticed
+// at all. See "Pool queries and other users' identities" in the
+// operator guide.
+var PoolQueryIdentity = config.DefineString("HTTP_API_POOL_QUERY_IDENTITY", "", config.Startup,
+	"How much of the pool a caller may read: \"open\", \"restricted\" or \"admin\". Restricted confines callers WITHOUT the cross-user read privilege to attributes that describe machines rather than the people on them; admin requires that privilege for any pool query at all. A value this server does not understand restricts pool queries to administrators until it is corrected, rather than falling back to open: this setting exists to withhold data, so a typo that left the pool readable is the one failure that matters. Refusing is noticed and fixed in minutes; quietly publishing identities is not noticed at all. See \"Pool queries and other users' identities\" in the operator guide.")
+
+// ProjectLeadsFile is HTTP_API_PROJECT_LEADS_FILE.
+//
+// A file naming each project's leads. Re-read when it changes and on a
+// reconfigure, since editing it is the usual reason to send one. See
+// "Project leads" in the operator guide.
+var ProjectLeadsFile = config.DefineString("HTTP_API_PROJECT_LEADS_FILE", "", config.Reconfig,
+	"A file naming each project's leads. Re-read when it changes and on a reconfigure, since editing it is the usual reason to send one. See \"Project leads\" in the operator guide.")
+
+// ProjectLeadsGroup is HTTP_API_PROJECT_LEADS_GROUP.
+//
+// A group-name pattern containing {project}, such as
+// "{project}-leads": members of the group it names for a project lead
+// that project. A pattern rather than a list, which is why it is one
+// setting and not a groups-and-users pair. See "Project leads" in the
+// operator guide.
+var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", config.Reconfig,
+	"A group-name pattern containing {project}, such as \"{project}-leads\": members of the group it names for a project lead that project. A pattern rather than a list, which is why it is one setting and not a groups-and-users pair. See \"Project leads\" in the operator guide.")
+
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
 // How long a request may take to arrive in full, as a Go duration. A
@@ -2493,6 +2539,10 @@ var All = []config.Knob{
 	PlacementPrefillDomains.Knob,
 	PlacementRequestRetention.Knob,
 	PlacementScheddHost.Knob,
+	PoolQueryExtraAttrs.Knob,
+	PoolQueryIdentity.Knob,
+	ProjectLeadsFile.Knob,
+	ProjectLeadsGroup.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,

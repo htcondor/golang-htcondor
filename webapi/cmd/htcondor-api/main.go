@@ -1910,18 +1910,18 @@ func loadMCPConfig(cfg *config.Config, listenAddrFromConfig string, webUIEnabled
 	// a typo that left the pool open would be the one failure that
 	// matters; refusing pool queries outright is noticed and fixed in
 	// minutes, while quietly publishing identities is not noticed at all.
-	if v, ok := cfg.Get("HTTP_API_POOL_QUERY_IDENTITY"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := cfg.Get(knobs.PoolQueryIdentity.Name()); ok && strings.TrimSpace(v) != "" {
 		mode, err := poolpolicy.ParseMode(v)
 		if err != nil {
 			mode = poolpolicy.ModeAdmin
 			logger.Error(logging.DestinationHTTP,
-				"HTTP_API_POOL_QUERY_IDENTITY is not a value this server understands; "+
+				knobs.PoolQueryIdentity.Name()+" is not a value this server understands; "+
 					"pool queries are restricted to administrators until it is corrected",
 				"value", v, "error", err)
 		}
 		config.poolQueryMode = mode
 	}
-	if v, ok := cfg.Get("HTTP_API_POOL_QUERY_EXTRA_ATTRS"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := cfg.Get(knobs.PoolQueryExtraAttrs.Name()); ok && strings.TrimSpace(v) != "" {
 		config.poolQueryExtraAttrs = splitCommaList(v)
 	}
 
@@ -2572,8 +2572,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Project leads: superuser mode confined to the jobs of the projects a
 	// session leads. Either may be set without the other, and without
 	// HTTP_API_SUPERUSER_GROUP.
-	projectLeadsFile, _ := cfg.Get("HTTP_API_PROJECT_LEADS_FILE")
-	projectLeadsGroup, _ := cfg.Get("HTTP_API_PROJECT_LEADS_GROUP")
+	projectLeadsFile, _ := cfg.Get(knobs.ProjectLeadsFile.Name())
+	projectLeadsGroup, _ := cfg.Get(knobs.ProjectLeadsGroup.Name())
 
 	// Create logger with reasonable defaults for unprivileged operation.
 	// Assigning to the OUTER `logger` (declared at the top of the
