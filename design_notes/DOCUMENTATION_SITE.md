@@ -2,10 +2,13 @@
 
 ## Status
 
-In progress. Stages 1a and 1b are built, stage 2 is most of the way
-through its conversion, and stage 3 is done out of order because it
-depended on nothing. Each stage below is meant to land on its own and
-be useful before the next one starts.
+In progress. Stages 1a, 1b, 2, 3 and 6 are built; stage 4 is the live
+one and stage 5 has not started. Each stage below is meant to land on
+its own and be useful before the next one starts.
+
+Stage 2 is finished: every setting the server reads is declared, the
+frozen inventory of undeclared names is empty, and what remains of that
+stage is maintenance rather than conversion.
 
 Stage 1a, as built: `docs/` is three audience directories, every page
 carries `title`/`audience`/`order` front matter, `docs/nav.json` is
@@ -596,13 +599,35 @@ stage and deliberately so: it covered a fraction when it landed -- 22
 declared settings of roughly 240 -- but from here every setting
 converted documents itself.
 
-Where that stands: 99 settings are declared and 111 names are still
-read as string literals outside generated code. Of the settings the
-server reads, **none is undocumented any more** -- the two names a
-census still turns up, HTTP_API_WEBUI_PRIVACY and HTTP_API_WEBUI_TERMS,
-are labels handed to resolvePolicy for its messages rather than
-settings anything looks up, and the real pair is _FILE and _URL, both
-of which the reference carries.
+**Where that ended: zero.** Every setting the server reads is declared,
+and `testdata/undeclared-settings.txt` is empty. The count went 121 to
+0 over about twenty batches, each one a stack rung.
+
+The two names an earlier census turned up, HTTP_API_WEBUI_PRIVACY and
+HTTP_API_WEBUI_TERMS, were never settings: they were stems handed to
+resolvePolicy to build its warning text, so an operator who mistyped
+HTTP_API_WEBUI_PRIVACY_FILE was told the right name only by accident of
+concatenation. resolvePolicy now takes the two real names and the stems
+are gone.
+
+What the batches found along the way is in "What the conversion keeps
+finding in shipped artifacts" below. The short version is that the
+conversion paid for itself several times over in defects that had
+nothing to do with documentation: three hand-rolled list splitters each
+duplicating config.ParseList with a different set of separators, ~70
+settings absent from reconfigParams so that changing one was neither
+applied nor reported, and an authorization bug in which
+HTTP_API_WEBUI_ADMIN_GROUP silently carried cross-user read and write
+over every user's jobs.
+
+Two ratchet blind spots are worth recording because neither is fixed:
+TestNoDeclaredSettingIsAlsoSpelledByHand matches a name only when the
+closing quote follows it immediately, so a name inside a longer error
+string is invisible to it; and TestNoKnobIsDocumentedTwice reads
+docs/operator/config.md and no other page, so the second description
+every operator page carries is unchecked. The second is deliberate --
+see the duplication rule in AGENTS.md -- but "deliberate" and
+"unchecked" are different things.
 
 The lint this stage planned did not happen and is not going to. Two
 tests do its work without a golangci-lint plugin and with failure
@@ -721,6 +746,26 @@ watch may already be registered and a retry would make a second. Every
 capability the page names was checked against the tools the server
 actually registers, and every limit against a setting a site really
 has.
+
+`user/workflows.md` is the second page written rather than moved, and it
+came out of the knob conversion rather than from a survey: declaring
+HTTP_API_DAGMAN_PATH and HTTP_API_DAGMAN_ENVIRONMENT meant looking for
+the user page they support, and there was none. DAG submission is a
+first-class surface here -- POST /api/v1/jobs/dag and the submit_dag
+tool -- with operator settings documented and nothing telling a user it
+existed.
+
+It is written to what this access point decides rather than to the DAG
+language, which is HTCondor's and documented there. The parts that are
+this server's own are the ones a user cannot guess: that a workflow's
+sandbox is spooled ONCE so the request boundary is the sandbox boundary
+and a second upload is silently dropped; that multipart is not a
+convenience but the only shape in which a large shared input reaches a
+workflow at all, uploaded once and named by basename from every node;
+that the 1 MiB inline ceiling counts the DAG and its text files but not
+a streamed upload; and that node output comes back to the workflow's
+spool rather than to the node sandboxes, which is the one place nobody
+thinks to look once the node jobs are gone.
 
 **5. Screenshots.**
 

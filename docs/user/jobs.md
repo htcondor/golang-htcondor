@@ -264,6 +264,7 @@ what these endpoints do.
 
 ## Where to go next
 
+- [Running a workflow](workflows.md) — a graph of jobs that depend on each other
 - [Working with an AI assistant](assistant.md) — doing all of the above by asking
 - [Shell access over SSH](ssh.md) — getting a terminal inside a running job
 - [Files and jobs over SFTP](files.md) — the same work without an HTTP client

@@ -182,6 +182,8 @@ contents:
 
   - src: docs/user/jobs.md
     dst: /usr/share/doc/htcondor-api/user/jobs.md
+  - src: docs/user/workflows.md
+    dst: /usr/share/doc/htcondor-api/user/workflows.md
     type: doc
     file_info:
       mode: 0644

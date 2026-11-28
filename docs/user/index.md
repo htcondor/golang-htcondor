@@ -11,6 +11,7 @@ interface, its chat assistant, or the REST API — and who administer
 nothing.
 
 - [Submitting and watching a job](jobs.md) — the REST API from the point of view of somebody running jobs on it.
+- [Running a workflow](workflows.md) — a graph of jobs with dependencies, retries and pre/post scripts, submitted in one request.
 - [Working with an AI assistant](assistant.md) — connecting one, what it may do as you, and what to watch for.
 - [Interactive sessions](interactive.md) — a terminal, a notebook or VS Code on a machine in the pool.
 - [Shell access over SSH](ssh.md) — getting a terminal inside a running job, and certificates for scripts.
