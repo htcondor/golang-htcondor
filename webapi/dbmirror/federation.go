@@ -11,6 +11,8 @@ import (
 	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // HubConstraint selects a federation hub's collector ad: only a hub
@@ -155,7 +157,11 @@ func (l *Locator) ClientFor(ctx context.Context, info *Info) (*dbrpc.Client, fun
 	if l == nil || l.cfg == nil {
 		return nil, nil, fmt.Errorf("no HTCondor config for htcondordb authentication")
 	}
-	c, closer, _, err := l.checkout(ctx, info.Address)
+	// Traced as Client's checkout is.
+	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.client", trace.SpanKindInternal)
+	defer span.End()
+	c, closer, reused, err := l.checkout(ctx, info.Address)
+	endClientSpan(span, reused, err)
 	if err != nil {
 		return nil, nil, err
 	}

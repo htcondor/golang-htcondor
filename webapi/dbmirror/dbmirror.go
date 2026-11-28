@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // SessionCommand is htcondordb's DBSession CEDAR command
@@ -39,6 +42,9 @@ import (
 // duplicated here so webapi need not depend on the htcondordb module,
 // matching how htcondordb/kafkasync duplicates it.
 const SessionCommand = 74000
+
+// tracerScope names this package's spans.
+const tracerScope = "github.com/htcondor/golang-htcondor/webapi/dbmirror"
 
 // AdType is the MyType an htcondordb daemon advertises to the collector.
 const AdType = "HTCondorDB"
@@ -523,20 +529,37 @@ func (l *Locator) Health() Health {
 // The collector is the only source of a mirror's freshness, which is
 // what every routing decision turns on, so discovery goes through it
 // even when Options.Address pins where to connect.
+//
+// Traced as dbmirror.discover, with dbmirror.discover.cached saying
+// whether the answer came from the cache or the collector was asked.
 func (l *Locator) Discover(ctx context.Context) (*Info, error) {
+	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.discover", trace.SpanKindInternal)
+	defer span.End()
+	info, cached, err := l.discoverCached(ctx)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.Bool("dbmirror.discover.cached", cached))
+		tracing.SetError(span, err)
+	}
+	return info, err
+}
+
+// discoverCached is Discover, also reporting whether the answer was the
+// cached one.
+func (l *Locator) discoverCached(ctx context.Context) (info *Info, cached bool, err error) {
 	if l == nil || l.collector == nil {
-		return nil, fmt.Errorf("no collector configured for htcondordb discovery")
+		return nil, false, fmt.Errorf("no collector configured for htcondordb discovery")
 	}
 	l.mu.Lock()
 	if l.info != nil && time.Since(l.infoAt) < InfoTTL &&
 		(!l.infoRefused || time.Since(l.lastTry) < rediscoverAfterDialFailure) {
 		info := l.info
 		l.mu.Unlock()
-		return info, nil
+		return info, true, nil
 	}
 	l.mu.Unlock()
 
-	return l.refresh(ctx)
+	info, err = l.refresh(ctx)
+	return info, false, err
 }
 
 // rediscoverAfterDialFailure is RediscoverAfterDialFailure, a variable
@@ -804,13 +827,38 @@ func classadStringLit(v string) string {
 // transport failed, or whose caller's ctx ended before the closer ran, is
 // closed instead of reused. ctx bounds the dial and every call made with it,
 // but its cancellation never closes a connection out from under anyone.
+//
+// Traced as dbmirror.client, with dbmirror.conn.reused saying whether a
+// pooled connection was reused, over dbmirror.discover, dbmirror.mint_token
+// and, only when a connection is dialed, dbmirror.security_config and
+// cedar.dial. The requests made on the client are the caller's to trace.
 func (l *Locator) Client(ctx context.Context) (*dbrpc.Client, func(), *Info, error) {
+	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.client", trace.SpanKindInternal)
+	defer span.End()
+	c, closer, info, reused, err := l.client(ctx)
+	endClientSpan(span, reused, err)
+	return c, closer, info, err
+}
+
+// endClientSpan records how a dbmirror.client span's checkout went.
+func endClientSpan(span trace.Span, reused bool, err error) {
+	if !span.IsRecording() {
+		return
+	}
+	if err == nil {
+		span.SetAttributes(attribute.Bool("dbmirror.conn.reused", reused))
+	}
+	tracing.SetError(span, err)
+}
+
+// client is Client, also reporting whether the connection was reused.
+func (l *Locator) client(ctx context.Context) (*dbrpc.Client, func(), *Info, bool, error) {
 	info, err := l.Discover(ctx)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	if l.cfg == nil {
-		return nil, nil, nil, fmt.Errorf("no HTCondor config for htcondordb authentication")
+		return nil, nil, nil, false, fmt.Errorf("no HTCondor config for htcondordb authentication")
 	}
 	l.conns.noteAddress(info.Address)
 	c, closer, reused, err := l.checkout(ctx, info.Address)
@@ -823,12 +871,12 @@ func (l *Locator) Client(ctx context.Context) (*dbrpc.Client, func(), *Info, err
 			}
 			l.mu.Unlock()
 		}
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	if !reused {
 		l.recordDial(nil)
 	}
-	return c, closer, info, nil
+	return c, closer, info, reused, nil
 }
 
 // checkout takes a pooled connection to address for the identity this
@@ -837,25 +885,39 @@ func (l *Locator) checkout(ctx context.Context, address string) (*dbrpc.Client, 
 	// The token is minted for every request, not only for a dial: it is
 	// what says which identity the request would have connected as, and
 	// so which connections it may reuse.
-	token := l.mintToken(ctx)
+	token := l.tracedMintToken(ctx)
 	key := connKey{address: address, identity: identityKey(token)}
 	return l.conns.get(ctx, key, func(ctx, connCtx context.Context) (dbrpc.MsgConn, map[string]string, error) {
 		return l.dialSession(ctx, connCtx, address, token)
 	})
 }
 
+// tracedMintToken is mintToken traced as dbmirror.mint_token, with
+// dbmirror.token saying whether a token came back.
+func (l *Locator) tracedMintToken(ctx context.Context) string {
+	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.mint_token", trace.SpanKindInternal)
+	defer span.End()
+	token := l.mintToken(ctx)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.Bool("dbmirror.token", token != ""))
+	}
+	return token
+}
+
 // dialSession opens one authenticated DBSession to address, presenting token
 // ("" offers only the configuration's own methods). ctx bounds the dial;
 // the returned connection does its I/O under connCtx.
+//
+// Traced as dbmirror.security_config and cedar.dial, under ctx's span.
 func (l *Locator) dialSession(ctx, connCtx context.Context, address, token string) (dbrpc.MsgConn, map[string]string, error) {
 	if l.dialHook != nil {
 		return l.dialHook(ctx, connCtx, address, token)
 	}
-	sec, err := l.sessionSecurityConfig(ctx, address, token)
+	sec, err := l.tracedSessionSecurityConfig(ctx, address, token)
 	if err != nil {
 		return nil, nil, err
 	}
-	cl, err := htcondor.DialSinful(ctx, address, sec, nil)
+	cl, err := dialTraced(ctx, address, sec)
 	if err != nil {
 		return nil, nil, &dialError{fmt.Errorf("connecting to htcondordb at %s: %w", address, err)}
 	}
@@ -870,6 +932,79 @@ type cedarSession struct {
 }
 
 func (s cedarSession) Close() error { return s.cl.Close() }
+
+// tracedSessionSecurityConfig is sessionSecurityConfig traced as
+// dbmirror.security_config: reading the SEC_* configuration a dial
+// negotiates with.
+func (l *Locator) tracedSessionSecurityConfig(ctx context.Context, address, token string) (*security.SecurityConfig, error) {
+	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.security_config", trace.SpanKindInternal)
+	defer span.End()
+	sec, err := l.sessionSecurityConfig(ctx, address, token)
+	tracing.SetError(span, err)
+	return sec, err
+}
+
+// dialTraced is htcondor.DialSinful traced as cedar.dial: the TCP
+// connection and the CEDAR security handshake. The span names the peer
+// (server.address, server.port, and whether the address goes through a
+// shared port) and, once connected, how the session was set up:
+// cedar.session.resumed is whether a cached security session was resumed
+// rather than a full handshake run, and cedar.auth.method the
+// authentication method the session carries.
+func dialTraced(ctx context.Context, address string, sec *security.SecurityConfig) (*cedarclient.HTCondorClient, error) {
+	ctx, span := tracing.Start(ctx, tracerScope, "cedar.dial", trace.SpanKindClient)
+	defer span.End()
+	if span.IsRecording() {
+		host, port, sharedPort := sinfulEndpoint(address)
+		attrs := []attribute.KeyValue{
+			attribute.String("server.address", host),
+			attribute.Bool("cedar.shared_port", sharedPort),
+			attribute.Int("cedar.command", sec.Command),
+		}
+		if port > 0 {
+			attrs = append(attrs, attribute.Int("server.port", port))
+		}
+		span.SetAttributes(attrs...)
+	}
+	cl, err := htcondor.DialSinful(ctx, address, sec, nil)
+	if span.IsRecording() {
+		if neg := negotiationOf(cl); neg != nil {
+			span.SetAttributes(
+				attribute.Bool("cedar.session.resumed", neg.SessionResumed),
+				attribute.String("cedar.auth.method", string(neg.NegotiatedAuth)),
+			)
+		}
+		tracing.SetError(span, err)
+	}
+	return cl, err
+}
+
+// negotiationOf is cl's security negotiation, nil for no client or one
+// that never handshook.
+func negotiationOf(cl *cedarclient.HTCondorClient) *security.SecurityNegotiation {
+	if cl == nil {
+		return nil
+	}
+	return cl.GetSecurityNegotiation()
+}
+
+// sinfulEndpoint is the host and port a sinful string connects to, and
+// whether it names a shared-port endpoint behind them. port is 0 when the
+// address has none that parses.
+func sinfulEndpoint(addr string) (host string, port int, sharedPort bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(addr), "<")
+	s = strings.TrimSuffix(s, ">")
+	if i := strings.IndexByte(s, '?'); i >= 0 {
+		sharedPort = strings.Contains(s[i+1:], "sock=")
+		s = s[:i]
+	}
+	h, p, err := net.SplitHostPort(s)
+	if err != nil {
+		return s, 0, sharedPort
+	}
+	port, _ = strconv.Atoi(p)
+	return h, port, sharedPort
+}
 
 // RecordDialForTest records a connection outcome without dialing, so a
 // test can exercise the reporting path. Not for production use: Client

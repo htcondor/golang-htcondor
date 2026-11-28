@@ -14,6 +14,7 @@ package tracing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -23,12 +24,14 @@ import (
 	"github.com/PelicanPlatform/classad/dbrpc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // ServiceName is the service.name every span from this server carries.
@@ -174,4 +177,48 @@ func DBRPCTraceContext(ctx context.Context) (dbrpc.TraceContext, bool) {
 		SpanID:  sc.SpanID(),
 		Flags:   byte(sc.TraceFlags()),
 	}, true
+}
+
+// noSpan is what Start returns when tracing is off. A package variable so
+// returning it converts nothing to an interface.
+var noSpan trace.Span = noop.Span{}
+
+// Start starts a span named name, as a child of the span ctx carries,
+// from the tracer for scope (the instrumenting package's import path).
+//
+// Off (Enabled false) it returns ctx itself and a span that records
+// nothing, and allocates nothing, so a server without tracing pays one
+// atomic load for each span site. On, every call starts a real span,
+// recording or not as the sampler decided; a caller builds attributes
+// only when the span IsRecording.
+//
+// The tracer is taken from the global provider on every call rather than
+// held in a package variable: a tracer obtained from the global provider
+// before one is installed delegates to the FIRST provider ever installed,
+// and keeps doing so when another replaces it.
+func Start(ctx context.Context, scope, name string, kind trace.SpanKind) (context.Context, trace.Span) {
+	if !Enabled() {
+		return ctx, noSpan
+	}
+	return otel.GetTracerProvider().Tracer(scope).Start(ctx, name, trace.WithSpanKind(kind))
+}
+
+// SetError marks span as failed by err without exporting err's text: an
+// error from a query can echo its constraint, and one from a connection
+// its credential's subject. The status carries no description, and
+// error.type is a coarse class. A nil err, or a span that is not
+// recording, is left alone.
+func SetError(span trace.Span, err error) {
+	if err == nil || !span.IsRecording() {
+		return
+	}
+	class := "error"
+	switch {
+	case errors.Is(err, context.Canceled):
+		class = "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		class = "deadline_exceeded"
+	}
+	span.SetAttributes(semconv.ErrorTypeKey.String(class))
+	span.SetStatus(codes.Error, "")
 }
