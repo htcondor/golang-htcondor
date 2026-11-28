@@ -116,10 +116,8 @@ func NewAnthropicClient(cfg AnthropicConfig) (*AnthropicClient, error) {
 	if strings.TrimSpace(cfg.APIKeyFile) == "" {
 		return nil, nil
 	}
-	// See seal.LoadMasterKEKFromFile: an operator-staged credential is
-	// typically root-only while the daemon runs as condor, so the open
-	// re-raises if a plain one is refused.
-	f, err := droppriv.OpenMaybeAsRoot(cfg.APIKeyFile)
+	// A credential, so opened as root; see seal.LoadMasterKEKFromFile.
+	f, err := droppriv.OpenAsRoot(cfg.APIKeyFile)
 	if err == nil {
 		defer func() { _ = f.Close() }()
 	}

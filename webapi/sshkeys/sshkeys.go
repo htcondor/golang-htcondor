@@ -222,12 +222,11 @@ func Resolve(ctx context.Context, p Purpose, o Options) (*Key, error) {
 // loadFromFile reads an OpenSSH private key from path.
 //
 // The permission posture matches seal.LoadMasterKEKFromFile, and for
-// the same reasons: opened through droppriv because the HTCondor
-// convention for a credential is root-owned while the daemon runs as
-// condor, and group bits tolerated because kubelet's fsGroup turns a
+// the same reasons: a private key is a credential, so it is opened as
+// root, and group bits are tolerated because kubelet's fsGroup turns a
 // 0400 mounted secret into 0440. World-readable is always wrong.
 func loadFromFile(p Purpose, path string) (*Key, error) {
-	f, err := droppriv.OpenMaybeAsRoot(path)
+	f, err := droppriv.OpenAsRoot(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf(
 			"%s: %s points at %s, which does not exist. This file is never created for you -- "+
