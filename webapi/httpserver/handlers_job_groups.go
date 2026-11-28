@@ -45,12 +45,31 @@ const (
 // jobLookupAttrs is what both endpoints read of the job itself.
 var jobLookupAttrs = slices.Concat(runtimeest.FinishedQueryAttrs, []string{"Args"})
 
-// lookupJob reads one job the caller may see: from the queue, else from
-// history. found is false for a job that is not there or not theirs.
+// lookupJob reads one job the caller may see. found is false for a job
+// that is not there or not theirs.
+//
+// The mirror is asked first, its queue and then its history: a lookup by
+// id is the read it exists to take off the schedd, and asking the
+// schedd's queue first cost a round trip on every page that shows a job.
+// The mirror's queue is used only while JobsDecision finds it caught up
+// and fresh. A job the mirror does not hold -- submitted since its last
+// sync, or the mirror unreachable -- falls through to the schedd's queue
+// and then its history, so a miss costs the old round trips and never a
+// wrong "not found".
 func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc int, projection []string) (*classad.ClassAd, bool, error) {
 	constraint, err := s.jobReadScope(ctx, r, cluster, proc)
 	if err != nil {
 		return nil, false, err
+	}
+	if s.mirrorAllowed(ctx, r) == nil {
+		if s.mirrorQueueFresh(ctx) {
+			if ad, ok := s.mirrorJob(ctx, "jobs", constraint, projection); ok {
+				return ad, true, nil
+			}
+		}
+		if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
+			return ad, true, nil
+		}
 	}
 	ads, _, err := s.getSchedd().QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{Projection: projection, Limit: 1})
 	if err != nil {
@@ -59,7 +78,24 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 	if len(ads) > 0 {
 		return ads[0], true, nil
 	}
-	return s.lookupFinishedJob(ctx, r, constraint, projection)
+	return s.scheddFinishedJob(ctx, constraint, projection)
+}
+
+// mirrorQueueFresh reports whether the mirror's copy of the queue may
+// answer for it now (see dbmirror.JobsDecision).
+func (s *Handler) mirrorQueueFresh(ctx context.Context) bool {
+	info, err := s.dbMirror.Discover(ctx)
+	return err == nil && dbmirror.JobsDecision(info, "").Use
+}
+
+// mirrorJob reads the one row of a mirror table that constraint selects.
+// ok is false when the mirror does not hold it or could not be read.
+func (s *Handler) mirrorJob(ctx context.Context, table, constraint string, projection []string) (*classad.ClassAd, bool) {
+	ads, err := s.mirrorRows(ctx, table, constraint, projection, 1)
+	if err != nil || len(ads) == 0 {
+		return nil, false
+	}
+	return ads[0], true
 }
 
 // lookupFinishedJob is lookupJob's history half: the job constraint
@@ -67,10 +103,15 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 // answer, else the schedd's history.
 func (s *Handler) lookupFinishedJob(ctx context.Context, r *http.Request, constraint string, projection []string) (*classad.ClassAd, bool, error) {
 	if s.mirrorAllowed(ctx, r) == nil {
-		if ads, err := s.mirrorRows(ctx, "history", constraint, projection, 1); err == nil && len(ads) > 0 {
-			return ads[0], true, nil
+		if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
+			return ad, true, nil
 		}
 	}
+	return s.scheddFinishedJob(ctx, constraint, projection)
+}
+
+// scheddFinishedJob reads the job from the schedd's history.
+func (s *Handler) scheddFinishedJob(ctx context.Context, constraint string, projection []string) (*classad.ClassAd, bool, error) {
 	ads, err := s.getSchedd().QueryHistoryWithOptions(ctx, constraint, &htcondor.HistoryQueryOptions{
 		Source: htcondor.HistorySourceJobHistory, Limit: 1, ScanLimit: 200000, Projection: projection, Backwards: true,
 	})
