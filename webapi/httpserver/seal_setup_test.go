@@ -158,7 +158,7 @@ func TestBackfillEncryptsPlaintextRows(t *testing.T) {
 	}
 	logger, _ := logging.New(&logging.Config{OutputPath: "stderr"})
 
-	sealer, migrated, err := setupSealer(context.Background(), db, kekPath, logger)
+	sealer, migrated, err := setupSealer(context.Background(), db, kekPath, nil, logger)
 	if err != nil {
 		t.Fatalf("setupSealer: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestBackfillIdempotent(t *testing.T) {
 	}
 
 	// First run — backfill encrypts the row.
-	_, migrated1, err := setupSealer(context.Background(), db, kekPath, nil)
+	_, migrated1, err := setupSealer(context.Background(), db, kekPath, nil, nil)
 	if err != nil {
 		t.Fatalf("first setupSealer: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestBackfillIdempotent(t *testing.T) {
 	}
 
 	// Second run — same KEK, salt persisted, nothing to do.
-	_, migrated2, err := setupSealer(context.Background(), db, kekPath, nil)
+	_, migrated2, err := setupSealer(context.Background(), db, kekPath, nil, nil)
 	if err != nil {
 		t.Fatalf("second setupSealer: %v", err)
 	}

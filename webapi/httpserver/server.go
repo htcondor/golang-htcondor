@@ -268,8 +268,9 @@ type Config struct {
 	WebUIEnabled bool
 	// DBPath is the unified SQLite database file. See HandlerConfig.DBPath.
 	DBPath string
-	// KEKFilePath enables envelope encryption for long-lived secrets
-	// in the DB. See HandlerConfig.KEKFilePath.
+	// KEKFilePath optionally names the master KEK file for envelope
+	// encryption of long-lived secrets in the DB; without it the signing
+	// keys are used. See HandlerConfig.KEKFilePath.
 	KEKFilePath string
 	// OAuth2DBPath is the legacy name for DBPath; kept for back-compat.
 	OAuth2DBPath string

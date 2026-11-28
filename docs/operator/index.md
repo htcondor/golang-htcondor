@@ -67,10 +67,10 @@ authorization and site policy. The drop-in is `%config(noreplace)`, so
 your edits survive an upgrade and the package's version arrives as
 `.rpmnew`.
 
-The drop-in also documents how to generate the two secrets the server
-needs and that neither the package nor the daemon creates: the
-`HTTP_API_KEK_FILE` and the OAuth2 client secret. See
-[Configure it](#configure-it).
+The drop-in also documents how to generate the two secrets it names and
+that neither the package nor the daemon creates: the `HTTP_API_KEK_FILE`
+and the OAuth2 client secret. See [Configure it](#configure-it) and
+[Sealed secrets](#sealed-secrets); the KEK file is optional.
 
 To build one from the repo — `PKG_ARCH` is a Go arch name, so an RPM
 for either architecture can be built from any host:
@@ -286,7 +286,7 @@ Set these first:
 
 | Knob | Why |
 | --- | --- |
-| `HTTP_API_KEK_FILE` | Master Key Encryption Key, under which the server seals its long-lived secrets. The RPM's drop-in names one, and the daemon then refuses to start until that file exists — neither the package nor the daemon will create it: `openssl rand -hex 32 > <path> && chmod 0600 <path>`. Left unset entirely, those secrets sit in the database in plaintext and startup says so. |
+| `HTTP_API_KEK_FILE` | Optional master Key Encryption Key for the server's long-lived secrets. Unset, the server seals them with a key of its own, wrapped under the HTCondor signing keys; see [Sealed secrets](#sealed-secrets). The RPM's drop-in names one, and the daemon then refuses to start until that file exists — neither the package nor the daemon will create it: `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
 | `HTTP_API_BASE_URL` | The externally-visible URL. OAuth2 redirects and share links are built from it. |
 | `HTTP_API_LISTEN_ADDR` | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`, and the address a browser uses — see [Its own HTTP port](#its-own-http-port). |
 | `HTTP_API_SIGNING_KEY` | Pool signing key, for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
@@ -338,6 +338,43 @@ It runs in **WAL** mode. Two things follow for an operator:
   the mode it got instead -- it will work, but every read will queue behind
   every write, which shows up as unrelated pages stalling for seconds
   whenever something writes.
+
+### Sealed secrets
+
+The long-lived secrets in the database -- the OAuth2 and IDP signing
+keys and HMAC secrets, stored refresh tokens, connector and webhook
+credentials, the SSH gateway's keys -- are encrypted under a database
+key-encryption key (KEK). Where that key comes from:
+
+- **By default, the HTCondor signing keys.** On first start the server
+  generates a random database KEK and stores it wrapped once under each
+  signing key it can read: every key in `SEC_PASSWORD_DIRECTORY`, plus
+  the `HTTP_API_SIGNING_KEY` file (which defaults to
+  `SEC_TOKEN_POOL_SIGNING_KEY_FILE`). Keys are read as root, so the
+  usual root-owned 0600 files work. Any one of those keys opens the
+  database. A signing key added later is wrapped in on the next start,
+  after which an old key can be retired. A copy of the database without
+  a signing key is useless.
+- **`HTTP_API_KEK_FILE`, when set.** The KEK is derived from that file
+  and a per-database salt, as before. If signing keys are readable too,
+  the derived key is also wrapped under them, so the file can later be
+  removed: start once with both, then unset `HTTP_API_KEK_FILE`.
+- **Neither.** With no KEK file and no readable signing key, secrets are
+  stored in plaintext and startup logs a warning.
+
+The server refuses to start rather than invent a new KEK when one
+already exists that it cannot open: a database wrapped under signing
+keys none of which is readable now (the error names the stored keys and
+the available ones), a database sealed with a KEK file that is no longer
+set and was never wrapped under a signing key, a KEK file set on a
+database whose key was generated under the signing keys, or a KEK file
+that does not match the key the signing keys hold. A fresh key would
+make every sealed row unreadable; restoring the missing key or file is
+always the fix.
+
+Rows written in plaintext before a KEK existed are sealed on the first
+start that has one: the OAuth2 and IDP signing keys and HMAC secrets at
+startup, the rest the next time each is written.
 
 Writes are serialized by SQLite to one at a time; reads are not, and do not
 wait for a writer. A writer that finds the lock held waits up to ten seconds

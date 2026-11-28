@@ -557,14 +557,20 @@ func loadLLMConfig(cfg *config.Config) (apiKeyFile, url, model, authScheme, oper
 }
 
 // loadKEKFilePath returns the path of the master KEK file from
-// HTCondor configuration, or "" when no KEK is configured.
+// HTCondor configuration, or "" when no KEK file is configured.
+//
+// The file is optional. Without it the application database's KEK is
+// a random key the server generates once and wraps under the HTCondor
+// signing keys (see httpserver's setupSealer), and only with no
+// readable signing key either are secrets stored in plaintext -- which
+// the handler reports when it finds itself in that case, since only it
+// knows whether a signing key was readable.
 //
 // Only the FILE PATH lives in HTCondor config — HTCondor treats
 // configuration values as public information (any user on the
 // machine can dump them via condor_config_val), so the KEY BYTES
 // must come from a file the operator has separately permission-locked
-// (mode 0600 / 0400). Empty path = encryption disabled, secrets
-// stored in plaintext (back-compat with the pre-KEK schema).
+// (mode 0600 / 0400).
 //
 // The KEK file is never auto-created. The operator generates it
 // out-of-band (`openssl rand -hex 32 > /etc/secrets/kek && chmod 0600 ...`)
@@ -585,8 +591,10 @@ func loadKEKFilePath(cfg *config.Config, logger *logging.Logger) string {
 	path, ok := cfg.Get("HTTP_API_KEK_FILE")
 	if !ok || path == "" {
 		if logger != nil {
-			logger.Warn(logging.DestinationHTTP,
-				"HTTP_API_KEK_FILE is not configured; long-lived secrets (RSA signing keys, HMAC GlobalSecrets) will be stored in the application DB in plaintext. To enable envelope encryption, generate a 32-byte key OUT-OF-BAND (e.g. `openssl rand -hex 32 > /path/to/kek && chmod 0600 /path/to/kek`), stage the file via your secrets mechanism on a path that survives restarts, and set HTTP_API_KEK_FILE to point at it. The server will never create or auto-generate this file.",
+			logger.Info(logging.DestinationHTTP,
+				"HTTP_API_KEK_FILE is not configured; the application database's key-encryption key will be "+
+					"generated once and wrapped under the HTCondor signing keys. Set HTTP_API_KEK_FILE only to "+
+					"supply the key from a file staged out-of-band instead.",
 			)
 		}
 		return ""
@@ -3211,13 +3219,10 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 	demoGatewayHost := knobs.SSHGatewayHost.Get(cfg)
 	demoSSHHostKey := knobs.SSHHostKeyFile.Get(cfg)
 	demoSSHCAKey := knobs.SSHCAKeyFile.Get(cfg)
-	// And the KEK, without which there is no key store to generate the
-	// gateway's host key and CA into: the gateway refuses to start
-	// rather than mint keys it cannot keep. Read here too so that
-	// turning the gateway on in a demo is one setting plus the KEK the
-	// error message already asks for, and not a source change. Demo
-	// mode without it behaves as before, secrets in the clear in a
-	// throwaway database.
+	// And the KEK file, read here too so a demo honours it the way
+	// normal mode does. Without it the demo's own signing keys wrap the
+	// database KEK, which is what gives the gateway a key store to
+	// generate its host key and CA into.
 	demoKEKFile := loadKEKFilePath(cfg, logger)
 
 	// Start condor_master

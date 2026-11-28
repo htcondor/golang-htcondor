@@ -29,7 +29,7 @@ database.
 | --- | --- | --- |
 | `HTTP_API_WEBHOOKS` | `true` | Whether webhooks are offered at all. With `false` the endpoints answer 503 and neither the evaluator nor the delivery worker runs. |
 | `HTTP_API_WEBHOOK_FANOUT_LIMIT` | `500` | The most jobs one subscription may deliver for in a single pass. Past it it sends one summary a day and withholds the per-job deliveries; see [Fan-out](#fan-out). |
-| `HTTP_API_KEK_FILE` | unset | Not webhook-specific, but it is what encrypts the stored destinations. Without it they are stored in the clear, as every other secret on such a deployment is. |
+| `HTTP_API_KEK_FILE` | unset | Not webhook-specific. The stored destinations are sealed under the database KEK, which comes from this file or, unset, from the HTCondor signing keys; see [Sealed secrets](index.md#sealed-secrets). With neither they are stored in the clear, as every other secret on such a deployment is. |
 
 What an operator should know about it:
 

@@ -31,6 +31,19 @@
 // Both ciphertext blobs include a 1-byte version tag so we can
 // migrate to a different cipher suite later without ambiguity.
 //
+// # Without a KEK file: the HTCondor signing keys
+//
+// The KEK file is optional. When it is not configured, htcondor-api
+// generates a random 32-byte DB-instance KEK once and stores it wrapped
+// under each available HTCondor signing key (table db_kek_wraps), the
+// way the session cache and master_keys do; when it is configured and
+// signing keys are available too, the key derived in step 3 is wrapped
+// the same way so the file can later be removed. Either way the
+// resulting key is what New takes, and steps 4 onward are unchanged.
+// That bookkeeping lives with its caller (httpserver's setupSealer),
+// which refuses to start rather than generate a key whenever a KEK
+// already exists that it cannot open.
+//
 // # Operator-managed KEK file: never auto-created
 //
 // This package will never create or write to the KEK file. If

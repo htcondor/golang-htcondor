@@ -49,8 +49,8 @@ var migrationFS embed.FS
 // before sql.Open lazily tries to write.
 //
 // The database holds browser session keys, OAuth2/IDP signing keys and
-// upstream refresh tokens (in plaintext unless HTTP_API_KEK_FILE is
-// set), so Open also makes the file and any existing sidecars mode
+// upstream refresh tokens (in plaintext when there is neither an
+// HTTP_API_KEK_FILE nor a readable HTCondor signing key), so Open also makes the file and any existing sidecars mode
 // 0600 before SQLite sees them; see restrictFileMode.
 func Open(path string) (*sql.DB, error) {
 	return OpenWithWarnings(path, nil)

@@ -56,8 +56,9 @@ honored; the admin pages follow `HTTP_API_WEBUI_ADMIN_GROUP`.
 responses are placement-webapp's byte for byte, including the success body
 `{"access_token": "<token>\n", "expires_in": "<seconds>", "token_type":
 "Placement"}`. A pending request lasts 30 minutes and is polled every 5
-seconds. The approved token is kept, sealed with `HTTP_API_KEK_FILE` when
-one is configured, until the client collects it once; it is then deleted,
+seconds. The approved token is kept, sealed under the database KEK when
+there is one (see [Sealed secrets](index.md#sealed-secrets)), until the
+client collects it once; it is then deleted,
 and expired requests are swept.
 
 **The standard device flow (placement-client).** New clients use this
