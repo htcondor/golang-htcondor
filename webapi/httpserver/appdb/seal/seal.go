@@ -126,15 +126,15 @@ const hkdfInfo = "htcondor-api/db-kek/v1"
 // persisted across restarts; see the package doc for the full
 // rationale.
 func LoadMasterKEKFromFile(path string) ([]byte, error) {
-	// Opened rather than stat'd, and through droppriv, because the
-	// HTCondor convention for a credential is root-owned and
-	// root-readable while the daemon runs as condor. A plain stat of
-	// /etc/condor/htcondor-api/kek then fails with "permission denied"
+	// Opened as root, and opened rather than stat'd, because a
+	// credential is read as root whenever the process can become root.
+	// The HTCondor convention is a root-owned, root-readable file while
+	// the daemon runs as condor, where a plain stat of
+	// /etc/condor/htcondor-api/kek fails with "permission denied"
 	// before any of the checks below get a chance to say anything
-	// useful. OpenMaybeAsRoot re-raises only when the ordinary open is
-	// refused, so a container running unprivileged with a mounted
-	// secret behaves exactly as before.
-	f, err := droppriv.OpenMaybeAsRoot(path)
+	// useful. A process that cannot elevate (a container running
+	// unprivileged with a mounted secret) opens it as itself.
+	f, err := droppriv.OpenAsRoot(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf(
 			"kek file %s does not exist; this package never creates it. "+

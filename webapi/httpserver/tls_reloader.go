@@ -75,23 +75,24 @@ func newCertReloader(certFile, keyFile string, interval time.Duration, logger *l
 
 // read loads and parses the keypair without touching the served state.
 //
-// Through droppriv rather than a plain os.ReadFile, which is the whole
+// Read as root rather than with a plain os.ReadFile, which is the whole
 // reason this is not http.Server.ServeTLS(ln, certFile, keyFile):
 // ServeTLS opens those paths itself under the process's current
-// identity. On an access point the key is root-owned --
-// /etc/pki/tls/private/... is the normal posture -- while the daemon has
-// dropped to the condor account, so the handshake setup would fail at
-// startup with "permission denied", the same way the KEK and the token
-// signing key did before they were routed through droppriv.
+// identity. The private key is a credential, and on an access point it
+// is root-owned -- /etc/pki/tls/private/... is the normal posture --
+// while the daemon has dropped to the condor account. The certificate
+// is not secret, but it is read the same way: the pair is one
+// configured unit, often staged side by side in the same root-only
+// directory, and reading both as root keeps them under one identity.
 //
 // The PEM bytes come back alongside the parsed keypair because that is
 // how refresh tells a renewal from a re-read of the same files.
 func (r *certReloader) read() ([]byte, []byte, *tls.Certificate, error) {
-	certPEM, err := droppriv.ReadFileMaybeAsRoot(r.certFile)
+	certPEM, err := droppriv.ReadFileAsRoot(r.certFile)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("reading TLS certificate %s: %w", r.certFile, err)
 	}
-	keyPEM, err := droppriv.ReadFileMaybeAsRoot(r.keyFile)
+	keyPEM, err := droppriv.ReadFileAsRoot(r.keyFile)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("reading TLS key %s: %w", r.keyFile, err)
 	}

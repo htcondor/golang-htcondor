@@ -76,6 +76,19 @@ func TestOpenAsRootElevatesAfterDrop(t *testing.T) {
 //
 // Requires root; skipped otherwise.
 func TestOpenMaybeAsRootReadsARootOnlyCredentialAfterDrop(t *testing.T) {
+	readRootOnlyCredentialAfterDrop(t, ReadFileMaybeAsRoot)
+}
+
+// TestReadFileAsRootReadsARootOnlyCredentialAfterDrop is the same
+// access-point case read the way credentials must be read: as root,
+// without first trying the dropped identity. Requires root; skipped
+// otherwise.
+func TestReadFileAsRootReadsARootOnlyCredentialAfterDrop(t *testing.T) {
+	readRootOnlyCredentialAfterDrop(t, ReadFileAsRoot)
+}
+
+func readRootOnlyCredentialAfterDrop(t *testing.T, read func(string) ([]byte, error)) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("test requires root privileges")
 	}
@@ -106,9 +119,9 @@ func TestOpenMaybeAsRootReadsARootOnlyCredentialAfterDrop(t *testing.T) {
 		t.Fatal("a root-only credential was readable as nobody; the fixture proves nothing")
 	}
 
-	got, err := ReadFileMaybeAsRoot(kek)
+	got, err := read(kek)
 	if err != nil {
-		t.Fatalf("ReadFileMaybeAsRoot after drop: %v", err)
+		t.Fatalf("read after drop: %v", err)
 	}
 	if string(got) != "0123456789abcdef" {
 		t.Errorf("read %q, want the credential", got)

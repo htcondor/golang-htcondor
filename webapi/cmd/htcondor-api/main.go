@@ -1146,10 +1146,9 @@ func loadOAuth2ClientSecret(cfg *config.Config, logger *logging.Logger) string {
 	}
 
 	// #nosec G304 -- Reading OAuth2 client secret from configured file path
-	// Through droppriv: a client secret staged on an access point is
-	// normally root-owned, and this daemon has dropped to condor by
-	// now. Re-raises only if the ordinary read is denied.
-	secretData, err := droppriv.ReadFileMaybeAsRoot(secretFile)
+	// A credential, so read as root: this daemon has dropped to condor
+	// by now and the secret is normally root-owned.
+	secretData, err := droppriv.ReadFileAsRoot(secretFile)
 	if err != nil {
 		logger.Warn(logging.DestinationHTTP, "Failed to read OAuth2 client secret file", "path", secretFile, "error", err)
 		return ""

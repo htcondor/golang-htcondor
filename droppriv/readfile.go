@@ -8,26 +8,36 @@ import (
 	"os"
 )
 
-// OpenMaybeAsRoot opens path, re-raising to root only if the ordinary
-// open is refused for want of permission.
+// ReadFileAsRoot reads path as root: it opens with OpenAsRoot and reads
+// the whole file.
 //
-// This is how an HTCondor daemon reads a credential. The convention is
-// root-owned and root-readable -- /etc/condor/passwords.d/POOL is
-// root:root 0600, and a site's KEK or OAuth2 client secret is normally
-// the same -- while the daemon itself runs as the condor account.
-// condor_master starts the daemon as root, it drops to condor, and root
-// stays in the saved set precisely so a read like this can re-raise for
-// the length of one open.
+// This is how a daemon reads a credential -- a secret key, a token, a
+// client secret, a TLS private key, an API key. The open runs with the
+// thread's effective uid raised to 0, so the file's permissions are
+// judged against root and only root. A process that cannot elevate (it
+// never was root) opens the file as itself, because then there is only
+// one identity to read as.
+func ReadFileAsRoot(path string) ([]byte, error) {
+	f, err := OpenAsRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
+}
+
+// OpenMaybeAsRoot opens path as the process's current identity, and
+// re-raises to root only if that open is refused for want of
+// permission.
 //
-// Trying the plain open first keeps the common cases untouched: a
-// container running as an unprivileged user with a mounted secret, or a
-// developer running the binary by hand, never touches the privilege
-// machinery. Only an EACCES/EPERM leads here, and if the process was
-// never root the original error is what the caller sees -- re-raising
-// is not possible and pretending otherwise would replace a clear
-// "permission denied" with a confusing one.
+// Deprecated: never use this for a credential. A process that can
+// become root reads credentials as root and only as root -- use
+// OpenAsRoot or ReadFileAsRoot. This function tries two identities in
+// turn, the daemon's own uid and then root, so which identity a read is
+// authorized as depends on the file's permissions at that moment rather
+// than being fixed. It is kept only because it is exported API.
 func OpenMaybeAsRoot(path string) (*os.File, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: credential path from operator config
+	f, err := os.Open(path) //nolint:gosec // G304: path from caller
 	if err == nil {
 		return f, nil
 	}
@@ -47,6 +57,9 @@ func OpenMaybeAsRoot(path string) (*os.File, error) {
 }
 
 // ReadFileMaybeAsRoot reads path with the same rules as
+// OpenMaybeAsRoot.
+//
+// Deprecated: never use this for a credential; use ReadFileAsRoot. See
 // OpenMaybeAsRoot.
 func ReadFileMaybeAsRoot(path string) ([]byte, error) {
 	f, err := OpenMaybeAsRoot(path)
