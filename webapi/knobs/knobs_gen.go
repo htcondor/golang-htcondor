@@ -131,6 +131,29 @@ var BuildRequirements = config.DefineString("HTTP_API_BUILD_REQUIREMENTS", "", c
 var BuildStagingBase = config.DefineString("HTTP_API_BUILD_STAGING_BASE", "", config.Startup,
 	"Where built images are published when the caller gives a bare name. Unset means every call has to name its own destination. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user staging area can be written osdf:///chtc/staging/{initial}/{user}. A base with no placeholder is used verbatim.")
 
+// CCBLearnedTTL is HTTP_API_CCB_LEARNED_TTL.
+//
+// How long what this server learned about a broker -- whether execute
+// nodes can reach it, whether it can relay -- is reused before being
+// rechecked. A value that is not a POSITIVE duration refuses to start:
+// a bare number is ambiguous by a factor of sixty, and zero would mean
+// rechecking on every dial. See "Reaching jobs behind CCB" in the
+// operator guide.
+var CCBLearnedTTL = config.DefineDuration("HTTP_API_CCB_LEARNED_TTL", time.Duration(0) /* 0s */, config.Startup,
+	"How long what this server learned about a broker -- whether execute nodes can reach it, whether it can relay -- is reused before being rechecked. A value that is not a POSITIVE duration refuses to start: a bare number is ambiguous by a factor of sixty, and zero would mean rechecking on every dial. See \"Reaching jobs behind CCB\" in the operator guide.")
+
+// CCBStreaming is HTTP_API_CCB_STREAMING.
+//
+// Allow asking the broker to relay a CCB connection instead of being
+// dialed back. Unset follows how the server was started -- on
+// standalone, off under condor_master -- which is the right answer for
+// both; set it only to work around a reachability problem the default
+// gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK
+// rather than the first choice. A non-boolean refuses to start. See
+// "Reaching jobs behind CCB" in the operator guide.
+var CCBStreaming = config.DefineBool("HTTP_API_CCB_STREAMING", false, config.Startup,
+	"Allow asking the broker to relay a CCB connection instead of being dialed back. Unset follows how the server was started -- on standalone, off under condor_master -- which is the right answer for both; set it only to work around a reachability problem the default gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK rather than the first choice. A non-boolean refuses to start. See \"Reaching jobs behind CCB\" in the operator guide.")
+
 // ConnectorOutputSweepInterval is HTTP_API_CONNECTOR_OUTPUT_SWEEP_INTERVAL.
 //
 // How often finished jobs are swept for output to deliver to a
@@ -160,6 +183,20 @@ var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi",
 // HTTP_API_IDP_DB_PATH it once had is no longer read.
 var EnableIDP = config.DefineBool("HTTP_API_ENABLE_IDP", false, config.Startup,
 	"Run the built-in identity provider, so this server signs users in itself instead of sending them to an external one. Off by default. The provider shares the unified application database; the separate HTTP_API_IDP_DB_PATH it once had is no longer read.")
+
+// GroupSource is HTTP_API_GROUP_SOURCE.
+//
+// Where group membership comes from, as a comma-separated list: token
+// (or oidc) keeps the groups the token carried, system (or unix) reads
+// the account database, and file:<path> reads a groups file. Local
+// sources are unioned, but token may NOT be mixed with one: groups
+// come either from the token or from this machine, and a list naming
+// both refuses to start rather than picking. Unset means token, which
+// is the default and the only option in a container, where there is no
+// account database to read. Independent of HTTP_API_IDENTITY_MAP. See
+// "Local identity mapping" in the operator guide.
+var GroupSource = config.DefineString("HTTP_API_GROUP_SOURCE", "", config.Startup,
+	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide.")
 
 // IdempotencyKeyCheck is HTTP_API_IDEMPOTENCY_KEY_CHECK.
 //
@@ -202,6 +239,46 @@ var IdempotencyKeyRetention = config.DefineInt("HTTP_API_IDEMPOTENCY_KEY_RETENTI
 // as above when it is not a non-negative whole number.
 var IdempotencyKeyTimeout = config.DefineInt("HTTP_API_IDEMPOTENCY_KEY_TIMEOUT", 0, config.Startup,
 	"How long, in whole seconds, the queue and history lookups get between them. A keyed submission waits on them, so this is also the longest the check can delay one. Reported and defaulted the same way as above when it is not a non-negative whole number.")
+
+// IdentityMap is HTTP_API_IDENTITY_MAP.
+//
+// Ordered strategies for turning a token subject into a local account,
+// separated by commas; the first to answer wins. gecos matches the
+// subject against accounts' GECOS names, username treats it as a login
+// name, and placementd asks condor_placementd. Unset does no mapping.
+// An unparseable list refuses to start rather than falling back to an
+// unmapped identity, which would own no jobs. See "Local identity
+// mapping" in the operator guide.
+var IdentityMap = config.DefineString("HTTP_API_IDENTITY_MAP", "", config.Startup,
+	"Ordered strategies for turning a token subject into a local account, separated by commas; the first to answer wins. gecos matches the subject against accounts' GECOS names, username treats it as a login name, and placementd asks condor_placementd. Unset does no mapping. An unparseable list refuses to start rather than falling back to an unmapped identity, which would own no jobs. See \"Local identity mapping\" in the operator guide.")
+
+// IdentityMapPasswdFile is HTTP_API_IDENTITY_MAP_PASSWD_FILE.
+//
+// Read accounts from this file instead of /etc/passwd. Both the index
+// and the re-check use it, so the two cannot disagree. Read only when
+// subject mapping or a local group source is configured.
+var IdentityMapPasswdFile = config.DefineString("HTTP_API_IDENTITY_MAP_PASSWD_FILE", "", config.Startup,
+	"Read accounts from this file instead of /etc/passwd. Both the index and the re-check use it, so the two cannot disagree. Read only when subject mapping or a local group source is configured.")
+
+// IdentityMapStripDomain is HTTP_API_IDENTITY_MAP_STRIP_DOMAIN.
+//
+// Also try the local part of a scoped subject, so bockelman@wisc.edu
+// matches a GECOS of bockelman. The full subject is tried first, so
+// this only ever adds a fallback. Which providers may issue such a
+// token is decided by HTTP_API_OAUTH2_REQUIREMENTS, not here. Refuses
+// to start on a non-boolean.
+var IdentityMapStripDomain = config.DefineBool("HTTP_API_IDENTITY_MAP_STRIP_DOMAIN", false, config.Startup,
+	"Also try the local part of a scoped subject, so bockelman@wisc.edu matches a GECOS of bockelman. The full subject is tried first, so this only ever adds a fallback. Which providers may issue such a token is decided by HTTP_API_OAUTH2_REQUIREMENTS, not here. Refuses to start on a non-boolean.")
+
+// IdentityMapTTL is HTTP_API_IDENTITY_MAP_TTL.
+//
+// How long the account index and group answers are reused. The index
+// is rebuilt lazily on the first login after it expires. A value that
+// is not a positive duration is reported and the default kept, rather
+// than refusing to start: a stale index is a performance question, not
+// a correctness one.
+var IdentityMapTTL = config.DefineDuration("HTTP_API_IDENTITY_MAP_TTL", time.Duration(300000000000) /* 5m */, config.Startup,
+	"How long the account index and group answers are reused. The index is rebuilt lazily on the first login after it expires. A value that is not a positive duration is reported and the default kept, rather than refusing to start: a stale index is a performance question, not a correctness one.")
 
 // IdleTimeout is HTTP_API_IDLE_TIMEOUT.
 //
@@ -925,6 +1002,29 @@ var ReservationEPConstraint = config.DefineString("HTTP_API_RESERVATION_EP_CONST
 var ReservationStampBudget = config.DefineInt("HTTP_API_RESERVATION_STAMP_BUDGET", 0, config.Startup,
 	"How many cluster ads one stamping pass writes. The write is per cluster rather than per job, so the default covers an idle queue far larger than most access points have; this exists for a queue that is pathological rather than merely large. A value that is not a non-negative whole number refuses to start.")
 
+// RuntimeEstimateBackfill is HTTP_API_RUNTIME_ESTIMATE_BACKFILL.
+//
+// How much job history runtime estimates read at startup, and how long
+// a group of similar jobs is remembered without a new completion. At
+// most 500,000 of the newest records are read however far back this
+// reaches; the log says when that cap is hit. A malformed value
+// refuses to start, as above. See "Runtime estimates" in the operator
+// guide.
+var RuntimeEstimateBackfill = config.DefineDuration("HTTP_API_RUNTIME_ESTIMATE_BACKFILL", time.Duration(0) /* 0s */, config.Startup,
+	"How much job history runtime estimates read at startup, and how long a group of similar jobs is remembered without a new completion. At most 500,000 of the newest records are read however far back this reaches; the log says when that cap is hit. A malformed value refuses to start, as above. See \"Runtime estimates\" in the operator guide.")
+
+// RuntimeEstimateInterval is HTTP_API_RUNTIME_ESTIMATE_INTERVAL.
+//
+// How often runtime estimates read newly completed jobs from the
+// htcondordb mirror. A literal 0 turns runtime estimates off entirely,
+// and is the one value exempt from the unit rule since there is no
+// ambiguity in zero; anything else malformed refuses to start, as
+// HTTP_API_PING_INTERVAL does. WITHOUT A MIRROR THEY ARE OFF whatever
+// this says, so setting it on a deployment that has none changes
+// nothing. See "Runtime estimates" in the operator guide.
+var RuntimeEstimateInterval = config.DefineDuration("HTTP_API_RUNTIME_ESTIMATE_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often runtime estimates read newly completed jobs from the htcondordb mirror. A literal 0 turns runtime estimates off entirely, and is the one value exempt from the unit rule since there is no ambiguity in zero; anything else malformed refuses to start, as HTTP_API_PING_INTERVAL does. WITHOUT A MIRROR THEY ARE OFF whatever this says, so setting it on a deployment that has none changes nothing. See \"Runtime estimates\" in the operator guide.")
+
 // SandboxCacheDir is HTTP_API_SANDBOX_CACHE_DIR.
 //
 // Where the +jobs file service keeps sandbox output it has already
@@ -1253,7 +1353,7 @@ func Connector(instance string) ConnectorSettings {
 }
 
 // ConnectorInstances is the parameter naming every Connector that exists.
-var ConnectorInstances = config.DefineList("HTTP_API_CONNECTORS", nil, config.Reconfig,
+var ConnectorInstances = config.DefineCommaList("HTTP_API_CONNECTORS", nil, config.Reconfig,
 	"Names the external accounts this access point offers to connect. Each is then configured by the HTTP_API_CONNECTOR_<instance>_* settings.")
 
 // Kind is HTTP_API_CONNECTOR_<instance>_KIND.
@@ -1308,10 +1408,13 @@ func (s ConnectorSettings) TokenURL() config.StringKnob {
 
 // Scopes is HTTP_API_CONNECTOR_<instance>_SCOPES.
 //
-// The scopes requested when a user connects this account.
+// The scopes requested when a user connects this account, separated by
+// spaces as RFC 6749 delimits them -- the spelling a provider's own
+// documentation uses, so it can be pasted. HTTP_API_OAUTH2_SCOPES is
+// read the same way.
 func (s ConnectorSettings) Scopes() config.ListKnob {
 	return config.DefineList("HTTP_API_CONNECTOR_"+s.id+"_SCOPES", nil, config.Reconfig,
-		"The scopes requested when a user connects this account.")
+		"The scopes requested when a user connects this account, separated by spaces as RFC 6749 delimits them -- the spelling a provider's own documentation uses, so it can be pasted. HTTP_API_OAUTH2_SCOPES is read the same way.")
 }
 
 // Groups is HTTP_API_CONNECTOR_<instance>_GROUPS.
@@ -1323,8 +1426,8 @@ func (s ConnectorSettings) Scopes() config.ListKnob {
 // Membership is re-read on each use rather than recorded when the
 // account was connected, so removing somebody from the group takes
 // their access away.
-func (s ConnectorSettings) Groups() config.ListKnob {
-	return config.DefineList("HTTP_API_CONNECTOR_"+s.id+"_GROUPS", nil, config.Reconfig,
+func (s ConnectorSettings) Groups() config.CommaListKnob {
+	return config.DefineCommaList("HTTP_API_CONNECTOR_"+s.id+"_GROUPS", nil, config.Reconfig,
 		"Group(s) whose members may connect this account. A connector with none may be connected by NOBODY, the same way a site app with no groups is not published: an empty value is far more often a mistake than a deliberate \"nobody\". Write \"*\" for every signed-in user. Membership is re-read on each use rather than recorded when the account was connected, so removing somebody from the group takes their access away.")
 }
 
@@ -1363,7 +1466,7 @@ func Picker(instance string) PickerSettings {
 }
 
 // PickerInstances is the parameter naming every Picker that exists.
-var PickerInstances = config.DefineList("HTTP_API_PICKERS", nil, config.Reconfig,
+var PickerInstances = config.DefineCommaList("HTTP_API_PICKERS", nil, config.Reconfig,
 	"Names the file choosers this access point offers. Each is then configured by the HTTP_API_PICKER_<instance>_* settings.")
 
 // Provider is HTTP_API_PICKER_<instance>_PROVIDER.
@@ -1432,8 +1535,8 @@ func SiteApp(instance string) SiteAppSettings {
 // Group(s) whose members this app is published to. An app with none is
 // not published at all -- an empty value is far more often a mistake
 // than a deliberate "nobody".
-func (s SiteAppSettings) Groups() config.ListKnob {
-	return config.DefineList("HTTP_API_SITE_APP_"+s.id+"_GROUPS", nil, config.Reconfig,
+func (s SiteAppSettings) Groups() config.CommaListKnob {
+	return config.DefineCommaList("HTTP_API_SITE_APP_"+s.id+"_GROUPS", nil, config.Reconfig,
 		"Group(s) whose members this app is published to. An app with none is not published at all -- an empty value is far more often a mistake than a deliberate \"nobody\".")
 }
 
@@ -1498,13 +1601,20 @@ var All = []config.Knob{
 	BuildMaxMemoryMB.Knob,
 	BuildRequirements.Knob,
 	BuildStagingBase.Knob,
+	CCBLearnedTTL.Knob,
+	CCBStreaming.Knob,
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	EnableIDP.Knob,
+	GroupSource.Knob,
 	IdempotencyKeyCheck.Knob,
 	IdempotencyKeyHistoryWindow.Knob,
 	IdempotencyKeyRetention.Knob,
 	IdempotencyKeyTimeout.Knob,
+	IdentityMap.Knob,
+	IdentityMapPasswdFile.Knob,
+	IdentityMapStripDomain.Knob,
+	IdentityMapTTL.Knob,
 	IdleTimeout.Knob,
 	IDPAccessTokenLifespan.Knob,
 	IDPIssuer.Knob,
@@ -1577,6 +1687,8 @@ var All = []config.Knob{
 	ReservationClaims.Knob,
 	ReservationEPConstraint.Knob,
 	ReservationStampBudget.Knob,
+	RuntimeEstimateBackfill.Knob,
+	RuntimeEstimateInterval.Knob,
 	SandboxCacheDir.Knob,
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,

@@ -94,6 +94,80 @@ knobs:
       that is pathological rather than merely large. A value that is not
       a non-negative whole number refuses to start.
 
+  # Mapping a token subject to a local account, and where group
+  # membership comes from. Two independent switches: a container has no
+  # account database to read and keeps the token's claim, which is why
+  # "token" is the group default even when subject mapping is on.
+  #
+  # All five are read through each knob's Name() and keep their own
+  # parsing: two of them refuse to start on a bad value, and the TTL
+  # warns and keeps a default the knob type does not know about.
+  - name: HTTP_API_IDENTITY_MAP
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Local identity mapping
+        url: auth.md#local-identity-mapping
+    doc: >
+      Ordered strategies for turning a token subject into a local
+      account, separated by commas; the first to answer wins. gecos
+      matches the subject against accounts' GECOS names, username
+      treats it as a login name, and placementd asks
+      condor_placementd. Unset does no mapping. An unparseable list
+      refuses to start rather than falling back to an unmapped
+      identity, which would own no jobs.
+
+  - name: HTTP_API_IDENTITY_MAP_PASSWD_FILE
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Read accounts from this file instead of /etc/passwd. Both the
+      index and the re-check use it, so the two cannot disagree. Read
+      only when subject mapping or a local group source is
+      configured.
+
+  - name: HTTP_API_IDENTITY_MAP_TTL
+    type: duration
+    default: 5m
+    scope: startup
+    doc: >
+      How long the account index and group answers are reused. The
+      index is rebuilt lazily on the first login after it expires. A
+      value that is not a positive duration is reported and the default
+      kept, rather than refusing to start: a stale index is a
+      performance question, not a correctness one.
+
+  - name: HTTP_API_IDENTITY_MAP_STRIP_DOMAIN
+    type: bool
+    default: "false"
+    scope: startup
+    doc: >
+      Also try the local part of a scoped subject, so bockelman@wisc.edu
+      matches a GECOS of bockelman. The full subject is tried first, so
+      this only ever adds a fallback. Which providers may issue such a
+      token is decided by HTTP_API_OAUTH2_REQUIREMENTS, not here.
+      Refuses to start on a non-boolean.
+
+  - name: HTTP_API_GROUP_SOURCE
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Local identity mapping
+        url: auth.md#local-identity-mapping
+    doc: >
+      Where group membership comes from, as a comma-separated list:
+      token (or oidc) keeps the groups the token carried, system (or
+      unix) reads the account database, and file:<path> reads a groups
+      file. Local sources are unioned, but token may NOT be mixed with
+      one: groups come either from the token or from this machine, and
+      a list naming both refuses to start rather than picking. Unset
+      means token, which is the default and the only option in a
+      container, where there is no account database to read.
+      Independent of HTTP_API_IDENTITY_MAP.
+
   - name: HTTP_API_TLS_CERT
     type: string
     default: ""
@@ -1567,6 +1641,78 @@ knobs:
       Like the key file it must not be world-accessible.
 
 
+  # Reaching daemons behind CCB. Both read through each knob's Name()
+  # and fatal on a bad value: an operator who set either was working
+  # around a reachability problem, and ignoring a typo would put them
+  # back where they started with no clue why.
+  - name: HTTP_API_CCB_STREAMING
+    type: bool
+    default: "false"
+    scope: startup
+    default_doc: >
+      Unset streams when this server runs standalone and does not when
+      condor_master started it.
+    see:
+      - text: Reaching jobs behind CCB
+        url: networking.md
+    doc: >
+      Allow asking the broker to relay a CCB connection instead of
+      being dialed back. Unset follows how the server was started --
+      on standalone, off under condor_master -- which is the right
+      answer for both; set it only to work around a reachability
+      problem the default gets wrong. With HTTP_API_SHARED_PORT set,
+      relaying is the FALLBACK rather than the first choice. A
+      non-boolean refuses to start.
+
+  - name: HTTP_API_CCB_LEARNED_TTL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps a learned route for 15 minutes.
+    see:
+      - text: Reaching jobs behind CCB
+        url: networking.md
+    doc: >
+      How long what this server learned about a broker -- whether
+      execute nodes can reach it, whether it can relay -- is reused
+      before being rechecked. A value that is not a POSITIVE duration
+      refuses to start: a bare number is ambiguous by a factor of
+      sixty, and zero would mean rechecking on every dial.
+
+  # Runtime estimates: how often the model is refreshed, and how much
+  # history it is built from.
+  - name: HTTP_API_RUNTIME_ESTIMATE_INTERVAL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset refreshes every 5 minutes.
+    see:
+      - text: Runtime estimates
+        url: estimates.md#runtime-estimates
+    doc: >
+      How often runtime estimates read newly completed jobs from the
+      htcondordb mirror. A literal 0 turns runtime estimates off
+      entirely, and is the one value exempt from the unit rule since
+      there is no ambiguity in zero; anything else malformed refuses to
+      start, as HTTP_API_PING_INTERVAL does. WITHOUT A MIRROR THEY ARE
+      OFF whatever this says, so setting it on a deployment that has
+      none changes nothing.
+
+  - name: HTTP_API_RUNTIME_ESTIMATE_BACKFILL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset reads a week of history.
+    see:
+      - text: Runtime estimates
+        url: estimates.md#runtime-estimates
+    doc: >
+      How much job history runtime estimates read at startup, and how
+      long a group of similar jobs is remembered without a new
+      completion. At most 500,000 of the newest records are read
+      however far back this reaches; the log says when that cap is hit.
+      A malformed value refuses to start, as above.
+
 # Families: one group of parameters per named instance, with the name
 # folded into the middle of the parameter. The generator emits a
 # constructor taking the instance name and one accessor per setting, so
@@ -1691,9 +1837,13 @@ families:
         type: list
         default: ""
         scope: reconfig
-        doc: The scopes requested when a user connects this account.
+        doc: >
+          The scopes requested when a user connects this account,
+          separated by spaces as RFC 6749 delimits them -- the spelling
+          a provider's own documentation uses, so it can be pasted.
+          HTTP_API_OAUTH2_SCOPES is read the same way.
       - name: GROUPS
-        type: list
+        type: comma_list
         default: ""
         scope: reconfig
         doc: >
@@ -1733,7 +1883,7 @@ families:
       published.
     settings:
       - name: GROUPS
-        type: list
+        type: comma_list
         default: ""
         scope: reconfig
         doc: >
