@@ -86,21 +86,9 @@ func hubDialer(loc *dbmirror.Locator) multiap.Dialer {
 	}
 }
 
-// splitHubNames reads HTTP_API_HUB_NAME: names separated by commas or
-// white space.
-func splitHubNames(v string) []string {
-	var out []string
-	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
-		if f = strings.TrimSpace(f); f != "" {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
 // newHubSet builds the hub set multi-AP mode reads from.
 func newHubSet(mc MultiAPConfig, locs *hubLocators, logger *logging.Logger) (*multiap.Hub, error) {
-	names := splitHubNames(mc.HubName)
+	names := mc.HubNames
 	if mc.HubAddress != "" && len(names) > 1 {
 		return nil, errors.New("HTTP_API_HUB_ADDRESS is one address and HTTP_API_HUB_NAME names several hubs; " +
 			"name one hub with the address, or unset the address and let each named hub be found in the collector")

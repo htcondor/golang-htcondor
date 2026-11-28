@@ -46,11 +46,10 @@ type MultiAPConfig struct {
 	// ScheddConstraint is HTTP_API_SCHEDD_CONSTRAINT: the AP set, over
 	// ScheddAds.
 	ScheddConstraint string
-	// HubName and HubAddress are HTTP_API_HUB_NAME / _ADDRESS: name the
-	// federation hubs (one, or several separated by commas or spaces),
-	// or dial one at a fixed address, instead of discovering every
-	// HTCondorDB ad that carries FederationConstraint.
-	HubName    string
+	// HubNames and HubAddress are HTTP_API_HUB_NAME / _ADDRESS: name
+	// the federation hubs, or dial one at a fixed address, instead of
+	// discovering every HTCondorDB ad that carries FederationConstraint.
+	HubNames   []string
 	HubAddress string
 	// HubSwitchAfter, HubSwitchMargin and HubFailAfter are
 	// HTTP_API_HUB_SWITCH_SECONDS, _SWITCH_MARGIN and _FAIL_AFTER: how
@@ -195,7 +194,7 @@ func newMultiAPMode(cfg HandlerConfig, logger *logging.Logger) (*multiAPMode, er
 		return nil, err
 	}
 	logger.Info(logging.DestinationHTTP, "Multi-AP mode enabled",
-		"schedd_constraint", m.constraint, "hub_name", mc.HubName, "hub_address", mc.HubAddress,
+		"schedd_constraint", m.constraint, "hub_names", mc.HubNames, "hub_address", mc.HubAddress,
 		"stale", string(stale), "job_id_codec", strings.ToLower(strings.TrimSpace(mc.JobIDCodec)),
 		"bulk_fresh", m.bulkFresh)
 	return m, nil

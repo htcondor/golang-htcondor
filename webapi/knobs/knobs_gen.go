@@ -8,6 +8,16 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 )
 
+// Advertise is HTTP_API_ADVERTISE.
+//
+// Advertise this API server to the collector, as an HTCondorAPI ad
+// carrying the endpoint, the schedd, mirror health and versions. On by
+// default, and a no-op without COLLECTOR_HOST -- so this only matters
+// as a way to opt OUT where a collector is configured. A non-boolean
+// refuses to start.
+var Advertise = config.DefineBool("HTTP_API_ADVERTISE", true, config.Startup,
+	"Advertise this API server to the collector, as an HTCondorAPI ad carrying the endpoint, the schedd, mirror health and versions. On by default, and a no-op without COLLECTOR_HOST -- so this only matters as a way to opt OUT where a collector is configured. A non-boolean refuses to start.")
+
 // AnyUserReadGroups is HTTP_API_ANYUSER_READ_GROUPS.
 //
 // Groups whose members may request the anyuser:read entitlement, which
@@ -175,6 +185,84 @@ var ConnectorOutputSweepInterval = config.DefineDuration("HTTP_API_CONNECTOR_OUT
 var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi", config.Startup,
 	"The prefix of the credd service names this server stores connected-account credentials under. Change it only to keep two servers sharing one credd from seeing each other's credentials.")
 
+// CreddAddress is HTTP_API_CREDD_ADDRESS.
+//
+// Pin the credd this server talks to, as a sinful address, overriding
+// discovery. Single-AP mode only -- refused in multi-AP mode, where
+// each access point's schedd names its own. Normally unnecessary: the
+// credd is read from the schedd itself, which publishes CredDIpAddr in
+// its ad and address file, the same binding DCSchedd::getCreddAddress
+// uses. Set it when fronting a remote schedd that does not advertise
+// one, since a credd that is not the submitting schedd's accepts
+// credentials and leaves jobs held anyway.
+var CreddAddress = config.DefineString("HTTP_API_CREDD_ADDRESS", "", config.Startup,
+	"Pin the credd this server talks to, as a sinful address, overriding discovery. Single-AP mode only -- refused in multi-AP mode, where each access point's schedd names its own. Normally unnecessary: the credd is read from the schedd itself, which publishes CredDIpAddr in its ad and address file, the same binding DCSchedd::getCreddAddress uses. Set it when fronting a remote schedd that does not advertise one, since a credd that is not the submitting schedd's accepts credentials and leaves jobs held anyway.")
+
+// DBMirrorAddress is HTTP_API_DBMIRROR_ADDRESS.
+//
+// Dial this sinful string instead of the mirror's advertised
+// MyAddress, for a mirror reachable only over NAT, a tunnel, or a
+// Kubernetes Service. Freshness still comes from the collector ad --
+// this changes where to connect, not whether the mirror is current
+// enough to trust -- and it applies whether the mirror was found
+// through the collector or not.
+var DBMirrorAddress = config.DefineString("HTTP_API_DBMIRROR_ADDRESS", "", config.Startup,
+	"Dial this sinful string instead of the mirror's advertised MyAddress, for a mirror reachable only over NAT, a tunnel, or a Kubernetes Service. Freshness still comes from the collector ad -- this changes where to connect, not whether the mirror is current enough to trust -- and it applies whether the mirror was found through the collector or not.")
+
+// DBMirrorMaxLimit is HTTP_API_DBMIRROR_MAX_LIMIT.
+//
+// The most records one mirror-served response carries when the request
+// asks for whole records. A larger match set is not an error: the
+// response sets has_more and the rest is fetched a page at a time.
+// Raise it for a reporting client that would rather make one big
+// request than many small ones.
+var DBMirrorMaxLimit = config.DefineInt("HTTP_API_DBMIRROR_MAX_LIMIT", 2000, config.Startup,
+	"The most records one mirror-served response carries when the request asks for whole records. A larger match set is not an error: the response sets has_more and the rest is fetched a page at a time. Raise it for a reporting client that would rather make one big request than many small ones.")
+
+// DBMirrorMaxProjectedLimit is HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT.
+//
+// The same ceiling for a request that names a projection. Higher than
+// the one above because a projected row is a few hundred bytes rather
+// than tens of kilobytes.
+var DBMirrorMaxProjectedLimit = config.DefineInt("HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT", 10000, config.Startup,
+	"The same ceiling for a request that names a projection. Higher than the one above because a projected row is a few hundred bytes rather than tens of kilobytes.")
+
+// DBMirrorName is HTTP_API_DBMIRROR_NAME.
+//
+// Pin job-queue routing to the htcondordb mirror advertising this
+// Name. Set it when more than one mirror advertises to the pool:
+// nothing in the ad says which schedd each one mirrors, so without a
+// pin the freshest is chosen, which is a guess. See "Mirror routing"
+// in the operator guide.
+var DBMirrorName = config.DefineString("HTTP_API_DBMIRROR_NAME", "", config.Startup,
+	"Pin job-queue routing to the htcondordb mirror advertising this Name. Set it when more than one mirror advertises to the pool: nothing in the ad says which schedd each one mirrors, so without a pin the freshest is chosen, which is a guess. See \"Mirror routing\" in the operator guide.")
+
+// DBMirrorRequired is HTTP_API_DBMIRROR_REQUIRED.
+//
+// Never fall back to the schedd. A read the mirror cannot serve fails
+// instead of becoming load on the access point it was meant to spare.
+// See "Which failures are 503 and which are 400" in the operator
+// guide.
+var DBMirrorRequired = config.DefineBool("HTTP_API_DBMIRROR_REQUIRED", false, config.Startup,
+	"Never fall back to the schedd. A read the mirror cannot serve fails instead of becoming load on the access point it was meant to spare. See \"Which failures are 503 and which are 400\" in the operator guide.")
+
+// DBMirrorTokenSubject is HTTP_API_DBMIRROR_TOKEN_SUBJECT.
+//
+// The identity the token this server presents to the htcondordb mirror
+// asserts. Set it when the mirror authorizes a different name.
+var DBMirrorTokenSubject = config.DefineString("HTTP_API_DBMIRROR_TOKEN_SUBJECT", "", config.Startup,
+	"The identity the token this server presents to the htcondordb mirror asserts. Set it when the mirror authorizes a different name.")
+
+// DBPath is HTTP_API_DB_PATH.
+//
+// The unified SQLite database holding sessions, OAuth2 and IDP state,
+// templates and API keys. It runs in WAL mode, so expect -wal and -shm
+// files beside it: back up or copy all three together, and put it on a
+// filesystem with working locking -- a local disk rather than NFS. See
+// "The database" in the operator guide.
+var DBPath = config.DefineString("HTTP_API_DB_PATH", "", config.Startup,
+	"The unified SQLite database holding sessions, OAuth2 and IDP state, templates and API keys. It runs in WAL mode, so expect -wal and -shm files beside it: back up or copy all three together, and put it on a filesystem with working locking -- a local disk rather than NFS. See \"The database\" in the operator guide.")
+
 // EnableIDP is HTTP_API_ENABLE_IDP.
 //
 // Run the built-in identity provider, so this server signs users in
@@ -183,6 +271,17 @@ var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi",
 // HTTP_API_IDP_DB_PATH it once had is no longer read.
 var EnableIDP = config.DefineBool("HTTP_API_ENABLE_IDP", false, config.Startup,
 	"Run the built-in identity provider, so this server signs users in itself instead of sending them to an external one. Off by default. The provider shares the unified application database; the separate HTTP_API_IDP_DB_PATH it once had is no longer read.")
+
+// EnableMCP is HTTP_API_ENABLE_MCP.
+//
+// Serve the MCP endpoint at /mcp, the /mcp/oauth2/* spelling of the
+// OAuth2 endpoints, and the mcp:read and mcp:write scopes in OAuth2
+// metadata. Required by the chat assistant. OAuth2 itself is served
+// whenever the web UI OR MCP is on, so a web UI with this off still
+// logs people in and serves the device flow. See "Agents: MCP, site
+// skills, chat" in the operator guide.
+var EnableMCP = config.DefineBool("HTTP_API_ENABLE_MCP", false, config.Startup,
+	"Serve the MCP endpoint at /mcp, the /mcp/oauth2/* spelling of the OAuth2 endpoints, and the mcp:read and mcp:write scopes in OAuth2 metadata. Required by the chat assistant. OAuth2 itself is served whenever the web UI OR MCP is on, so a web UI with this off still logs people in and serves the device flow. See \"Agents: MCP, site skills, chat\" in the operator guide.")
 
 // GroupSource is HTTP_API_GROUP_SOURCE.
 //
@@ -197,6 +296,56 @@ var EnableIDP = config.DefineBool("HTTP_API_ENABLE_IDP", false, config.Startup,
 // "Local identity mapping" in the operator guide.
 var GroupSource = config.DefineString("HTTP_API_GROUP_SOURCE", "", config.Startup,
 	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide.")
+
+// HubAddress is HTTP_API_HUB_ADDRESS.
+//
+// Dial one hub at this sinful string rather than finding it in the
+// collector. It goes with at most one name: an address with several
+// names is refused rather than guessed at. See "Two hubs" in the
+// operator guide.
+var HubAddress = config.DefineString("HTTP_API_HUB_ADDRESS", "", config.Startup,
+	"Dial one hub at this sinful string rather than finding it in the collector. It goes with at most one name: an address with several names is refused rather than guessed at. See \"Two hubs\" in the operator guide.")
+
+// HubFailAfter is HTTP_API_HUB_FAIL_AFTER.
+//
+// How many federation_sources reads of the active hub must fail in a
+// row before reads move to another. See "Two hubs" in the operator
+// guide.
+var HubFailAfter = config.DefineInt("HTTP_API_HUB_FAIL_AFTER", 2, config.Startup,
+	"How many federation_sources reads of the active hub must fail in a row before reads move to another. See \"Two hubs\" in the operator guide.")
+
+// HubName is HTTP_API_HUB_NAME.
+//
+// Name the federation hubs to read from, instead of discovering every
+// HTCondorDB ad that carries FederationConstraint. See "Two hubs" in
+// the operator guide.
+var HubName = config.DefineList("HTTP_API_HUB_NAME", nil, config.Startup,
+	"Name the federation hubs to read from, instead of discovering every HTCondorDB ad that carries FederationConstraint. See \"Two hubs\" in the operator guide.")
+
+// HubSettleSeconds is HTTP_API_HUB_SETTLE_SECONDS.
+//
+// How long after a switch the new hub's access points are reported
+// settling rather than fresh, and a by-id miss on it is asked of the
+// access point as well. The default is htcondordb's own fresh
+// threshold of 60 seconds and a margin. See "Two hubs" in the operator
+// guide.
+var HubSettleSeconds = config.DefineInt("HTTP_API_HUB_SETTLE_SECONDS", 90, config.Startup,
+	"How long after a switch the new hub's access points are reported settling rather than fresh, and a by-id miss on it is asked of the access point as well. The default is htcondordb's own fresh threshold of 60 seconds and a margin. See \"Two hubs\" in the operator guide.")
+
+// HubSwitchMargin is HTTP_API_HUB_SWITCH_MARGIN.
+//
+// How many more fresh access points another hub must hold to count as
+// fresher. See "Two hubs" in the operator guide.
+var HubSwitchMargin = config.DefineInt("HTTP_API_HUB_SWITCH_MARGIN", 1, config.Startup,
+	"How many more fresh access points another hub must hold to count as fresher. See \"Two hubs\" in the operator guide.")
+
+// HubSwitchSeconds is HTTP_API_HUB_SWITCH_SECONDS.
+//
+// How long another hub must hold more fresh access points before reads
+// move to it, and the least time between two such switches. See "Two
+// hubs" in the operator guide.
+var HubSwitchSeconds = config.DefineInt("HTTP_API_HUB_SWITCH_SECONDS", 120, config.Startup,
+	"How long another hub must hold more fresh access points before reads move to it, and the least time between two such switches. See \"Two hubs\" in the operator guide.")
 
 // IdempotencyKeyCheck is HTTP_API_IDEMPOTENCY_KEY_CHECK.
 //
@@ -575,7 +724,7 @@ var MCPCIMD = config.DefineBool("HTTP_API_MCP_CIMD", true, config.Startup,
 // fetches from. Read as a raw string and split downstream, on
 // whitespace as well as commas, so a list written either way keeps
 // working.
-var MCPCIMDAllowedHosts = config.DefineString("HTTP_API_MCP_CIMD_ALLOWED_HOSTS", "", config.Startup,
+var MCPCIMDAllowedHosts = config.DefineList("HTTP_API_MCP_CIMD_ALLOWED_HOSTS", nil, config.Startup,
 	"Host or .domain patterns a CIMD client_id may point at, separated by commas or whitespace. Empty allows any host, with the SSRF guards still applying. Worth setting in production: without it, unauthenticated callers choose which public hosts this server fetches from. Read as a raw string and split downstream, on whitespace as well as commas, so a list written either way keeps working.")
 
 // MCPConfirmRemoveOver is HTTP_API_MCP_CONFIRM_REMOVE_OVER.
@@ -791,6 +940,14 @@ var MCPWriteGroups = config.DefineString("HTTP_API_MCP_WRITE_GROUPS", "", config
 var MCPWriteUsers = config.DefineString("HTTP_API_MCP_WRITE_USERS", "", config.Reconfig,
 	"Users granted the mcp:write scope, named individually rather than through a group. Identities are compared as for HTTP_API_MCP_ACCESS_USERS. See \"Authorization groups\" in the operator guide.")
 
+// MetricsPublic is HTTP_API_METRICS_PUBLIC.
+//
+// Remove the API-key gate on /metrics. Off by default, so Prometheus
+// must present an API key carrying the metrics scope. See "Metrics and
+// usage statistics" in the operator guide.
+var MetricsPublic = config.DefineBool("HTTP_API_METRICS_PUBLIC", false, config.Startup,
+	"Remove the API-key gate on /metrics. Off by default, so Prometheus must present an API key carrying the metrics scope. See \"Metrics and usage statistics\" in the operator guide.")
+
 // OAuth2AccessTokenLifespan is HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN.
 //
 // How long an access token this server issues as an OAuth2
@@ -902,6 +1059,18 @@ var OAuth2RefreshTokenLifespan = config.DefineDuration("HTTP_API_OAUTH2_REFRESH_
 var OAuth2Requirements = config.DefineString("HTTP_API_OAUTH2_REQUIREMENTS", "", config.Startup,
 	"Login policy as a ClassAd expression over the token's claims; a login proceeds only where it evaluates true. It is parsed at startup and a malformed one stops the server, rather than failing at somebody's first login. See \"Local identity mapping\" in the operator guide.")
 
+// OAuth2RevocationOracles is HTTP_API_OAUTH2_REVOCATION_ORACLES.
+//
+// Which sources are consulted to decide whether a refresh grant is
+// still good, as a comma-separated list -- system-groups reads this
+// machine's account database, upstream-userinfo asks the identity
+// provider. Unset runs whichever the deployment can support. The
+// literal "none" disables all of them, and is the spelling that exists
+// because a configuration file cannot otherwise express "empty" as
+// distinct from "unset".
+var OAuth2RevocationOracles = config.DefineString("HTTP_API_OAUTH2_REVOCATION_ORACLES", "", config.Startup,
+	"Which sources are consulted to decide whether a refresh grant is still good, as a comma-separated list -- system-groups reads this machine's account database, upstream-userinfo asks the identity provider. Unset runs whichever the deployment can support. The literal \"none\" disables all of them, and is the spelling that exists because a configuration file cannot otherwise express \"empty\" as distinct from \"unset\".")
+
 // OAuth2Scopes is HTTP_API_OAUTH2_SCOPES.
 //
 // Scopes requested at sign-in, space separated as RFC 6749 writes
@@ -951,12 +1120,52 @@ var OAuth2UsernameClaim = config.DefineString("HTTP_API_OAUTH2_USERNAME_CLAIM", 
 var PingInterval = config.DefineDuration("HTTP_API_PING_INTERVAL", time.Duration(60000000000) /* 1m */, config.Startup,
 	"How often the daemon pings the pool to decide what /readyz reports, as a duration with a unit. A bare 0 switches the ping off and is the one value exempt from the unit rule, since there is no ambiguity in zero. Switching it off is what a deployment holding no local HTCondor credential needs: where every request authenticates with a forwarded token and the daemon itself has nothing to ping with, the ping can only fail and drag /readyz down with it. A value with no unit, or one that does not parse, refuses to start rather than being guessed at -- 5 could be seconds or minutes.")
 
+// PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
+//
+// The claims, in order, a placement user is greeted by. The first that
+// answers wins. See "Placement" in the operator guide.
+var PlacementDisplayNameClaims = config.DefineList("HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS", nil, config.Startup,
+	"The claims, in order, a placement user is greeted by. The first that answers wins. See \"Placement\" in the operator guide.")
+
+// PlacementIdentityClaims is HTTP_API_PLACEMENT_IDENTITY_CLAIMS.
+//
+// The userinfo claims, in order, a session's placement identity is
+// taken from. The first that answers wins. See "Placement" in the
+// operator guide.
+var PlacementIdentityClaims = config.DefineList("HTTP_API_PLACEMENT_IDENTITY_CLAIMS", nil, config.Startup,
+	"The userinfo claims, in order, a session's placement identity is taken from. The first that answers wins. See \"Placement\" in the operator guide.")
+
+// PlacementPrefillDomains is HTTP_API_PLACEMENT_PREFILL_DOMAINS.
+//
+// Identity domains an access request's account is suggested from: for
+// an identity in one of these, the suggestion is the part before its
+// last "@", in UID_DOMAIN. Unset suggests nothing. See "Placement" in
+// the operator guide.
+var PlacementPrefillDomains = config.DefineList("HTTP_API_PLACEMENT_PREFILL_DOMAINS", nil, config.Startup,
+	"Identity domains an access request's account is suggested from: for an identity in one of these, the suggestion is the part before its last \"@\", in UID_DOMAIN. Unset suggests nothing. See \"Placement\" in the operator guide.")
+
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
 // How long a request may take to arrive in full, as a Go duration. A
 // value that cannot be parsed is logged and the default applies.
 var ReadTimeout = config.DefineDuration("HTTP_API_READ_TIMEOUT", time.Duration(30000000000) /* 30s */, config.Startup,
 	"How long a request may take to arrive in full, as a Go duration. A value that cannot be parsed is logged and the default applies.")
+
+// RequiredCredentials is HTTP_API_REQUIRED_CREDENTIALS.
+//
+// OAuth service credentials that must exist before a job may be
+// submitted, separated by commas or whitespace. Some access points
+// hold every job submitted without them, whatever the job actually
+// uses. Each submit path checks the caller's credentials first and
+// stores a placeholder for any that is missing, so somebody using the
+// web UI does not get a held job for a reason unrelated to what they
+// asked for; a real credential obtained later through the OAuth flow
+// replaces the placeholder. Presence is cached per user for five
+// minutes. Best effort: if the credd is unavailable or refuses, the
+// submit still proceeds and the reason is logged. Unset requires
+// nothing.
+var RequiredCredentials = config.DefineString("HTTP_API_REQUIRED_CREDENTIALS", "", config.Startup,
+	"OAuth service credentials that must exist before a job may be submitted, separated by commas or whitespace. Some access points hold every job submitted without them, whatever the job actually uses. Each submit path checks the caller's credentials first and stores a placeholder for any that is missing, so somebody using the web UI does not get a held job for a reason unrelated to what they asked for; a real credential obtained later through the OAuth flow replaces the placeholder. Presence is cached per user for five minutes. Best effort: if the credd is unavailable or refuses, the submit still proceeds and the reason is logged. Unset requires nothing.")
 
 // Reservations is HTTP_API_RESERVATIONS.
 //
@@ -1001,6 +1210,14 @@ var ReservationEPConstraint = config.DefineString("HTTP_API_RESERVATION_EP_CONST
 // non-negative whole number refuses to start.
 var ReservationStampBudget = config.DefineInt("HTTP_API_RESERVATION_STAMP_BUDGET", 0, config.Startup,
 	"How many cluster ads one stamping pass writes. The write is per cluster rather than per job, so the default covers an idle queue far larger than most access points have; this exists for a queue that is pathological rather than merely large. A value that is not a non-negative whole number refuses to start.")
+
+// RESTStats is HTTP_API_REST_STATS.
+//
+// Count REST API requests. On by default; false turns off the REST
+// counting while leaving the MCP counting alone. See "REST API
+// requests" in the operator guide.
+var RESTStats = config.DefineBool("HTTP_API_REST_STATS", true, config.Startup,
+	"Count REST API requests. On by default; false turns off the REST counting while leaving the MCP counting alone. See \"REST API requests\" in the operator guide.")
 
 // RuntimeEstimateBackfill is HTTP_API_RUNTIME_ESTIMATE_BACKFILL.
 //
@@ -1070,6 +1287,26 @@ var SharedPort = config.DefineString("HTTP_API_SHARED_PORT", "", config.Startup,
 // port. See "Reaching jobs behind CCB" in the operator guide.
 var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", config.Startup,
 	"The host or host:port execute nodes should dial to reach that port, for when it differs from what this process binds -- behind NAT, a container port map, or a Kubernetes Service. Unset uses TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port. See \"Reaching jobs behind CCB\" in the operator guide.")
+
+// SiteAppsGitHub is HTTP_API_SITE_APPS_GITHUB.
+//
+// Whether a bundle may be fetched from a GitHub release instead of
+// attached. On by default: it publishes nothing the upload grant above
+// does not already allow. The reason to turn it off is an access point
+// with no egress, where the alternative is a button that only ever
+// times out. See "Site apps" in the operator guide.
+var SiteAppsGitHub = config.DefineBool("HTTP_API_SITE_APPS_GITHUB", true, config.Startup,
+	"Whether a bundle may be fetched from a GitHub release instead of attached. On by default: it publishes nothing the upload grant above does not already allow. The reason to turn it off is an access point with no egress, where the alternative is a button that only ever times out. See \"Site apps\" in the operator guide.")
+
+// SiteAppsUpload is HTTP_API_SITE_APPS_UPLOAD.
+//
+// Whether an administrator may publish a bundle through the web
+// interface. Off unless the site says otherwise: an uploaded app is
+// served same-origin and can do anything its visitor can, so this is a
+// grant separate from administering the server. Has no effect without
+// HTTP_API_SITE_APPS_DIR. See "Site apps" in the operator guide.
+var SiteAppsUpload = config.DefineBool("HTTP_API_SITE_APPS_UPLOAD", false, config.Startup,
+	"Whether an administrator may publish a bundle through the web interface. Off unless the site says otherwise: an uploaded app is served same-origin and can do anything its visitor can, so this is a grant separate from administering the server. Has no effect without HTTP_API_SITE_APPS_DIR. See \"Site apps\" in the operator guide.")
 
 // SpoolBufferDir is HTTP_API_SPOOL_BUFFER_DIR.
 //
@@ -1253,6 +1490,26 @@ var SubmitFileDefaults = config.DefineString("HTTP_API_SUBMIT_FILE_DEFAULTS", ""
 var SubmitFileOverrides = config.DefineString("HTTP_API_SUBMIT_FILE_OVERRIDES", "", config.Startup,
 	"Submit-file lines added to every submission that win over whatever the submit file says. For requirements that are not the user's to opt out of -- an access point that will not have a log written outside the home directory, say. Otherwise as above: HTCondor configuration syntax, operator-only, spliced in as written.")
 
+// SuperuserFallbackIdentity is HTTP_API_SUPERUSER_FALLBACK_IDENTITY.
+//
+// The identity superuser mode acts under when the operator is not
+// themselves a usable queue superuser. The default suits a schedd
+// running as the condor user, where real_owner_is_condor matches the
+// daemon's own OS user. It does NOT suit a personal condor, where that
+// branch is disabled and the equivalent identity is the user the pool
+// runs as -- so a deployment running the schedd as anything else needs
+// this. See "Superuser mode" in the operator guide.
+var SuperuserFallbackIdentity = config.DefineString("HTTP_API_SUPERUSER_FALLBACK_IDENTITY", "", config.Startup,
+	"The identity superuser mode acts under when the operator is not themselves a usable queue superuser. The default suits a schedd running as the condor user, where real_owner_is_condor matches the daemon's own OS user. It does NOT suit a personal condor, where that branch is disabled and the equivalent identity is the user the pool runs as -- so a deployment running the schedd as anything else needs this. See \"Superuser mode\" in the operator guide.")
+
+// TemplateGlobalPath is HTTP_API_TEMPLATE_GLOBAL_PATH.
+//
+// A YAML file of operator-curated batch-submission templates. Unset
+// offers only the built-in templates, which always ship whatever this
+// says.
+var TemplateGlobalPath = config.DefineString("HTTP_API_TEMPLATE_GLOBAL_PATH", "", config.Startup,
+	"A YAML file of operator-curated batch-submission templates. Unset offers only the built-in templates, which always ship whatever this says.")
+
 // TLSCACert is HTTP_API_TLS_CA_CERT.
 //
 // CA bundle used to verify client certificates. Unset asks for no
@@ -1307,6 +1564,16 @@ var TokenRetention = config.DefineString("HTTP_API_TOKEN_RETENTION", "", config.
 var TrustedProxies = config.DefineString("HTTP_API_TRUSTED_PROXIES", "", config.Startup,
 	"CIDRs, or bare addresses, whose forwarding headers this server believes when recording a client's address -- a bare address needs no /32, which is the common case for one ingress. Unset trusts none of them and records the peer address. With it set, the X-Forwarded-For chain is walked from the right, and X-Real-IP is honored only as a fallback and only from a trusted peer. Separated by commas OR whitespace, unlike HTTP_API_USER_HEADER_TRUSTED_PROXIES below, which is comma-only.")
 
+// UpstreamRefresh is HTTP_API_UPSTREAM_REFRESH.
+//
+// Whether to ask the identity provider for offline_access and keep the
+// refresh token it returns, which is what lets group membership be
+// re-checked between logins where groups come from the token. auto
+// asks and keeps one when offered; on is auto plus a warning per login
+// when the provider returns none; off neither asks nor stores.
+var UpstreamRefresh = config.DefineString("HTTP_API_UPSTREAM_REFRESH", "", config.Startup,
+	"Whether to ask the identity provider for offline_access and keep the refresh token it returns, which is what lets group membership be re-checked between logins where groups come from the token. auto asks and keeps one when offered; on is auto plus a warning per login when the provider returns none; off neither asks nor stores.")
+
 // UserHeader is HTTP_API_USER_HEADER.
 //
 // Trust this HTTP header to carry the authenticated username. For demo
@@ -1353,6 +1620,27 @@ var UserHeaderTrustAny = config.DefineBool("HTTP_API_USER_HEADER_TRUST_ANY", fal
 var VSCodeImage = config.DefineString("HTTP_API_VSCODE_IMAGE", "", config.Startup,
 	"The container image a VS Code session runs. Any transfer scheme works, so a .sif staged on OSDF can be named directly. Set, it wins outright and a caller cannot override it; unset, a caller may name an image, which grants them nothing new since they can already submit a job with any image. Unset otherwise runs a published code-server image. See \"VS Code sessions\" in the operator guide.")
 
+// Webhooks is HTTP_API_WEBHOOKS.
+//
+// Whether this access point offers outbound webhooks at all. On by
+// default. Set false where the deployment permits no egress: the
+// endpoints then answer 503 and neither the evaluator nor the delivery
+// worker runs. See "Outbound webhooks" in the operator guide.
+var Webhooks = config.DefineBool("HTTP_API_WEBHOOKS", true, config.Startup,
+	"Whether this access point offers outbound webhooks at all. On by default. Set false where the deployment permits no egress: the endpoints then answer 503 and neither the evaluator nor the delivery worker runs. See \"Outbound webhooks\" in the operator guide.")
+
+// WebhookFanoutLimit is HTTP_API_WEBHOOK_FANOUT_LIMIT.
+//
+// Most jobs one webhook subscription may deliver for in a single pass.
+// Past the cap it sends one summary a day and withholds the per-job
+// deliveries until the selection drops back under it. Unset, or any
+// value that is not positive, leaves the evaluator's own default of
+// 500 -- deliberately well above a normal batch and well below a large
+// cluster. A bad value is reported and ignored rather than refusing to
+// start, because it costs a noisier page and not a wrong answer.
+var WebhookFanoutLimit = config.DefineInt("HTTP_API_WEBHOOK_FANOUT_LIMIT", 0, config.Startup,
+	"Most jobs one webhook subscription may deliver for in a single pass. Past the cap it sends one summary a day and withholds the per-job deliveries until the selection drops back under it. Unset, or any value that is not positive, leaves the evaluator's own default of 500 -- deliberately well above a normal batch and well below a large cluster. A bad value is reported and ignored rather than refusing to start, because it costs a noisier page and not a wrong answer.")
+
 // WebUIAccessGroup is HTTP_API_WEBUI_ACCESS_GROUP.
 //
 // Obsolete: superseded by HTTP_API_WEBUI_ACCESS_GROUPS. An older
@@ -1384,6 +1672,90 @@ var WebUIAccessGroups = config.DefineString("HTTP_API_WEBUI_ACCESS_GROUPS", "", 
 // See "Authorization groups" in the operator guide.
 var WebUIAccessUsers = config.DefineString("HTTP_API_WEBUI_ACCESS_USERS", "", config.Reconfig,
 	"Users who may log in to the web interface, named individually rather than through a group. Identities are compared as for HTTP_API_MCP_ACCESS_USERS. Naming somebody here is enough to make the web interface answer to its own gate rather than the MCP one. See \"Authorization groups\" in the operator guide.")
+
+// WebUIBrandingDir is HTTP_API_WEBUI_BRANDING_DIR.
+//
+// A directory of the site's images, served read-only under /branding/.
+// Only image types are served from it. See "Web UI branding" in the
+// operator guide.
+var WebUIBrandingDir = config.DefineString("HTTP_API_WEBUI_BRANDING_DIR", "", config.Reconfig,
+	"A directory of the site's images, served read-only under /branding/. Only image types are served from it. See \"Web UI branding\" in the operator guide.")
+
+// WebUICustomCSS is HTTP_API_WEBUI_CUSTOM_CSS.
+//
+// A stylesheet served at /branding.css and loaded after the app's own,
+// so the --color-brand-* custom properties can be redefined. See "Web
+// UI branding" in the operator guide.
+var WebUICustomCSS = config.DefineString("HTTP_API_WEBUI_CUSTOM_CSS", "", config.Reconfig,
+	"A stylesheet served at /branding.css and loaded after the app's own, so the --color-brand-* custom properties can be redefined. See \"Web UI branding\" in the operator guide.")
+
+// WebUIFavicon is HTTP_API_WEBUI_FAVICON.
+//
+// URL for the browser tab icon. See "Web UI branding" in the operator
+// guide.
+var WebUIFavicon = config.DefineString("HTTP_API_WEBUI_FAVICON", "", config.Reconfig,
+	"URL for the browser tab icon. See \"Web UI branding\" in the operator guide.")
+
+// WebUIFooterLogos is HTTP_API_WEBUI_FOOTER_LOGOS.
+//
+// The footer's institutional band, as a JSON array of objects with
+// src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW band;
+// an empty array removes it entirely, which is the way to have no band
+// rather than somebody else's. See "Web UI branding" in the operator
+// guide.
+var WebUIFooterLogos = config.DefineString("HTTP_API_WEBUI_FOOTER_LOGOS", "", config.Reconfig,
+	"The footer's institutional band, as a JSON array of objects with src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW band; an empty array removes it entirely, which is the way to have no band rather than somebody else's. See \"Web UI branding\" in the operator guide.")
+
+// WebUIPrivacyFile is HTTP_API_WEBUI_PRIVACY_FILE.
+//
+// A Markdown privacy policy, served at /privacy. The literal "default"
+// serves the shipped template. Unset serves no page and puts no link
+// in the footer: a policy page nobody has written is worse than none.
+// An unreadable file does NOT fall through to the URL below -- the two
+// say different things about where a site's policy lives, and
+// publishing the other one because the first had a typo is how a site
+// ends up pointing at the wrong document. It warns and serves neither.
+// See "Policy pages" in the operator guide.
+var WebUIPrivacyFile = config.DefineString("HTTP_API_WEBUI_PRIVACY_FILE", "", config.Reconfig,
+	"A Markdown privacy policy, served at /privacy. The literal \"default\" serves the shipped template. Unset serves no page and puts no link in the footer: a policy page nobody has written is worse than none. An unreadable file does NOT fall through to the URL below -- the two say different things about where a site's policy lives, and publishing the other one because the first had a typo is how a site ends up pointing at the wrong document. It warns and serves neither. See \"Policy pages\" in the operator guide.")
+
+// WebUIPrivacyURL is HTTP_API_WEBUI_PRIVACY_URL.
+//
+// Where /privacy redirects instead, for a site whose policy lives
+// elsewhere. Site-relative or http(s); the file above wins when both
+// are set. See "Policy pages" in the operator guide.
+var WebUIPrivacyURL = config.DefineString("HTTP_API_WEBUI_PRIVACY_URL", "", config.Reconfig,
+	"Where /privacy redirects instead, for a site whose policy lives elsewhere. Site-relative or http(s); the file above wins when both are set. See \"Policy pages\" in the operator guide.")
+
+// WebUISiteName is HTTP_API_WEBUI_SITE_NAME.
+//
+// What the pages call this access point. See "Web UI branding" in the
+// operator guide.
+var WebUISiteName = config.DefineString("HTTP_API_WEBUI_SITE_NAME", "", config.Reconfig,
+	"What the pages call this access point. See \"Web UI branding\" in the operator guide.")
+
+// WebUISiteTagline is HTTP_API_WEBUI_SITE_TAGLINE.
+//
+// A line under the name, for whatever a site wants said beside it. See
+// "Web UI branding" in the operator guide.
+var WebUISiteTagline = config.DefineString("HTTP_API_WEBUI_SITE_TAGLINE", "", config.Reconfig,
+	"A line under the name, for whatever a site wants said beside it. See \"Web UI branding\" in the operator guide.")
+
+// WebUITermsFile is HTTP_API_WEBUI_TERMS_FILE.
+//
+// A Markdown terms document, served at /terms. As for the privacy file
+// above, including that an unreadable one serves nothing rather than
+// falling through to the URL. See "Policy pages" in the operator
+// guide.
+var WebUITermsFile = config.DefineString("HTTP_API_WEBUI_TERMS_FILE", "", config.Reconfig,
+	"A Markdown terms document, served at /terms. As for the privacy file above, including that an unreadable one serves nothing rather than falling through to the URL. See \"Policy pages\" in the operator guide.")
+
+// WebUITermsURL is HTTP_API_WEBUI_TERMS_URL.
+//
+// Where /terms redirects instead. As for the privacy URL above. See
+// "Policy pages" in the operator guide.
+var WebUITermsURL = config.DefineString("HTTP_API_WEBUI_TERMS_URL", "", config.Reconfig,
+	"Where /terms redirects instead. As for the privacy URL above. See \"Policy pages\" in the operator guide.")
 
 // WriteTimeout is HTTP_API_WRITE_TIMEOUT.
 //
@@ -1643,6 +2015,7 @@ func (s SiteAppSettings) Icon() config.StringKnob {
 // that check the table against the code. A family's per-instance settings
 // are not here: they have no name until an instance does.
 var All = []config.Knob{
+	Advertise.Knob,
 	AnyUserReadGroups.Knob,
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,
@@ -1660,8 +2033,23 @@ var All = []config.Knob{
 	CCBStreaming.Knob,
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
+	CreddAddress.Knob,
+	DBMirrorAddress.Knob,
+	DBMirrorMaxLimit.Knob,
+	DBMirrorMaxProjectedLimit.Knob,
+	DBMirrorName.Knob,
+	DBMirrorRequired.Knob,
+	DBMirrorTokenSubject.Knob,
+	DBPath.Knob,
 	EnableIDP.Knob,
+	EnableMCP.Knob,
 	GroupSource.Knob,
+	HubAddress.Knob,
+	HubFailAfter.Knob,
+	HubName.Knob,
+	HubSettleSeconds.Knob,
+	HubSwitchMargin.Knob,
+	HubSwitchSeconds.Knob,
 	IdempotencyKeyCheck.Knob,
 	IdempotencyKeyHistoryWindow.Knob,
 	IdempotencyKeyRetention.Knob,
@@ -1720,6 +2108,7 @@ var All = []config.Knob{
 	MCPWriteGroup.Knob,
 	MCPWriteGroups.Knob,
 	MCPWriteUsers.Knob,
+	MetricsPublic.Knob,
 	OAuth2AccessTokenLifespan.Knob,
 	OAuth2AuthURL.Knob,
 	OAuth2ClientID.Knob,
@@ -1732,16 +2121,22 @@ var All = []config.Knob{
 	OAuth2RedirectURL.Knob,
 	OAuth2RefreshTokenLifespan.Knob,
 	OAuth2Requirements.Knob,
+	OAuth2RevocationOracles.Knob,
 	OAuth2Scopes.Knob,
 	OAuth2TokenURL.Knob,
 	OAuth2UserinfoURL.Knob,
 	OAuth2UsernameClaim.Knob,
 	PingInterval.Knob,
+	PlacementDisplayNameClaims.Knob,
+	PlacementIdentityClaims.Knob,
+	PlacementPrefillDomains.Knob,
 	ReadTimeout.Knob,
+	RequiredCredentials.Knob,
 	Reservations.Knob,
 	ReservationClaims.Knob,
 	ReservationEPConstraint.Knob,
 	ReservationStampBudget.Knob,
+	RESTStats.Knob,
 	RuntimeEstimateBackfill.Knob,
 	RuntimeEstimateInterval.Knob,
 	SandboxCacheDir.Knob,
@@ -1749,6 +2144,8 @@ var All = []config.Knob{
 	SandboxMaxGB.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
+	SiteAppsGitHub.Knob,
+	SiteAppsUpload.Knob,
 	SpoolBufferDir.Knob,
 	SpoolMaxUploadBytes.Knob,
 	SSHCAKeyFile.Knob,
@@ -1768,18 +2165,33 @@ var All = []config.Knob{
 	SSHHostKeyFile.Knob,
 	SubmitFileDefaults.Knob,
 	SubmitFileOverrides.Knob,
+	SuperuserFallbackIdentity.Knob,
+	TemplateGlobalPath.Knob,
 	TLSCACert.Knob,
 	TLSCert.Knob,
 	TLSKey.Knob,
 	TokenRetention.Knob,
 	TrustedProxies.Knob,
+	UpstreamRefresh.Knob,
 	UserHeader.Knob,
 	UserHeaderTrustedProxies.Knob,
 	UserHeaderTrustAny.Knob,
 	VSCodeImage.Knob,
+	Webhooks.Knob,
+	WebhookFanoutLimit.Knob,
 	WebUIAccessGroup.Knob,
 	WebUIAccessGroups.Knob,
 	WebUIAccessUsers.Knob,
+	WebUIBrandingDir.Knob,
+	WebUICustomCSS.Knob,
+	WebUIFavicon.Knob,
+	WebUIFooterLogos.Knob,
+	WebUIPrivacyFile.Knob,
+	WebUIPrivacyURL.Knob,
+	WebUISiteName.Knob,
+	WebUISiteTagline.Knob,
+	WebUITermsFile.Knob,
+	WebUITermsURL.Knob,
 	WriteTimeout.Knob,
 	ConnectorInstances.Knob,
 	PickerInstances.Knob,

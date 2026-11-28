@@ -112,9 +112,6 @@ func checkTwoHubReadyz(t *testing.T, srv *Server) {
 // TestNewHubSetFromConfig: HTTP_API_HUB_NAME names one hub or several;
 // an address goes with one; with neither, hubs are discovered.
 func TestNewHubSetFromConfig(t *testing.T) {
-	if got := splitHubNames(" hub-a@db, hub-b@db\thub-c@db ,"); len(got) != 3 || got[0] != "hub-a@db" || got[2] != "hub-c@db" {
-		t.Fatalf("splitHubNames = %q", got)
-	}
 	logger := newTestLogger(t)
 	for _, tc := range []struct {
 		name  string
@@ -123,10 +120,10 @@ func TestNewHubSetFromConfig(t *testing.T) {
 		fails bool
 	}{
 		{"discovered", MultiAPConfig{}, nil, false},
-		{"one named", MultiAPConfig{HubName: "hub-a@db"}, []string{"hub-a@db"}, false},
+		{"one named", MultiAPConfig{HubNames: []string{"hub-a@db"}}, []string{"hub-a@db"}, false},
 		{"one at an address", MultiAPConfig{HubAddress: "<10.0.0.1:9618>"}, []string{""}, false},
-		{"two named", MultiAPConfig{HubName: "hub-b@db, hub-a@db"}, []string{"hub-a@db", "hub-b@db"}, false},
-		{"two named, one address", MultiAPConfig{HubName: "hub-a@db hub-b@db", HubAddress: "<10.0.0.1:9618>"}, nil, true},
+		{"two named", MultiAPConfig{HubNames: []string{"hub-b@db", "hub-a@db"}}, []string{"hub-a@db", "hub-b@db"}, false},
+		{"two named, one address", MultiAPConfig{HubNames: []string{"hub-a@db", "hub-b@db"}, HubAddress: "<10.0.0.1:9618>"}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub, err := newHubSet(tc.mc, &hubLocators{}, logger)

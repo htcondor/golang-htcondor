@@ -620,7 +620,7 @@ func loadKEKFilePath(cfg *config.Config, logger *logging.Logger) string {
 // Default is LOCAL_DIR/htcondor-api.db, with the historical
 // /var/lib/condor location as a final fallback.
 func loadDBPath(cfg *config.Config, logger *logging.Logger) string {
-	dbPath, hasDBPath := cfg.Get("HTTP_API_DB_PATH")
+	dbPath, hasDBPath := cfg.Get(knobs.DBPath.Name())
 	legacy := knobs.OAuth2DBPath.Get(cfg)
 
 	if legacy != "" && (!hasDBPath || dbPath == "") && logger != nil {
@@ -768,7 +768,7 @@ func loadSpoolBufferDir(cfg *config.Config) string {
 // loadTemplateGlobalPath resolves the YAML file (if any) the operator
 // has populated with shared batch-submission templates. Empty disables.
 func loadTemplateGlobalPath(cfg *config.Config) string {
-	if p, ok := cfg.Get("HTTP_API_TEMPLATE_GLOBAL_PATH"); ok && p != "" {
+	if p, ok := cfg.Get(knobs.TemplateGlobalPath.Name()); ok && p != "" {
 		return p
 	}
 	return ""
@@ -1258,7 +1258,7 @@ func validateDurationHasUnit(s string) error {
 // names are passed through for httpserver to log and ignore, so a typo
 // degrades a defense-in-depth layer rather than stopping the daemon.
 func loadRevocationOracles(cfg *config.Config, logger *logging.Logger) []string {
-	raw, ok := cfg.Get("HTTP_API_OAUTH2_REVOCATION_ORACLES")
+	raw, ok := cfg.Get(knobs.OAuth2RevocationOracles.Name())
 	if !ok || strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -1589,7 +1589,7 @@ func loadIdentityMapping(cfg *config.Config, mcpCfg *mcpConfig, logger *logging.
 // settings were read only with MCP, also meant nobody could log in, with
 // nothing in the log to say why.
 func mcpEnabled(cfg *config.Config) bool {
-	raw, ok := cfg.Get("HTTP_API_ENABLE_MCP")
+	raw, ok := cfg.Get(knobs.EnableMCP.Name())
 	if !ok || strings.TrimSpace(raw) == "" {
 		return false
 	}
@@ -2020,7 +2020,7 @@ func loadSiteAppsConfig(cfg *config.Config, logger *logging.Logger) siteAppsSett
 	// interface. Off unless the site says otherwise: an uploaded app is
 	// served same-origin and can do anything its visitor can, so this
 	// is a grant separate from administering the server.
-	upload := cfg.GetBool("HTTP_API_SITE_APPS_UPLOAD", false)
+	upload := knobs.SiteAppsUpload.Get(cfg)
 	if upload && dir != "" {
 		logger.Info(logging.DestinationHTTP,
 			"Site app upload is enabled; administrators may publish bundles through the web interface", "dir", dir)
@@ -2030,7 +2030,7 @@ func loadSiteAppsConfig(cfg *config.Config, logger *logging.Logger) siteAppsSett
 	// above does not already allow, and the reason to turn it off is
 	// an access point with no egress, where the alternative is a
 	// button that only ever times out.
-	github := cfg.GetBool("HTTP_API_SITE_APPS_GITHUB", true)
+	github := knobs.SiteAppsGitHub.Get(cfg)
 	return siteAppsSettings{Dir: dir, Reload: reload, Upload: upload, GitHub: github}
 }
 
@@ -2048,18 +2048,21 @@ type webhookSettings struct {
 // no egress at all, where the alternative is a page whose every delivery
 // times out.
 func loadWebhookSettings(cfg *config.Config, logger *logging.Logger) webhookSettings {
-	out := webhookSettings{Disabled: !cfg.GetBool("HTTP_API_WEBHOOKS", true)}
+	out := webhookSettings{Disabled: !knobs.Webhooks.Get(cfg)}
 	if out.Disabled {
 		logger.Info(logging.DestinationHTTP, "Outbound webhooks are disabled by configuration")
 		return out
 	}
-	if raw, ok := cfg.Get("HTTP_API_WEBHOOK_FANOUT_LIMIT"); ok {
+	// Read through the knob's Name rather than IntKnob.Get: the type
+	// reports a malformed value and falls back, and this additionally
+	// requires a POSITIVE number, which it does not know about.
+	if raw, ok := cfg.Get(knobs.WebhookFanoutLimit.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		switch {
 		case err != nil || n < 1:
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_WEBHOOK_FANOUT_LIMIT: want a positive number of jobs",
-				"value", raw)
+				"Ignoring the webhook fan-out limit: want a positive number of jobs",
+				"key", knobs.WebhookFanoutLimit.Name(), "value", raw)
 		default:
 			out.FanoutLimit = n
 			logger.Info(logging.DestinationHTTP, "Webhook fan-out limit", "jobs", n)
@@ -2230,8 +2233,8 @@ func getScheddConfig(cfg *config.Config) (scheddNameValue, scheddAddrValue, sche
 func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (httpserver.MultiAPConfig, error) {
 	mc := httpserver.MultiAPConfig{
 		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT")),
-		HubName:          strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_HUB_NAME")),
-		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_HUB_ADDRESS")),
+		HubNames:         knobs.HubName.Get(cfg),
+		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, knobs.HubAddress.Name())),
 		Stale:            strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_MULTI_AP_STALE")),
 		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_JOB_ID_CODEC")),
 	}
@@ -2252,10 +2255,10 @@ func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (https
 		name string
 		into func(n int)
 	}{
-		{"HTTP_API_HUB_SWITCH_SECONDS", func(n int) { mc.HubSwitchAfter = time.Duration(n) * time.Second }},
-		{"HTTP_API_HUB_SWITCH_MARGIN", func(n int) { mc.HubSwitchMargin = n }},
-		{"HTTP_API_HUB_FAIL_AFTER", func(n int) { mc.HubFailAfter = n }},
-		{"HTTP_API_HUB_SETTLE_SECONDS", func(n int) { mc.HubSettle = time.Duration(n) * time.Second }},
+		{knobs.HubSwitchSeconds.Name(), func(n int) { mc.HubSwitchAfter = time.Duration(n) * time.Second }},
+		{knobs.HubSwitchMargin.Name(), func(n int) { mc.HubSwitchMargin = n }},
+		{knobs.HubFailAfter.Name(), func(n int) { mc.HubFailAfter = n }},
+		{knobs.HubSettleSeconds.Name(), func(n int) { mc.HubSettle = time.Duration(n) * time.Second }},
 	} {
 		v := strings.TrimSpace(firstConfigValue(cfg, k.name))
 		if v == "" {
@@ -2541,20 +2544,20 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 
 	// Site branding. Every one of these is optional; unset leaves the
 	// web UI exactly as it ships. See webapi/httpserver/branding.go.
-	webuiSiteName, _ := cfg.Get("HTTP_API_WEBUI_SITE_NAME")
-	webuiSiteTagline, _ := cfg.Get("HTTP_API_WEBUI_SITE_TAGLINE")
-	webuiFooterLogos, _ := cfg.Get("HTTP_API_WEBUI_FOOTER_LOGOS")
-	webuiBrandingDir, _ := cfg.Get("HTTP_API_WEBUI_BRANDING_DIR")
-	webuiCustomCSS, _ := cfg.Get("HTTP_API_WEBUI_CUSTOM_CSS")
-	webuiFavicon, _ := cfg.Get("HTTP_API_WEBUI_FAVICON")
+	webuiSiteName, _ := cfg.Get(knobs.WebUISiteName.Name())
+	webuiSiteTagline, _ := cfg.Get(knobs.WebUISiteTagline.Name())
+	webuiFooterLogos, _ := cfg.Get(knobs.WebUIFooterLogos.Name())
+	webuiBrandingDir, _ := cfg.Get(knobs.WebUIBrandingDir.Name())
+	webuiCustomCSS, _ := cfg.Get(knobs.WebUICustomCSS.Name())
+	webuiFavicon, _ := cfg.Get(knobs.WebUIFavicon.Name())
 
 	// The site's policy pages, served at /privacy and /terms. Unset
 	// serves neither and puts no link in the footer; a policy page
 	// nobody has written is worse than none. See httpserver/policy.go.
-	webuiPrivacyFile, _ := cfg.Get("HTTP_API_WEBUI_PRIVACY_FILE")
-	webuiPrivacyURL, _ := cfg.Get("HTTP_API_WEBUI_PRIVACY_URL")
-	webuiTermsFile, _ := cfg.Get("HTTP_API_WEBUI_TERMS_FILE")
-	webuiTermsURL, _ := cfg.Get("HTTP_API_WEBUI_TERMS_URL")
+	webuiPrivacyFile, _ := cfg.Get(knobs.WebUIPrivacyFile.Name())
+	webuiPrivacyURL, _ := cfg.Get(knobs.WebUIPrivacyURL.Name())
+	webuiTermsFile, _ := cfg.Get(knobs.WebUITermsFile.Name())
+	webuiTermsURL, _ := cfg.Get(knobs.WebUITermsURL.Name())
 
 	// Superuser mode is gated on its own group, not on the admin-UI group:
 	// reading the admin pages and acting as any user on the access point are
@@ -2562,7 +2565,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	superuserGroup, _ := cfg.Get("HTTP_API_SUPERUSER_GROUP")
 	// Only needed where the schedd does not run as "condor" -- see
 	// HandlerConfig.SuperuserFallbackIdentity.
-	superuserFallback, _ := cfg.Get("HTTP_API_SUPERUSER_FALLBACK_IDENTITY")
+	superuserFallback, _ := cfg.Get(knobs.SuperuserFallbackIdentity.Name())
 	if strings.TrimSpace(superuserGroup) != "" {
 		log.Printf("Superuser mode gated on group %q", strings.TrimSpace(superuserGroup))
 	}
@@ -2687,7 +2690,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// HTTP_API_METRICS_PUBLIC=true to skip the API-key gate when the
 	// endpoint is already isolated by network ACLs.
 	metricsPublic := false
-	if v, ok := cfg.Get("HTTP_API_METRICS_PUBLIC"); ok {
+	if v, ok := cfg.Get(knobs.MetricsPublic.Name()); ok {
 		metricsPublic = strings.EqualFold(strings.TrimSpace(v), "true") ||
 			strings.TrimSpace(v) == "1"
 	}
@@ -2737,7 +2740,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// UI polls: an operator who finds the volume not worth the rows
 	// can turn it off and keep the MCP counting.
 	restStatsEnabled := true
-	if v, ok := cfg.Get("HTTP_API_REST_STATS"); ok {
+	if v, ok := cfg.Get(knobs.RESTStats.Name()); ok {
 		t := strings.TrimSpace(v)
 		restStatsEnabled = !strings.EqualFold(t, "false") && t != "0"
 	}
@@ -2777,7 +2780,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	mcpUseSDKTransport := loadMCPUseSDKTransport(cfg, logger)
 	requiredCredentials := loadRequiredCredentials(cfg, logger)
 	jobQueueLogPath := resolveJobQueueLog(cfg, logger)
-	creddAddress := firstConfigValue(cfg, "HTTP_API_CREDD_ADDRESS")
+	creddAddress := firstConfigValue(cfg, knobs.CreddAddress.Name())
 	if creddAddress != "" {
 		logger.Info(logging.DestinationHTTP, "HTTP_API_CREDD_ADDRESS configured", "address", creddAddress)
 	}
@@ -2820,16 +2823,12 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		ReservationStampBudget:   reservationStampBudget(cfg),
 		WebUIEnabled:             webUIEnabled,
 		// DBPath is the canonical name; OAuth2DBPath kept for back-compat.
-		DBPath:         mcpCfg.oauth2DBPath,
-		KEKFilePath:    loadKEKFilePath(cfg, logger),
-		OAuth2DBPath:   mcpCfg.oauth2DBPath,
-		OAuth2Issuer:   mcpCfg.oauth2Issuer,
-		MCPCIMDEnabled: mcpCIMDEnabled(cfg),
-		// SplitConfigList, not the knob's own list type: it splits on
-		// whitespace as well as commas, and config.ParseList does not.
-		// An operator who wrote this list space-separated would see it
-		// collapse into one bogus host name, which matches nothing.
-		MCPCIMDAllowedHosts:        config.SplitConfigList(firstConfigValue(cfg, knobs.MCPCIMDAllowedHosts.Name())),
+		DBPath:                     mcpCfg.oauth2DBPath,
+		KEKFilePath:                loadKEKFilePath(cfg, logger),
+		OAuth2DBPath:               mcpCfg.oauth2DBPath,
+		OAuth2Issuer:               mcpCfg.oauth2Issuer,
+		MCPCIMDEnabled:             mcpCIMDEnabled(cfg),
+		MCPCIMDAllowedHosts:        knobs.MCPCIMDAllowedHosts.Get(cfg),
 		MCPDCRDisabled:             !mcpDCREnabled(cfg),
 		MCPTokenExchangeIssuers:    knobs.MCPTokenExchangeIssuers.Get(cfg),
 		OAuth2ClientID:             mcpCfg.oauth2ClientID,
@@ -2840,12 +2839,12 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		OAuth2UserInfoURL:          mcpCfg.oauth2UserInfoURL,
 		OAuth2Scopes:               mcpCfg.oauth2Scopes,
 		OAuth2UsernameClaim:        mcpCfg.oauth2UsernameClaim,
-		PlacementIdentityClaims:    config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_IDENTITY_CLAIMS")),
-		PlacementDisplayNameClaims: config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS")),
+		PlacementIdentityClaims:    knobs.PlacementIdentityClaims.Get(cfg),
+		PlacementDisplayNameClaims: knobs.PlacementDisplayNameClaims.Get(cfg),
 		PlacementDeviceClients:     placementDeviceClients(cfg),
 		PlacementScheddHost:        firstConfigValue(cfg, "HTTP_API_PLACEMENT_SCHEDD_HOST"),
 		PlacementCollectorHost:     firstConfigValue(cfg, "HTTP_API_PLACEMENT_COLLECTOR_HOST"),
-		PlacementPrefillDomains:    config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_PREFILL_DOMAINS")),
+		PlacementPrefillDomains:    knobs.PlacementPrefillDomains.Get(cfg),
 		PlacementRequestRetention:  configDurationSetting(cfg, "HTTP_API_PLACEMENT_REQUEST_RETENTION", logger),
 		PlacementdName:             placementdName,
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
@@ -2944,7 +2943,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		InteractiveTerminalDisabled: !featureOffered(cfg, knobs.InteractiveTerminal.Name()),
 		VSCodeImage:                 knobs.VSCodeImage.Get(cfg),
 		Build:                       loadBuildConfig(cfg, logger),
-		DBMirrorTokenSubject:        firstConfigValue(cfg, "HTTP_API_DBMIRROR_TOKEN_SUBJECT"),
+		DBMirrorTokenSubject:        firstConfigValue(cfg, knobs.DBMirrorTokenSubject.Name()),
 		SubmitFileDefaults:          loadSubmitFileLines(cfg, knobs.SubmitFileDefaults),
 		SubmitFileOverrides:         loadSubmitFileLines(cfg, knobs.SubmitFileOverrides),
 		IdempotencyKeyCheck:         knobs.IdempotencyKeyCheck.Get(cfg),
@@ -4065,13 +4064,13 @@ func generateServerToken(tempDir, trustDomain string) (string, error) {
 // is independently a no-op when COLLECTOR_HOST is unset, so this only matters
 // when a collector IS configured but the operator does not want the ad.)
 func httpAPIAdvertiseEnabled(cfg *config.Config) bool {
-	raw, ok := cfg.Get("HTTP_API_ADVERTISE")
+	raw, ok := cfg.Get(knobs.Advertise.Name())
 	if !ok || strings.TrimSpace(raw) == "" {
 		return true
 	}
 	v, err := strconv.ParseBool(strings.TrimSpace(raw))
 	if err != nil {
-		log.Fatalf("invalid HTTP_API_ADVERTISE=%q: must be a boolean", raw)
+		log.Fatalf("invalid %s=%q: must be a boolean", knobs.Advertise.Name(), raw)
 	}
 	return v
 }
@@ -4350,16 +4349,16 @@ func isConfigDisabled(v string) bool {
 }
 
 func loadDBMirrorConfig(cfg *config.Config, logger *logging.Logger) (name, address string, required bool) {
-	name, _ = cfg.Get("HTTP_API_DBMIRROR_NAME")
-	address, _ = cfg.Get("HTTP_API_DBMIRROR_ADDRESS")
-	if raw, ok := cfg.Get("HTTP_API_DBMIRROR_REQUIRED"); ok && raw != "" {
+	name, _ = cfg.Get(knobs.DBMirrorName.Name())
+	address, _ = cfg.Get(knobs.DBMirrorAddress.Name())
+	if raw, ok := cfg.Get(knobs.DBMirrorRequired.Name()); ok && raw != "" {
 		v, err := strconv.ParseBool(strings.TrimSpace(raw))
 		if err != nil {
 			// Fatal rather than defaulting: an operator who set this
 			// meant to change the failure mode, and silently ignoring a
 			// typo would leave reads quietly falling back to the very
 			// schedd they were trying to protect.
-			log.Fatalf("invalid HTTP_API_DBMIRROR_REQUIRED=%q: must be a boolean", raw)
+			log.Fatalf("invalid %s=%q: must be a boolean", knobs.DBMirrorRequired.Name(), raw)
 		}
 		required = v
 	}
@@ -4368,9 +4367,9 @@ func loadDBMirrorConfig(cfg *config.Config, logger *logging.Logger) (name, addre
 			"htcondordb mirror is REQUIRED: job and history reads that the mirror cannot serve will fail instead of using the schedd",
 			"name", name, "address", address)
 	}
-	dbmirror.MaxLimit = dbMirrorCeiling(cfg, logger, "HTTP_API_DBMIRROR_MAX_LIMIT", dbmirror.MaxLimit)
+	dbmirror.MaxLimit = dbMirrorCeiling(cfg, logger, knobs.DBMirrorMaxLimit.Name(), dbmirror.MaxLimit)
 	dbmirror.MaxProjectedLimit = dbMirrorCeiling(cfg, logger,
-		"HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT", dbmirror.MaxProjectedLimit)
+		knobs.DBMirrorMaxProjectedLimit.Name(), dbmirror.MaxProjectedLimit)
 	return name, address, required
 }
 
@@ -4445,7 +4444,7 @@ func loadRuntimeEstimateConfig(cfg *config.Config, logger *logging.Logger) (inte
 // missing, so a person using the web UI does not get a held job for a reason
 // unrelated to what they asked for.
 func loadRequiredCredentials(cfg *config.Config, logger *logging.Logger) []string {
-	raw, ok := cfg.Get("HTTP_API_REQUIRED_CREDENTIALS")
+	raw, ok := cfg.Get(knobs.RequiredCredentials.Name())
 	if !ok || strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -4529,7 +4528,7 @@ func loadMCPUseSDKTransport(cfg *config.Config, logger *logging.Logger) bool {
 // whether a deployment re-checks its users at all, and guessing it would be
 // found out by a user who should have been cut off and was not.
 func loadUpstreamRefresh(cfg *config.Config, logger *logging.Logger) string {
-	raw, ok := cfg.Get("HTTP_API_UPSTREAM_REFRESH")
+	raw, ok := cfg.Get(knobs.UpstreamRefresh.Name())
 	if !ok {
 		return ""
 	}

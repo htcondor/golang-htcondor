@@ -1486,7 +1486,7 @@ knobs:
       dynamic client registration instead.
 
   - name: HTTP_API_MCP_CIMD_ALLOWED_HOSTS
-    type: string
+    type: list
     default: ""
     scope: startup
     doc: >
@@ -1723,6 +1723,146 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Routing job-queue reads to an htcondordb mirror instead of the
+  # schedd. Each is read through its own Name(): the two ceilings warn
+  # and keep their default on a value that is not a positive integer,
+  # while REQUIRED is fatal on one that is not a boolean. The asymmetry
+  # is deliberate -- a bad ceiling costs a caller records it can page
+  # for, where a bad REQUIRED would silently change which daemon takes
+  # the load.
+  - name: HTTP_API_DBMIRROR_NAME
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Mirror routing
+        url: ../../webapi/httpserver/README.md#configuration
+    doc: >
+      Pin job-queue routing to the htcondordb mirror advertising this
+      Name. Set it when more than one mirror advertises to the pool:
+      nothing in the ad says which schedd each one mirrors, so without a
+      pin the freshest is chosen, which is a guess.
+
+  - name: HTTP_API_DBMIRROR_ADDRESS
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Dial this sinful string instead of the mirror's advertised
+      MyAddress, for a mirror reachable only over NAT, a tunnel, or a
+      Kubernetes Service. Freshness still comes from the collector ad --
+      this changes where to connect, not whether the mirror is current
+      enough to trust -- and it applies whether the mirror was found
+      through the collector or not.
+
+  - name: HTTP_API_DBMIRROR_REQUIRED
+    type: bool
+    default: false
+    scope: startup
+    see:
+      - text: Which failures are 503 and which are 400
+        url: ../../webapi/httpserver/README.md#configuration
+    doc: >
+      Never fall back to the schedd. A read the mirror cannot serve
+      fails instead of becoming load on the access point it was meant to
+      spare.
+
+  - name: HTTP_API_DBMIRROR_MAX_LIMIT
+    type: int
+    default: 2000
+    scope: startup
+    doc: >
+      The most records one mirror-served response carries when the
+      request asks for whole records. A larger match set is not an
+      error: the response sets has_more and the rest is fetched a page
+      at a time. Raise it for a reporting client that would rather make
+      one big request than many small ones.
+
+  - name: HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT
+    type: int
+    default: 10000
+    scope: startup
+    doc: >
+      The same ceiling for a request that names a projection. Higher
+      than the one above because a projected row is a few hundred bytes
+      rather than tens of kilobytes.
+
+  # Which federation hub multi-AP mode reads from, and when it gives up
+  # on one. The four selection settings are read through each knob's
+  # Name() and refuse to start on a value that is not a whole
+  # non-negative number: a hub that silently kept a default would be
+  # found out by a stale answer rather than by an operator. All of them
+  # are ignored outside multi-AP mode, and with one hub there is nothing
+  # to select.
+  - name: HTTP_API_HUB_NAME
+    type: list
+    default: ""
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      Name the federation hubs to read from, instead of discovering
+      every HTCondorDB ad that carries FederationConstraint.
+
+  - name: HTTP_API_HUB_ADDRESS
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      Dial one hub at this sinful string rather than finding it in the
+      collector. It goes with at most one name: an address with several
+      names is refused rather than guessed at.
+
+  - name: HTTP_API_HUB_FAIL_AFTER
+    type: int
+    default: 2
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How many federation_sources reads of the active hub must fail in a
+      row before reads move to another.
+
+  - name: HTTP_API_HUB_SWITCH_SECONDS
+    type: int
+    default: 120
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How long another hub must hold more fresh access points before
+      reads move to it, and the least time between two such switches.
+
+  - name: HTTP_API_HUB_SWITCH_MARGIN
+    type: int
+    default: 1
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How many more fresh access points another hub must hold to count
+      as fresher.
+
+  - name: HTTP_API_HUB_SETTLE_SECONDS
+    type: int
+    default: 90
+    scope: startup
+    see:
+      - text: Two hubs
+        url: multi-ap.md#two-hubs
+    doc: >
+      How long after a switch the new hub's access points are reported
+      settling rather than fresh, and a by-id miss on it is asked of the
+      access point as well. The default is htcondordb's own fresh
+      threshold of 60 seconds and a margin.
+
   # Runtime estimates: how often the model is refreshed, and how much
   # history it is built from.
   - name: HTTP_API_RUNTIME_ESTIMATE_INTERVAL
@@ -1786,6 +1926,387 @@ knobs:
       NAT, a container port map, or a Kubernetes Service. Unset uses
       TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen
       port.
+  # Settings with no siblings. Each is read through its knob's Name()
+  # where the read is stricter than the type, and through the accessor
+  # where it is not.
+  - name: HTTP_API_ADVERTISE
+    type: bool
+    default: "true"
+    scope: startup
+    doc: >
+      Advertise this API server to the collector, as an HTCondorAPI ad
+      carrying the endpoint, the schedd, mirror health and versions. On
+      by default, and a no-op without COLLECTOR_HOST -- so this only
+      matters as a way to opt OUT where a collector is configured. A
+      non-boolean refuses to start.
+
+  - name: HTTP_API_DB_PATH
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses $(LOCAL_DIR)/htcondor-api.db.
+    see:
+      - text: The database
+        url: index.md#the-database
+    doc: >
+      The unified SQLite database holding sessions, OAuth2 and IDP
+      state, templates and API keys. It runs in WAL mode, so expect
+      -wal and -shm files beside it: back up or copy all three
+      together, and put it on a filesystem with working locking -- a
+      local disk rather than NFS.
+
+  - name: HTTP_API_ENABLE_MCP
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: "Agents: MCP, site skills, chat"
+        url: agents.md
+    doc: >
+      Serve the MCP endpoint at /mcp, the /mcp/oauth2/* spelling of the
+      OAuth2 endpoints, and the mcp:read and mcp:write scopes in OAuth2
+      metadata. Required by the chat assistant. OAuth2 itself is served
+      whenever the web UI OR MCP is on, so a web UI with this off still
+      logs people in and serves the device flow.
+
+  - name: HTTP_API_METRICS_PUBLIC
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Metrics and usage statistics
+        url: metrics.md
+    doc: >
+      Remove the API-key gate on /metrics. Off by default, so Prometheus
+      must present an API key carrying the metrics scope.
+
+  - name: HTTP_API_REST_STATS
+    type: bool
+    default: "true"
+    scope: startup
+    see:
+      - text: REST API requests
+        url: metrics.md#rest-api-requests
+    doc: >
+      Count REST API requests. On by default; false turns off the REST
+      counting while leaving the MCP counting alone.
+
+  - name: HTTP_API_CREDD_ADDRESS
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Pin the credd this server talks to, as a sinful address,
+      overriding discovery. Single-AP mode only -- refused in multi-AP
+      mode, where each access point's schedd names its own. Normally
+      unnecessary: the credd is read from the schedd itself, which
+      publishes CredDIpAddr in its ad and address file, the same
+      binding DCSchedd::getCreddAddress uses. Set it when fronting a
+      remote schedd that does not advertise one, since a credd that is
+      not the submitting schedd's accepts credentials and leaves jobs
+      held anyway.
+
+  - name: HTTP_API_DBMIRROR_TOKEN_SUBJECT
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset asserts condor@<trust domain>.
+    doc: >
+      The identity the token this server presents to the htcondordb
+      mirror asserts. Set it when the mirror authorizes a different
+      name.
+
+  - name: HTTP_API_SUPERUSER_FALLBACK_IDENTITY
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses condor@$(UID_DOMAIN).
+    see:
+      - text: Superuser mode
+        url: auth.md#superuser-mode
+    doc: >
+      The identity superuser mode acts under when the operator is not
+      themselves a usable queue superuser. The default suits a schedd
+      running as the condor user, where real_owner_is_condor matches
+      the daemon's own OS user. It does NOT suit a personal condor,
+      where that branch is disabled and the equivalent identity is the
+      user the pool runs as -- so a deployment running the schedd as
+      anything else needs this.
+
+  - name: HTTP_API_TEMPLATE_GLOBAL_PATH
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      A YAML file of operator-curated batch-submission templates. Unset
+      offers only the built-in templates, which always ship whatever
+      this says.
+
+  - name: HTTP_API_REQUIRED_CREDENTIALS
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      OAuth service credentials that must exist before a job may be
+      submitted, separated by commas or whitespace. Some access points
+      hold every job submitted without them, whatever the job actually
+      uses. Each submit path checks the caller's credentials first and
+      stores a placeholder for any that is missing, so somebody using
+      the web UI does not get a held job for a reason unrelated to what
+      they asked for; a real credential obtained later through the
+      OAuth flow replaces the placeholder. Presence is cached per user
+      for five minutes. Best effort: if the credd is unavailable or
+      refuses, the submit still proceeds and the reason is logged.
+      Unset requires nothing.
+
+  - name: HTTP_API_OAUTH2_REVOCATION_ORACLES
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Which sources are consulted to decide whether a refresh grant is
+      still good, as a comma-separated list -- system-groups reads this
+      machine's account database, upstream-userinfo asks the identity
+      provider. Unset runs whichever the deployment can support. The
+      literal "none" disables all of them, and is the spelling that
+      exists because a configuration file cannot otherwise express
+      "empty" as distinct from "unset".
+
+  - name: HTTP_API_UPSTREAM_REFRESH
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset behaves as auto.
+    doc: >
+      Whether to ask the identity provider for offline_access and keep
+      the refresh token it returns, which is what lets group membership
+      be re-checked between logins where groups come from the token.
+      auto asks and keeps one when offered; on is auto plus a warning
+      per login when the provider returns none; off neither asks nor
+      stores.
+
+  # The two grants that decide where a site app bundle may come from.
+  - name: HTTP_API_SITE_APPS_UPLOAD
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      Whether an administrator may publish a bundle through the web
+      interface. Off unless the site says otherwise: an uploaded app is
+      served same-origin and can do anything its visitor can, so this
+      is a grant separate from administering the server. Has no effect
+      without HTTP_API_SITE_APPS_DIR.
+
+  - name: HTTP_API_SITE_APPS_GITHUB
+    type: bool
+    default: "true"
+    scope: startup
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      Whether a bundle may be fetched from a GitHub release instead of
+      attached. On by default: it publishes nothing the upload grant
+      above does not already allow. The reason to turn it off is an
+      access point with no egress, where the alternative is a button
+      that only ever times out.
+
+  # Outbound webhooks. On by default: a destination is restricted to a
+  # routable public https address and a user may only subscribe to
+  # their own jobs, so the feature is safe to offer. The switch exists
+  # for the access point that permits no egress at all, where the
+  # alternative is a page whose every delivery times out.
+  - name: HTTP_API_WEBHOOKS
+    type: bool
+    default: "true"
+    scope: startup
+    see:
+      - text: Outbound webhooks
+        url: webhooks.md
+    doc: >
+      Whether this access point offers outbound webhooks at all. On by
+      default. Set false where the deployment permits no egress: the
+      endpoints then answer 503 and neither the evaluator nor the
+      delivery worker runs.
+
+  - name: HTTP_API_WEBHOOK_FANOUT_LIMIT
+    type: int
+    default: "0"
+    scope: startup
+    default_doc: Unset caps the fan-out at 500 jobs.
+    doc: >
+      Most jobs one webhook subscription may deliver for in a single
+      pass. Past the cap it sends one summary a day and withholds the
+      per-job deliveries until the selection drops back under it.
+      Unset, or any value that is not positive, leaves the evaluator's
+      own default of 500 -- deliberately well above a normal batch and
+      well below a large cluster. A bad value is reported and ignored
+      rather than refusing to start, because it costs a noisier page
+      and not a wrong answer.
+
+  # The three claim lists the placement flow reads from a session.
+  # type: list, so they take commas OR whitespace the way a condor
+  # list does -- which is what config.SplitConfigList was doing by
+  # hand at these read sites before ListKnob gained upstream
+  # semantics.
+  - name: HTTP_API_PLACEMENT_IDENTITY_CLAIMS
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset takes the identity from sub.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The userinfo claims, in order, a session's placement identity is
+      taken from. The first that answers wins.
+
+  - name: HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset greets a user by name.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The claims, in order, a placement user is greeted by. The first
+      that answers wins.
+
+  - name: HTTP_API_PLACEMENT_PREFILL_DOMAINS
+    type: list
+    default: ""
+    scope: startup
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      Identity domains an access request's account is suggested from:
+      for an identity in one of these, the suggestion is the part
+      before its last "@", in UID_DOMAIN. Unset suggests nothing.
+
+
+  # Site branding. Every one is optional; unset leaves the web UI
+  # exactly as it ships, and all of them reload on SIGHUP.
+  - name: HTTP_API_WEBUI_SITE_NAME
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      What the pages call this access point.
+
+  - name: HTTP_API_WEBUI_SITE_TAGLINE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A line under the name, for whatever a site wants said beside it.
+
+  - name: HTTP_API_WEBUI_FOOTER_LOGOS
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      The footer's institutional band, as a JSON array of objects with
+      src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW
+      band; an empty array removes it entirely, which is the way to
+      have no band rather than somebody else's.
+
+  - name: HTTP_API_WEBUI_BRANDING_DIR
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A directory of the site's images, served read-only under
+      /branding/. Only image types are served from it.
+
+  - name: HTTP_API_WEBUI_CUSTOM_CSS
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A stylesheet served at /branding.css and loaded after the app's
+      own, so the --color-brand-* custom properties can be redefined.
+
+  - name: HTTP_API_WEBUI_FAVICON
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      URL for the browser tab icon.
+
+  - name: HTTP_API_WEBUI_PRIVACY_FILE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      A Markdown privacy policy, served at /privacy. The literal
+      "default" serves the shipped template. Unset serves no page and
+      puts no link in the footer: a policy page nobody has written is
+      worse than none. An unreadable file does NOT fall through to the
+      URL below -- the two say different things about where a site's
+      policy lives, and publishing the other one because the first had
+      a typo is how a site ends up pointing at the wrong document. It
+      warns and serves neither.
+
+  - name: HTTP_API_WEBUI_PRIVACY_URL
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      Where /privacy redirects instead, for a site whose policy lives
+      elsewhere. Site-relative or http(s); the file above wins when
+      both are set.
+
+  - name: HTTP_API_WEBUI_TERMS_FILE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      A Markdown terms document, served at /terms. As for the privacy
+      file above, including that an unreadable one serves nothing
+      rather than falling through to the URL.
+
+  - name: HTTP_API_WEBUI_TERMS_URL
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      Where /terms redirects instead. As for the privacy URL above.
+
 
 # Families: one group of parameters per named instance, with the name
 # folded into the middle of the parameter. The generator emits a

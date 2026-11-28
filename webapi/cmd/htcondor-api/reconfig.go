@@ -344,27 +344,27 @@ var reconfigParams = []reconfigParam{
 	// restart. The file-valued ones are re-checked, so a path that was
 	// wrong at startup starts working here.
 	{
-		name:  "HTTP_API_WEBUI_SITE_NAME",
+		name:  knobs.WebUISiteName.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUISiteName(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_SITE_TAGLINE",
+		name:  knobs.WebUISiteTagline.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUISiteTagline(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_FOOTER_LOGOS",
+		name:  knobs.WebUIFooterLogos.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIFooterLogos(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_BRANDING_DIR",
+		name:  knobs.WebUIBrandingDir.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIBrandingDir(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_CUSTOM_CSS",
+		name:  knobs.WebUICustomCSS.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUICustomCSS(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_FAVICON",
+		name:  knobs.WebUIFavicon.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIFavicon(v) },
 	},
 	// The site's policy pages. Reloadable on the same terms: the
@@ -372,19 +372,19 @@ var reconfigParams = []reconfigParam{
 	// correcting a sentence does not need a restart -- and neither
 	// does one turning a page on for the first time.
 	{
-		name:  "HTTP_API_WEBUI_PRIVACY_FILE",
+		name:  knobs.WebUIPrivacyFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIPrivacyFile(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_PRIVACY_URL",
+		name:  knobs.WebUIPrivacyURL.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIPrivacyURL(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_TERMS_FILE",
+		name:  knobs.WebUITermsFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUITermsFile(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_TERMS_URL",
+		name:  knobs.WebUITermsURL.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUITermsURL(v) },
 	},
 	// Membership only: superuser mode is built at startup, so this cannot
@@ -684,14 +684,29 @@ var reconfigParams = []reconfigParam{
 	// bound once, and the advertised address is computed from it then.
 	fromKnob(knobs.SharedPort.Knob),
 	fromKnob(knobs.SharedPortAddress.Knob),
+	// Settings with no siblings. All restart-required: each is read
+	// once into the Handler or into a client built at startup. Listed
+	// so a change to any of them says so rather than being ignored.
+	fromKnob(knobs.Advertise.Knob),
+	fromKnob(knobs.CreddAddress.Knob),
+	fromKnob(knobs.DBMirrorTokenSubject.Knob),
+	fromKnob(knobs.DBPath.Knob),
+	fromKnob(knobs.EnableMCP.Knob),
+	fromKnob(knobs.MetricsPublic.Knob),
+	fromKnob(knobs.OAuth2RevocationOracles.Knob),
+	fromKnob(knobs.RequiredCredentials.Knob),
+	fromKnob(knobs.RESTStats.Knob),
+	fromKnob(knobs.SuperuserFallbackIdentity.Knob),
+	fromKnob(knobs.TemplateGlobalPath.Knob),
+	fromKnob(knobs.UpstreamRefresh.Knob),
 
 	// Placement onboarding, read when the handler is built.
-	{name: "HTTP_API_PLACEMENT_IDENTITY_CLAIMS"},
-	{name: "HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS"},
+	fromKnob(knobs.PlacementIdentityClaims.Knob),
+	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
 	{name: "HTTP_API_PLACEMENT_DEVICE_CLIENTS"},
 	{name: "HTTP_API_PLACEMENT_SCHEDD_HOST"},
 	{name: "HTTP_API_PLACEMENT_COLLECTOR_HOST"},
-	{name: "HTTP_API_PLACEMENT_PREFILL_DOMAINS"},
+	fromKnob(knobs.PlacementPrefillDomains.Knob),
 	{name: "HTTP_API_PLACEMENT_REQUEST_RETENTION"},
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
@@ -699,24 +714,24 @@ var reconfigParams = []reconfigParam{
 	{name: "PLACEMENTD_HOST"},
 
 	// Mirror routing, resolved into a discovery locator at startup.
-	{name: "HTTP_API_DBMIRROR_NAME"},
-	{name: "HTTP_API_DBMIRROR_ADDRESS"},
-	{name: "HTTP_API_DBMIRROR_REQUIRED"},
-	{name: "HTTP_API_DBMIRROR_MAX_LIMIT"},
-	{name: "HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT"},
+	fromKnob(knobs.DBMirrorName.Knob),
+	fromKnob(knobs.DBMirrorAddress.Knob),
+	fromKnob(knobs.DBMirrorRequired.Knob),
+	fromKnob(knobs.DBMirrorMaxLimit.Knob),
+	fromKnob(knobs.DBMirrorMaxProjectedLimit.Knob),
 
 	// Multi-AP mode: which mode the server runs in, and what it reads
 	// from, are decided when the handler is built.
 	{name: "HTTP_API_SCHEDD_CONSTRAINT"},
-	{name: "HTTP_API_HUB_NAME"},
-	{name: "HTTP_API_HUB_ADDRESS"},
+	fromKnob(knobs.HubName.Knob),
+	fromKnob(knobs.HubAddress.Knob),
 	{name: "HTTP_API_MULTI_AP_STALE"},
 	{name: "HTTP_API_JOB_ID_CODEC"},
 	{name: "HTTP_API_BULK_FRESH_SECONDS"},
-	{name: "HTTP_API_HUB_SWITCH_SECONDS"},
-	{name: "HTTP_API_HUB_SWITCH_MARGIN"},
-	{name: "HTTP_API_HUB_FAIL_AFTER"},
-	{name: "HTTP_API_HUB_SETTLE_SECONDS"},
+	fromKnob(knobs.HubSwitchSeconds.Knob),
+	fromKnob(knobs.HubSwitchMargin.Knob),
+	fromKnob(knobs.HubFailAfter.Knob),
+	fromKnob(knobs.HubSettleSeconds.Knob),
 	// The assignment chain is built at startup; the mapfile's and token
 	// file's contents are re-read on every reconfigure (see reconfigure).
 	{name: "HTTP_API_AP_ASSIGNMENT"},
@@ -732,6 +747,19 @@ var reconfigParams = []reconfigParam{
 	// table could not have been watching, so it is re-read whole on
 	// every reconfigure (see reconfigure).
 	{name: "HTTP_API_SITE_APPS_DIR"},
+	// The two grants that decide where a bundle may come from. Both
+	// restart-required: the upload route and the GitHub client are
+	// built once. Before these entries a change to either was neither
+	// applied nor reported.
+	fromKnob(knobs.SiteAppsUpload.Knob),
+	fromKnob(knobs.SiteAppsGitHub.Knob),
+
+	// Outbound webhooks: whether they are offered at all, and the
+	// fan-out ceiling. Restart-required -- the evaluator and the
+	// delivery worker are built once -- and listed so a change says so
+	// rather than being silently ignored.
+	fromKnob(knobs.Webhooks.Knob),
+	fromKnob(knobs.WebhookFanoutLimit.Knob),
 	{name: "HTTP_API_SITE_APPS_RELOAD_INTERVAL"},
 }
 

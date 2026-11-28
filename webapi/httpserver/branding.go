@@ -18,6 +18,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/webui"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 )
 
 // Site branding for the web UI.
@@ -148,16 +149,18 @@ func (s *brandingState) rebuild() {
 	}
 	if snap.cssFile != "" {
 		if fi, err := os.Stat(snap.cssFile); err != nil || fi.IsDir() {
-			s.warn("HTTP_API_WEBUI_CUSTOM_CSS is not a readable file; the page will not link to it",
+			s.warn(knobs.WebUICustomCSS.Name()+" is not a readable file; the page will not link to it",
 				"path", snap.cssFile, "error", err)
 			snap.cssFile = ""
 		}
 	}
 
-	snap.privacy = s.resolvePolicy("HTTP_API_WEBUI_PRIVACY", o.PrivacyFile, o.PrivacyURL,
-		webui.PrivacyPath, webui.DefaultPrivacyMarkdown)
-	snap.terms = s.resolvePolicy("HTTP_API_WEBUI_TERMS", o.TermsFile, o.TermsURL,
-		webui.TermsPath, webui.DefaultTermsMarkdown)
+	snap.privacy = s.resolvePolicy(
+		knobs.WebUIPrivacyFile.Name(), knobs.WebUIPrivacyURL.Name(),
+		o.PrivacyFile, o.PrivacyURL, webui.PrivacyPath, webui.DefaultPrivacyMarkdown)
+	snap.terms = s.resolvePolicy(
+		knobs.WebUITermsFile.Name(), knobs.WebUITermsURL.Name(),
+		o.TermsFile, o.TermsURL, webui.TermsPath, webui.DefaultTermsMarkdown)
 
 	b, err := webui.Build(webui.Options{
 		SiteName:    o.SiteName,

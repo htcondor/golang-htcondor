@@ -32,6 +32,16 @@ code uses rather than a second copy of them. Alphabetical by parameter.
 
 <!-- BEGIN GENERATED SETTINGS: edit webapi/knobs/knobs.yaml, then run `make knobs` -->
 
+### `HTTP_API_ADVERTISE`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Advertise this API server to the collector, as an HTCondorAPI ad
+carrying the endpoint, the schedd, mirror health and versions. On by
+default, and a no-op without COLLECTOR_HOST -- so this only matters as
+a way to opt OUT where a collector is configured. A non-boolean
+refuses to start.
+
 ### `HTTP_API_ANYUSER_READ_GROUPS`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
@@ -290,6 +300,87 @@ The prefix of the credd service names this server stores
 connected-account credentials under. Change it only to keep two
 servers sharing one credd from seeing each other's credentials.
 
+### `HTTP_API_CREDD_ADDRESS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Pin the credd this server talks to, as a sinful address, overriding
+discovery. Single-AP mode only -- refused in multi-AP mode, where each
+access point's schedd names its own. Normally unnecessary: the credd
+is read from the schedd itself, which publishes CredDIpAddr in its ad
+and address file, the same binding DCSchedd::getCreddAddress uses. Set
+it when fronting a remote schedd that does not advertise one, since a
+credd that is not the submitting schedd's accepts credentials and
+leaves jobs held anyway.
+
+### `HTTP_API_DBMIRROR_ADDRESS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Dial this sinful string instead of the mirror's advertised MyAddress,
+for a mirror reachable only over NAT, a tunnel, or a Kubernetes
+Service. Freshness still comes from the collector ad -- this changes
+where to connect, not whether the mirror is current enough to trust --
+and it applies whether the mirror was found through the collector or
+not.
+
+### `HTTP_API_DBMIRROR_MAX_LIMIT`
+
+**Whole number.** Default `2000`. Changing it needs a restart.
+
+The most records one mirror-served response carries when the request
+asks for whole records. A larger match set is not an error: the
+response sets has_more and the rest is fetched a page at a time. Raise
+it for a reporting client that would rather make one big request than
+many small ones.
+
+### `HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT`
+
+**Whole number.** Default `10000`. Changing it needs a restart.
+
+The same ceiling for a request that names a projection. Higher than
+the one above because a projected row is a few hundred bytes rather
+than tens of kilobytes.
+
+### `HTTP_API_DBMIRROR_NAME`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Pin job-queue routing to the htcondordb mirror advertising this Name.
+Set it when more than one mirror advertises to the pool: nothing in
+the ad says which schedd each one mirrors, so without a pin the
+freshest is chosen, which is a guess.
+
+See [Mirror routing](../../webapi/httpserver/README.md#configuration).
+
+### `HTTP_API_DBMIRROR_REQUIRED`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Never fall back to the schedd. A read the mirror cannot serve fails
+instead of becoming load on the access point it was meant to spare.
+
+See [Which failures are 503 and which are
+400](../../webapi/httpserver/README.md#configuration).
+
+### `HTTP_API_DBMIRROR_TOKEN_SUBJECT`
+
+**String.** Unset asserts condor@<trust domain>. Changing it needs a restart.
+
+The identity the token this server presents to the htcondordb mirror
+asserts. Set it when the mirror authorizes a different name.
+
+### `HTTP_API_DB_PATH`
+
+**String.** Unset uses $(LOCAL_DIR)/htcondor-api.db. Changing it needs a restart.
+
+The unified SQLite database holding sessions, OAuth2 and IDP state,
+templates and API keys. It runs in WAL mode, so expect -wal and -shm
+files beside it: back up or copy all three together, and put it on a
+filesystem with working locking -- a local disk rather than NFS.
+
+See [The database](index.md#the-database).
+
 ### `HTTP_API_ENABLE_IDP`
 
 **Boolean.** Default `false`. Changing it needs a restart.
@@ -298,6 +389,18 @@ Run the built-in identity provider, so this server signs users in
 itself instead of sending them to an external one. Off by default. The
 provider shares the unified application database; the separate
 `HTTP_API_IDP_DB_PATH` it once had is no longer read.
+
+### `HTTP_API_ENABLE_MCP`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Serve the MCP endpoint at /mcp, the /mcp/oauth2/* spelling of the
+OAuth2 endpoints, and the mcp:read and mcp:write scopes in OAuth2
+metadata. Required by the chat assistant. OAuth2 itself is served
+whenever the web UI OR MCP is on, so a web UI with this off still logs
+people in and serves the device flow.
+
+See [Agents: MCP, site skills, chat](agents.md).
 
 ### `HTTP_API_GROUP_SOURCE`
 
@@ -313,6 +416,63 @@ default and the only option in a container, where there is no account
 database to read. Independent of `HTTP_API_IDENTITY_MAP`.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
+
+### `HTTP_API_HUB_ADDRESS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Dial one hub at this sinful string rather than finding it in the
+collector. It goes with at most one name: an address with several
+names is refused rather than guessed at.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_FAIL_AFTER`
+
+**Whole number.** Default `2`. Changing it needs a restart.
+
+How many federation_sources reads of the active hub must fail in a row
+before reads move to another.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_NAME`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Name the federation hubs to read from, instead of discovering every
+HTCondorDB ad that carries FederationConstraint.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SETTLE_SECONDS`
+
+**Whole number.** Default `90`. Changing it needs a restart.
+
+How long after a switch the new hub's access points are reported
+settling rather than fresh, and a by-id miss on it is asked of the
+access point as well. The default is htcondordb's own fresh threshold
+of 60 seconds and a margin.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SWITCH_MARGIN`
+
+**Whole number.** Default `1`. Changing it needs a restart.
+
+How many more fresh access points another hub must hold to count as
+fresher.
+
+See [Two hubs](multi-ap.md#two-hubs).
+
+### `HTTP_API_HUB_SWITCH_SECONDS`
+
+**Whole number.** Default `120`. Changing it needs a restart.
+
+How long another hub must hold more fresh access points before reads
+move to it, and the least time between two such switches.
+
+See [Two hubs](multi-ap.md#two-hubs).
 
 ### `HTTP_API_IDEMPOTENCY_KEY_CHECK`
 
@@ -650,7 +810,7 @@ See [MCP OAuth2 clients](auth.md#mcp-oauth2-clients).
 
 ### `HTTP_API_MCP_CIMD_ALLOWED_HOSTS`
 
-**String.** Unset by default. Changing it needs a restart.
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
 
 Host or .domain patterns a CIMD client_id may point at, separated by
 commas or whitespace. Empty allows any host, with the SSRF guards
@@ -852,6 +1012,15 @@ through a group. Identities are compared as for
 
 See [Authorization groups](auth.md#authorization-groups).
 
+### `HTTP_API_METRICS_PUBLIC`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Remove the API-key gate on /metrics. Off by default, so Prometheus
+must present an API key carrying the metrics scope.
+
+See [Metrics and usage statistics](metrics.md).
+
 ### `HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN`
 
 **Duration.** Unset issues access tokens that live one hour. Changing it needs a restart.
@@ -968,6 +1137,17 @@ first login.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
 
+### `HTTP_API_OAUTH2_REVOCATION_ORACLES`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Which sources are consulted to decide whether a refresh grant is still
+good, as a comma-separated list -- system-groups reads this machine's
+account database, upstream-userinfo asks the identity provider. Unset
+runs whichever the deployment can support. The literal "none" disables
+all of them, and is the spelling that exists because a configuration
+file cannot otherwise express "empty" as distinct from "unset".
+
 ### `HTTP_API_OAUTH2_SCOPES`
 
 **Space-separated list.** Unset by default. Changing it needs a restart.
@@ -1069,12 +1249,55 @@ only fail and drag /readyz down with it. A value with no unit, or one
 that does not parse, refuses to start rather than being guessed at --
 5 could be seconds or minutes.
 
+### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
+
+**List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
+
+The claims, in order, a placement user is greeted by. The first that
+answers wins.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_IDENTITY_CLAIMS`
+
+**List, separated by commas or spaces.** Unset takes the identity from sub. Changing it needs a restart.
+
+The userinfo claims, in order, a session's placement identity is taken
+from. The first that answers wins.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_PREFILL_DOMAINS`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Identity domains an access request's account is suggested from: for an
+identity in one of these, the suggestion is the part before its last
+"@", in UID_DOMAIN. Unset suggests nothing.
+
+See [Placement](placement.md).
+
 ### `HTTP_API_READ_TIMEOUT`
 
 **Duration.** Default `30s`. Changing it needs a restart.
 
 How long a request may take to arrive in full, as a Go duration. A
 value that cannot be parsed is logged and the default applies.
+
+### `HTTP_API_REQUIRED_CREDENTIALS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+OAuth service credentials that must exist before a job may be
+submitted, separated by commas or whitespace. Some access points hold
+every job submitted without them, whatever the job actually uses. Each
+submit path checks the caller's credentials first and stores a
+placeholder for any that is missing, so somebody using the web UI does
+not get a held job for a reason unrelated to what they asked for; a
+real credential obtained later through the OAuth flow replaces the
+placeholder. Presence is cached per user for five minutes. Best
+effort: if the credd is unavailable or refuses, the submit still
+proceeds and the reason is logged. Unset requires nothing.
 
 ### `HTTP_API_RESERVATIONS`
 
@@ -1118,6 +1341,15 @@ cluster rather than per job, so the default covers an idle queue far
 larger than most access points have; this exists for a queue that is
 pathological rather than merely large. A value that is not a
 non-negative whole number refuses to start.
+
+### `HTTP_API_REST_STATS`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Count REST API requests. On by default; false turns off the REST
+counting while leaving the MCP counting alone.
+
+See [REST API requests](metrics.md#rest-api-requests).
 
 ### `HTTP_API_RUNTIME_ESTIMATE_BACKFILL`
 
@@ -1192,6 +1424,30 @@ container port map, or a Kubernetes Service. Unset uses
 TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port.
 
 See [Reaching jobs behind CCB](networking.md).
+
+### `HTTP_API_SITE_APPS_GITHUB`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Whether a bundle may be fetched from a GitHub release instead of
+attached. On by default: it publishes nothing the upload grant above
+does not already allow. The reason to turn it off is an access point
+with no egress, where the alternative is a button that only ever times
+out.
+
+See [Site apps](site-apps.md).
+
+### `HTTP_API_SITE_APPS_UPLOAD`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Whether an administrator may publish a bundle through the web
+interface. Off unless the site says otherwise: an uploaded app is
+served same-origin and can do anything its visitor can, so this is a
+grant separate from administering the server. Has no effect without
+`HTTP_API_SITE_APPS_DIR`.
+
+See [Site apps](site-apps.md).
 
 ### `HTTP_API_SITE_APP_<instance>_*`
 
@@ -1428,6 +1684,28 @@ of -- an access point that will not have a log written outside the
 home directory, say. Otherwise as above: HTCondor configuration
 syntax, operator-only, spliced in as written.
 
+### `HTTP_API_SUPERUSER_FALLBACK_IDENTITY`
+
+**String.** Unset uses condor@$(UID_DOMAIN). Changing it needs a restart.
+
+The identity superuser mode acts under when the operator is not
+themselves a usable queue superuser. The default suits a schedd
+running as the condor user, where real_owner_is_condor matches the
+daemon's own OS user. It does NOT suit a personal condor, where that
+branch is disabled and the equivalent identity is the user the pool
+runs as -- so a deployment running the schedd as anything else needs
+this.
+
+See [Superuser mode](auth.md#superuser-mode).
+
+### `HTTP_API_TEMPLATE_GLOBAL_PATH`
+
+**String.** Unset by default. Changing it needs a restart.
+
+A YAML file of operator-curated batch-submission templates. Unset
+offers only the built-in templates, which always ship whatever this
+says.
+
 ### `HTTP_API_TLS_CA_CERT`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1481,6 +1759,16 @@ fallback and only from a trusted peer. Separated by commas OR
 whitespace, unlike `HTTP_API_USER_HEADER_TRUSTED_PROXIES` below, which
 is comma-only.
 
+### `HTTP_API_UPSTREAM_REFRESH`
+
+**String.** Unset behaves as auto. Changing it needs a restart.
+
+Whether to ask the identity provider for offline_access and keep the
+refresh token it returns, which is what lets group membership be
+re-checked between logins where groups come from the token. auto asks
+and keeps one when offered; on is auto plus a warning per login when
+the provider returns none; off neither asks nor stores.
+
 ### `HTTP_API_USER_HEADER`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1528,6 +1816,29 @@ any image. Unset otherwise runs a published code-server image.
 
 See [VS Code sessions](interactive.md#vs-code-sessions).
 
+### `HTTP_API_WEBHOOKS`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Whether this access point offers outbound webhooks at all. On by
+default. Set false where the deployment permits no egress: the
+endpoints then answer 503 and neither the evaluator nor the delivery
+worker runs.
+
+See [Outbound webhooks](webhooks.md).
+
+### `HTTP_API_WEBHOOK_FANOUT_LIMIT`
+
+**Whole number.** Unset caps the fan-out at 500 jobs. Changing it needs a restart.
+
+Most jobs one webhook subscription may deliver for in a single pass.
+Past the cap it sends one summary a day and withholds the per-job
+deliveries until the selection drops back under it. Unset, or any
+value that is not positive, leaves the evaluator's own default of 500
+-- deliberately well above a normal batch and well below a large
+cluster. A bad value is reported and ignored rather than refusing to
+start, because it costs a noisier page and not a wrong answer.
+
 ### `HTTP_API_WEBUI_ACCESS_GROUPS`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
@@ -1553,6 +1864,101 @@ the web interface answer to its own gate rather than the MCP one.
 
 See [Authorization groups](auth.md#authorization-groups).
 
+### `HTTP_API_WEBUI_BRANDING_DIR`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A directory of the site's images, served read-only under /branding/.
+Only image types are served from it.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_CUSTOM_CSS`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A stylesheet served at /branding.css and loaded after the app's own,
+so the --color-brand-* custom properties can be redefined.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_FAVICON`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+URL for the browser tab icon.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_FOOTER_LOGOS`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The footer's institutional band, as a JSON array of objects with src,
+alt and href. Unset keeps the shipped CHTC/Morgridge/UW band; an empty
+array removes it entirely, which is the way to have no band rather
+than somebody else's.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_PRIVACY_FILE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A Markdown privacy policy, served at /privacy. The literal "default"
+serves the shipped template. Unset serves no page and puts no link in
+the footer: a policy page nobody has written is worse than none. An
+unreadable file does NOT fall through to the URL below -- the two say
+different things about where a site's policy lives, and publishing the
+other one because the first had a typo is how a site ends up pointing
+at the wrong document. It warns and serves neither.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_PRIVACY_URL`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Where /privacy redirects instead, for a site whose policy lives
+elsewhere. Site-relative or http(s); the file above wins when both are
+set.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_SITE_NAME`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+What the pages call this access point.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_SITE_TAGLINE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A line under the name, for whatever a site wants said beside it.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_TERMS_FILE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A Markdown terms document, served at /terms. As for the privacy file
+above, including that an unreadable one serves nothing rather than
+falling through to the URL.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_TERMS_URL`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Where /terms redirects instead. As for the privacy URL above.
+
+See [Policy pages](branding.md#policy-pages).
+
 ### `HTTP_API_WRITE_TIMEOUT`
 
 **Duration.** Default `30s`. Changing it needs a restart.
@@ -1573,47 +1979,21 @@ each one.
 | --- | --- |
 | `HTTP_API_LISTEN_ADDR` | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`. `-listen` on the command line overrides it. |
 | `HTTP_API_BASE_URL` | Externally-visible URL for OAuth2 redirects + share links. |
-| `HTTP_API_DB_PATH` | Unified SQLite DB (sessions, OAuth2, IDP, templates, API keys). Default `$(LOCAL_DIR)/htcondor-api.db`. Runs in **WAL** mode, so expect `-wal` and `-shm` files beside it; back up or copy all three together, and put it on a filesystem with working locking (a local disk) rather than NFS. See [the database](index.md#the-database). |
 | `HTTP_API_SIGNING_KEY` | Pool signing key for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
 | `HTTP_API_KEK_FILE` | Optional. Path to a master Key Encryption Key (32 raw bytes or 64-char hex; mode 0600/0400) to seal the database's secrets with. Unset, the server generates the database key itself and wraps it under the HTCondor signing keys; see [Sealed secrets](index.md#sealed-secrets). Generate a file with `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_SITE_NAME` / `HTTP_API_WEBUI_SITE_TAGLINE` | What the pages call this access point. Reloaded on SIGHUP. See [Web UI branding](branding.md). |
-| `HTTP_API_WEBUI_FOOTER_LOGOS` | JSON array of `{"src", "alt", "href"}` for the footer's institutional band. Unset keeps the shipped CHTC/Morgridge/UW band; `[]` removes it. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_BRANDING_DIR` | Directory of the site's images, served read-only under `/branding/`. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_CUSTOM_CSS` | Stylesheet served at `/branding.css` and loaded after the app's own, so `--color-brand-*` can be redefined. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_FAVICON` | URL for the browser tab icon. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_PRIVACY_FILE` / `HTTP_API_WEBUI_TERMS_FILE` | Markdown policy documents, served at `/privacy` and `/terms`. The literal `default` serves the shipped template. Unset serves no page and puts no link in the footer. Reloaded on SIGHUP. See [Policy pages](branding.md#policy-pages). |
-| `HTTP_API_WEBUI_PRIVACY_URL` / `HTTP_API_WEBUI_TERMS_URL` | Where those paths redirect instead, for a site whose policy lives elsewhere. The file wins when both are set. Reloaded on SIGHUP. |
 | `HTTP_API_SITE_APPS_DIR` | Directory of `<id>.zip` site-app bundles and their `<id>.yaml` policy files. Unset disables site apps entirely. See [Site apps](site-apps.md). |
 | `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration. Default one minute. |
-| `HTTP_API_WEBHOOKS` | Whether users may set up outbound webhooks. Default true; `false` makes the endpoints answer 503 and runs neither the evaluator nor the delivery worker. See [Outbound webhooks](webhooks.md). |
-| `HTTP_API_WEBHOOK_FANOUT_LIMIT` | The most jobs one webhook subscription may deliver for in a single pass. Default 500; past it it sends one summary a day and withholds the per-job deliveries until the selection drops back under the ceiling. |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
 | `HTTP_API_PROJECT_LEADS_FILE` | File naming each project's leads, who may use superuser mode on jobs whose `ProjectName` they lead. Re-read when it changes and on SIGHUP. See [Project leads](auth.md#project-leads). |
 | `HTTP_API_PROJECT_LEADS_GROUP` | Group-name pattern containing `{project}`, e.g. `{project}-leads`; members of the group it names for a project lead that project. Reloaded on SIGHUP. See [Project leads](auth.md#project-leads). |
-| `HTTP_API_METRICS_PUBLIC` | `true` to disable the API-key gate on `/metrics`. Default off — Prometheus must present an API key with the `metrics` scope. |
 | `HTTP_API_TOOL_STATS_FLUSH_INTERVAL` | How often the usage counters are written to the application database (e.g. `5m`). Default `5m`; they are also written at shutdown. Governs both kinds. See [Usage statistics](metrics.md#usage-statistics). |
 | `HTTP_API_TOOL_STATS_MAX_LABEL_VALUES` | Cap on distinct values per `/metrics` label for usage statistics. Default `1000`; past it the quietest values render as `other`, while the database keeps them all. |
 | `HTTP_API_UTILIZATION_MAX_JOBS` | Most finished jobs one Utilization analysis (`GET /api/v1/utilization`) may read; a larger `limit` is clamped to it. Default `1000000`. An analysis holds about 250 bytes per job while it runs, so the default is about a quarter of a gigabyte at peak; the cached result is the answer, not the jobs. Read at startup. |
 | `HTTP_API_TOOL_STATS_MAX_SERIES` | Cap on distinct call combinations held in memory and in the database, per kind. Default `10000`; past it new combinations fold into `other`. This is what bounds memory and disk. |
-| `HTTP_API_REST_STATS` | `false` turns off the counting of REST API requests, keeping the MCP counting. Default on. See [REST API requests](metrics.md#rest-api-requests). |
 | `HTTP_API_TOOL_STATS_OMIT_USER` | `true` renders every `/metrics` user label as `omitted`, for a site that does not want account names on a scrapeable endpoint. The database still records them. See [Usernames on /metrics](metrics.md#usernames-on-metrics). |
-| `HTTP_API_ENABLE_MCP` | Enable the MCP endpoint (`/mcp`), the `/mcp/oauth2/*` spelling of the OAuth2 endpoints, and the `mcp:read`/`mcp:write` scopes in OAuth2 metadata. Required by the chat assistant. OAuth2 itself is served whenever the web UI **or** MCP is enabled, so a web UI with this off still logs people in and serves the device flow. |
 | `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
-| `HTTP_API_CREDD_ADDRESS` | Single-AP mode only (refused in multi-AP mode, where each access point's schedd names its own). Pins the credd this server talks to (a sinful, e.g. `<10.0.0.5:9618?sock=credd>`), overriding discovery. Normally unnecessary: the credd is read from the schedd itself, which publishes its own credd as `CredDIpAddr` in its ad and address file — the same binding `DCSchedd::getCreddAddress` uses. Set this when fronting a remote schedd that does not advertise it, since a credd that is not the submitting schedd's accepts credentials and leaves jobs held anyway. |
-| `HTTP_API_REQUIRED_CREDENTIALS` | OAuth service credentials that must exist before a job may be submitted (comma- or space-separated, e.g. `scitokens`). Some access points hold every job submitted without them, whatever the job actually uses. Each submit path checks the caller's credentials first and stores a placeholder for any that is missing, so a person using the web UI does not get a held job for a reason unrelated to what they asked for; a real credential obtained later through the OAuth flow replaces the placeholder. Presence is cached per user for 5 minutes. Best effort: if the credd is unavailable or refuses, the submit still proceeds and the reason is logged. Unset = nothing is required. |
-| `HTTP_API_ADVERTISE` | Advertise this API server to the collector (a `HTCondorAPI` ad: endpoint, schedd, mirror health, versions). Default `true`; `daemon.Advertise` is a no-op without `COLLECTOR_HOST`, so this only matters to opt out when a collector is configured. |
-| `HTTP_API_DBMIRROR_NAME` | Pin job-queue routing to the htcondordb mirror advertising this `Name`. Set it when more than one mirror advertises to the pool: nothing in the ad says which schedd each one mirrors, so without a pin the freshest is chosen, which is a guess. |
-| `HTTP_API_DBMIRROR_ADDRESS` | Dial this sinful string instead of the mirror's advertised `MyAddress`, for one reachable only over NAT, a tunnel, or a Kubernetes Service. Freshness still comes from the collector ad — this changes where to connect, not whether the mirror is current enough to trust — and it applies whether the mirror was found through the collector or not. |
-| `HTTP_API_DBMIRROR_REQUIRED` | Never fall back to the schedd. A read the mirror cannot serve fails instead of becoming load on the access point you were trying to protect. See [the routing notes](../../webapi/httpserver/README.md#configuration) for which failures are 503 and which are 400. |
-| `HTTP_API_DBMIRROR_MAX_LIMIT` | Most records one mirror-served response carries when the request asks for whole records. Default 2000. A larger match set is not an error: the response sets `has_more`, and the rest is fetched a page at a time. Raise it for a reporting client that would rather make one big request than many small ones. |
-| `HTTP_API_DBMIRROR_MAX_PROJECTED_LIMIT` | The same ceiling for a request that names a `projection`. Default 10000, higher because a projected row is a few hundred bytes rather than tens of kilobytes. |
 | `HTTP_API_SCHEDD_CONSTRAINT` | ScheddAd constraint selecting the access points of [multi-AP mode](multi-ap.md). Unset = one schedd. Read at startup. |
-| `HTTP_API_HUB_NAME` / `HTTP_API_HUB_ADDRESS` | Name the federation hubs (one `Name`, or several separated by commas or spaces), or dial one at this sinful string, instead of discovering every `HTCondorDB` ad that carries `FederationConstraint`. The address goes with at most one name. Multi-AP mode only. Read at startup. |
-| `HTTP_API_HUB_FAIL_AFTER` | With [two hubs](multi-ap.md#two-hubs), how many `federation_sources` reads of the active hub must fail in a row before reads move to another. Default 2. Read at startup. |
-| `HTTP_API_HUB_SWITCH_SECONDS` | With two hubs, how long another hub must hold more fresh access points before reads move to it, and the least time between two such switches. Default 120. Read at startup. |
-| `HTTP_API_HUB_SWITCH_MARGIN` | With two hubs, how many more fresh access points another hub must hold to count as fresher. Default 1. Read at startup. |
-| `HTTP_API_HUB_SETTLE_SECONDS` | With two hubs, how long after a switch the new hub's access points are reported `settling` and a by-id miss on it is asked of the access point. Default 90. Read at startup. |
 | `HTTP_API_MULTI_AP_STALE` | `include` (default) or `exclude` a degraded access point's rows in list reads. Either way it is named in `sources.degraded`. |
 | `HTTP_API_JOB_ID_CODEC` | Text form of a job id in URLs and SSH gateway usernames. Default and only built-in: `at` (`123.0@ap40.example.org`). |
 | `HTTP_API_BULK_FRESH_SECONDS` | Opt in to letting a multi-AP bulk action skip an access point on the hub's word that nothing there matches, when the hub's copy is at most this many seconds behind. Default 0: every access point is contacted. |
@@ -1623,8 +2003,6 @@ each one.
 | `HTTP_API_AP_ASSIGNMENT_REST_URL` | Base URL of the site's assignment service, for the `rest` backend; `/v1/assignment` is appended. `https` unless loopback. |
 | `HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE` | File whose contents are sent as `Authorization: Bearer` to the assignment service. Re-read when it changes. Unset = no header. |
 | `HTTP_API_AP_ASSIGNMENT_STALE_SECONDS` | How long a user's last known good assignment is used while a backend is failing. Default 3600; `0` never uses one. |
-| `HTTP_API_DBMIRROR_TOKEN_SUBJECT` | Identity the token this server presents to the mirror asserts. Default `condor@<trust domain>`. Set it when the mirror authorizes a different name. |
-| `HTTP_API_UPSTREAM_REFRESH` | `auto` (default), `on` or `off`. Whether to ask the provider for `offline_access` and keep the refresh token it returns, which is what lets group membership be re-checked between logins where groups come from the token. `on` is `auto` plus a warning per login when the provider returns no refresh token. `off` neither asks nor stores. |
 | `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
 | `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
 | `HTTP_API_SSH_TO_JOB` | Allow anything to reach into a running job. Default `true`. `false` withdraws the SSH gateway, the job page's terminal, the job proxy and the VS Code and Terminal applications, and the MCP tools that run commands in a job; JupyterLab, job output and the live tail are unaffected. Read at startup; changing it needs a restart. See [Sites that forbid condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job). |

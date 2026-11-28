@@ -534,31 +534,35 @@ func knobType(kind string) string {
 // them without help. TestInitialismsAreSortedOnePerLine keeps it that
 // way.
 var initialisms = map[string]string{
-	"ANYUSER": "AnyUser", // two words the configuration spells as one
-	"AP":      "AP",
-	"API":     "API",
-	"CA":      "CA",
-	"CCB":     "CCB",  // EP is HTCondor's word for an execute point; CIMD and DCR are the
-	"CIMD":    "CIMD", // client ID metadata document, an OAuth2 client registration mechanism
-	"CPUS":    "CPUs", // CCB is HTCondor's connection broker.
-	"DB":      "DB",
-	"DCR":     "DCR", // dynamic client registration, the other one
-	"EP":      "EP",  // HTCondor's word for an execute point
-	"GB":      "GB",
-	"ID":      "ID",
-	"IDP":     "IDP",
-	"KEK":     "KEK",
-	"LLM":     "LLM",
-	"MB":      "MB",
-	"MCP":     "MCP",
-	"OAUTH2":  "OAuth2",
-	"SSH":     "SSH",
-	"TLS":     "TLS",
-	"TTL":     "TTL", // Not initialisms: two words the configuration spells as one.
-	"UI":      "UI",
-	"URL":     "URL",
-	"VSCODE":  "VSCode", // two words the configuration spells as one
-	"WEBUI":   "WebUI",  // two words the configuration spells as one
+	"ANYUSER":  "AnyUser", // two words the configuration spells as one
+	"AP":       "AP",
+	"API":      "API",
+	"CA":       "CA",
+	"CCB":      "CCB",  // HTCondor's connection broker
+	"CIMD":     "CIMD", // client ID metadata document, an OAuth2 client registration mechanism
+	"CPUS":     "CPUs", // two words the configuration spells as one
+	"CSS":      "CSS",
+	"DB":       "DB",
+	"DBMIRROR": "DBMirror", // two words the configuration spells as one
+	"DCR":      "DCR",      // dynamic client registration, the other one
+	"EP":       "EP",       // HTCondor's word for an execute point
+	"GB":       "GB",
+	"GITHUB":   "GitHub", // two words the service spells as one
+	"ID":       "ID",
+	"IDP":      "IDP",
+	"KEK":      "KEK",
+	"LLM":      "LLM",
+	"MB":       "MB",
+	"MCP":      "MCP",
+	"OAUTH2":   "OAuth2",
+	"REST":     "REST",
+	"SSH":      "SSH",
+	"TLS":      "TLS",
+	"TTL":      "TTL",
+	"UI":       "UI",
+	"URL":      "URL",
+	"VSCODE":   "VSCode", // two words the configuration spells as one
+	"WEBUI":    "WebUI",  // two words the configuration spells as one
 }
 
 // Identifier turns HTTP_API_TLS_CA_CERT into TLSCACert.
