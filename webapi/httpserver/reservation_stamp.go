@@ -304,30 +304,32 @@ func (h *Handler) startReservationStamping(ctx context.Context) {
 		Engaged: reservation.SpecGate(storeSpecs{h}, reservationForgiveDefault,
 			reservation.SettleAfter, reservation.StampWarmup, nil),
 	}
-	go h.reservationStamper.Run(ctx, stampInterval, func(res reservation.StampResult, err error) {
-		if err != nil {
-			h.logger.Warnf(logging.DestinationSchedd, "reservation stamping failed: %v", err)
-			return
-		}
-		if res.Written > 0 {
-			h.logger.Infof(logging.DestinationSchedd,
-				"reservations: stamped %d cluster ads covering %d of %d idle jobs",
-				res.Written, res.Covered, res.Idle)
-		}
-		if res.Unowned > 0 {
-			// Neither User nor Owner on the job ad, so there is nobody
-			// to write as. Nothing here can fix it.
-			h.logger.Warnf(logging.DestinationSchedd,
-				"reservations: %d idle jobs carry no owner and cannot be stamped", res.Unowned)
-		}
-		if res.Deferred > 0 {
-			// The budget is smaller than the queue needs. Nothing is
-			// wrong, but the pool is not fully usable by a reservation
-			// until it catches up.
-			h.logger.Warnf(logging.DestinationSchedd,
-				"reservations: %d clusters still need a runtime estimate written; raise HTTP_API_RESERVATION_STAMP_BUDGET",
-				res.Deferred)
-		}
+	h.background(func() {
+		h.reservationStamper.Run(ctx, stampInterval, func(res reservation.StampResult, err error) {
+			if err != nil {
+				h.logger.Warnf(logging.DestinationSchedd, "reservation stamping failed: %v", err)
+				return
+			}
+			if res.Written > 0 {
+				h.logger.Infof(logging.DestinationSchedd,
+					"reservations: stamped %d cluster ads covering %d of %d idle jobs",
+					res.Written, res.Covered, res.Idle)
+			}
+			if res.Unowned > 0 {
+				// Neither User nor Owner on the job ad, so there is nobody
+				// to write as. Nothing here can fix it.
+				h.logger.Warnf(logging.DestinationSchedd,
+					"reservations: %d idle jobs carry no owner and cannot be stamped", res.Unowned)
+			}
+			if res.Deferred > 0 {
+				// The budget is smaller than the queue needs. Nothing is
+				// wrong, but the pool is not fully usable by a reservation
+				// until it catches up.
+				h.logger.Warnf(logging.DestinationSchedd,
+					"reservations: %d clusters still need a runtime estimate written; raise HTTP_API_RESERVATION_STAMP_BUDGET",
+					res.Deferred)
+			}
+		})
 	})
 }
 

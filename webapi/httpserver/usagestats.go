@@ -78,7 +78,11 @@ func (h *Handler) startUsageStats() {
 		interval = DefaultUsageStatsFlushInterval
 	}
 	h.usageStatsStop = make(chan struct{})
-	go h.flushUsageStatsLoop(interval)
+	h.usageStatsDone = make(chan struct{})
+	go func() {
+		defer close(h.usageStatsDone)
+		h.flushUsageStatsLoop(interval)
+	}()
 }
 
 func (h *Handler) flushUsageStatsLoop(interval time.Duration) {
@@ -138,11 +142,20 @@ func (h *Handler) flushUsageStatsOnce(reason string) {
 // counters a clean shutdown leaves behind are complete rather than up
 // to one interval stale.
 //
+// The loop is waited for, not just signalled. It writes to the
+// application database and Stop closes that database shortly after this
+// returns, so a periodic flush still in flight would be writing to a
+// closed handle -- or, worse, holding a SQLite connection open over a
+// database file whose directory the caller has already removed.
+//
 // Safe to call on a Handler that never started the loop, and safe to
 // call twice: Server.Shutdown can run from more than one signal path.
 func (h *Handler) StopUsageStats() {
 	if h.usageStatsStop != nil {
 		h.usageStatsStopOnce.Do(func() { close(h.usageStatsStop) })
+		if h.usageStatsDone != nil {
+			<-h.usageStatsDone
+		}
 	}
 	h.flushUsageStatsOnce("shutdown")
 }

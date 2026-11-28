@@ -105,21 +105,23 @@ func (h *Handler) startReservations(ctx context.Context) {
 		Engaged: reservation.SpecGate(storeSpecs{h}, reservationForgiveDefault,
 			reservation.SettleAfter, reservation.StampWarmup, nil),
 	}
-	go h.reservationProber.Run(ctx, func(p reservation.Probe, err error) {
-		switch {
-		case err != nil:
-			h.logger.Warnf(logging.DestinationCollector, "reservation probe failed: %v", err)
-		case p.Outcome == reservation.ProbeDenied:
-			// The failure with no other symptom. Without authorization
-			// to update machine ads nothing errors, no reservation
-			// complains, and every window opens on a pool that was
-			// never drained.
-			h.logger.Errorf(logging.DestinationCollector,
-				"reservations: %s refused a machine-ad update, so reservations hold nothing: %s", p.Machine, p.Detail)
-		case p.Outcome == reservation.ProbeUnprovisioned:
-			h.logger.Warnf(logging.DestinationCollector,
-				"reservations: %s does not consult ReservationStart; add to its config: %s", p.Machine, reservation.StartStanza)
-		}
+	h.background(func() {
+		h.reservationProber.Run(ctx, func(p reservation.Probe, err error) {
+			switch {
+			case err != nil:
+				h.logger.Warnf(logging.DestinationCollector, "reservation probe failed: %v", err)
+			case p.Outcome == reservation.ProbeDenied:
+				// The failure with no other symptom. Without authorization
+				// to update machine ads nothing errors, no reservation
+				// complains, and every window opens on a pool that was
+				// never drained.
+				h.logger.Errorf(logging.DestinationCollector,
+					"reservations: %s refused a machine-ad update, so reservations hold nothing: %s", p.Machine, p.Detail)
+			case p.Outcome == reservation.ProbeUnprovisioned:
+				h.logger.Warnf(logging.DestinationCollector,
+					"reservations: %s does not consult ReservationStart; add to its config: %s", p.Machine, reservation.StartStanza)
+			}
+		})
 	})
 
 	controller := &reservation.Controller{
@@ -134,24 +136,26 @@ func (h *Handler) startReservations(ctx context.Context) {
 		// against each other.
 		ClaimsHoldAlwaysOn: h.reservationClaims,
 	}
-	go controller.Run(ctx, reservationTick, func(res reservation.TickResult, err error) {
-		if err != nil {
-			h.logger.Warnf(logging.DestinationCollector, "reservation tick failed: %v", err)
-			return
-		}
-		if res.Held > 0 || res.Released > 0 || res.Evicted > 0 {
-			h.logger.Infof(logging.DestinationCollector,
-				"reservations: held %d, released %d, evicted %d", res.Held, res.Released, res.Evicted)
-		}
-		for id, short := range res.Plan.Short {
-			// Not something the controller can fix by holding harder:
-			// the pool is too small, or the lead too short.
-			h.logger.Warnf(logging.DestinationCollector,
-				"reservation %s is %d seats short of what it asked for", id, short)
-		}
-		if err := res.Err(); err != nil {
-			h.logger.Warnf(logging.DestinationCollector, "reservation tick could not apply part of its plan: %v", err)
-		}
+	h.background(func() {
+		controller.Run(ctx, reservationTick, func(res reservation.TickResult, err error) {
+			if err != nil {
+				h.logger.Warnf(logging.DestinationCollector, "reservation tick failed: %v", err)
+				return
+			}
+			if res.Held > 0 || res.Released > 0 || res.Evicted > 0 {
+				h.logger.Infof(logging.DestinationCollector,
+					"reservations: held %d, released %d, evicted %d", res.Held, res.Released, res.Evicted)
+			}
+			for id, short := range res.Plan.Short {
+				// Not something the controller can fix by holding harder:
+				// the pool is too small, or the lead too short.
+				h.logger.Warnf(logging.DestinationCollector,
+					"reservation %s is %d seats short of what it asked for", id, short)
+			}
+			if err := res.Err(); err != nil {
+				h.logger.Warnf(logging.DestinationCollector, "reservation tick could not apply part of its plan: %v", err)
+			}
+		})
 	})
 }
 

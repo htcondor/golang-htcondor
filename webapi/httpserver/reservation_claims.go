@@ -91,7 +91,7 @@ func (h *Handler) startReservationClaims(ctx context.Context) {
 		"reservations: holding permanent capacity as persistent claims")
 
 	holder := scheddClaims{h}
-	go func() {
+	h.background(func() {
 		ticker := time.NewTicker(claimTick)
 		defer ticker.Stop()
 		for {
@@ -102,7 +102,7 @@ func (h *Handler) startReservationClaims(ctx context.Context) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }
 
 // reconcileReservationClaims runs one pass.

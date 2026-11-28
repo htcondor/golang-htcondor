@@ -587,7 +587,14 @@ type Handler struct {
 	usageStatsFlushInterval time.Duration
 	usageStatsStop          chan struct{}
 	usageStatsStopOnce      sync.Once
-	usageStatsOmitUser      bool
+	// usageStatsDone is closed when the flush loop has returned.
+	// StopUsageStats waits on it: the loop writes to the application
+	// database, and Stop closes that database once StopUsageStats has
+	// been through. Not the handler's WaitGroup, because that one is
+	// for work the handler's context cancels and this loop stops on
+	// usageStatsStop instead.
+	usageStatsDone     chan struct{}
+	usageStatsOmitUser bool
 
 	htcondorConfig *config.Config // HTCondor config snapshot, surfaced read-only on the admin info page
 	// clientConfig is the configuration this server's HTCondor clients
@@ -3433,6 +3440,32 @@ func joinOrigins(origins []string) string {
 	return " " + strings.Join(origins, " ")
 }
 
+// background runs fn for the life of the handler, counted on the
+// WaitGroup that Stop waits on.
+//
+// Every long-running goroutine this handler starts goes through here
+// rather than through a bare `go`. Stop cancels the handler's context,
+// waits on this WaitGroup, and only then closes the application
+// database -- so a goroutine that is not counted is one Stop can close
+// the database underneath, mid-statement. That is not hypothetical:
+// the token-retention sweep deletes expired grant state as its first
+// act after Start, and CI saw a passing test fail its own teardown:
+// something put a file back in the directory holding the SQLite
+// database between RemoveAll emptying it and the rmdir, because
+// Shutdown had returned while the sweep was still writing.
+//
+// fn must return when the context it was given is cancelled. Stop
+// bounds the wait with the shutdown context and carries on with a
+// warning, so one that does not is a slow shutdown rather than a hang
+// -- but it is still a goroutine outliving the database it writes to.
+func (h *Handler) background(fn func()) {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		fn()
+	}()
+}
+
 // Start initializes the handler and starts background goroutines.
 // The provided context controls the handler's lifetime - when the context is cancelled,
 // the handler will gracefully shut down all background goroutines.
@@ -3454,7 +3487,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 
 	// Tail the schedd's job_queue.log into the watch collection, if configured.
 	if h.jobMirror != nil {
-		go func() { _ = h.jobMirror.Run(h.ctx) }()
+		h.background(func() { _ = h.jobMirror.Run(h.ctx) })
 	}
 
 	// Keep the schedd's queue-superuser set fresh. Polled here rather than
@@ -3462,7 +3495,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// so a momentarily unreachable schedd cannot look like an authorization
 	// failure. See superuserPolicy.
 	if h.superuserPolicy != nil {
-		go h.superuserPolicy.Run(h.ctx)
+		h.background(func() { h.superuserPolicy.Run(h.ctx) })
 	}
 
 	// Initialize IDP if enabled
@@ -3497,7 +3530,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// operator asking to keep token rows forever, which is a policy some
 	// deployments have; runTokenRetention honours it.
 	if h.oauth2Provider != nil {
-		go h.runTokenRetention(h.ctx)
+		h.startTokenRetention(h.ctx)
 	}
 
 	// Start schedd address updater whenever we have a collector to query
@@ -3533,7 +3566,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 
 	// Start periodic ping goroutine if enabled
 	if h.pingInterval > 0 {
-		go h.periodicPing(h.ctx)
+		h.background(func() { h.periodicPing(h.ctx) })
 	}
 
 	// Keep the htcondordb mirror's advertisement current in the
@@ -4355,11 +4388,11 @@ func (h *Handler) startSessionCleanup(ctx context.Context) {
 	}()
 }
 
-// periodicPing runs in a goroutine and periodically pings the collector and schedd
+// periodicPing runs in a goroutine and periodically pings the collector
+// and schedd. Its caller counts it on the WaitGroup: adding to the
+// group from inside the goroutine raced with Stop's Wait, which could
+// return before the goroutine had been scheduled at all.
 func (h *Handler) periodicPing(ctx context.Context) {
-	h.wg.Add(1)
-	defer h.wg.Done()
-
 	ticker := time.NewTicker(h.pingInterval)
 	defer ticker.Stop()
 

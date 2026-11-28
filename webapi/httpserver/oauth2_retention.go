@@ -163,6 +163,19 @@ func (h *Handler) purgeUnusedClients(ctx context.Context) (int64, error) {
 // housekeeping, and a table that has been growing for years does not need
 // to be trimmed to the minute. One pass on start, so a deployment that is
 // restarted often still gets swept.
+// startTokenRetention runs the retention sweep for the life of the
+// handler.
+//
+// Counted on the handler's WaitGroup rather than launched with a bare
+// `go`: the sweep's first act is a round of DELETEs, and Stop closes
+// the application database once the WaitGroup is empty. Uncounted, the
+// sweep could still be writing -- recreating SQLite's -wal and -shm
+// sidecars -- after Shutdown had returned and its caller had moved on
+// to removing the directory the database lives in.
+func (h *Handler) startTokenRetention(ctx context.Context) {
+	h.background(func() { h.runTokenRetention(ctx) })
+}
+
 func (h *Handler) runTokenRetention(ctx context.Context) {
 	var lastTokenSweep time.Time
 	sweep := func() {

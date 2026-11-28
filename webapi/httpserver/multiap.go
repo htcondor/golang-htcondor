@@ -1069,7 +1069,7 @@ func (h *Handler) startMultiAPHandler(ln net.Listener, protocol string) error {
 		h.oauth2StateStore.Start(h.ctx)
 	}
 	if h.oauth2Provider != nil {
-		go h.runTokenRetention(h.ctx)
+		h.startTokenRetention(h.ctx)
 	}
 	h.startSessionCleanup(h.ctx)
 	h.startMultiAP(h.ctx)
