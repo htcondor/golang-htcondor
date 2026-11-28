@@ -45,9 +45,13 @@ type utilizationTiming struct {
 	// decodeWait is the wall time after the last record until the last
 	// one was decoded; with decoding keeping up with the read, near zero.
 	decodeWait time.Duration
-	analyze    time.Duration
-	summary    time.Duration
-	compress   time.Duration
+	// machines is the pool-shape read, which runs alongside read;
+	// machinesWait is how long the analysis then waited for it.
+	machines     time.Duration
+	machinesWait time.Duration
+	analyze      time.Duration
+	summary      time.Duration
+	compress     time.Duration
 	// done is when the result was finished.
 	done time.Time
 }
@@ -64,6 +68,8 @@ func (t utilizationTiming) phases() []struct {
 		{"read", t.read},
 		{"decode", t.decode},
 		{"decode_wait", t.decodeWait},
+		{"machines", t.machines},
+		{"machines_wait", t.machinesWait},
 		{"analyze", t.analyze},
 		{"summary", t.summary},
 		{"compress", t.compress},
