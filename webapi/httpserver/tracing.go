@@ -46,6 +46,10 @@ func tracingMiddleware(next http.Handler, mux *http.ServeMux, tp trace.TracerPro
 		next.ServeHTTP(w, r)
 	})
 	opts := []otelhttp.Option{
+		// Health probes are not traced: kubelet and traefik poll them every
+		// few seconds, so at any sampling ratio they would outnumber the
+		// requests anyone wants to see.
+		otelhttp.WithFilter(func(r *http.Request) bool { return !isProbe(r) }),
 		// Every request is treated as public: a new root, with any
 		// incoming span context attached as a link.
 		otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }),
@@ -66,6 +70,15 @@ func tracingMiddleware(next http.Handler, mux *http.ServeMux, tp trace.TracerPro
 		opts = append(opts, otelhttp.WithTracerProvider(tp))
 	}
 	return otelhttp.NewHandler(named, "http.server", opts...)
+}
+
+// probePaths are the health-check routes (routes.go) that tracing skips.
+var probePaths = map[string]bool{"/healthz": true, "/readyz": true}
+
+// isProbe reports whether r is a health probe, matched on the exact path so
+// that nothing beneath or beside those routes is mistaken for one.
+func isProbe(r *http.Request) bool {
+	return r.URL != nil && probePaths[r.URL.Path]
 }
 
 // routeOf returns the path part of the ServeMux pattern that would serve
