@@ -63,3 +63,66 @@ func TestSPAHandlerServesDocumentationPages(t *testing.T) {
 		t.Errorf("unknown documentation slug: served %q", body)
 	}
 }
+
+// A catch-all route's chunks are served, and traversal is still refused.
+//
+// Next.js names a catch-all route's directory after its parameter, so
+// the documentation route's JavaScript lives under
+// _next/static/chunks/app/docs/[...slug]/. That directory name contains
+// "...", and the guard on serveFile used to test for ".." as a
+// SUBSTRING -- so every chunk under it was answered 404 and /docs/user
+// arrived as HTML with no JavaScript behind it. The page did not render.
+//
+// The two halves are pinned together on purpose: the fix narrows a
+// security check, and the narrowing is only correct if the traversal
+// cases below still fail.
+func TestSafeEmbeddedPathAllowsCatchAllRoutes(t *testing.T) {
+	for _, name := range []string{
+		"_next/static/chunks/app/docs/[...slug]/page-bdabadf00f74a748.js",
+		"_next/static/chunks/app/archive/[id]/page-4f83283eda0ed204.js",
+		"docs/user.html",
+		"index.html",
+		"...",
+		"a...b/c",
+	} {
+		if !isSafeEmbeddedPath(name) {
+			t.Errorf("isSafeEmbeddedPath(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{
+		"",
+		"/etc/passwd",
+		"../etc/passwd",
+		"a/../../etc/passwd",
+		"a/..",
+		"..",
+		"a//b",
+		"a/\x00b",
+		"./a",
+		"a/./b",
+	} {
+		if isSafeEmbeddedPath(name) {
+			t.Errorf("isSafeEmbeddedPath(%q) = true, want false", name)
+		}
+	}
+}
+
+// The route end to end: a request for a catch-all chunk reaches the
+// file rather than a 404.
+func TestSPAHandlerServesCatchAllRouteChunk(t *testing.T) {
+	const chunk = "_next/static/chunks/app/docs/[...slug]/page-bdabadf00f74a748.js"
+	fsys := fstest.MapFS{
+		"index.html":     {Data: []byte("<html><body>dashboard</body></html>")},
+		"docs/user.html": {Data: []byte("<html><body>user guide</body></html>")},
+		chunk:            {Data: []byte("export const page = 1;")},
+	}
+	h := NewSPAHandlerFS(fsys)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/"+chunk, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200 (the page renders without this chunk's JavaScript)", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "export const page") {
+		t.Errorf("served %q", rec.Body.String())
+	}
+}

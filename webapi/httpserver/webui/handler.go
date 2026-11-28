@@ -273,6 +273,14 @@ func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) 
 // http.ServeFileFS over an embed.FS rooted at the package's dist
 // directory. The rules: relative path, no ".." segments, no
 // double-slashes, no NUL bytes. A nonzero name is required.
+//
+// ".." is rejected per SEGMENT, not as a substring, which is what
+// net/http's own containsDotDot does. A substring test also rejects
+// "..." anywhere in the path, and Next.js names a catch-all route's
+// directory after its parameter: the documentation route is
+// app/docs/[...slug]/, so every chunk under it was refused and the page
+// rendered without its JavaScript. The traversal this guards against is
+// a path ELEMENT equal to "..", and nothing else.
 func isSafeEmbeddedPath(name string) bool {
 	if name == "" {
 		return false
@@ -280,8 +288,10 @@ func isSafeEmbeddedPath(name string) bool {
 	if strings.HasPrefix(name, "/") {
 		return false
 	}
-	if strings.Contains(name, "..") {
-		return false
+	for _, elem := range strings.Split(name, "/") {
+		if elem == ".." {
+			return false
+		}
 	}
 	if strings.Contains(name, "//") {
 		return false
