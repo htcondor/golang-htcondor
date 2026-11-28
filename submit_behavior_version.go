@@ -75,18 +75,21 @@ var submitBehaviorReleases = []struct {
 	},
 	{
 		// On exactly the release branches HTCONDOR-3932 reached.
+		// 26.1.0 is in the list because the 26.1 feature release was cut
+		// after the backport landed, which its version number does not
+		// say; verified by probing a v26.1.0 oracle.
 		ticket: "HTCONDOR-4003",
-		since:  []string{"25.15.16", "26.0.2", "26.2.0"},
+		since:  []string{"25.15.16", "26.0.2", "26.1.0", "26.2.0"},
 		apply:  func(b *SubmitBehavior) { b.CommonContainerVanillaOnly = true },
 	},
 	{
 		ticket: "HTCONDOR-3932-container",
-		since:  []string{"25.15.16", "26.0.2", "26.2.0"},
+		since:  []string{"25.15.16", "26.0.2", "26.1.0", "26.2.0"},
 		apply:  func(b *SubmitBehavior) { b.OmitContainerIsCommonAttr = true },
 	},
 	{
 		ticket: "HTCONDOR-3932",
-		since:  []string{"25.15.16", "26.0.2", "26.2.0"},
+		since:  []string{"25.15.16", "26.0.2", "26.1.0", "26.2.0"},
 		apply: func(b *SubmitBehavior) {
 			b.OmitVanillaDiskClause = true
 			b.OmitTransferVersionCheck = true
@@ -95,7 +98,7 @@ var submitBehaviorReleases = []struct {
 	},
 	{
 		ticket: "HTCONDOR-3926",
-		since:  []string{"25.15.16", "26.0.2", "26.2.0"},
+		since:  []string{"25.15.16", "26.0.2", "26.1.0", "26.2.0"},
 		apply: func(b *SubmitBehavior) {
 			b.OmitLocalAndSchedulerMachineChecks = true
 			b.OmitLocalAndSchedulerResourceDefaults = true
