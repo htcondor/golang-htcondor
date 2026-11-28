@@ -555,6 +555,7 @@ var initialisms = map[string]string{
 	"MB":       "MB",
 	"MCP":      "MCP",
 	"OAUTH2":   "OAuth2",
+	"OTEL":     "OTel", // OpenTelemetry, spelled the way its Go packages spell it
 	"REST":     "REST",
 	"SSH":      "SSH",
 	"TLS":      "TLS",

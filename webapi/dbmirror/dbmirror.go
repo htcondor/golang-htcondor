@@ -31,6 +31,7 @@ import (
 	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
 // SessionCommand is htcondordb's DBSession CEDAR command
@@ -812,7 +813,7 @@ func (l *Locator) Client(ctx context.Context) (*dbrpc.Client, func(), *Info, err
 		return nil, nil, nil, err
 	}
 	l.recordDial(nil)
-	return dbrpc.NewClient(dbrpc.NewCedarConn(ctx, cl.GetStream()), dbrpc.WithPeerSessionAttrs(peerAttrs(cl))),
+	return dbrpc.NewClient(dbrpc.NewCedarConn(ctx, cl.GetStream()), clientOptions(peerAttrs(cl))...),
 		func() { _ = cl.Close() }, info, nil
 }
 
@@ -1138,6 +1139,18 @@ func (l *Locator) securityConfig(ctx context.Context, address string) (*security
 	// on the session command: the status command is not a dbrpc session.
 	sec.WantSessionAttrs = dbrpc.ClientSessionAttrNames()
 	return sec, nil
+}
+
+// clientOptions are the options every dbrpc client this package opens is
+// built with: the server's advertised features, and, when tracing is on,
+// the caller's trace context on each request. Off, the trace option is
+// not installed at all.
+func clientOptions(peer map[string]string) []dbrpc.ClientOption {
+	opts := []dbrpc.ClientOption{dbrpc.WithPeerSessionAttrs(peer)}
+	if tracing.Enabled() {
+		opts = append(opts, dbrpc.WithTraceContext(tracing.DBRPCTraceContext))
+	}
+	return opts
 }
 
 // peerAttrs is what the mirror advertised, or nil for a connection that never

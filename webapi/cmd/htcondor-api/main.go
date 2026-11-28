@@ -2597,6 +2597,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		logger.RedirectStdLog()
 	}
 
+	// Tracing before anything that serves or dials: the HTTP middleware
+	// and the dbrpc option are installed only if it is on by then.
+	stopTracing, err := startTracing(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer stopTracing()
+
 	// Read here rather than up with the other configuration, because
 	// this one reports what it found and the logger does not exist
 	// until now. A directory that is configured and not being scanned

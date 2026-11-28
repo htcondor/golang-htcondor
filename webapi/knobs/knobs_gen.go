@@ -1106,6 +1106,32 @@ var OAuth2UserinfoURL = config.DefineString("HTTP_API_OAUTH2_USERINFO_URL", "", 
 var OAuth2UsernameClaim = config.DefineString("HTTP_API_OAUTH2_USERNAME_CLAIM", "", config.Startup,
 	"Which claim names the account that owns the jobs, e.g. eppn, where the provider's subject is not it. Unset uses the subject. See \"Local identity mapping\" in the operator guide.")
 
+// OTelEndpoint is HTTP_API_OTEL_ENDPOINT.
+//
+// The OTLP/HTTP base URL to send traces to, e.g.
+// http://otel-collector:4318; spans are posted to v1/traces under it,
+// as with OTEL_EXPORTER_OTLP_ENDPOINT. Unset or empty turns tracing
+// OFF: nothing is installed and requests pay nothing for it. Set,
+// every HTTP request gets a server span named by its route, and a
+// sampled request's trace context is passed to htcondordb on each
+// dbrpc call so the database's work appears under it. A value that is
+// not an http:// or https:// URL with a host refuses to start. See
+// "Tracing" in the operator guide.
+var OTelEndpoint = config.DefineString("HTTP_API_OTEL_ENDPOINT", "", config.Startup,
+	"The OTLP/HTTP base URL to send traces to, e.g. http://otel-collector:4318; spans are posted to v1/traces under it, as with OTEL_EXPORTER_OTLP_ENDPOINT. Unset or empty turns tracing OFF: nothing is installed and requests pay nothing for it. Set, every HTTP request gets a server span named by its route, and a sampled request's trace context is passed to htcondordb on each dbrpc call so the database's work appears under it. A value that is not an http:// or https:// URL with a host refuses to start. See \"Tracing\" in the operator guide.")
+
+// OTelSampleRatio is HTTP_API_OTEL_SAMPLE_RATIO.
+//
+// The fraction of requests traced when HTTP_API_OTEL_ENDPOINT is set,
+// from 0 to 1. A traceparent header sent by a client does not decide
+// it: the server is reachable from the internet, so an incoming trace
+// is recorded as a link on a new trace rather than as its parent, and
+// only this ratio chooses what is recorded. A value that is not a
+// number in [0,1] refuses to start. See "Tracing" in the operator
+// guide.
+var OTelSampleRatio = config.DefineString("HTTP_API_OTEL_SAMPLE_RATIO", "0.1", config.Startup,
+	"The fraction of requests traced when HTTP_API_OTEL_ENDPOINT is set, from 0 to 1. A traceparent header sent by a client does not decide it: the server is reachable from the internet, so an incoming trace is recorded as a link on a new trace rather than as its parent, and only this ratio chooses what is recorded. A value that is not a number in [0,1] refuses to start. See \"Tracing\" in the operator guide.")
+
 // PingInterval is HTTP_API_PING_INTERVAL.
 //
 // How often the daemon pings the pool to decide what /readyz reports,
@@ -2126,6 +2152,8 @@ var All = []config.Knob{
 	OAuth2TokenURL.Knob,
 	OAuth2UserinfoURL.Knob,
 	OAuth2UsernameClaim.Knob,
+	OTelEndpoint.Knob,
+	OTelSampleRatio.Knob,
 	PingInterval.Knob,
 	PlacementDisplayNameClaims.Knob,
 	PlacementIdentityClaims.Knob,

@@ -825,7 +825,7 @@ func NewServer(cfg Config) (*Server, error) {
 		// here -- a separate port that both ports serve is not a split.
 		root = withoutMCPProtocol(root)
 	}
-	s.httpServer.Handler = s.accessLogMiddleware(root)
+	s.httpServer.Handler = s.withTracing(s.accessLogMiddleware(root))
 
 	return s, nil
 }
@@ -1062,7 +1062,7 @@ func (s *Server) ServeMCPListener(ln net.Listener, certFile, keyFile string) err
 		scheme = "https"
 	}
 	srv := &http.Server{
-		Handler:           s.accessLogMiddleware(mcpSurfaceOnly(s.Handler)),
+		Handler:           s.withTracing(s.accessLogMiddleware(mcpSurfaceOnly(s.Handler))),
 		ReadHeaderTimeout: s.httpServer.ReadHeaderTimeout,
 		ReadTimeout:       s.httpServer.ReadTimeout,
 		WriteTimeout:      s.httpServer.WriteTimeout,

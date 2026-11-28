@@ -247,3 +247,40 @@ Set `HTTP_API_TOOL_STATS_OMIT_USER=true` to render every user label as
 application database still records the real name, so the admin page and
 the SQL queries above keep working — both are gated on more than a
 metrics key. It applies to both kinds.
+
+## Tracing
+
+The server can send OpenTelemetry traces over OTLP/HTTP. It is off
+unless `HTTP_API_OTEL_ENDPOINT` names a collector, and off it installs
+nothing: no tracer, no HTTP middleware, no extra work per request.
+
+```
+HTTP_API_OTEL_ENDPOINT = http://otel-collector:4318
+HTTP_API_OTEL_SAMPLE_RATIO = 0.1
+```
+
+Spans are posted to `v1/traces` under the endpoint. Each carries
+`service.name=htcondor-api`, `service.version` and `host.name`. The
+startup log says that tracing is on and where it exports.
+
+What is recorded:
+
+- One server span per HTTP request, named by method and route pattern
+  (`GET /api/v1/jobs/`), never by the raw path.
+- The OAuth2 library's own spans (`Fosite.NewAccessRequest` and so on)
+  under the request's span.
+- On a sampled request, the trace context is passed to htcondordb with
+  each query, so a mirror that records traces shows its work under the
+  request. A mirror too old to accept it gets the request without it.
+
+What is not:
+
+- **The client's trace.** A `traceparent` header sent to this server is
+  recorded as a link on a new trace, never as its parent. The server is
+  reachable from the internet, so honouring a caller's sampling decision
+  would let anyone fill the trace backend. `HTTP_API_OTEL_SAMPLE_RATIO`
+  alone decides what is recorded.
+- **Request values.** The path, the query string and headers are left
+  off every span: query strings carry OAuth2 codes and tokens, and some
+  paths carry share tokens. OAuth2 error text is left off too; the span
+  keeps the error code (`error.id`).

@@ -3,8 +3,8 @@ module github.com/htcondor/golang-htcondor
 go 1.26.0
 
 require (
-	github.com/PelicanPlatform/classad v0.44.1
-	github.com/PelicanPlatform/classad/collections v0.44.1
+	github.com/PelicanPlatform/classad v0.45.0
+	github.com/PelicanPlatform/classad/collections v0.45.0
 	github.com/bbockelm/gosssd v0.0.4
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/golang-jwt/jwt/v5 v5.3.1

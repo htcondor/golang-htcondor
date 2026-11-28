@@ -1184,6 +1184,34 @@ provider's subject is not it. Unset uses the subject.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
 
+### `HTTP_API_OTEL_ENDPOINT`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The OTLP/HTTP base URL to send traces to, e.g.
+http://otel-collector:4318; spans are posted to v1/traces under it, as
+with OTEL_EXPORTER_OTLP_ENDPOINT. Unset or empty turns tracing OFF:
+nothing is installed and requests pay nothing for it. Set, every HTTP
+request gets a server span named by its route, and a sampled request's
+trace context is passed to htcondordb on each dbrpc call so the
+database's work appears under it. A value that is not an http:// or
+https:// URL with a host refuses to start.
+
+See [Tracing](metrics.md#tracing).
+
+### `HTTP_API_OTEL_SAMPLE_RATIO`
+
+**String.** Default `0.1`. Changing it needs a restart.
+
+The fraction of requests traced when `HTTP_API_OTEL_ENDPOINT` is set,
+from 0 to 1. A traceparent header sent by a client does not decide it:
+the server is reachable from the internet, so an incoming trace is
+recorded as a link on a new trace rather than as its parent, and only
+this ratio chooses what is recorded. A value that is not a number in
+[0,1] refuses to start.
+
+See [Tracing](metrics.md#tracing).
+
 ### `HTTP_API_PICKERS`
 
 **Comma-separated list.** Unset by default. A change is installed by `condor_reconfig`.

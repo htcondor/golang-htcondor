@@ -2308,6 +2308,41 @@ knobs:
       Where /terms redirects instead. As for the privacy URL above.
 
 
+  # Tracing. Both are read once at startup, when the TracerProvider is
+  # built and the HTTP and dbrpc hooks are installed or not.
+  - name: HTTP_API_OTEL_ENDPOINT
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Tracing
+        url: metrics.md#tracing
+    doc: >
+      The OTLP/HTTP base URL to send traces to, e.g.
+      http://otel-collector:4318; spans are posted to v1/traces under
+      it, as with OTEL_EXPORTER_OTLP_ENDPOINT. Unset or
+      empty turns tracing OFF: nothing is installed and requests pay
+      nothing for it. Set, every HTTP request gets a server span named
+      by its route, and a sampled request's trace context is passed to
+      htcondordb on each dbrpc call so the database's work appears
+      under it. A value that is not an http:// or https:// URL with a
+      host refuses to start.
+
+  - name: HTTP_API_OTEL_SAMPLE_RATIO
+    type: string
+    default: "0.1"
+    scope: startup
+    see:
+      - text: Tracing
+        url: metrics.md#tracing
+    doc: >
+      The fraction of requests traced when HTTP_API_OTEL_ENDPOINT is
+      set, from 0 to 1. A traceparent header sent by a client does not
+      decide it: the server is reachable from the internet, so an
+      incoming trace is recorded as a link on a new trace rather than
+      as its parent, and only this ratio chooses what is recorded. A
+      value that is not a number in [0,1] refuses to start.
+
 # Families: one group of parameters per named instance, with the name
 # folded into the middle of the parameter. The generator emits a
 # constructor taking the instance name and one accessor per setting, so
