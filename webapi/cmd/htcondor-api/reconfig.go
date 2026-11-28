@@ -701,12 +701,12 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.UpstreamRefresh.Knob),
 
 	// Placement onboarding, read when the handler is built.
-	{name: "HTTP_API_PLACEMENT_IDENTITY_CLAIMS"},
-	{name: "HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS"},
+	fromKnob(knobs.PlacementIdentityClaims.Knob),
+	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
 	{name: "HTTP_API_PLACEMENT_DEVICE_CLIENTS"},
 	{name: "HTTP_API_PLACEMENT_SCHEDD_HOST"},
 	{name: "HTTP_API_PLACEMENT_COLLECTOR_HOST"},
-	{name: "HTTP_API_PLACEMENT_PREFILL_DOMAINS"},
+	fromKnob(knobs.PlacementPrefillDomains.Knob),
 	{name: "HTTP_API_PLACEMENT_REQUEST_RETENTION"},
 	// Which placementd discovery accepts, decided when the handler is
 	// built.

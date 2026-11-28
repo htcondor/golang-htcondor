@@ -2823,16 +2823,12 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		ReservationStampBudget:   reservationStampBudget(cfg),
 		WebUIEnabled:             webUIEnabled,
 		// DBPath is the canonical name; OAuth2DBPath kept for back-compat.
-		DBPath:         mcpCfg.oauth2DBPath,
-		KEKFilePath:    loadKEKFilePath(cfg, logger),
-		OAuth2DBPath:   mcpCfg.oauth2DBPath,
-		OAuth2Issuer:   mcpCfg.oauth2Issuer,
-		MCPCIMDEnabled: mcpCIMDEnabled(cfg),
-		// SplitConfigList, not the knob's own list type: it splits on
-		// whitespace as well as commas, and config.ParseList does not.
-		// An operator who wrote this list space-separated would see it
-		// collapse into one bogus host name, which matches nothing.
-		MCPCIMDAllowedHosts:        config.SplitConfigList(firstConfigValue(cfg, knobs.MCPCIMDAllowedHosts.Name())),
+		DBPath:                     mcpCfg.oauth2DBPath,
+		KEKFilePath:                loadKEKFilePath(cfg, logger),
+		OAuth2DBPath:               mcpCfg.oauth2DBPath,
+		OAuth2Issuer:               mcpCfg.oauth2Issuer,
+		MCPCIMDEnabled:             mcpCIMDEnabled(cfg),
+		MCPCIMDAllowedHosts:        knobs.MCPCIMDAllowedHosts.Get(cfg),
 		MCPDCRDisabled:             !mcpDCREnabled(cfg),
 		MCPTokenExchangeIssuers:    knobs.MCPTokenExchangeIssuers.Get(cfg),
 		OAuth2ClientID:             mcpCfg.oauth2ClientID,
@@ -2843,12 +2839,12 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		OAuth2UserInfoURL:          mcpCfg.oauth2UserInfoURL,
 		OAuth2Scopes:               mcpCfg.oauth2Scopes,
 		OAuth2UsernameClaim:        mcpCfg.oauth2UsernameClaim,
-		PlacementIdentityClaims:    config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_IDENTITY_CLAIMS")),
-		PlacementDisplayNameClaims: config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS")),
+		PlacementIdentityClaims:    knobs.PlacementIdentityClaims.Get(cfg),
+		PlacementDisplayNameClaims: knobs.PlacementDisplayNameClaims.Get(cfg),
 		PlacementDeviceClients:     placementDeviceClients(cfg),
 		PlacementScheddHost:        firstConfigValue(cfg, "HTTP_API_PLACEMENT_SCHEDD_HOST"),
 		PlacementCollectorHost:     firstConfigValue(cfg, "HTTP_API_PLACEMENT_COLLECTOR_HOST"),
-		PlacementPrefillDomains:    config.SplitConfigList(firstConfigValue(cfg, "HTTP_API_PLACEMENT_PREFILL_DOMAINS")),
+		PlacementPrefillDomains:    knobs.PlacementPrefillDomains.Get(cfg),
 		PlacementRequestRetention:  configDurationSetting(cfg, "HTTP_API_PLACEMENT_REQUEST_RETENTION", logger),
 		PlacementdName:             placementdName,
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,

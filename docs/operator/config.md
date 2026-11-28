@@ -703,7 +703,7 @@ See [MCP OAuth2 clients](auth.md#mcp-oauth2-clients).
 
 ### `HTTP_API_MCP_CIMD_ALLOWED_HOSTS`
 
-**String.** Unset by default. Changing it needs a restart.
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
 
 Host or .domain patterns a CIMD client_id may point at, separated by
 commas or whitespace. Empty allows any host, with the SSRF guards
@@ -1141,6 +1141,34 @@ token and the daemon itself has nothing to ping with, the ping can
 only fail and drag /readyz down with it. A value with no unit, or one
 that does not parse, refuses to start rather than being guessed at --
 5 could be seconds or minutes.
+
+### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
+
+**List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
+
+The claims, in order, a placement user is greeted by. The first that
+answers wins.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_IDENTITY_CLAIMS`
+
+**List, separated by commas or spaces.** Unset takes the identity from sub. Changing it needs a restart.
+
+The userinfo claims, in order, a session's placement identity is taken
+from. The first that answers wins.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_PREFILL_DOMAINS`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Identity domains an access request's account is suggested from: for an
+identity in one of these, the suggestion is the part before its last
+"@", in UID_DOMAIN. Unset suggests nothing.
+
+See [Placement](placement.md).
 
 ### `HTTP_API_READ_TIMEOUT`
 

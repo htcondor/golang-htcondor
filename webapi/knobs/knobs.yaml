@@ -1486,7 +1486,7 @@ knobs:
       dynamic client registration instead.
 
   - name: HTTP_API_MCP_CIMD_ALLOWED_HOSTS
-    type: string
+    type: list
     default: ""
     scope: startup
     doc: >
@@ -2006,6 +2006,48 @@ knobs:
       well below a large cluster. A bad value is reported and ignored
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
+
+  # The three claim lists the placement flow reads from a session.
+  # type: list, so they take commas OR whitespace the way a condor
+  # list does -- which is what config.SplitConfigList was doing by
+  # hand at these read sites before ListKnob gained upstream
+  # semantics.
+  - name: HTTP_API_PLACEMENT_IDENTITY_CLAIMS
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset takes the identity from sub.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The userinfo claims, in order, a session's placement identity is
+      taken from. The first that answers wins.
+
+  - name: HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset greets a user by name.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The claims, in order, a placement user is greeted by. The first
+      that answers wins.
+
+  - name: HTTP_API_PLACEMENT_PREFILL_DOMAINS
+    type: list
+    default: ""
+    scope: startup
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      Identity domains an access request's account is suggested from:
+      for an identity in one of these, the suggestion is the part
+      before its last "@", in UID_DOMAIN. Unset suggests nothing.
+
 
 # Families: one group of parameters per named instance, with the name
 # folded into the middle of the parameter. The generator emits a

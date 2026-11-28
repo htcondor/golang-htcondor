@@ -626,7 +626,7 @@ var MCPCIMD = config.DefineBool("HTTP_API_MCP_CIMD", true, config.Startup,
 // fetches from. Read as a raw string and split downstream, on
 // whitespace as well as commas, so a list written either way keeps
 // working.
-var MCPCIMDAllowedHosts = config.DefineString("HTTP_API_MCP_CIMD_ALLOWED_HOSTS", "", config.Startup,
+var MCPCIMDAllowedHosts = config.DefineList("HTTP_API_MCP_CIMD_ALLOWED_HOSTS", nil, config.Startup,
 	"Host or .domain patterns a CIMD client_id may point at, separated by commas or whitespace. Empty allows any host, with the SSRF guards still applying. Worth setting in production: without it, unauthenticated callers choose which public hosts this server fetches from. Read as a raw string and split downstream, on whitespace as well as commas, so a list written either way keeps working.")
 
 // MCPConfirmRemoveOver is HTTP_API_MCP_CONFIRM_REMOVE_OVER.
@@ -1021,6 +1021,30 @@ var OAuth2UsernameClaim = config.DefineString("HTTP_API_OAUTH2_USERNAME_CLAIM", 
 // guessed at -- 5 could be seconds or minutes.
 var PingInterval = config.DefineDuration("HTTP_API_PING_INTERVAL", time.Duration(60000000000) /* 1m */, config.Startup,
 	"How often the daemon pings the pool to decide what /readyz reports, as a duration with a unit. A bare 0 switches the ping off and is the one value exempt from the unit rule, since there is no ambiguity in zero. Switching it off is what a deployment holding no local HTCondor credential needs: where every request authenticates with a forwarded token and the daemon itself has nothing to ping with, the ping can only fail and drag /readyz down with it. A value with no unit, or one that does not parse, refuses to start rather than being guessed at -- 5 could be seconds or minutes.")
+
+// PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
+//
+// The claims, in order, a placement user is greeted by. The first that
+// answers wins. See "Placement" in the operator guide.
+var PlacementDisplayNameClaims = config.DefineList("HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS", nil, config.Startup,
+	"The claims, in order, a placement user is greeted by. The first that answers wins. See \"Placement\" in the operator guide.")
+
+// PlacementIdentityClaims is HTTP_API_PLACEMENT_IDENTITY_CLAIMS.
+//
+// The userinfo claims, in order, a session's placement identity is
+// taken from. The first that answers wins. See "Placement" in the
+// operator guide.
+var PlacementIdentityClaims = config.DefineList("HTTP_API_PLACEMENT_IDENTITY_CLAIMS", nil, config.Startup,
+	"The userinfo claims, in order, a session's placement identity is taken from. The first that answers wins. See \"Placement\" in the operator guide.")
+
+// PlacementPrefillDomains is HTTP_API_PLACEMENT_PREFILL_DOMAINS.
+//
+// Identity domains an access request's account is suggested from: for
+// an identity in one of these, the suggestion is the part before its
+// last "@", in UID_DOMAIN. Unset suggests nothing. See "Placement" in
+// the operator guide.
+var PlacementPrefillDomains = config.DefineList("HTTP_API_PLACEMENT_PREFILL_DOMAINS", nil, config.Startup,
+	"Identity domains an access request's account is suggested from: for an identity in one of these, the suggestion is the part before its last \"@\", in UID_DOMAIN. Unset suggests nothing. See \"Placement\" in the operator guide.")
 
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
@@ -1910,6 +1934,9 @@ var All = []config.Knob{
 	OAuth2UserinfoURL.Knob,
 	OAuth2UsernameClaim.Knob,
 	PingInterval.Knob,
+	PlacementDisplayNameClaims.Knob,
+	PlacementIdentityClaims.Knob,
+	PlacementPrefillDomains.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,
