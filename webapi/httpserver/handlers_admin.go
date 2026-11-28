@@ -177,7 +177,7 @@ func (s *Handler) seesAllJobs(ctx context.Context, r *http.Request, tier jobScop
 // the whole of it in single-AP mode.
 func (s *Handler) seesAllJobsByPolicy(ctx context.Context, r *http.Request, tier jobScopeTier) bool {
 	if session, ok := s.getSessionFromRequest(r); ok {
-		if s.webuiAdminGroups.grants(session.Groups) {
+		if s.allowsCrossUser(session.Username, session.Groups, tier) {
 			return true
 		}
 		if tier != jobScopeRead {
@@ -191,7 +191,7 @@ func (s *Handler) seesAllJobsByPolicy(ctx context.Context, r *http.Request, tier
 	if actor == "" {
 		return false
 	}
-	if s.identityIsWebUIAdmin(ctx, actor) {
+	if s.identityAllowsCrossUser(ctx, actor, tier) {
 		return true
 	}
 	scopes, scoped := scopedCredential(ctx)
@@ -220,49 +220,112 @@ func (s *Handler) seesAllJobsByPolicy(ctx context.Context, r *http.Request, tier
 	return slices.ContainsFunc(s.mcpAdminUsers, func(u string) bool { return authz.SameUser(u, actor) })
 }
 
-// identityIsWebUIAdmin reports whether actor's groups, as the system
-// reports them, include the Web UI admin group. It is the bearer-side
-// counterpart of the session check, which reads the groups stored at
-// login: a bearer carries no groups this server can trust, but where
-// groups come from the account database they can be read for anybody.
+// allowsCrossUser reports whether a caller with these groups may act on
+// every user's jobs at this tier.
 //
-// A failed lookup is "not an admin". The cost is an admin confined to
+// Who that is depends on whether the deployment has adopted the
+// anyuser settings. With either HTTP_API_ANYUSER_READ_* or
+// HTTP_API_ANYUSER_WRITE_* configured, they decide and the Web UI admin
+// group decides nothing here: administering the server and reading
+// everybody's jobs become separate grants, which is the whole point of
+// naming them separately.
+//
+// With neither configured, the Web UI admin group still carries both,
+// as it always has. That is the compatibility path, not the intended
+// one: a deployment that has never heard of the anyuser settings keeps
+// working, and the startup log says what to set to stop it. See
+// logCrossUserPolicy.
+//
+// Read and write stay separate either way, exactly as they are for a
+// scoped credential: anyuser:read does not imply anyuser:write, and
+// nothing here makes it.
+func (s *Handler) allowsCrossUser(actor string, groups []string, tier jobScopeTier) bool {
+	if s.adminGroupCarriesCrossUser() {
+		return s.webuiAdminGroups.grants(groups)
+	}
+	if tier == jobScopeMutate {
+		return s.anyUserWrite.allows(actor, groups)
+	}
+	return s.anyUserRead.allows(actor, groups)
+}
+
+// adminGroupCarriesCrossUser reports whether this deployment is still on
+// the compatibility path, where membership of the Web UI admin group
+// implies seeing and acting on every user's jobs.
+//
+// Either anyuser setting being configured ends it, rather than each
+// ending its own tier. One switch is what an operator can hold in their
+// head: "I named who may read everyone's jobs, so being an admin no
+// longer means that." Per-tier fallback would leave a deployment that
+// set only the read pair with write still riding on the admin group --
+// a half-migrated state nobody asked for and nothing announces.
+func (s *Handler) adminGroupCarriesCrossUser() bool {
+	return !s.anyUserRead.configured() && !s.anyUserWrite.configured()
+}
+
+// identityAllowsCrossUser is allowsCrossUser for a bearer, whose groups
+// this server must read rather than take from a session.
+//
+// It is the bearer-side counterpart of the session check, which reads
+// the groups stored at login: a bearer carries no groups this server
+// can trust, but where groups come from the account database they can
+// be read for anybody.
+//
+// A failed lookup is "no". The cost is a privileged caller confined to
 // their own jobs while the account database is unreachable; the
 // alternative is guessing.
-func (s *Handler) identityIsWebUIAdmin(ctx context.Context, actor string) bool {
-	granted, _ := s.liveGroupEntitlement(ctx, actor)
+func (s *Handler) identityAllowsCrossUser(ctx context.Context, actor string, tier jobScopeTier) bool {
+	granted, _ := s.liveCrossUserGrant(ctx, actor, tier)
 	return granted
 }
 
-// liveGroupEntitlement is identityIsWebUIAdmin with the two reasons for
+// liveCrossUserGrant is identityAllowsCrossUser with the two reasons for
 // a "no" told apart: granted says whether the groups the system reports
-// right now carry the admin group, and answered says whether anything
-// was able to report them at all.
+// right now carry the privilege, and answered says whether anything was
+// able to report them at all.
 //
-// Everything that only needs a yes/no goes through identityIsWebUIAdmin
-// and is unaffected. The distinction matters to one caller: an API
-// key's entitlement is re-verified on use, and "this deployment has no
-// group source" must not be read there as "this person was removed from
-// the group". The first is silence, which expires against a staleness
-// window; the second is a denial, which takes effect at once. See
-// apikey_entitlements.go.
-func (s *Handler) liveGroupEntitlement(ctx context.Context, actor string) (granted, answered bool) {
-	if !s.webuiAdminGroups.configured() {
+// Everything that only needs a yes/no goes through
+// identityAllowsCrossUser and is unaffected. The distinction matters to
+// one caller: an API key's entitlement is re-verified on use, and "this
+// deployment has no group source" must not be read there as "this
+// person was removed from the group". The first is silence, which
+// expires against a staleness window; the second is a denial, which
+// takes effect at once. See apikey_entitlements.go.
+//
+// Nothing configured means nothing to re-verify against, which is
+// unanswered rather than denied -- the same distinction one level up.
+func (s *Handler) liveCrossUserGrant(ctx context.Context, actor string, tier jobScopeTier) (granted, answered bool) {
+	if s.adminGroupCarriesCrossUser() {
+		if !s.webuiAdminGroups.configured() {
+			return false, false
+		}
+		groups, answered := s.liveGroupsFor(ctx, actor)
+		if !answered {
+			return false, false
+		}
+		return s.webuiAdminGroups.grants(groups), true
+	}
+	set := s.anyUserRead
+	if tier == jobScopeMutate {
+		set = s.anyUserWrite
+	}
+	if !set.configured() {
 		return false, false
 	}
 	groups, answered := s.liveGroupsFor(ctx, actor)
 	if !answered {
 		return false, false
 	}
-	return s.webuiAdminGroups.grants(groups), true
+	return set.allows(actor, groups), true
 }
 
 // liveGroupsFor reads actor's group membership from the system, and says
 // whether anything was able to report it.
 //
-// Separate from liveGroupEntitlement because membership is useful for
+// Separate from liveCrossUserGrant because membership is useful for
 // more than one question: that one asks whether the groups carry the
-// admin group, and the project-lead path asks which projects they lead.
+// cross-user privilege, and the project-lead path asks which projects
+// they lead.
 // Both need the same "could this be answered at all" distinction, and
 // neither should re-derive the account name from the actor.
 //
@@ -1513,4 +1576,36 @@ func (s *Handler) handleAdminCreateClient(w http.ResponseWriter, r *http.Request
 	}
 	resp["endpoints"] = s.oauth2ClientEndpoints()
 	s.writeJSON(w, http.StatusCreated, resp)
+}
+
+// logCrossUserPolicy says, once at startup, who may read and change
+// every user's jobs -- and in particular whether the Web UI admin group
+// still carries that.
+//
+// It is logged rather than left to be discovered because the two
+// readings of HTTP_API_WEBUI_ADMIN_GROUP look identical from a
+// configuration file. On a deployment that has not configured the
+// anyuser settings, adding somebody to the admin group so they can
+// reach the API-keys page also hands them every user's jobs, to read
+// and to change. An operator who wanted the first and not the second
+// has no way to tell from the setting's name, and the group is usually
+// named for the first.
+func (s *Handler) logCrossUserPolicy(logger *logging.Logger) {
+	if logger == nil {
+		return
+	}
+	if !s.adminGroupCarriesCrossUser() {
+		logger.Info(logging.DestinationHTTP,
+			"Cross-user job access is named separately from the Web UI admin group",
+			"anyuser_read", s.anyUserRead.String(), "anyuser_write", s.anyUserWrite.String())
+		return
+	}
+	if !s.webuiAdminGroups.configured() {
+		return
+	}
+	logger.Warn(logging.DestinationHTTP,
+		"The Web UI admin group also carries cross-user job access: its members read and change every user's jobs. "+
+			"Set HTTP_API_ANYUSER_READ_GROUPS or HTTP_API_ANYUSER_WRITE_GROUPS to name that separately, "+
+			"after which the admin group gates the admin pages alone",
+		"admin_groups", s.webuiAdminGroups.String())
 }

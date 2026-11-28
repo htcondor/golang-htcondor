@@ -801,7 +801,7 @@ func loadInteractiveExtraSubmit(cfg *config.Config) string {
 // A malformed entry is logged and skipped rather than fatal: losing one
 // variable is a smaller failure than an access point that will not start.
 func loadDagmanEnvironment(cfg *config.Config, logger *logging.Logger) map[string]string {
-	raw, ok := cfg.Get("HTTP_API_DAGMAN_ENVIRONMENT")
+	raw, ok := cfg.Get(knobs.DagmanEnvironment.Name())
 	if !ok || strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -810,7 +810,7 @@ func loadDagmanEnvironment(cfg *config.Config, logger *logging.Logger) map[strin
 		k, v, found := strings.Cut(pair, "=")
 		if !found || k == "" {
 			logger.Warn(logging.DestinationHTTP,
-				"ignoring malformed HTTP_API_DAGMAN_ENVIRONMENT entry; expected KEY=VALUE",
+				"ignoring malformed "+knobs.DagmanEnvironment.Name()+" entry; expected KEY=VALUE",
 				"entry", pair)
 			continue
 		}
@@ -1877,7 +1877,7 @@ func loadMCPConfig(cfg *config.Config, listenAddrFromConfig string, webUIEnabled
 	// Whether MCP callers log in here at all. Read before the branch
 	// below, because it is half of what decides whether the OAuth2
 	// settings are read.
-	config.oauth2Disabled = config.enabled && !featureOffered(cfg, "HTTP_API_MCP_OAUTH2")
+	config.oauth2Disabled = config.enabled && !featureOffered(cfg, knobs.MCPOAuth2.Name())
 	if config.oauth2Disabled {
 		logger.Info(logging.DestinationMCP,
 			"MCP serves no OAuth2 by configuration (HTTP_API_MCP_OAUTH2); "+
@@ -1909,18 +1909,18 @@ func loadMCPConfig(cfg *config.Config, listenAddrFromConfig string, webUIEnabled
 	// a typo that left the pool open would be the one failure that
 	// matters; refusing pool queries outright is noticed and fixed in
 	// minutes, while quietly publishing identities is not noticed at all.
-	if v, ok := cfg.Get("HTTP_API_POOL_QUERY_IDENTITY"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := cfg.Get(knobs.PoolQueryIdentity.Name()); ok && strings.TrimSpace(v) != "" {
 		mode, err := poolpolicy.ParseMode(v)
 		if err != nil {
 			mode = poolpolicy.ModeAdmin
 			logger.Error(logging.DestinationHTTP,
-				"HTTP_API_POOL_QUERY_IDENTITY is not a value this server understands; "+
+				knobs.PoolQueryIdentity.Name()+" is not a value this server understands; "+
 					"pool queries are restricted to administrators until it is corrected",
 				"value", v, "error", err)
 		}
 		config.poolQueryMode = mode
 	}
-	if v, ok := cfg.Get("HTTP_API_POOL_QUERY_EXTRA_ATTRS"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := cfg.Get(knobs.PoolQueryExtraAttrs.Name()); ok && strings.TrimSpace(v) != "" {
 		config.poolQueryExtraAttrs = splitCommaList(v)
 	}
 
@@ -1998,7 +1998,7 @@ func loadSiteAppsConfig(cfg *config.Config, logger *logging.Logger) siteAppsSett
 	// file beside it naming the groups that may see it. Unset leaves
 	// the feature out of the server entirely.
 	dir := ""
-	if raw, ok := cfg.Get("HTTP_API_SITE_APPS_DIR"); ok && strings.TrimSpace(raw) != "" {
+	if raw, ok := cfg.Get(knobs.SiteAppsDir.Name()); ok && strings.TrimSpace(raw) != "" {
 		dir = strings.TrimSpace(raw)
 		logger.Info(logging.DestinationHTTP, "Site apps directory configured", "dir", dir)
 	}
@@ -2006,12 +2006,12 @@ func loadSiteAppsConfig(cfg *config.Config, logger *logging.Logger) siteAppsSett
 	// scp by somebody who is about to reload the page, and nothing
 	// outside this process can signal the daemon, so the daemon looks.
 	reload := time.Duration(0)
-	if raw, ok := cfg.Get("HTTP_API_SITE_APPS_RELOAD_INTERVAL"); ok && strings.TrimSpace(raw) != "" {
+	if raw, ok := cfg.Get(knobs.SiteAppsReloadInterval.Name()); ok && strings.TrimSpace(raw) != "" {
 		if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
 			reload = d
 		} else {
 			logger.Error(logging.DestinationHTTP,
-				"HTTP_API_SITE_APPS_RELOAD_INTERVAL is not a positive duration; using the default",
+				knobs.SiteAppsReloadInterval.Name()+" is not a positive duration; using the default",
 				"value", raw)
 		}
 	}
@@ -2532,14 +2532,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	}
 
 	// Web UI admin group (empty disables admin pages — see PR (c)).
-	webuiAdminGroup, _ := cfg.Get("HTTP_API_WEBUI_ADMIN_GROUP")
+	webuiAdminGroup, _ := cfg.Get(knobs.WebUIAdminGroup.Name())
 
 	// Site apps: a directory of <id>.zip bundles, each with an
 	// <id>.yaml policy file beside it naming the groups that may see
 	// it. Unset leaves the feature out of the server entirely.
 	// Groups whose members land in their site app rather than the
 	// dashboard. Presentation only -- it restricts nothing.
-	webuiAppOnlyGroup, _ := cfg.Get("HTTP_API_WEBUI_APP_ONLY_GROUP")
+	webuiAppOnlyGroup, _ := cfg.Get(knobs.WebUIAppOnlyGroup.Name())
 
 	// Site branding. Every one of these is optional; unset leaves the
 	// web UI exactly as it ships. See webapi/httpserver/branding.go.
@@ -2561,7 +2561,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Superuser mode is gated on its own group, not on the admin-UI group:
 	// reading the admin pages and acting as any user on the access point are
 	// different privileges and an operator has to opt into the second one.
-	superuserGroup, _ := cfg.Get("HTTP_API_SUPERUSER_GROUP")
+	superuserGroup, _ := cfg.Get(knobs.SuperuserGroup.Name())
 	// Only needed where the schedd does not run as "condor" -- see
 	// HandlerConfig.SuperuserFallbackIdentity.
 	superuserFallback, _ := cfg.Get(knobs.SuperuserFallbackIdentity.Name())
@@ -2571,8 +2571,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Project leads: superuser mode confined to the jobs of the projects a
 	// session leads. Either may be set without the other, and without
 	// HTTP_API_SUPERUSER_GROUP.
-	projectLeadsFile, _ := cfg.Get("HTTP_API_PROJECT_LEADS_FILE")
-	projectLeadsGroup, _ := cfg.Get("HTTP_API_PROJECT_LEADS_GROUP")
+	projectLeadsFile, _ := cfg.Get(knobs.ProjectLeadsFile.Name())
+	projectLeadsGroup, _ := cfg.Get(knobs.ProjectLeadsGroup.Name())
 
 	// Create logger with reasonable defaults for unprivileged operation.
 	// Assigning to the OUTER `logger` (declared at the top of the
@@ -2782,8 +2782,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	mcpMaxRequestDuration := loadMCPMaxRequestDuration(cfg, logger)
 	upstreamRefresh := loadUpstreamRefresh(cfg, logger)
 	tokenRetention := loadTokenRetention(cfg, logger)
-	apiKeyEntitlementTTL := loadPositiveDuration(cfg, "HTTP_API_API_KEY_ENTITLEMENT_TTL", logger)
-	serviceKeyMaxLifetime := loadPositiveDuration(cfg, "HTTP_API_SERVICE_KEY_MAX_LIFETIME", logger)
+	apiKeyEntitlementTTL := loadPositiveDuration(cfg, knobs.APIKeyEntitlementTTL.Name(), logger)
+	serviceKeyMaxLifetime := loadPositiveDuration(cfg, knobs.ServiceKeyMaxLifetime.Name(), logger)
 	mcpUseSDKTransport := loadMCPUseSDKTransport(cfg, logger)
 	requiredCredentials := loadRequiredCredentials(cfg, logger)
 	jobQueueLogPath := resolveJobQueueLog(cfg, logger)
@@ -2934,14 +2934,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JupyterReconnectGraceSec: loadJupyterGraceSec(cfg, logger, knobs.JupyterReconnectGraceSec,
 			httpserver.MaxJupyterReconnectGraceSec),
 		InteractiveExtraSubmit:  loadInteractiveExtraSubmit(cfg),
-		DagmanPath:              firstConfigValue(cfg, "HTTP_API_DAGMAN_PATH"),
+		DagmanPath:              firstConfigValue(cfg, knobs.DagmanPath.Name()),
 		JobQueueLogPath:         jobQueueLogPath,
 		DagmanEnvironment:       loadDagmanEnvironment(cfg, logger),
 		InteractiveRequirements: loadInteractiveRequirements(cfg, logger),
 		// Whether anything may reach into a running job at all. Allowed
 		// unless the operator says otherwise; where it is not, the two
 		// applications built on it are withdrawn with it.
-		SSHToJobDisabled: !featureOffered(cfg, "HTTP_API_SSH_TO_JOB"),
+		SSHToJobDisabled: !featureOffered(cfg, knobs.SSHToJob.Name()),
 		// Which of the three built-in interactive applications this
 		// access point offers. All three unless the operator says
 		// otherwise.
@@ -3216,7 +3216,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 	// writing a configuration file.
 	demoSiteApps := loadSiteAppsConfig(cfg, logger)
 	demoWebhooks := loadWebhookSettings(cfg, logger)
-	demoAppOnlyGroup, _ := cfg.Get("HTTP_API_WEBUI_APP_ONLY_GROUP")
+	demoAppOnlyGroup, _ := cfg.Get(knobs.WebUIAppOnlyGroup.Name())
 
 	// The SSH gateway, when this demo is asked for one.
 	//

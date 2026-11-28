@@ -345,7 +345,7 @@ func (h *Handler) SetWebUITermsURL(v string) {
 // check goes through the group list.
 func (h *Handler) SetSuperuserGroups(raw string) {
 	h.superuserGroups.set(raw)
-	h.warnIfSuperuserNeedsRestart("HTTP_API_SUPERUSER_GROUP")
+	h.warnIfSuperuserNeedsRestart(knobs.SuperuserGroup.Name())
 }
 
 // SetProjectLeadsFile installs HTTP_API_PROJECT_LEADS_FILE and re-reads it.
@@ -359,7 +359,7 @@ func (h *Handler) SetSuperuserGroups(raw string) {
 // daemon that started without it.
 func (h *Handler) SetProjectLeadsFile(path string) {
 	h.projectLeads.SetFile(path)
-	h.warnIfSuperuserNeedsRestart("HTTP_API_PROJECT_LEADS_FILE")
+	h.warnIfSuperuserNeedsRestart(knobs.ProjectLeadsFile.Name())
 }
 
 // ReloadAPAssignment re-reads the access point assignment's files -- the
@@ -383,7 +383,7 @@ func (h *Handler) ReloadAPAssignment() {
 // SetProjectLeadsGroup installs HTTP_API_PROJECT_LEADS_GROUP.
 func (h *Handler) SetProjectLeadsGroup(pattern string) {
 	h.projectLeads.SetPattern(pattern)
-	h.warnIfSuperuserNeedsRestart("HTTP_API_PROJECT_LEADS_GROUP")
+	h.warnIfSuperuserNeedsRestart(knobs.ProjectLeadsGroup.Name())
 }
 
 // warnIfSuperuserNeedsRestart says so when a reconfigure configured somebody

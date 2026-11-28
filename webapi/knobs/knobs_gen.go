@@ -64,6 +64,15 @@ var AnyUserWriteGroups = config.DefineString("HTTP_API_ANYUSER_WRITE_GROUPS", ""
 var AnyUserWriteUsers = config.DefineString("HTTP_API_ANYUSER_WRITE_USERS", "", config.Reconfig,
 	"Users who may request the anyuser:write entitlement, named individually rather than through a group. Identities are compared as for HTTP_API_ANYUSER_READ_USERS.")
 
+// APIKeyEntitlementTTL is HTTP_API_API_KEY_ENTITLEMENT_TTL.
+//
+// How long an ordinary API key keeps an entitlement that nothing has
+// been able to confirm, after which it lapses. It does not apply to a
+// service key, which carries its entitlement until it expires. See
+// "Service keys and entitlements" in the operator guide.
+var APIKeyEntitlementTTL = config.DefineDuration("HTTP_API_API_KEY_ENTITLEMENT_TTL", time.Duration(0) /* 0s */, config.Startup,
+	"How long an ordinary API key keeps an entitlement that nothing has been able to confirm, after which it lapses. It does not apply to a service key, which carries its entitlement until it expires. See \"Service keys and entitlements\" in the operator guide.")
+
 // APAssignment is HTTP_API_AP_ASSIGNMENT.
 //
 // The ordered chain of assignment backends: static, mapfile and rest.
@@ -272,6 +281,30 @@ var ConnectorPrefix = config.DefineString("HTTP_API_CONNECTOR_PREFIX", "webapi",
 // credentials and leaves jobs held anyway.
 var CreddAddress = config.DefineString("HTTP_API_CREDD_ADDRESS", "", config.Startup,
 	"Pin the credd this server talks to, as a sinful address, overriding discovery. Single-AP mode only -- refused in multi-AP mode, where each access point's schedd names its own. Normally unnecessary: the credd is read from the schedd itself, which publishes CredDIpAddr in its ad and address file, the same binding DCSchedd::getCreddAddress uses. Set it when fronting a remote schedd that does not advertise one, since a credd that is not the submitting schedd's accepts credentials and leaves jobs held anyway.")
+
+// DagmanEnvironment is HTTP_API_DAGMAN_ENVIRONMENT.
+//
+// Extra environment for the DAGMan manager job, as
+// whitespace-separated KEY=VALUE pairs. A scheduler-universe job gets
+// only the environment its ad carries, and getenv cannot help because
+// it would capture THIS server's environment rather than the access
+// point's. PATH is set for you. Set CONDOR_CONFIG here if the access
+// point keeps its configuration somewhere other than the default. A
+// DAG's own ENV SET pairs merge in underneath, so what is configured
+// here wins and a workflow cannot redirect CONDOR_CONFIG by writing
+// one line of DAG. A malformed entry is logged and skipped rather than
+// fatal: losing one variable is a smaller failure than an access point
+// that will not start.
+var DagmanEnvironment = config.DefineString("HTTP_API_DAGMAN_ENVIRONMENT", "", config.Startup,
+	"Extra environment for the DAGMan manager job, as whitespace-separated KEY=VALUE pairs. A scheduler-universe job gets only the environment its ad carries, and getenv cannot help because it would capture THIS server's environment rather than the access point's. PATH is set for you. Set CONDOR_CONFIG here if the access point keeps its configuration somewhere other than the default. A DAG's own ENV SET pairs merge in underneath, so what is configured here wins and a workflow cannot redirect CONDOR_CONFIG by writing one line of DAG. A malformed entry is logged and skipped rather than fatal: losing one variable is a smaller failure than an access point that will not start.")
+
+// DagmanPath is HTTP_API_DAGMAN_PATH.
+//
+// An absolute path to condor_dagman on the ACCESS POINT. Normally
+// unnecessary: set it only where the schedd refuses the READ-level
+// config query that discovery uses.
+var DagmanPath = config.DefineString("HTTP_API_DAGMAN_PATH", "", config.Startup,
+	"An absolute path to condor_dagman on the ACCESS POINT. Normally unnecessary: set it only where the schedd refuses the READ-level config query that discovery uses.")
 
 // DBMirrorAddress is HTTP_API_DBMIRROR_ADDRESS.
 //
@@ -622,10 +655,13 @@ var JupyterKernelIdleSec = config.DefineInt("HTTP_API_JUPYTER_KERNEL_IDLE_SEC", 
 // Wall-clock ceiling on a JupyterLab session in whole seconds, counted
 // from when it starts running. Enforced by the schedd through
 // periodic_remove, so it holds whatever the sandbox or the browser are
-// doing. Zero disables it. A value that is not a non-negative whole
-// number is reported and the default applies.
+// doing. It bounds the other browser applications too, VS Code among
+// them: both are a browser app in a job, and an operator who has
+// decided how long one may live has decided for the other. Zero
+// disables it. A value that is not a non-negative whole number is
+// reported and the default applies.
 var JupyterMaxLifetimeSec = config.DefineInt("HTTP_API_JUPYTER_MAX_LIFETIME_SEC", 28800, config.Startup,
-	"Wall-clock ceiling on a JupyterLab session in whole seconds, counted from when it starts running. Enforced by the schedd through periodic_remove, so it holds whatever the sandbox or the browser are doing. Zero disables it. A value that is not a non-negative whole number is reported and the default applies.")
+	"Wall-clock ceiling on a JupyterLab session in whole seconds, counted from when it starts running. Enforced by the schedd through periodic_remove, so it holds whatever the sandbox or the browser are doing. It bounds the other browser applications too, VS Code among them: both are a browser app in a job, and an operator who has decided how long one may live has decided for the other. Zero disables it. A value that is not a non-negative whole number is reported and the default applies.")
 
 // JupyterReconnectGraceSec is HTTP_API_JUPYTER_RECONNECT_GRACE_SEC.
 //
@@ -892,6 +928,19 @@ var MCPListenAddr = config.DefineString("HTTP_API_MCP_LISTEN_ADDR", "", config.S
 // and a value without one refuses to start.
 var MCPMaxRequestDuration = config.DefineDuration("HTTP_API_MCP_MAX_REQUEST_DURATION", time.Duration(0) /* 0s */, config.Startup,
 	"Hard stop on an MCP request that is still making progress. While one runs its write deadline is moved forward, so HTTP_API_WRITE_TIMEOUT -- an absolute deadline meant for ordinary replies -- does not decide how long a deliberately waiting tool may wait. A request that stops making progress is still cut off on its last window; this is the backstop for one that never finishes at all. It needs a unit, and a value without one refuses to start.")
+
+// MCPOAuth2 is HTTP_API_MCP_OAUTH2.
+//
+// Whether MCP offers OAuth2 at all. False serves MCP by the
+// forwarded-HTCondor-token path alone: no authorize, token or
+// registration endpoint, no protected-resource document for /mcp, no
+// /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp is
+// refused. For a deployment behind a gateway that forwards a per-user
+// IDTOKEN on every request and holds no pool signing key. A web UI
+// keeps its own OAuth2 either way. See "MCP without OAuth2" in the
+// operator guide.
+var MCPOAuth2 = config.DefineBool("HTTP_API_MCP_OAUTH2", true, config.Startup,
+	"Whether MCP offers OAuth2 at all. False serves MCP by the forwarded-HTCondor-token path alone: no authorize, token or registration endpoint, no protected-resource document for /mcp, no /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp is refused. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 either way. See \"MCP without OAuth2\" in the operator guide.")
 
 // MCPReadGroup is HTTP_API_MCP_READ_GROUP.
 //
@@ -1178,15 +1227,25 @@ var OAuth2Requirements = config.DefineString("HTTP_API_OAUTH2_REQUIREMENTS", "",
 
 // OAuth2RevocationOracles is HTTP_API_OAUTH2_REVOCATION_ORACLES.
 //
-// Which sources are consulted to decide whether a refresh grant is
-// still good, as a comma-separated list -- system-groups reads this
-// machine's account database, upstream-userinfo asks the identity
-// provider. Unset runs whichever the deployment can support. The
-// literal "none" disables all of them, and is the spelling that exists
-// because a configuration file cannot otherwise express "empty" as
-// distinct from "unset".
+// Which oracles are consulted to decide whether a refresh grant is
+// still good, as a comma-separated list. The names this setting
+// accepts are schedd-userrec, which honours condor_qusers -disable by
+// reading the schedd's per-user record; schedd-userrec-strict, which
+// is the same but treats a missing record as a denial rather than as
+// no opinion; and schedd-acl, which probes the schedd's ALLOW_READ and
+// ALLOW_WRITE and strips what they refuse. Only schedd-userrec runs by
+// default: it costs one indexed lookup, it fires only on an explicit
+// administrative decision, and it cannot misfire on a pool that has
+// never used user records. The ACL probe is opt-in because it costs
+// extra round trips per refresh and tells you nothing in a pool whose
+// ACLs are wildcards. The literal "none" disables all of them, and
+// exists because a configuration file cannot otherwise express "empty"
+// as distinct from "unset"; mixing it with a real name honours the
+// real one and logs the contradiction. An unrecognised name is logged
+// and skipped rather than refusing to start, since an oracle is
+// defence in depth and a typo should not stop the server serving.
 var OAuth2RevocationOracles = config.DefineString("HTTP_API_OAUTH2_REVOCATION_ORACLES", "", config.Startup,
-	"Which sources are consulted to decide whether a refresh grant is still good, as a comma-separated list -- system-groups reads this machine's account database, upstream-userinfo asks the identity provider. Unset runs whichever the deployment can support. The literal \"none\" disables all of them, and is the spelling that exists because a configuration file cannot otherwise express \"empty\" as distinct from \"unset\".")
+	"Which oracles are consulted to decide whether a refresh grant is still good, as a comma-separated list. The names this setting accepts are schedd-userrec, which honours condor_qusers -disable by reading the schedd's per-user record; schedd-userrec-strict, which is the same but treats a missing record as a denial rather than as no opinion; and schedd-acl, which probes the schedd's ALLOW_READ and ALLOW_WRITE and strips what they refuse. Only schedd-userrec runs by default: it costs one indexed lookup, it fires only on an explicit administrative decision, and it cannot misfire on a pool that has never used user records. The ACL probe is opt-in because it costs extra round trips per refresh and tells you nothing in a pool whose ACLs are wildcards. The literal \"none\" disables all of them, and exists because a configuration file cannot otherwise express \"empty\" as distinct from \"unset\"; mixing it with a real name honours the real one and logs the contradiction. An unrecognised name is logged and skipped rather than refusing to start, since an oracle is defence in depth and a typo should not stop the server serving.")
 
 // OAuth2Scopes is HTTP_API_OAUTH2_SCOPES.
 //
@@ -1334,6 +1393,52 @@ var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUES
 var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
 	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
 
+// PoolQueryExtraAttrs is HTTP_API_POOL_QUERY_EXTRA_ATTRS.
+//
+// Machine attributes to add to the allowlist used under "restricted".
+// It is an allowlist rather than a list to strip, because a site
+// advertises whatever it likes through STARTD_ATTRS and no denylist
+// could be complete; an attribute nobody listed is withheld, which is
+// the safe direction to be wrong in. Has no effect under the other two
+// modes. See "Pool queries and other users' identities" in the
+// operator guide.
+var PoolQueryExtraAttrs = config.DefineList("HTTP_API_POOL_QUERY_EXTRA_ATTRS", nil, config.Startup,
+	"Machine attributes to add to the allowlist used under \"restricted\". It is an allowlist rather than a list to strip, because a site advertises whatever it likes through STARTD_ATTRS and no denylist could be complete; an attribute nobody listed is withheld, which is the safe direction to be wrong in. Has no effect under the other two modes. See \"Pool queries and other users' identities\" in the operator guide.")
+
+// PoolQueryIdentity is HTTP_API_POOL_QUERY_IDENTITY.
+//
+// How much of the pool a caller may read: "open", "restricted" or
+// "admin". Restricted confines callers WITHOUT the cross-user read
+// privilege to attributes that describe machines rather than the
+// people on them; admin requires that privilege for any pool query at
+// all. A value this server does not understand restricts pool queries
+// to administrators until it is corrected, rather than falling back to
+// open: this setting exists to withhold data, so a typo that left the
+// pool readable is the one failure that matters. Refusing is noticed
+// and fixed in minutes; quietly publishing identities is not noticed
+// at all. See "Pool queries and other users' identities" in the
+// operator guide.
+var PoolQueryIdentity = config.DefineString("HTTP_API_POOL_QUERY_IDENTITY", "", config.Startup,
+	"How much of the pool a caller may read: \"open\", \"restricted\" or \"admin\". Restricted confines callers WITHOUT the cross-user read privilege to attributes that describe machines rather than the people on them; admin requires that privilege for any pool query at all. A value this server does not understand restricts pool queries to administrators until it is corrected, rather than falling back to open: this setting exists to withhold data, so a typo that left the pool readable is the one failure that matters. Refusing is noticed and fixed in minutes; quietly publishing identities is not noticed at all. See \"Pool queries and other users' identities\" in the operator guide.")
+
+// ProjectLeadsFile is HTTP_API_PROJECT_LEADS_FILE.
+//
+// A file naming each project's leads. Re-read when it changes and on a
+// reconfigure, since editing it is the usual reason to send one. See
+// "Project leads" in the operator guide.
+var ProjectLeadsFile = config.DefineString("HTTP_API_PROJECT_LEADS_FILE", "", config.Reconfig,
+	"A file naming each project's leads. Re-read when it changes and on a reconfigure, since editing it is the usual reason to send one. See \"Project leads\" in the operator guide.")
+
+// ProjectLeadsGroup is HTTP_API_PROJECT_LEADS_GROUP.
+//
+// A group-name pattern containing {project}, such as
+// "{project}-leads": members of the group it names for a project lead
+// that project. A pattern rather than a list, which is why it is one
+// setting and not a groups-and-users pair. See "Project leads" in the
+// operator guide.
+var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", config.Reconfig,
+	"A group-name pattern containing {project}, such as \"{project}-leads\": members of the group it names for a project lead that project. A pattern rather than a list, which is why it is one setting and not a groups-and-users pair. See \"Project leads\" in the operator guide.")
+
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
 // How long a request may take to arrive in full, as a Go duration. A
@@ -1468,6 +1573,15 @@ var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup
 var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
 	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
 
+// ServiceKeyMaxLifetime is HTTP_API_SERVICE_KEY_MAX_LIFETIME.
+//
+// The furthest out a service key carrying an entitlement may set its
+// expires_at. A request for longer is refused rather than quietly
+// shortened, so whoever asked finds out. See "Service keys and
+// entitlements" in the operator guide.
+var ServiceKeyMaxLifetime = config.DefineDuration("HTTP_API_SERVICE_KEY_MAX_LIFETIME", time.Duration(0) /* 0s */, config.Startup,
+	"The furthest out a service key carrying an entitlement may set its expires_at. A request for longer is refused rather than quietly shortened, so whoever asked finds out. See \"Service keys and entitlements\" in the operator guide.")
+
 // SharedPort is HTTP_API_SHARED_PORT.
 //
 // Open an inbound HTCondor port, as a port or host:port, so this
@@ -1497,15 +1611,36 @@ var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", 
 var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
 	"The pool signing key this server mints per-request tokens with. It is the pool's own key, so the default is the one HTCondor already names; set this only where the server reads a different copy of it. See \"Sealed secrets\" in the operator guide.")
 
+// SiteAppsDir is HTTP_API_SITE_APPS_DIR.
+//
+// A directory of <id>.zip bundles, each with an <id>.yaml policy file
+// beside it naming the groups that may see it. See "Site apps" in the
+// operator guide.
+var SiteAppsDir = config.DefineString("HTTP_API_SITE_APPS_DIR", "", config.Startup,
+	"A directory of <id>.zip bundles, each with an <id>.yaml policy file beside it naming the groups that may see it. See \"Site apps\" in the operator guide.")
+
 // SiteAppsGitHub is HTTP_API_SITE_APPS_GITHUB.
 //
 // Whether a bundle may be fetched from a GitHub release instead of
 // attached. On by default: it publishes nothing the upload grant above
-// does not already allow. The reason to turn it off is an access point
-// with no egress, where the alternative is a button that only ever
-// times out. See "Site apps" in the operator guide.
+// does not already allow, and it is only consulted where that grant is
+// on -- with HTTP_API_SITE_APPS_UPLOAD false there is no publishing of
+// either kind and this says nothing. The reason to turn it off while
+// uploads stay on is an access point with no egress, where the
+// alternative is a button that only ever times out. See "Site apps" in
+// the operator guide.
 var SiteAppsGitHub = config.DefineBool("HTTP_API_SITE_APPS_GITHUB", true, config.Startup,
-	"Whether a bundle may be fetched from a GitHub release instead of attached. On by default: it publishes nothing the upload grant above does not already allow. The reason to turn it off is an access point with no egress, where the alternative is a button that only ever times out. See \"Site apps\" in the operator guide.")
+	"Whether a bundle may be fetched from a GitHub release instead of attached. On by default: it publishes nothing the upload grant above does not already allow, and it is only consulted where that grant is on -- with HTTP_API_SITE_APPS_UPLOAD false there is no publishing of either kind and this says nothing. The reason to turn it off while uploads stay on is an access point with no egress, where the alternative is a button that only ever times out. See \"Site apps\" in the operator guide.")
+
+// SiteAppsReloadInterval is HTTP_API_SITE_APPS_RELOAD_INTERVAL.
+//
+// How often that directory is rescanned. Deploying a bundle is an scp
+// by somebody who is about to reload the page, and nothing outside
+// this process can signal the daemon, so the daemon looks. A value
+// that is not a positive duration is reported and the default kept.
+// See "Site apps" in the operator guide.
+var SiteAppsReloadInterval = config.DefineDuration("HTTP_API_SITE_APPS_RELOAD_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often that directory is rescanned. Deploying a bundle is an scp by somebody who is about to reload the page, and nothing outside this process can signal the daemon, so the daemon looks. A value that is not a positive duration is reported and the default kept. See \"Site apps\" in the operator guide.")
 
 // SiteAppsUpload is HTTP_API_SITE_APPS_UPLOAD.
 //
@@ -1679,6 +1814,17 @@ var SSHGatewaySessionMemoryMB = config.DefineInt("HTTP_API_SSH_GATEWAY_SESSION_M
 var SSHHostKeyFile = config.DefineString("HTTP_API_SSH_HOST_KEY_FILE", "", config.Startup,
 	"The host key clients pin. Unset, one is generated and kept sealed in the application database, which is what most deployments want. Holds or names a credential: keep it readable only by the account the server runs as.")
 
+// SSHToJob is HTTP_API_SSH_TO_JOB.
+//
+// Whether anything may reach into a running job. False withdraws the
+// SSH gateway, the job page's terminal, the job proxy, the VS Code and
+// Terminal applications, and the MCP tools that run commands in a job.
+// JupyterLab, job output and the live tail are unaffected, since none
+// of them enters the job. See "Sites that forbid condor_ssh_to_job" in
+// the operator guide.
+var SSHToJob = config.DefineBool("HTTP_API_SSH_TO_JOB", true, config.Startup,
+	"Whether anything may reach into a running job. False withdraws the SSH gateway, the job page's terminal, the job proxy, the VS Code and Terminal applications, and the MCP tools that run commands in a job. JupyterLab, job output and the live tail are unaffected, since none of them enters the job. See \"Sites that forbid condor_ssh_to_job\" in the operator guide.")
+
 // SubmitFileDefaults is HTTP_API_SUBMIT_FILE_DEFAULTS.
 //
 // Submit-file lines added to every submission, but only where the
@@ -1710,6 +1856,17 @@ var SubmitFileOverrides = config.DefineString("HTTP_API_SUBMIT_FILE_OVERRIDES", 
 // this. See "Superuser mode" in the operator guide.
 var SuperuserFallbackIdentity = config.DefineString("HTTP_API_SUPERUSER_FALLBACK_IDENTITY", "", config.Startup,
 	"The identity superuser mode acts under when the operator is not themselves a usable queue superuser. The default suits a schedd running as the condor user, where real_owner_is_condor matches the daemon's own OS user. It does NOT suit a personal condor, where that branch is disabled and the equivalent identity is the user the pool runs as -- so a deployment running the schedd as anything else needs this. See \"Superuser mode\" in the operator guide.")
+
+// SuperuserGroup is HTTP_API_SUPERUSER_GROUP.
+//
+// Group(s) whose members may use superuser mode, acting on another
+// user's jobs AS that user. Distinct from the anyuser entitlements,
+// which act as the caller: superuser mode mints a credential for the
+// other identity, so it also needs a pool signing key and stays off
+// without one however this is set. It is ignored in multi-AP mode. See
+// "Superuser mode" in the operator guide.
+var SuperuserGroup = config.DefineString("HTTP_API_SUPERUSER_GROUP", "", config.Reconfig,
+	"Group(s) whose members may use superuser mode, acting on another user's jobs AS that user. Distinct from the anyuser entitlements, which act as the caller: superuser mode mints a credential for the other identity, so it also needs a pool signing key and stays off without one however this is set. It is ignored in multi-AP mode. See \"Superuser mode\" in the operator guide.")
 
 // TemplateGlobalPath is HTTP_API_TEMPLATE_GLOBAL_PATH.
 //
@@ -1929,6 +2086,29 @@ var WebUIAccessGroups = config.DefineString("HTTP_API_WEBUI_ACCESS_GROUPS", "", 
 var WebUIAccessUsers = config.DefineString("HTTP_API_WEBUI_ACCESS_USERS", "", config.Reconfig,
 	"Users who may log in to the web interface, named individually rather than through a group. Identities are compared as for HTTP_API_MCP_ACCESS_USERS. Naming somebody here is enough to make the web interface answer to its own gate rather than the MCP one. See \"Authorization groups\" in the operator guide.")
 
+// WebUIAdminGroup is HTTP_API_WEBUI_ADMIN_GROUP.
+//
+// Group(s) whose members reach the web UI's admin pages. Read as a raw
+// string and split downstream. On a deployment that has configured
+// NEITHER HTTP_API_ANYUSER_READ_* nor HTTP_API_ANYUSER_WRITE_*,
+// membership also carries cross-user job access -- its members read
+// and change every user's job -- which is what this setting has always
+// done and is kept so that upgrading takes nothing away. Setting
+// either anyuser pair ends that, and this then gates the admin pages
+// alone. The startup log says which of the two a deployment is on. See
+// "What the admin group carries" in the operator guide.
+var WebUIAdminGroup = config.DefineString("HTTP_API_WEBUI_ADMIN_GROUP", "", config.Reconfig,
+	"Group(s) whose members reach the web UI's admin pages. Read as a raw string and split downstream. On a deployment that has configured NEITHER HTTP_API_ANYUSER_READ_* nor HTTP_API_ANYUSER_WRITE_*, membership also carries cross-user job access -- its members read and change every user's job -- which is what this setting has always done and is kept so that upgrading takes nothing away. Setting either anyuser pair ends that, and this then gates the admin pages alone. The startup log says which of the two a deployment is on. See \"What the admin group carries\" in the operator guide.")
+
+// WebUIAppOnlyGroup is HTTP_API_WEBUI_APP_ONLY_GROUP.
+//
+// Group(s) whose members land in their site app rather than the
+// dashboard, with the console navigation collapsed. Presentation only:
+// it restricts nothing, and a member who navigates to a console page
+// reaches it. See "App-only sessions" in the operator guide.
+var WebUIAppOnlyGroup = config.DefineString("HTTP_API_WEBUI_APP_ONLY_GROUP", "", config.Reconfig,
+	"Group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only: it restricts nothing, and a member who navigates to a console page reaches it. See \"App-only sessions\" in the operator guide.")
+
 // WebUIBrandingDir is HTTP_API_WEBUI_BRANDING_DIR.
 //
 // A directory of the site's images, served read-only under /branding/.
@@ -1992,10 +2172,14 @@ var WebUISiteName = config.DefineString("HTTP_API_WEBUI_SITE_NAME", "", config.R
 
 // WebUISiteTagline is HTTP_API_WEBUI_SITE_TAGLINE.
 //
-// A line under the name, for whatever a site wants said beside it. See
-// "Web UI branding" in the operator guide.
+// A line under the name, for whatever a site wants said beside it.
+// Setting the site name alone clears it rather than leaving the
+// shipped one: a site that calls itself an analysis facility does not
+// also want "Access Point" underneath, and would otherwise have to set
+// this to a space to be rid of it. See "Web UI branding" in the
+// operator guide.
 var WebUISiteTagline = config.DefineString("HTTP_API_WEBUI_SITE_TAGLINE", "", config.Reconfig,
-	"A line under the name, for whatever a site wants said beside it. See \"Web UI branding\" in the operator guide.")
+	"A line under the name, for whatever a site wants said beside it. Setting the site name alone clears it rather than leaving the shipped one: a site that calls itself an analysis facility does not also want \"Access Point\" underneath, and would otherwise have to set this to a space to be rid of it. See \"Web UI branding\" in the operator guide.")
 
 // WebUITermsFile is HTTP_API_WEBUI_TERMS_FILE.
 //
@@ -2276,6 +2460,7 @@ var All = []config.Knob{
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,
 	AnyUserWriteUsers.Knob,
+	APIKeyEntitlementTTL.Knob,
 	APAssignment.Knob,
 	APAssignmentDefault.Knob,
 	APAssignmentMapfile.Knob,
@@ -2298,6 +2483,8 @@ var All = []config.Knob{
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	CreddAddress.Knob,
+	DagmanEnvironment.Knob,
+	DagmanPath.Knob,
 	DBMirrorAddress.Knob,
 	DBMirrorMaxLimit.Knob,
 	DBMirrorMaxProjectedLimit.Knob,
@@ -2360,6 +2547,7 @@ var All = []config.Knob{
 	MCPDisabledTools.Knob,
 	MCPListenAddr.Knob,
 	MCPMaxRequestDuration.Knob,
+	MCPOAuth2.Knob,
 	MCPReadGroup.Knob,
 	MCPReadGroups.Knob,
 	MCPReadOnly.Knob,
@@ -2405,6 +2593,10 @@ var All = []config.Knob{
 	PlacementPrefillDomains.Knob,
 	PlacementRequestRetention.Knob,
 	PlacementScheddHost.Knob,
+	PoolQueryExtraAttrs.Knob,
+	PoolQueryIdentity.Knob,
+	ProjectLeadsFile.Knob,
+	ProjectLeadsGroup.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,
@@ -2418,10 +2610,13 @@ var All = []config.Knob{
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
 	ScheddConstraint.Knob,
+	ServiceKeyMaxLifetime.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
 	SigningKey.Knob,
+	SiteAppsDir.Knob,
 	SiteAppsGitHub.Knob,
+	SiteAppsReloadInterval.Knob,
 	SiteAppsUpload.Knob,
 	SpoolBufferDir.Knob,
 	SpoolMaxUploadBytes.Knob,
@@ -2440,9 +2635,11 @@ var All = []config.Knob{
 	SSHGatewaySessionDiskMB.Knob,
 	SSHGatewaySessionMemoryMB.Knob,
 	SSHHostKeyFile.Knob,
+	SSHToJob.Knob,
 	SubmitFileDefaults.Knob,
 	SubmitFileOverrides.Knob,
 	SuperuserFallbackIdentity.Knob,
+	SuperuserGroup.Knob,
 	TemplateGlobalPath.Knob,
 	TLSCACert.Knob,
 	TLSCert.Knob,
@@ -2464,6 +2661,8 @@ var All = []config.Knob{
 	WebUIAccessGroup.Knob,
 	WebUIAccessGroups.Knob,
 	WebUIAccessUsers.Knob,
+	WebUIAdminGroup.Knob,
+	WebUIAppOnlyGroup.Knob,
 	WebUIBrandingDir.Knob,
 	WebUICustomCSS.Knob,
 	WebUIFavicon.Knob,

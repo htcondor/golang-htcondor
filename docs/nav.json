@@ -19,6 +19,13 @@
           "order": 12
         },
         {
+          "path": "user/workflows.md",
+          "url": "/docs/user/workflows",
+          "title": "Running a workflow",
+          "audience": "user",
+          "order": 13
+        },
+        {
           "path": "user/assistant.md",
           "url": "/docs/user/assistant",
           "title": "Working with an AI assistant",

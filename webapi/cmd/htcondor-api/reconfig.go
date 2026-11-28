@@ -187,7 +187,7 @@ var reconfigParams = []reconfigParam{
 	// closed the tool surface while leaving the port open would be the
 	// worst of both. An operator turning this off restarts the daemon,
 	// and is told so rather than left to discover it.
-	{name: "HTTP_API_SSH_TO_JOB"},
+	fromKnob(knobs.SSHToJob.Knob),
 
 	// Which built-in interactive applications this access point offers.
 	// Dynamic because nothing is built from them: each is a check made
@@ -330,11 +330,11 @@ var reconfigParams = []reconfigParam{
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAccessUsers(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_APP_ONLY_GROUP",
+		name:  knobs.WebUIAppOnlyGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAppOnlyGroups(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_ADMIN_GROUP",
+		name:  knobs.WebUIAdminGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIAdminGroups(v) },
 	},
 
@@ -390,7 +390,7 @@ var reconfigParams = []reconfigParam{
 	// Membership only: superuser mode is built at startup, so this cannot
 	// switch it on in a running daemon. Emptying it does switch it off.
 	{
-		name:  "HTTP_API_SUPERUSER_GROUP",
+		name:  knobs.SuperuserGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetSuperuserGroups(v) },
 	},
 	// Project leads. Membership tests only, like the groups above, with
@@ -398,11 +398,11 @@ var reconfigParams = []reconfigParam{
 	// that started without it. The file is also re-read unconditionally
 	// in reconfigure(), since editing it is the usual reason to send one.
 	{
-		name:  "HTTP_API_PROJECT_LEADS_FILE",
+		name:  knobs.ProjectLeadsFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetProjectLeadsFile(v) },
 	},
 	{
-		name:  "HTTP_API_PROJECT_LEADS_GROUP",
+		name:  knobs.ProjectLeadsGroup.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetProjectLeadsGroup(v) },
 	},
 
@@ -572,7 +572,7 @@ var reconfigParams = []reconfigParam{
 	// Whether MCP serves OAuth2 at all. It decides which routes the mux
 	// is built with and whether the provider is constructed, both of
 	// which happen once.
-	{name: "HTTP_API_MCP_OAUTH2"},
+	fromKnob(knobs.MCPOAuth2.Knob),
 
 	// OAuth2 / IDP wiring, captured when the provider was constructed.
 	fromKnob(knobs.OAuth2Issuer.Knob),
@@ -618,12 +618,12 @@ var reconfigParams = []reconfigParam{
 
 	// API-key entitlement policy, read per request but off the Handler's
 	// own fields, which are set once at construction.
-	{name: "HTTP_API_API_KEY_ENTITLEMENT_TTL"},
-	{name: "HTTP_API_SERVICE_KEY_MAX_LIFETIME"},
+	fromKnob(knobs.APIKeyEntitlementTTL.Knob),
+	fromKnob(knobs.ServiceKeyMaxLifetime.Knob),
 
 	// Pool query policy, compiled into the attribute allowlist at startup.
-	{name: "HTTP_API_POOL_QUERY_IDENTITY"},
-	{name: "HTTP_API_POOL_QUERY_EXTRA_ATTRS"},
+	fromKnob(knobs.PoolQueryIdentity.Knob),
+	fromKnob(knobs.PoolQueryExtraAttrs.Knob),
 
 	// Submit-time policy, compiled into the submit policy at startup.
 	fromKnob(knobs.SubmitFileDefaults.Knob),
@@ -639,8 +639,8 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.IdempotencyKeyTimeout.Knob),
 	fromKnob(knobs.IdempotencyKeyHistoryWindow.Knob),
 	fromKnob(knobs.InteractiveRequirements.Knob),
-	{name: "HTTP_API_DAGMAN_PATH"},
-	{name: "HTTP_API_DAGMAN_ENVIRONMENT"},
+	fromKnob(knobs.DagmanPath.Knob),
+	fromKnob(knobs.DagmanEnvironment.Knob),
 	fromKnob(knobs.InteractiveExtraSubmit.Knob),
 	fromKnob(knobs.BuildExtraSubmit.Knob),
 	fromKnob(knobs.BuildRequirements.Knob),
@@ -751,7 +751,7 @@ var reconfigParams = []reconfigParam{
 	// not one parameter per app, and a new app brings parameters this
 	// table could not have been watching, so it is re-read whole on
 	// every reconfigure (see reconfigure).
-	{name: "HTTP_API_SITE_APPS_DIR"},
+	fromKnob(knobs.SiteAppsDir.Knob),
 	// The two grants that decide where a bundle may come from. Both
 	// restart-required: the upload route and the GitHub client are
 	// built once. Before these entries a change to either was neither
@@ -765,7 +765,7 @@ var reconfigParams = []reconfigParam{
 	// rather than being silently ignored.
 	fromKnob(knobs.Webhooks.Knob),
 	fromKnob(knobs.WebhookFanoutLimit.Knob),
-	{name: "HTTP_API_SITE_APPS_RELOAD_INTERVAL"},
+	fromKnob(knobs.SiteAppsReloadInterval.Knob),
 }
 
 // reconfigWatcher remembers what each known parameter was set to, so a
@@ -826,10 +826,10 @@ func (w *reconfigWatcher) reconfigure(cfg *config.Config) {
 
 	// Same for the project leads file: its contents live outside the
 	// configuration, so a diff of the path cannot see an edit to it.
-	if path := configValue(cfg, "HTTP_API_PROJECT_LEADS_FILE"); path != "" {
-		if !slices.Contains(applied, "HTTP_API_PROJECT_LEADS_FILE") {
+	if path := configValue(cfg, knobs.ProjectLeadsFile.Name()); path != "" {
+		if !slices.Contains(applied, knobs.ProjectLeadsFile.Name()) {
 			w.srv.SetProjectLeadsFile(path)
-			applied = append(applied, "HTTP_API_PROJECT_LEADS_FILE")
+			applied = append(applied, knobs.ProjectLeadsFile.Name())
 		}
 	}
 

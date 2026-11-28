@@ -154,6 +154,7 @@ knobs:
     type: string
     default: ""
     scope: startup
+    default_doc: Unset keeps the groups the token carried, as "token" does.
     see:
       - text: Local identity mapping
         url: auth.md#local-identity-mapping
@@ -372,6 +373,7 @@ knobs:
     type: string
     default: ""
     scope: startup
+    default_doc: Unset uses the sub claim.
     doc: >
       Which claim names the account that owns the jobs, e.g. eppn,
       where the provider's subject is not it. Unset uses the subject.
@@ -1380,8 +1382,11 @@ knobs:
       Wall-clock ceiling on a JupyterLab session in whole seconds,
       counted from when it starts running. Enforced by the schedd
       through periodic_remove, so it holds whatever the sandbox or the
-      browser are doing. Zero disables it. A value that is not a
-      non-negative whole number is reported and the default applies.
+      browser are doing. It bounds the other browser applications too,
+      VS Code among them: both are a browser app in a job, and an
+      operator who has decided how long one may live has decided for
+      the other. Zero disables it. A value that is not a non-negative
+      whole number is reported and the default applies.
 
   - name: HTTP_API_JUPYTER_KERNEL_IDLE_SEC
     type: int
@@ -2291,14 +2296,26 @@ knobs:
     type: string
     default: ""
     scope: startup
+    default_doc: Unset consults schedd-userrec, and nothing else.
     doc: >
-      Which sources are consulted to decide whether a refresh grant is
-      still good, as a comma-separated list -- system-groups reads this
-      machine's account database, upstream-userinfo asks the identity
-      provider. Unset runs whichever the deployment can support. The
-      literal "none" disables all of them, and is the spelling that
-      exists because a configuration file cannot otherwise express
-      "empty" as distinct from "unset".
+      Which oracles are consulted to decide whether a refresh grant is
+      still good, as a comma-separated list. The names this setting
+      accepts are schedd-userrec, which honours condor_qusers -disable
+      by reading the schedd's per-user record; schedd-userrec-strict,
+      which is the same but treats a missing record as a denial rather
+      than as no opinion; and schedd-acl, which probes the schedd's
+      ALLOW_READ and ALLOW_WRITE and strips what they refuse. Only
+      schedd-userrec runs by default: it costs one indexed lookup, it
+      fires only on an explicit administrative decision, and it cannot
+      misfire on a pool that has never used user records. The ACL probe
+      is opt-in because it costs extra round trips per refresh and tells
+      you nothing in a pool whose ACLs are wildcards. The literal "none"
+      disables all of them, and exists because a configuration file
+      cannot otherwise express "empty" as distinct from "unset"; mixing
+      it with a real name honours the real one and logs the
+      contradiction. An unrecognised name is logged and skipped rather
+      than refusing to start, since an oracle is defence in depth and a
+      typo should not stop the server serving.
 
   - name: HTTP_API_UPSTREAM_REFRESH
     type: string
@@ -2338,9 +2355,12 @@ knobs:
     doc: >
       Whether a bundle may be fetched from a GitHub release instead of
       attached. On by default: it publishes nothing the upload grant
-      above does not already allow. The reason to turn it off is an
-      access point with no egress, where the alternative is a button
-      that only ever times out.
+      above does not already allow, and it is only consulted where that
+      grant is on -- with HTTP_API_SITE_APPS_UPLOAD false there is no
+      publishing of either kind and this says nothing. The reason to
+      turn it off while uploads stay on is an access point with no
+      egress, where the alternative is a button that only ever times
+      out.
 
   # Outbound webhooks. On by default: a destination is restricted to a
   # routable public https address and a user may only subscribe to
@@ -2374,6 +2394,258 @@ knobs:
       well below a large cluster. A bad value is reported and ignored
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
+
+  # The last three group gates. None is a groups-and-users pair: the
+  # admin and app-only groups predate that shape, and superuser mode is
+  # a different privilege from the cross-user entitlements rather than
+  # another spelling of one.
+  - name: HTTP_API_WEBUI_ADMIN_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    default_doc: Unset disables the admin pages entirely.
+    see:
+      - text: What the admin group carries
+        url: auth.md#what-the-admin-group-carries
+    doc: >
+      Group(s) whose members reach the web UI's admin pages. Read as a
+      raw string and split downstream. On a deployment that has
+      configured NEITHER HTTP_API_ANYUSER_READ_* nor
+      HTTP_API_ANYUSER_WRITE_*, membership also carries cross-user job
+      access -- its members read and change every user's job -- which is
+      what this setting has always done and is kept so that upgrading
+      takes nothing away. Setting either anyuser pair ends that, and
+      this then gates the admin pages alone. The startup log says which
+      of the two a deployment is on.
+
+  - name: HTTP_API_SUPERUSER_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    default_doc: >
+      Unset leaves superuser mode off unless project leads are
+      configured, which enable it for their own projects.
+    see:
+      - text: Superuser mode
+        url: auth.md#superuser-mode
+    doc: >
+      Group(s) whose members may use superuser mode, acting on another
+      user's jobs AS that user. Distinct from the anyuser entitlements,
+      which act as the caller: superuser mode mints a credential for the
+      other identity, so it also needs a pool signing key and stays off
+      without one however this is set. It is ignored in multi-AP mode.
+
+  - name: HTTP_API_WEBUI_APP_ONLY_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: App-only sessions
+        url: site-apps.md#app-only-sessions
+    doc: >
+      Group(s) whose members land in their site app rather than the
+      dashboard, with the console navigation collapsed. Presentation
+      only: it restricts nothing, and a member who navigates to a
+      console page reaches it.
+
+  # Who may read the pool, and how much of it. Both read at startup
+  # through their own Name().
+  - name: HTTP_API_POOL_QUERY_IDENTITY
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset is "open": every authorized caller reads what condor_status
+      would show them, so upgrading changes nothing until this is set.
+    see:
+      - text: Pool queries and other users' identities
+        url: agents.md#pool-queries-and-other-users-identities
+    doc: >
+      How much of the pool a caller may read: "open", "restricted" or
+      "admin". Restricted confines callers WITHOUT the cross-user read
+      privilege to attributes that describe machines rather than the
+      people on them; admin requires that privilege for any pool query
+      at all. A value this server does not understand restricts pool
+      queries to administrators until it is corrected, rather than
+      falling back to open: this setting exists to withhold data, so a
+      typo that left the pool readable is the one failure that matters.
+      Refusing is noticed and fixed in minutes; quietly publishing
+      identities is not noticed at all.
+
+  - name: HTTP_API_POOL_QUERY_EXTRA_ATTRS
+    type: list
+    default: ""
+    scope: startup
+    see:
+      - text: Pool queries and other users' identities
+        url: agents.md#pool-queries-and-other-users-identities
+    doc: >
+      Machine attributes to add to the allowlist used under
+      "restricted". It is an allowlist rather than a list to strip,
+      because a site advertises whatever it likes through STARTD_ATTRS
+      and no denylist could be complete; an attribute nobody listed is
+      withheld, which is the safe direction to be wrong in. Has no
+      effect under the other two modes.
+
+  # Project leads: who may use superuser mode on jobs whose ProjectName
+  # they lead. Either or both may name somebody. Both are membership
+  # tests only, so neither can switch superuser mode on in a server
+  # that started without it.
+  - name: HTTP_API_PROJECT_LEADS_FILE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Project leads
+        url: auth.md#project-leads
+    doc: >
+      A file naming each project's leads. Re-read when it changes and
+      on a reconfigure, since editing it is the usual reason to send
+      one.
+
+  - name: HTTP_API_PROJECT_LEADS_GROUP
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Project leads
+        url: auth.md#project-leads
+    doc: >
+      A group-name pattern containing {project}, such as
+      "{project}-leads": members of the group it names for a project
+      lead that project. A pattern rather than a list, which is why it
+      is one setting and not a groups-and-users pair.
+
+  # Site apps: operator-deployed static bundles, served under /site/.
+  - name: HTTP_API_SITE_APPS_DIR
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset leaves site apps out of the server entirely; no /site/
+      routes are registered.
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      A directory of <id>.zip bundles, each with an <id>.yaml policy
+      file beside it naming the groups that may see it.
+
+  - name: HTTP_API_SITE_APPS_RELOAD_INTERVAL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset rescans every minute.
+    see:
+      - text: Site apps
+        url: site-apps.md
+    doc: >
+      How often that directory is rescanned. Deploying a bundle is an
+      scp by somebody who is about to reload the page, and nothing
+      outside this process can signal the daemon, so the daemon looks.
+      A value that is not a positive duration is reported and the
+      default kept.
+
+  # The DAGMan manager job: which binary runs it, and what environment
+  # it is given. Both matter because this server submits to a schedd it
+  # shares no filesystem with, so neither can be discovered the way
+  # condor_submit_dag would discover them locally.
+  - name: HTTP_API_DAGMAN_PATH
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset asks the schedd for BIN once and uses $(BIN)/condor_dagman,
+      falling back to /usr/bin/condor_dagman when that query is
+      refused.
+    doc: >
+      An absolute path to condor_dagman on the ACCESS POINT. Normally
+      unnecessary: set it only where the schedd refuses the READ-level
+      config query that discovery uses.
+
+  - name: HTTP_API_DAGMAN_ENVIRONMENT
+    type: string
+    default: ""
+    scope: startup
+    doc: >
+      Extra environment for the DAGMan manager job, as
+      whitespace-separated KEY=VALUE pairs. A scheduler-universe job
+      gets only the environment its ad carries, and getenv cannot help
+      because it would capture THIS server's environment rather than
+      the access point's. PATH is set for you. Set CONDOR_CONFIG here
+      if the access point keeps its configuration somewhere other than
+      the default. A DAG's own ENV SET pairs merge in underneath, so
+      what is configured here wins and a workflow cannot redirect
+      CONDOR_CONFIG by writing one line of DAG. A malformed entry is
+      logged and skipped rather than fatal: losing one variable is a
+      smaller failure than an access point that will not start.
+
+  # Two surfaces a site can withdraw. Both default to on and are read
+  # through featureOffered, which is fatal on a value that is not a
+  # boolean: an operator setting either meant to turn something off,
+  # and a typo that silently left it on would be the wrong way round.
+  - name: HTTP_API_MCP_OAUTH2
+    type: bool
+    default: true
+    scope: startup
+    see:
+      - text: MCP without OAuth2
+        url: auth.md#mcp-without-oauth2
+    doc: >
+      Whether MCP offers OAuth2 at all. False serves MCP by the
+      forwarded-HTCondor-token path alone: no authorize, token or
+      registration endpoint, no protected-resource document for /mcp,
+      no /mcp/oauth2/* spelling, and an OAuth2 token presented to /mcp
+      is refused. For a deployment behind a gateway that forwards a
+      per-user IDTOKEN on every request and holds no pool signing key.
+      A web UI keeps its own OAuth2 either way.
+
+  - name: HTTP_API_SSH_TO_JOB
+    type: bool
+    default: true
+    scope: startup
+    see:
+      - text: Sites that forbid condor_ssh_to_job
+        url: interactive.md#sites-that-forbid-condor_ssh_to_job
+    doc: >
+      Whether anything may reach into a running job. False withdraws
+      the SSH gateway, the job page's terminal, the job proxy, the VS
+      Code and Terminal applications, and the MCP tools that run
+      commands in a job. JupyterLab, job output and the live tail are
+      unaffected, since none of them enters the job.
+
+  # How long a key keeps a power it can no longer prove. Both are read
+  # through loadPositiveDuration, which refuses to start on a value
+  # without a unit or one that is not positive: a bare number is
+  # ambiguous by a factor of sixty, and a typo that silently reverted
+  # to the default would widen an authorization window without saying
+  # so.
+  - name: HTTP_API_API_KEY_ENTITLEMENT_TTL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps an unconfirmed entitlement for an hour.
+    see:
+      - text: Service keys and entitlements
+        url: auth.md#service-keys-and-entitlements
+    doc: >
+      How long an ordinary API key keeps an entitlement that nothing
+      has been able to confirm, after which it lapses. It does not
+      apply to a service key, which carries its entitlement until it
+      expires.
+
+  - name: HTTP_API_SERVICE_KEY_MAX_LIFETIME
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset allows a year.
+    see:
+      - text: Service keys and entitlements
+        url: auth.md#service-keys-and-entitlements
+    doc: >
+      The furthest out a service key carrying an entitlement may set
+      its expires_at. A request for longer is refused rather than
+      quietly shortened, so whoever asked finds out.
 
   # The four settings a deployment sets before any feature: where the
   # server listens, what URL the outside world reaches it by, and the
@@ -2562,6 +2834,7 @@ knobs:
     type: string
     default: ""
     scope: reconfig
+    default_doc: Unset calls the site "HTCondor".
     see:
       - text: Web UI branding
         url: branding.md
@@ -2572,16 +2845,24 @@ knobs:
     type: string
     default: ""
     scope: reconfig
+    default_doc: >
+      Unset uses "Access Point", and nothing once
+      HTTP_API_WEBUI_SITE_NAME is set.
     see:
       - text: Web UI branding
         url: branding.md
     doc: >
       A line under the name, for whatever a site wants said beside it.
+      Setting the site name alone clears it rather than leaving the
+      shipped one: a site that calls itself an analysis facility does
+      not also want "Access Point" underneath, and would otherwise have
+      to set this to a space to be rid of it.
 
   - name: HTTP_API_WEBUI_FOOTER_LOGOS
     type: string
     default: ""
     scope: reconfig
+    default_doc: Unset keeps the shipped CHTC/Morgridge/UW band.
     see:
       - text: Web UI branding
         url: branding.md

@@ -349,9 +349,9 @@ whitespace around each entry is ignored.
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_GROUP_SOURCE` | `token` | Comma-separated list of `token`, `system` (or `unix`), and `file:<path>`. |
-| `HTTP_API_API_KEY_ENTITLEMENT_TTL` | `1h` | How long an ordinary API key keeps an entitlement that nothing has been able to confirm. Does not apply to a service key. |
-| `HTTP_API_SERVICE_KEY_MAX_LIFETIME` | `8760h` | The furthest out a service key carrying an entitlement may set `expires_at`. |
+| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | `token` | Comma-separated list of `token`, `system` (or `unix`), and `file:<path>`. |
+| [`HTTP_API_API_KEY_ENTITLEMENT_TTL`](config.md#http_api_api_key_entitlement_ttl) | `1h` | How long an ordinary API key keeps an entitlement that nothing has been able to confirm. Does not apply to a service key. |
+| [`HTTP_API_SERVICE_KEY_MAX_LIFETIME`](config.md#http_api_service_key_max_lifetime) | `8760h` | The furthest out a service key carrying an entitlement may set `expires_at`. |
 
 | Source | Reads |
 | --- | --- |
@@ -488,8 +488,8 @@ required". Matching is case-insensitive.
 | --- | --- |
 | `HTTP_API_WEBUI_ACCESS_GROUPS` | Logging in to the web interface. Naming nobody falls back to `HTTP_API_MCP_ACCESS_GROUPS`. |
 | `HTTP_API_MCP_ACCESS_GROUPS` | Driving this access point through MCP. |
-| `HTTP_API_WEBUI_ADMIN_GROUP` | The admin pages. Unset disables the admin UI. |
-| `HTTP_API_SUPERUSER_GROUP` | Superuser mode (see below). Unset disables the feature. |
+| `HTTP_API_WEBUI_ADMIN_GROUP` | The admin pages. Unset disables the admin UI. **Also carries cross-user job access** where neither `HTTP_API_ANYUSER_READ_*` nor `HTTP_API_ANYUSER_WRITE_*` is set — see below. |
+| [`HTTP_API_SUPERUSER_GROUP`](config.md#http_api_superuser_group) | Superuser mode (see below). Unset leaves it off unless [project leads](#project-leads) are configured, which enable it for their own projects. |
 
 `HTTP_API_MCP_READ_GROUPS` and `HTTP_API_MCP_WRITE_GROUPS` narrow MCP
 further, and take lists on the same terms. The write group also decides
@@ -595,7 +595,7 @@ hold, release, tail output, and ssh-to-job. Off unless configured.
 
 | Config | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_SUPERUSER_GROUP` | *(unset)* | Group(s) whose members may use superuser mode. Unset disables the feature. |
+| [`HTTP_API_SUPERUSER_GROUP`](config.md#http_api_superuser_group) | *(unset)* | Group(s) whose members may use superuser mode globally. Unset leaves the mode off unless project leads are configured, which enable it for their own projects. |
 | `HTTP_API_SUPERUSER_FALLBACK_IDENTITY` | `condor@$(UID_DOMAIN)` | Identity used when the operator is not themselves a usable queue superuser. Only needs setting where the schedd does not run as `condor`. |
 
 Two things must both be true or the feature stays off, and the server logs
@@ -606,10 +606,29 @@ which one is missing:
   under, so without a key there is nothing to act with.
 
 `HTTP_API_SUPERUSER_GROUP` is deliberately **not**
-`HTTP_API_WEBUI_ADMIN_GROUP`. That group means "may read the admin pages";
-this one means "may act as anyone on this access point". Point it at your
-web-admin group if you want them to match — the difference is that it is then
-a decision rather than a side effect.
+`HTTP_API_WEBUI_ADMIN_GROUP`. This one means "may act **as** anyone on this
+access point": the server mints a credential for the other identity, which is
+why it needs a signing key and the cross-user entitlements do not. Point it at
+your web-admin group if you want them to match — the difference is that it is
+then a decision rather than a side effect.
+
+### What the admin group carries
+
+On a deployment that has configured **neither** `HTTP_API_ANYUSER_READ_GROUPS`
+/ `_USERS` nor `HTTP_API_ANYUSER_WRITE_GROUPS` / `_USERS`, membership of
+`HTTP_API_WEBUI_ADMIN_GROUP` also carries cross-user job access: its members
+read **and change** every user's jobs. That is what the setting has always
+done, and it is kept so that upgrading takes nothing away.
+
+It is rarely what the name suggests. A group named for "who may reach the
+API-keys page" is usually not the list you would write for "who may remove
+anybody's job", and nothing in the setting's name distinguishes them.
+
+Setting **either** anyuser pair ends it. The admin group then gates the admin
+pages alone, and cross-user access is whatever those settings name — including
+a single person by name, which the admin group could never express without
+inventing a group for them. The startup log says which of the two a deployment
+is on.
 
 **Using it.** A permitted operator turns the mode on from the sidebar and
 confirms. A red banner then appears on every page, cannot be dismissed, and
@@ -684,8 +703,8 @@ does, and while it is on may act on other users' jobs whose `ProjectName` is P
 
 | Config | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_PROJECT_LEADS_FILE` | *(unset)* | File naming each project's leads (format below). |
-| `HTTP_API_PROJECT_LEADS_GROUP` | *(unset)* | Group-name pattern containing `{project}`: members of the group it names for P lead P. |
+| [`HTTP_API_PROJECT_LEADS_FILE`](config.md#http_api_project_leads_file) | *(unset)* | File naming each project's leads (format below). |
+| [`HTTP_API_PROJECT_LEADS_GROUP`](config.md#http_api_project_leads_group) | *(unset)* | Group-name pattern containing `{project}`: members of the group it names for P lead P. |
 
 The file has one project per line, then its leads, separated by whitespace or
 commas. A lead starting with `%` is a group (the sudoers convention); anything
@@ -778,7 +797,7 @@ waiting for their refresh token to lapse. Three knobs:
 | Config | Default | Effect |
 | --- | --- | --- |
 | `HTTP_API_OAUTH2_MAX_GRANT_LIFETIME` | `720h` (30d) | How long a grant may go **unused** before it must be consented again. Measured from the grant's last use, not from consent: a client that refreshes inside the window keeps its grant indefinitely, which is what lets an unattended integration keep working. An abandoned grant still expires. What bounds a grant in active use is the revocation oracles below, which run on every refresh. Requires a unit suffix. |
-| `HTTP_API_OAUTH2_REVOCATION_ORACLES` | `schedd-userrec` | Comma-separated oracle list consulted on each refresh. |
+| [`HTTP_API_OAUTH2_REVOCATION_ORACLES`](config.md#http_api_oauth2_revocation_oracles) | `schedd-userrec` | Comma-separated oracle list consulted on each refresh: `schedd-userrec`, `schedd-userrec-strict`, `schedd-acl`, or `none`. |
 | `HTTP_API_OAUTH2_REFRESH_TOKEN_LIFESPAN` | `720h` (30d) | Unchanged: how long one refresh token lives. Every refresh resets it, which is why the cap above exists. |
 
 Recognized oracles:

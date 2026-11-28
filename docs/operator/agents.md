@@ -325,10 +325,11 @@ HTTP_API_POOL_QUERY_IDENTITY = restricted
 - **`admin`** requires that privilege for any pool query at all.
 
 The privilege is the same one that decides whether a caller may read
-other users' jobs — `HTTP_API_WEBUI_ADMIN_GROUP`, the `anyuser:read`
-scope, or `MCP_ADMIN_USERS`; see [Authorization
-groups](auth.md#authorization-groups). Someone who may already
-read everyone's jobs is not restricted here.
+other users' jobs: the `anyuser:read` scope, whoever
+`HTTP_API_ANYUSER_READ_GROUPS` / `_USERS` names, or — on a deployment
+that has configured neither anyuser pair — `HTTP_API_WEBUI_ADMIN_GROUP`.
+See [What the admin group carries](auth.md#what-the-admin-group-carries).
+Someone who may already read everyone's jobs is not restricted here.
 
 Under `restricted`:
 

@@ -315,7 +315,14 @@ func (s *Handler) verifyEntitlement(ctx context.Context, row *apiKeyRow) (entitl
 		return entitlementUnanswered, "no authenticated identity"
 	}
 
-	if granted, answered := s.liveGroupEntitlement(ctx, actor); answered {
+	// The read tier: an entitlement of either kind is held by somebody
+	// the deployment named, and the read set is the one every such
+	// deployment configures. A key entitled only to anyuser:write on a
+	// deployment that names a different set for each is re-verified
+	// against the read set here; tightening that needs the key's own
+	// scopes threaded through, which is a change to this function's
+	// shape rather than to its policy.
+	if granted, answered := s.liveCrossUserGrant(ctx, actor, jobScopeRead); answered {
 		if !granted {
 			return entitlementDenied, "no longer in the entitled group"
 		}
