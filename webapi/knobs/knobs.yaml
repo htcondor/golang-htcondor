@@ -1723,6 +1723,234 @@ knobs:
       refuses to start: a bare number is ambiguous by a factor of
       sixty, and zero would mean rechecking on every dial.
 
+  # Usage statistics: MCP tool calls and REST API requests, counted the
+  # same way. All five have working defaults and exist for an operator
+  # who has measured a reason to change one. Each is read through its
+  # own Name() and keeps its own parsing, which warns and keeps the
+  # default rather than refusing to start -- a bad cap costs a coarser
+  # /metrics page, never a wrong answer, so it is not worth a daemon
+  # that will not come up.
+  - name: HTTP_API_TOOL_STATS_FLUSH_INTERVAL
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset writes them every 5 minutes.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      How often the usage counters are written to the application
+      database. They are also written at shutdown whatever this says, so
+      this decides how much a crash loses rather than whether the
+      numbers are kept.
+
+  - name: HTTP_API_TOOL_STATS_MAX_SERIES
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset holds 10000 per kind.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most distinct call combinations held per kind, in memory and
+      in the database alike. Past it a new combination folds into
+      "other". This is the cap that bounds memory and disk, rather than
+      just what a scrape renders.
+
+  - name: HTTP_API_TOOL_STATS_MAX_LABEL_VALUES
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset allows 1000 values per label.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most distinct values any single /metrics label may take. Past
+      it the quietest values render as "other". The durable table is
+      unaffected and keeps every one, so this narrows the scrape and not
+      the record.
+
+  - name: HTTP_API_TOOL_STATS_OMIT_USER
+    type: bool
+    default: false
+    scope: startup
+    see:
+      - text: Usernames on /metrics
+        url: metrics.md#usernames-on-metrics
+    doc: >
+      Render every /metrics user label as a single placeholder, for a
+      site that does not want account names on a scrapeable endpoint.
+      The database still records the real name, so this is about who can
+      read them rather than whether they are kept.
+
+  - name: HTTP_API_UTILIZATION_MAX_JOBS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset reads at most a million jobs.
+    see:
+      - text: Usage statistics
+        url: metrics.md#usage-statistics
+    doc: >
+      The most finished jobs one utilization analysis may read; a larger
+      limit in the request is clamped to it. An analysis holds roughly
+      250 bytes per job while it runs, so the default peaks around a
+      quarter of a gigabyte; what is cached afterwards is the answer,
+      not the jobs.
+
+  # Multi-AP mode itself: what turns it on, and the three settings that
+  # shape what a read of several access points returns. All four are
+  # read through each knob's Name() and refuse to start on a value they
+  # do not recognise -- the mode a server runs in is not something to
+  # guess at, and an operator who mistyped it would otherwise find out
+  # from a wrong answer rather than from a log line.
+  - name: HTTP_API_SCHEDD_CONSTRAINT
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset serves one schedd, which is single-AP mode.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      A ScheddAd constraint selecting the access points this server
+      serves. Setting it IS what turns multi-AP mode on, so naming a
+      single schedd as well is a contradiction and is refused rather
+      than resolved in either direction.
+
+  - name: HTTP_API_MULTI_AP_STALE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset includes them, as "include" does.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      Whether a degraded access point's rows are included in or excluded
+      from list reads: "include" or "exclude". Either way the access
+      point is named in the response's sources.degraded, so a caller
+      that cares can tell -- this decides only whether the rows it did
+      return come with it.
+
+  - name: HTTP_API_JOB_ID_CODEC
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses "at".
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      The text form of a job id in URLs and SSH gateway usernames. The
+      one built-in codec is "at", which spells a job
+      123.0@ap40.example.org. An unknown name refuses to start.
+
+  - name: HTTP_API_BULK_FRESH_SECONDS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: >
+      Unset, or 0, contacts every access point and never skips one on
+      the hub's word.
+    see:
+      - text: Multi-AP mode
+        url: multi-ap.md
+    doc: >
+      Opt in to letting a bulk action skip an access point when the hub
+      says nothing there matches, as long as the hub's copy of that
+      access point is at most this many seconds behind. It trades a
+      round trip for the chance of missing a job the hub has not heard
+      about yet, which is why it is off until a site asks for it.
+
+  # Which access point a user's new work goes to, in multi-AP mode. The
+  # chain is built at startup and the whole group is read through each
+  # knob's Name(): an unknown backend name, or a backend whose own
+  # settings are missing, refuses to start rather than falling back to
+  # a chain the operator did not ask for.
+  - name: HTTP_API_AP_ASSIGNMENT
+    type: list
+    default: ""
+    scope: startup
+    default_doc: Unset is the static backend alone.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The ordered chain of assignment backends: static, mapfile and
+      rest. The first to answer wins. An unknown name refuses to start,
+      because a chain with a backend silently dropped from it would
+      send users to the wrong access point rather than fail.
+
+  - name: HTTP_API_AP_ASSIGNMENT_DEFAULT
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset means a user no backend answered for cannot submit, and is
+      refused with 403.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The access point for a user no backend has an answer for, and the
+      one the static backend assigns to everybody.
+
+  - name: HTTP_API_AP_ASSIGNMENT_MAPFILE
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      The mapfile backend's file, in HTCondor mapfile syntax. Re-read
+      when it changes and on a reconfigure. One that does not parse at
+      startup refuses to start; a bad edit afterwards keeps the last
+      good map rather than emptying it, since a map that suddenly
+      matches nobody would look exactly like a map that matched nobody
+      on purpose.
+
+  - name: HTTP_API_AP_ASSIGNMENT_REST_URL
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      Base URL of the site's assignment service, for the rest backend.
+      /v1/assignment is appended. https unless it is loopback.
+
+  - name: HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset sends no Authorization header.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      A file whose contents are sent to the assignment service as
+      Authorization: Bearer. Re-read when it changes, so rotating the
+      token does not need a restart.
+
+  - name: HTTP_API_AP_ASSIGNMENT_STALE_SECONDS
+    type: int
+    default: 0
+    scope: startup
+    default_doc: Unset keeps a last known good assignment for an hour.
+    see:
+      - text: AP assignment
+        url: multi-ap.md#ap-assignment
+    doc: >
+      How long a user's last known good assignment is used while a
+      backend is failing. A literal 0 never uses one, so a failing
+      backend refuses the submission instead; anything that is not a
+      whole non-negative number refuses to start.
+
   # Routing job-queue reads to an htcondordb mirror instead of the
   # schedd. Each is read through its own Name(): the two ceilings warn
   # and keep their default on a value that is not a positive integer,
@@ -2146,6 +2374,145 @@ knobs:
       well below a large cluster. A bad value is reported and ignored
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
+
+  # The four settings a deployment sets before any feature: where the
+  # server listens, what URL the outside world reaches it by, and the
+  # two keys it signs and seals with. All read once at startup.
+  - name: HTTP_API_LISTEN_ADDR
+    type: string
+    default: ":8080"
+    scope: startup
+    doc: >
+      The address to listen on. Bound in addition to the shared-port
+      endpoint when condor_master started this server, not instead of
+      it. The -listen command-line flag overrides it, for trying a port
+      without editing configuration. An older spelling of this setting
+      is still honoured and names this one in the log when it is used.
+
+  - name: HTTP_API_BASE_URL
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset builds each URL from the requesting client's own Host
+      header, which is right whenever the client reached this server
+      directly.
+    doc: >
+      The externally-visible URL of this server. OAuth2 redirects,
+      share links and the address a job's helper is told to call back
+      on are built from it. Set it where a proxy or a load balancer
+      means the Host a client sends is not the name others must use.
+
+  - name: HTTP_API_SIGNING_KEY
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses SEC_TOKEN_POOL_SIGNING_KEY_FILE.
+    see:
+      - text: Sealed secrets
+        url: index.md#sealed-secrets
+    doc: >
+      The pool signing key this server mints per-request tokens with.
+      It is the pool's own key, so the default is the one HTCondor
+      already names; set this only where the server reads a different
+      copy of it.
+
+  - name: HTTP_API_KEK_FILE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset generates the database key once and wraps it under the
+      HTCondor signing keys.
+    see:
+      - text: Sealed secrets
+        url: index.md#sealed-secrets
+    doc: >
+      A file holding the master key-encryption key the application
+      database's secrets are sealed with: 32 raw bytes or 64 hex
+      characters, mode 0600 or 0400. Generate one with
+      "openssl rand -hex 32 > <path> && chmod 0600 <path>". Set it only
+      to supply the key from somewhere staged out of band; the contents
+      are checked when the key is loaded, not when this is read, so a
+      bad file is reported by the server that needs it rather than
+      here.
+
+  # The placement flow: which placementd answers, what the generated
+  # user_config says, who may use the device flow, and how long a
+  # decided access request is kept. All five are read at startup
+  # through each knob's Name(): the retention duration refuses to start
+  # without a unit, and the other four are passed on as written.
+  - name: HTTP_API_PLACEMENTD_NAME
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset uses PLACEMENTD_HOST if that is set, else this access
+      point's own placementd -- its address file, then a collector ad
+      from this host.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The placementd to use, by the Name in its collector ad or as a
+      sinful string. Set it only for a placementd that serves this
+      access point from another host; discovery otherwise accepts only
+      this access point's own.
+
+  - name: HTTP_API_PLACEMENT_SCHEDD_HOST
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset shows this server's own schedd name.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The SCHEDD_HOST shown to a user alongside their token, for
+      ~/.condor/user_config. It is what the user will put in a config
+      file, so it is separate from how this server reaches the schedd.
+
+  - name: HTTP_API_PLACEMENT_COLLECTOR_HOST
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset shows this pool's COLLECTOR_HOST.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The COLLECTOR_HOST shown to a user alongside their token, for the
+      same reason as the schedd host above.
+
+  - name: HTTP_API_PLACEMENT_DEVICE_CLIENTS
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset accepts placement_client, curl, and an empty client_id.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The client_ids the placement device flow accepts, separated by
+      commas only. Set it to the empty string to accept none. The
+      default keeps pdwebapp's, trailing comma included: that empty
+      entry admits a client that sends no client_id at all, which is
+      what curl does by default, so dropping it would turn away callers
+      that work today.
+
+  - name: HTTP_API_PLACEMENT_REQUEST_RETENTION
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps them for 90 days.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      How long an approved, denied or withdrawn access request is kept
+      before it is swept. A value without a unit refuses to start, since
+      a bare number is ambiguous by a factor of sixty and this one
+      decides how long a record of somebody's request survives.
 
   # The three claim lists the placement flow reads from a session.
   # type: list, so they take commas OR whitespace the way a condor

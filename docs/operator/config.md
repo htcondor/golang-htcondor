@@ -87,6 +87,77 @@ Users who may request the anyuser:write entitlement, named
 individually rather than through a group. Identities are compared as
 for `HTTP_API_ANYUSER_READ_USERS`.
 
+### `HTTP_API_AP_ASSIGNMENT`
+
+**List, separated by commas or spaces.** Unset is the static backend alone. Changing it needs a restart.
+
+The ordered chain of assignment backends: static, mapfile and rest.
+The first to answer wins. An unknown name refuses to start, because a
+chain with a backend silently dropped from it would send users to the
+wrong access point rather than fail.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_DEFAULT`
+
+**String.** Unset means a user no backend answered for cannot submit, and is refused with 403. Changing it needs a restart.
+
+The access point for a user no backend has an answer for, and the one
+the static backend assigns to everybody.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_MAPFILE`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The mapfile backend's file, in HTCondor mapfile syntax. Re-read when
+it changes and on a reconfigure. One that does not parse at startup
+refuses to start; a bad edit afterwards keeps the last good map rather
+than emptying it, since a map that suddenly matches nobody would look
+exactly like a map that matched nobody on purpose.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE`
+
+**String.** Unset sends no Authorization header. Changing it needs a restart.
+
+A file whose contents are sent to the assignment service as
+Authorization: Bearer. Re-read when it changes, so rotating the token
+does not need a restart.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_REST_URL`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Base URL of the site's assignment service, for the rest backend.
+/v1/assignment is appended. https unless it is loopback.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_AP_ASSIGNMENT_STALE_SECONDS`
+
+**Whole number.** Unset keeps a last known good assignment for an hour. Changing it needs a restart.
+
+How long a user's last known good assignment is used while a backend
+is failing. A literal 0 never uses one, so a failing backend refuses
+the submission instead; anything that is not a whole non-negative
+number refuses to start.
+
+See [AP assignment](multi-ap.md#ap-assignment).
+
+### `HTTP_API_BASE_URL`
+
+**String.** Unset builds each URL from the requesting client's own Host header, which is right whenever the client reached this server directly. Changing it needs a restart.
+
+The externally-visible URL of this server. OAuth2 redirects, share
+links and the address a job's helper is told to call back on are built
+from it. Set it where a proxy or a load balancer means the Host a
+client sends is not the name others must use.
+
 ### `HTTP_API_BUILD_DEFAULT_CPUS`
 
 **Whole number.** Unset requests 8 CPUs. Changing it needs a restart.
@@ -163,6 +234,18 @@ template: {user} expands to the authenticated caller and {initial} to
 the first letter of that name, so a per-user staging area can be
 written osdf:///chtc/staging/{initial}/{user}. A base with no
 placeholder is used verbatim.
+
+### `HTTP_API_BULK_FRESH_SECONDS`
+
+**Whole number.** Unset, or 0, contacts every access point and never skips one on the hub's word. Changing it needs a restart.
+
+Opt in to letting a bulk action skip an access point when the hub says
+nothing there matches, as long as the hub's copy of that access point
+is at most this many seconds behind. It trades a round trip for the
+chance of missing a job the hub has not heard about yet, which is why
+it is off until a site asks for it.
+
+See [Multi-AP mode](multi-ap.md).
 
 ### `HTTP_API_CCB_LEARNED_TTL`
 
@@ -639,6 +722,16 @@ which starts the same thing.
 
 Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+### `HTTP_API_JOB_ID_CODEC`
+
+**String.** Unset uses "at". Changing it needs a restart.
+
+The text form of a job id in URLs and SSH gateway usernames. The one
+built-in codec is "at", which spells a job 123.0@ap40.example.org. An
+unknown name refuses to start.
+
+See [Multi-AP mode](multi-ap.md).
+
 ### `HTTP_API_JOB_QUEUE_LOG`
 
 **String.** Unset uses JOB_QUEUE_LOG when that file is actually present. Changing it needs a restart.
@@ -704,6 +797,30 @@ Where the helper binary and token files for JupyterLab submissions are
 staged. The helper itself is built into this binary, so nothing has to
 be found on disk; this is only where it is written out to be
 transferred.
+
+### `HTTP_API_KEK_FILE`
+
+**String.** Unset generates the database key once and wraps it under the HTCondor signing keys. Changing it needs a restart.
+
+A file holding the master key-encryption key the application
+database's secrets are sealed with: 32 raw bytes or 64 hex characters,
+mode 0600 or 0400. Generate one with "openssl rand -hex 32 > <path> &&
+chmod 0600 <path>". Set it only to supply the key from somewhere
+staged out of band; the contents are checked when the key is loaded,
+not when this is read, so a bad file is reported by the server that
+needs it rather than here.
+
+See [Sealed secrets](index.md#sealed-secrets).
+
+### `HTTP_API_LISTEN_ADDR`
+
+**String.** Default `:8080`. Changing it needs a restart.
+
+The address to listen on. Bound in addition to the shared-port
+endpoint when condor_master started this server, not instead of it.
+The -listen command-line flag overrides it, for trying a port without
+editing configuration. An older spelling of this setting is still
+honoured and names this one in the log when it is used.
 
 ### `HTTP_API_LLM_API_KEY_FILE`
 
@@ -1021,6 +1138,18 @@ must present an API key carrying the metrics scope.
 
 See [Metrics and usage statistics](metrics.md).
 
+### `HTTP_API_MULTI_AP_STALE`
+
+**String.** Unset includes them, as "include" does. Changing it needs a restart.
+
+Whether a degraded access point's rows are included in or excluded
+from list reads: "include" or "exclude". Either way the access point
+is named in the response's sources.degraded, so a caller that cares
+can tell -- this decides only whether the rows it did return come with
+it.
+
+See [Multi-AP mode](multi-ap.md).
+
 ### `HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN`
 
 **Duration.** Unset issues access tokens that live one hour. Changing it needs a restart.
@@ -1277,6 +1406,38 @@ only fail and drag /readyz down with it. A value with no unit, or one
 that does not parse, refuses to start rather than being guessed at --
 5 could be seconds or minutes.
 
+### `HTTP_API_PLACEMENTD_NAME`
+
+**String.** Unset uses PLACEMENTD_HOST if that is set, else this access point's own placementd -- its address file, then a collector ad from this host. Changing it needs a restart.
+
+The placementd to use, by the Name in its collector ad or as a sinful
+string. Set it only for a placementd that serves this access point
+from another host; discovery otherwise accepts only this access
+point's own.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_COLLECTOR_HOST`
+
+**String.** Unset shows this pool's COLLECTOR_HOST. Changing it needs a restart.
+
+The COLLECTOR_HOST shown to a user alongside their token, for the same
+reason as the schedd host above.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_DEVICE_CLIENTS`
+
+**String.** Unset accepts placement_client, curl, and an empty client_id. Changing it needs a restart.
+
+The client_ids the placement device flow accepts, separated by commas
+only. Set it to the empty string to accept none. The default keeps
+pdwebapp's, trailing comma included: that empty entry admits a client
+that sends no client_id at all, which is what curl does by default, so
+dropping it would turn away callers that work today.
+
+See [Placement](placement.md).
+
 ### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
 
 **List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
@@ -1302,6 +1463,27 @@ See [Placement](placement.md).
 Identity domains an access request's account is suggested from: for an
 identity in one of these, the suggestion is the part before its last
 "@", in UID_DOMAIN. Unset suggests nothing.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_REQUEST_RETENTION`
+
+**Duration.** Unset keeps them for 90 days. Changing it needs a restart.
+
+How long an approved, denied or withdrawn access request is kept
+before it is swept. A value without a unit refuses to start, since a
+bare number is ambiguous by a factor of sixty and this one decides how
+long a record of somebody's request survives.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_SCHEDD_HOST`
+
+**String.** Unset shows this server's own schedd name. Changing it needs a restart.
+
+The SCHEDD_HOST shown to a user alongside their token, for
+~/.condor/user_config. It is what the user will put in a config file,
+so it is separate from how this server reaches the schedd.
 
 See [Placement](placement.md).
 
@@ -1431,6 +1613,17 @@ The largest job sandbox the +jobs file service will serve, in GiB. A
 negative number means no limit. Refused the same way as above when it
 is not a whole number.
 
+### `HTTP_API_SCHEDD_CONSTRAINT`
+
+**String.** Unset serves one schedd, which is single-AP mode. Changing it needs a restart.
+
+A ScheddAd constraint selecting the access points this server serves.
+Setting it IS what turns multi-AP mode on, so naming a single schedd
+as well is a contradiction and is refused rather than resolved in
+either direction.
+
+See [Multi-AP mode](multi-ap.md).
+
 ### `HTTP_API_SHARED_PORT`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1452,6 +1645,16 @@ container port map, or a Kubernetes Service. Unset uses
 TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port.
 
 See [Reaching jobs behind CCB](networking.md).
+
+### `HTTP_API_SIGNING_KEY`
+
+**String.** Unset uses SEC_TOKEN_POOL_SIGNING_KEY_FILE. Changing it needs a restart.
+
+The pool signing key this server mints per-request tokens with. It is
+the pool's own key, so the default is the one HTCondor already names;
+set this only where the server reads a different copy of it.
+
+See [Sealed secrets](index.md#sealed-secrets).
 
 ### `HTTP_API_SITE_APPS_GITHUB`
 
@@ -1774,6 +1977,48 @@ start rather than sweeping on a figure nobody chose. Only rows that
 are already dead -- revoked or expired -- are ever removed, because a
 live grant is somebody's session whatever its age.
 
+### `HTTP_API_TOOL_STATS_FLUSH_INTERVAL`
+
+**Duration.** Unset writes them every 5 minutes. Changing it needs a restart.
+
+How often the usage counters are written to the application database.
+They are also written at shutdown whatever this says, so this decides
+how much a crash loses rather than whether the numbers are kept.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_MAX_LABEL_VALUES`
+
+**Whole number.** Unset allows 1000 values per label. Changing it needs a restart.
+
+The most distinct values any single /metrics label may take. Past it
+the quietest values render as "other". The durable table is unaffected
+and keeps every one, so this narrows the scrape and not the record.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_MAX_SERIES`
+
+**Whole number.** Unset holds 10000 per kind. Changing it needs a restart.
+
+The most distinct call combinations held per kind, in memory and in
+the database alike. Past it a new combination folds into "other". This
+is the cap that bounds memory and disk, rather than just what a scrape
+renders.
+
+See [Usage statistics](metrics.md#usage-statistics).
+
+### `HTTP_API_TOOL_STATS_OMIT_USER`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Render every /metrics user label as a single placeholder, for a site
+that does not want account names on a scrapeable endpoint. The
+database still records the real name, so this is about who can read
+them rather than whether they are kept.
+
+See [Usernames on /metrics](metrics.md#usernames-on-metrics).
+
 ### `HTTP_API_TRUSTED_PROXIES`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1831,6 +2076,17 @@ that can reach this server can claim to be any user, so it undoes
 authentication rather than relaxing it. Off by default, and the server
 logs a warning for as long as it is on. Leave it off anywhere a real
 person has an account.
+
+### `HTTP_API_UTILIZATION_MAX_JOBS`
+
+**Whole number.** Unset reads at most a million jobs. Changing it needs a restart.
+
+The most finished jobs one utilization analysis may read; a larger
+limit in the request is clamped to it. An analysis holds roughly 250
+bytes per job while it runs, so the default peaks around a quarter of
+a gigabyte; what is cached afterwards is the answer, not the jobs.
+
+See [Usage statistics](metrics.md#usage-statistics).
 
 ### `HTTP_API_VSCODE_IMAGE`
 
@@ -2005,32 +2261,13 @@ each one.
 
 | Knob | Purpose |
 | --- | --- |
-| `HTTP_API_LISTEN_ADDR` | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`. `-listen` on the command line overrides it. |
-| `HTTP_API_BASE_URL` | Externally-visible URL for OAuth2 redirects + share links. |
-| `HTTP_API_SIGNING_KEY` | Pool signing key for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
-| `HTTP_API_KEK_FILE` | Optional. Path to a master Key Encryption Key (32 raw bytes or 64-char hex; mode 0600/0400) to seal the database's secrets with. Unset, the server generates the database key itself and wraps it under the HTCondor signing keys; see [Sealed secrets](index.md#sealed-secrets). Generate a file with `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
 | `HTTP_API_SITE_APPS_DIR` | Directory of `<id>.zip` site-app bundles and their `<id>.yaml` policy files. Unset disables site apps entirely. See [Site apps](site-apps.md). |
 | `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration. Default one minute. |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |
 | `HTTP_API_PROJECT_LEADS_FILE` | File naming each project's leads, who may use superuser mode on jobs whose `ProjectName` they lead. Re-read when it changes and on SIGHUP. See [Project leads](auth.md#project-leads). |
 | `HTTP_API_PROJECT_LEADS_GROUP` | Group-name pattern containing `{project}`, e.g. `{project}-leads`; members of the group it names for a project lead that project. Reloaded on SIGHUP. See [Project leads](auth.md#project-leads). |
-| `HTTP_API_TOOL_STATS_FLUSH_INTERVAL` | How often the usage counters are written to the application database (e.g. `5m`). Default `5m`; they are also written at shutdown. Governs both kinds. See [Usage statistics](metrics.md#usage-statistics). |
-| `HTTP_API_TOOL_STATS_MAX_LABEL_VALUES` | Cap on distinct values per `/metrics` label for usage statistics. Default `1000`; past it the quietest values render as `other`, while the database keeps them all. |
-| `HTTP_API_UTILIZATION_MAX_JOBS` | Most finished jobs one Utilization analysis (`GET /api/v1/utilization`) may read; a larger `limit` is clamped to it. Default `1000000`. An analysis holds about 250 bytes per job while it runs, so the default is about a quarter of a gigabyte at peak; the cached result is the answer, not the jobs. Read at startup. |
-| `HTTP_API_TOOL_STATS_MAX_SERIES` | Cap on distinct call combinations held in memory and in the database, per kind. Default `10000`; past it new combinations fold into `other`. This is what bounds memory and disk. |
-| `HTTP_API_TOOL_STATS_OMIT_USER` | `true` renders every `/metrics` user label as `omitted`, for a site that does not want account names on a scrapeable endpoint. The database still records them. See [Usernames on /metrics](metrics.md#usernames-on-metrics). |
 | `HTTP_API_MCP_OAUTH2` | `false` serves MCP with the forwarded-HTCondor-token path alone: no OAuth2 authorize, token or registration endpoint, no protected-resource document for `/mcp`, no `/mcp/oauth2/*` spelling, and an OAuth2 token presented to `/mcp` is refused. Default `true`. For a deployment behind a gateway that forwards a per-user IDTOKEN on every request and holds no pool signing key. A web UI keeps its own OAuth2 regardless. Read at startup; changing it needs a restart. See [MCP without OAuth2](auth.md#mcp-without-oauth2). |
-| `HTTP_API_SCHEDD_CONSTRAINT` | ScheddAd constraint selecting the access points of [multi-AP mode](multi-ap.md). Unset = one schedd. Read at startup. |
-| `HTTP_API_MULTI_AP_STALE` | `include` (default) or `exclude` a degraded access point's rows in list reads. Either way it is named in `sources.degraded`. |
-| `HTTP_API_JOB_ID_CODEC` | Text form of a job id in URLs and SSH gateway usernames. Default and only built-in: `at` (`123.0@ap40.example.org`). |
-| `HTTP_API_BULK_FRESH_SECONDS` | Opt in to letting a multi-AP bulk action skip an access point on the hub's word that nothing there matches, when the hub's copy is at most this many seconds behind. Default 0: every access point is contacted. |
-| `HTTP_API_AP_ASSIGNMENT` | Multi-AP mode: ordered chain of [AP assignment](multi-ap.md#ap-assignment) backends, `static`, `mapfile` and `rest`, separated by commas or spaces. Default `static`. An unknown name refuses to start. Read at startup. |
-| `HTTP_API_AP_ASSIGNMENT_DEFAULT` | Access point for a user no backend has an answer for, and the one `static` assigns. Unset = such a user cannot submit (403). |
-| `HTTP_API_AP_ASSIGNMENT_MAPFILE` | The `mapfile` backend's file. Re-read when it changes and on reconfigure; one that does not parse at startup refuses to start, and a bad edit keeps the last good map. |
-| `HTTP_API_AP_ASSIGNMENT_REST_URL` | Base URL of the site's assignment service, for the `rest` backend; `/v1/assignment` is appended. `https` unless loopback. |
-| `HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE` | File whose contents are sent as `Authorization: Bearer` to the assignment service. Re-read when it changes. Unset = no header. |
-| `HTTP_API_AP_ASSIGNMENT_STALE_SECONDS` | How long a user's last known good assignment is used while a backend is failing. Default 3600; `0` never uses one. |
 | `HTTP_API_DAGMAN_PATH` | Absolute path to `condor_dagman` on the **access point**, for the `submit_dag` tool. **Normally unnecessary — discovered from the schedd's `BIN`; set it only if that discovery is refused.** The server asks the schedd for `BIN` once (a READ-level `condor_config_val` query) and uses `$(BIN)/condor_dagman`; this knob overrides that, and `/usr/bin/condor_dagman` is the fallback when neither is available. `condor_submit_dag` normally finds the binary with `which` on the submitting machine, which is no help here: this server submits to a schedd it shares no filesystem with. |
 | `HTTP_API_DAGMAN_ENVIRONMENT` | Extra environment for the DAGMan manager job, as whitespace-separated `KEY=VALUE` pairs. The schedd gives a scheduler-universe job only the environment its ad carries, and `getenv` cannot help because it would capture *this server's* environment rather than the access point's. `PATH` is set for you (PRE/POST scripts need it). Set `CONDOR_CONFIG` here if the access point keeps its configuration somewhere other than the default. A DAG's own `ENV SET` pairs are merged in too, underneath this: what an operator configures here wins, so a workflow cannot redirect `CONDOR_CONFIG` or `BEARER_TOKEN_FILE` by writing one line of DAG. `ENV GET` is reported as a warning and not honoured — it copies variables from the submitting process's environment, which here is this server's, not the access point's. |
 | `HTTP_API_SSH_TO_JOB` | Allow anything to reach into a running job. Default `true`. `false` withdraws the SSH gateway, the job page's terminal, the job proxy and the VS Code and Terminal applications, and the MCP tools that run commands in a job; JupyterLab, job output and the live tail are unaffected. Read at startup; changing it needs a restart. See [Sites that forbid condor_ssh_to_job](interactive.md#sites-that-forbid-condor_ssh_to_job). |

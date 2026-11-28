@@ -35,12 +35,24 @@ type Config struct {
 	Stale time.Duration
 }
 
-// ParseBackends reads an HTTP_API_AP_ASSIGNMENT value: names separated by
-// commas or spaces, case-insensitive. An unknown name is an error, so a
-// typo refuses to start the server instead of dropping a backend.
-func ParseBackends(spec string) ([]string, error) {
+// ParseBackends validates the names in an HTTP_API_AP_ASSIGNMENT value,
+// case-insensitive. An unknown name is an error, so a typo refuses to
+// start the server instead of dropping a backend.
+//
+// It takes the list already split, rather than splitting a raw string
+// itself. The setting is a list knob, so config.ParseList has done the
+// separating -- by comma or by any whitespace, the way every other
+// condor list is read, and it accepts a JSON array besides. Splitting
+// here as well was a second copy of that rule, and not an identical
+// one: it enumerated ',', ' ' and '\t' where strings.Fields also
+// splits on a newline and a carriage return. I could not reach that
+// difference from a config file, since the lexer joins a continuation
+// without leaving a newline in the value -- so it was a duplicate
+// rule rather than a live bug, which is reason enough to have one
+// copy and not two.
+func ParseBackends(names []string) ([]string, error) {
 	var out []string
-	for _, f := range strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+	for _, f := range names {
 		name := strings.ToLower(strings.TrimSpace(f))
 		switch name {
 		case BackendStatic, BackendMapfile, BackendREST:

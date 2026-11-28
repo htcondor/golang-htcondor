@@ -588,12 +588,12 @@ func loadLLMConfig(cfg *config.Config) (apiKeyFile, url, model, authScheme, oper
 // errors at the server-construction layer keeps this function
 // side-effect free.
 func loadKEKFilePath(cfg *config.Config, logger *logging.Logger) string {
-	path, ok := cfg.Get("HTTP_API_KEK_FILE")
+	path, ok := cfg.Get(knobs.KEKFile.Name())
 	if !ok || path == "" {
 		if logger != nil {
 			logger.Info(logging.DestinationHTTP,
-				"HTTP_API_KEK_FILE is not configured; the application database's key-encryption key will be "+
-					"generated once and wrapped under the HTCondor signing keys. Set HTTP_API_KEK_FILE only to "+
+				knobs.KEKFile.Name()+" is not configured; the application database's key-encryption key will be "+
+					"generated once and wrapped under the HTCondor signing keys. Set it only to "+
 					"supply the key from a file staged out-of-band instead.",
 			)
 		}
@@ -1005,7 +1005,7 @@ func resolveJobQueueLog(cfg *config.Config, logger *logging.Logger) string {
 // a placementd on this host advertises). Empty means this access point's
 // own placementd, which is the only one discovery otherwise accepts.
 func loadPlacementdName(cfg *config.Config, logger *logging.Logger) string {
-	for _, knob := range []string{"HTTP_API_PLACEMENTD_NAME", "PLACEMENTD_HOST"} {
+	for _, knob := range []string{knobs.PlacementdName.Name(), "PLACEMENTD_HOST"} {
 		if v := strings.TrimSpace(firstConfigValue(cfg, knob)); v != "" {
 			logger.Info(logging.DestinationHTTP, "Using the configured placementd", "knob", knob, "placementd", v)
 			return v
@@ -1075,7 +1075,7 @@ func loadSubmitFileLines(cfg *config.Config, k config.StringKnob) string {
 // - Port: appended if non-standard for the protocol
 func loadHTTPBaseURL(cfg *config.Config, listenAddr string, useTLS bool) string {
 	// Check for explicit base URL configuration
-	if baseURL, ok := cfg.Get("HTTP_API_BASE_URL"); ok && baseURL != "" {
+	if baseURL, ok := cfg.Get(knobs.BaseURL.Name()); ok && baseURL != "" {
 		return strings.TrimSuffix(baseURL, "/")
 	}
 
@@ -2232,19 +2232,19 @@ func getScheddConfig(cfg *config.Config) (scheddNameValue, scheddAddrValue, sche
 // contradiction: it is refused rather than silently winning.
 func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (httpserver.MultiAPConfig, error) {
 	mc := httpserver.MultiAPConfig{
-		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT")),
+		ScheddConstraint: strings.TrimSpace(firstConfigValue(cfg, knobs.ScheddConstraint.Name())),
 		HubNames:         knobs.HubName.Get(cfg),
 		HubAddress:       strings.TrimSpace(firstConfigValue(cfg, knobs.HubAddress.Name())),
-		Stale:            strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_MULTI_AP_STALE")),
-		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_JOB_ID_CODEC")),
+		Stale:            strings.TrimSpace(firstConfigValue(cfg, knobs.MultiAPStale.Name())),
+		JobIDCodec:       strings.TrimSpace(firstConfigValue(cfg, knobs.JobIDCodec.Name())),
 	}
 	if !mc.Enabled() {
 		return mc, nil
 	}
-	if v := strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_BULK_FRESH_SECONDS")); v != "" {
+	if v := strings.TrimSpace(firstConfigValue(cfg, knobs.BulkFreshSeconds.Name())); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return mc, fmt.Errorf("HTTP_API_BULK_FRESH_SECONDS must be a whole number of seconds, not %q", v)
+			return mc, fmt.Errorf("%s must be a whole number of seconds, not %q", knobs.BulkFreshSeconds.Name(), v)
 		}
 		// Zero, like unset, never skips an AP on the hub's word.
 		mc.BulkFresh = time.Duration(n) * time.Second
@@ -2288,19 +2288,19 @@ func loadMultiAPConfig(cfg *config.Config, scheddName, scheddAddr string) (https
 // knobs are missing or wrong, which apassign.Build reports.
 func loadAPAssignmentConfig(cfg *config.Config) (apassign.Config, error) {
 	var out apassign.Config
-	backends, err := apassign.ParseBackends(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT"))
+	backends, err := apassign.ParseBackends(knobs.APAssignment.Get(cfg))
 	if err != nil {
 		return out, err
 	}
 	out.Backends = backends
-	out.Default = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_DEFAULT"))
-	out.Mapfile = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_MAPFILE"))
-	out.RESTURL = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_REST_URL"))
-	out.RESTTokenFile = strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE"))
-	if v := strings.TrimSpace(firstConfigValue(cfg, "HTTP_API_AP_ASSIGNMENT_STALE_SECONDS")); v != "" {
+	out.Default = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentDefault.Name()))
+	out.Mapfile = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentMapfile.Name()))
+	out.RESTURL = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentRESTURL.Name()))
+	out.RESTTokenFile = strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentRESTTokenFile.Name()))
+	if v := strings.TrimSpace(firstConfigValue(cfg, knobs.APAssignmentStaleSeconds.Name())); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return out, fmt.Errorf("HTTP_API_AP_ASSIGNMENT_STALE_SECONDS must be a whole number of seconds, not %q", v)
+			return out, fmt.Errorf("%s must be a whole number of seconds, not %q", knobs.APAssignmentStaleSeconds.Name(), v)
 		}
 		out.Stale = time.Duration(n) * time.Second
 		if n == 0 {
@@ -2342,13 +2342,13 @@ func flagWasSet(name string) bool {
 func getHTTPConfig(cfg *config.Config, logger *logging.Logger) (listenAddrResult, mcpListenAddrResult, tlsCertFile, tlsKeyFile, tlsCACertFile string) {
 	listenAddrResult = *listenAddr
 	if !flagWasSet("listen") {
-		addr, ok := cfg.Get("HTTP_API_LISTEN_ADDR")
+		addr, ok := cfg.Get(knobs.ListenAddr.Name())
 		if !ok || strings.TrimSpace(addr) == "" {
 			//nolint:staticcheck // SA1019: honoring a setting an operator may still have set
 			if alias := knobs.Listen.Get(cfg); strings.TrimSpace(alias) != "" {
 				addr, ok = alias, true
 				logger.Warn(logging.DestinationHTTP,
-					"HTTP_API_LISTEN is an alias; the setting is named HTTP_API_LISTEN_ADDR",
+					"HTTP_API_LISTEN is an alias; the setting is named "+knobs.ListenAddr.Name(),
 					"address", strings.TrimSpace(alias))
 			}
 		}
@@ -2527,7 +2527,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	userHeaderFromConfig, uidDomain, trustDomain := getUserHeaderConfig(cfg)
 
 	// Get optional signing key path - default to SEC_TOKEN_POOL_SIGNING_KEY_FILE
-	signingKeyPath, ok := cfg.Get("HTTP_API_SIGNING_KEY")
+	signingKeyPath, ok := cfg.Get(knobs.SigningKey.Name())
 	if !ok || signingKeyPath == "" {
 		signingKeyPath, _ = cfg.Get("SEC_TOKEN_POOL_SIGNING_KEY_FILE")
 	}
@@ -2707,38 +2707,38 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// knobs have working defaults and govern both kinds; they exist
 	// for an operator who has measured a reason to change them.
 	usageStatsFlush := time.Duration(0)
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_FLUSH_INTERVAL"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsFlushInterval.Name()); ok {
 		d, err := time.ParseDuration(strings.TrimSpace(v))
 		if err != nil || d <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_FLUSH_INTERVAL; expected a positive duration like 5m",
+				"Ignoring "+knobs.ToolStatsFlushInterval.Name()+"; expected a positive duration like 5m",
 				"value", v, "error", err)
 		} else {
 			usageStatsFlush = d
 		}
 	}
 	usageStatsOmitUser := false
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_OMIT_USER"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsOmitUser.Name()); ok {
 		usageStatsOmitUser = strings.EqualFold(strings.TrimSpace(v), "true") ||
 			strings.TrimSpace(v) == "1"
 	}
 	usageStatsMaxSeries := 0
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_MAX_SERIES"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsMaxSeries.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_MAX_SERIES; expected a positive integer",
+				"Ignoring "+knobs.ToolStatsMaxSeries.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			usageStatsMaxSeries = n
 		}
 	}
 	utilizationMaxJobs := 0
-	if v, ok := cfg.Get("HTTP_API_UTILIZATION_MAX_JOBS"); ok {
+	if v, ok := cfg.Get(knobs.UtilizationMaxJobs.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_UTILIZATION_MAX_JOBS; expected a positive integer",
+				"Ignoring "+knobs.UtilizationMaxJobs.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			utilizationMaxJobs = n
@@ -2753,11 +2753,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		restStatsEnabled = !strings.EqualFold(t, "false") && t != "0"
 	}
 	usageStatsMaxLabels := 0
-	if v, ok := cfg.Get("HTTP_API_TOOL_STATS_MAX_LABEL_VALUES"); ok {
+	if v, ok := cfg.Get(knobs.ToolStatsMaxLabelValues.Name()); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil || n <= 0 {
 			logger.Warn(logging.DestinationHTTP,
-				"Ignoring HTTP_API_TOOL_STATS_MAX_LABEL_VALUES; expected a positive integer",
+				"Ignoring "+knobs.ToolStatsMaxLabelValues.Name()+"; expected a positive integer",
 				"value", v, "error", err)
 		} else {
 			usageStatsMaxLabels = n
@@ -2850,10 +2850,10 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementIdentityClaims:    knobs.PlacementIdentityClaims.Get(cfg),
 		PlacementDisplayNameClaims: knobs.PlacementDisplayNameClaims.Get(cfg),
 		PlacementDeviceClients:     placementDeviceClients(cfg),
-		PlacementScheddHost:        firstConfigValue(cfg, "HTTP_API_PLACEMENT_SCHEDD_HOST"),
-		PlacementCollectorHost:     firstConfigValue(cfg, "HTTP_API_PLACEMENT_COLLECTOR_HOST"),
+		PlacementScheddHost:        firstConfigValue(cfg, knobs.PlacementScheddHost.Name()),
+		PlacementCollectorHost:     firstConfigValue(cfg, knobs.PlacementCollectorHost.Name()),
 		PlacementPrefillDomains:    knobs.PlacementPrefillDomains.Get(cfg),
-		PlacementRequestRetention:  configDurationSetting(cfg, "HTTP_API_PLACEMENT_REQUEST_RETENTION", logger),
+		PlacementRequestRetention:  configDurationSetting(cfg, knobs.PlacementRequestRetention.Name(), logger),
 		PlacementdName:             placementdName,
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
@@ -4704,7 +4704,7 @@ func loadPingInterval(cfg *config.Config, logger *logging.Logger) time.Duration 
 // construction. Returning "" rather than a guess is what lets that
 // fallback happen.
 func publicBaseURL(cfg *config.Config) string {
-	v, ok := cfg.Get("HTTP_API_BASE_URL")
+	v, ok := cfg.Get(knobs.BaseURL.Name())
 	if !ok {
 		return ""
 	}
@@ -4824,7 +4824,7 @@ func positiveConfigInt(cfg *config.Config, name string, logger *logging.Logger) 
 // nil when unset so the server applies its default. Set to empty, it admits
 // no client.
 func placementDeviceClients(cfg *config.Config) *string {
-	v, ok := cfg.Get("HTTP_API_PLACEMENT_DEVICE_CLIENTS")
+	v, ok := cfg.Get(knobs.PlacementDeviceClients.Name())
 	if !ok {
 		return nil
 	}

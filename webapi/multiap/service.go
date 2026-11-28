@@ -34,7 +34,9 @@ const (
 	StaleExclude StaleMode = "exclude"
 )
 
-// ParseStaleMode reads HTTP_API_MULTI_AP_STALE. Empty is StaleInclude.
+// ParseStaleMode reads a stale-mode value. Empty is StaleInclude. The
+// caller names the setting it came from; see HTTP_API_MULTI_AP_STALE in
+// the knob table.
 func ParseStaleMode(v string) (StaleMode, error) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", string(StaleInclude):
@@ -42,7 +44,10 @@ func ParseStaleMode(v string) (StaleMode, error) {
 	case string(StaleExclude):
 		return StaleExclude, nil
 	}
-	return "", fmt.Errorf("HTTP_API_MULTI_AP_STALE must be %q or %q, not %q", StaleInclude, StaleExclude, v)
+	// The setting's name is the caller's to add: this package does not
+	// read configuration, and a name spelled here is one the knob table
+	// cannot keep honest.
+	return "", fmt.Errorf("must be %q or %q, not %q", StaleInclude, StaleExclude, v)
 }
 
 // Registry is the AP set. *apregistry.Registry satisfies it.

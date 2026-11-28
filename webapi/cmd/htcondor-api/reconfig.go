@@ -412,7 +412,7 @@ var reconfigParams = []reconfigParam{
 	// OAuth2 and IDP issuer: it is the `iss` of every token already issued
 	// and the origin of the redirect URIs registered clients hold, so it
 	// cannot be swapped under live sessions without invalidating them.
-	{name: "HTTP_API_BASE_URL"},
+	fromKnob(knobs.BaseURL.Knob),
 	fromKnob(knobs.MCPBaseURL.Knob),
 
 	// Where this daemon logs, opened once when the logger is built, and
@@ -430,7 +430,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.PingInterval.Knob),
 
 	// Listener and credentials, all bound or opened during startup.
-	{name: "HTTP_API_LISTEN_ADDR"},
+	fromKnob(knobs.ListenAddr.Knob),
 	// The separate MCP listener, bound at the same time.
 	fromKnob(knobs.MCPListenAddr.Knob),
 	// The older spelling of the same thing, listed so a change to it is
@@ -439,8 +439,8 @@ var reconfigParams = []reconfigParam{
 	// surprised.
 	//nolint:staticcheck // SA1019: honoring a setting an operator may still have set
 	fromKnob(knobs.Listen.Knob),
-	{name: "HTTP_API_SIGNING_KEY"},
-	{name: "HTTP_API_KEK_FILE"},
+	fromKnob(knobs.SigningKey.Knob),
+	fromKnob(knobs.KEKFile.Knob),
 	fromKnob(knobs.TLSCert.Knob),
 	fromKnob(knobs.TLSKey.Knob),
 	// Read at startup like the pair above and, until now, listed
@@ -656,14 +656,14 @@ var reconfigParams = []reconfigParam{
 	// Tool-usage statistics. The flush ticker is started once and the
 	// collector is registered once, both when the handler is built, so
 	// every one of these is read at startup and nowhere else.
-	{name: "HTTP_API_TOOL_STATS_FLUSH_INTERVAL"},
-	{name: "HTTP_API_TOOL_STATS_MAX_LABEL_VALUES"},
-	{name: "HTTP_API_TOOL_STATS_MAX_SERIES"},
-	{name: "HTTP_API_TOOL_STATS_OMIT_USER"},
+	fromKnob(knobs.ToolStatsFlushInterval.Knob),
+	fromKnob(knobs.ToolStatsMaxLabelValues.Knob),
+	fromKnob(knobs.ToolStatsMaxSeries.Knob),
+	fromKnob(knobs.ToolStatsOmitUser.Knob),
 
 	// The utilization page's ceiling on jobs per analysis, read when the
 	// handler is built.
-	{name: "HTTP_API_UTILIZATION_MAX_JOBS"},
+	fromKnob(knobs.UtilizationMaxJobs.Knob),
 
 	// The ceiling on one upload command, copied into the handler and
 	// into the MCP server it builds, both at startup.
@@ -708,14 +708,14 @@ var reconfigParams = []reconfigParam{
 	// Placement onboarding, read when the handler is built.
 	fromKnob(knobs.PlacementIdentityClaims.Knob),
 	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
-	{name: "HTTP_API_PLACEMENT_DEVICE_CLIENTS"},
-	{name: "HTTP_API_PLACEMENT_SCHEDD_HOST"},
-	{name: "HTTP_API_PLACEMENT_COLLECTOR_HOST"},
+	fromKnob(knobs.PlacementDeviceClients.Knob),
+	fromKnob(knobs.PlacementScheddHost.Knob),
+	fromKnob(knobs.PlacementCollectorHost.Knob),
 	fromKnob(knobs.PlacementPrefillDomains.Knob),
-	{name: "HTTP_API_PLACEMENT_REQUEST_RETENTION"},
+	fromKnob(knobs.PlacementRequestRetention.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
-	{name: "HTTP_API_PLACEMENTD_NAME"},
+	fromKnob(knobs.PlacementdName.Knob),
 	{name: "PLACEMENTD_HOST"},
 
 	// Mirror routing, resolved into a discovery locator at startup.
@@ -727,24 +727,24 @@ var reconfigParams = []reconfigParam{
 
 	// Multi-AP mode: which mode the server runs in, and what it reads
 	// from, are decided when the handler is built.
-	{name: "HTTP_API_SCHEDD_CONSTRAINT"},
+	fromKnob(knobs.ScheddConstraint.Knob),
 	fromKnob(knobs.HubName.Knob),
 	fromKnob(knobs.HubAddress.Knob),
-	{name: "HTTP_API_MULTI_AP_STALE"},
-	{name: "HTTP_API_JOB_ID_CODEC"},
-	{name: "HTTP_API_BULK_FRESH_SECONDS"},
+	fromKnob(knobs.MultiAPStale.Knob),
+	fromKnob(knobs.JobIDCodec.Knob),
+	fromKnob(knobs.BulkFreshSeconds.Knob),
 	fromKnob(knobs.HubSwitchSeconds.Knob),
 	fromKnob(knobs.HubSwitchMargin.Knob),
 	fromKnob(knobs.HubFailAfter.Knob),
 	fromKnob(knobs.HubSettleSeconds.Knob),
 	// The assignment chain is built at startup; the mapfile's and token
 	// file's contents are re-read on every reconfigure (see reconfigure).
-	{name: "HTTP_API_AP_ASSIGNMENT"},
-	{name: "HTTP_API_AP_ASSIGNMENT_DEFAULT"},
-	{name: "HTTP_API_AP_ASSIGNMENT_MAPFILE"},
-	{name: "HTTP_API_AP_ASSIGNMENT_REST_URL"},
-	{name: "HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE"},
-	{name: "HTTP_API_AP_ASSIGNMENT_STALE_SECONDS"},
+	fromKnob(knobs.APAssignment.Knob),
+	fromKnob(knobs.APAssignmentDefault.Knob),
+	fromKnob(knobs.APAssignmentMapfile.Knob),
+	fromKnob(knobs.APAssignmentRESTURL.Knob),
+	fromKnob(knobs.APAssignmentRESTTokenFile.Knob),
+	fromKnob(knobs.APAssignmentStaleSeconds.Knob),
 	// The site app library and its rescan timer are built at startup,
 	// so moving the directory or changing the interval needs a
 	// restart. The POLICY in HTTP_API_SITE_APP_* is not here: it is
@@ -837,7 +837,7 @@ func (w *reconfigWatcher) reconfigure(cfg *config.Config) {
 	// configuration too, and editing the mapfile is the usual reason to
 	// reconfigure a multi-AP server. The backends themselves are built
 	// at startup; their files are re-read here.
-	if configValue(cfg, "HTTP_API_SCHEDD_CONSTRAINT") != "" {
+	if configValue(cfg, knobs.ScheddConstraint.Name()) != "" {
 		w.srv.ReloadAPAssignment()
 	}
 

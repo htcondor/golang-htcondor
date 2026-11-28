@@ -127,12 +127,12 @@ every other caller.
 
 | Knob | Purpose |
 | --- | --- |
-| `HTTP_API_PLACEMENT_IDENTITY_CLAIMS` | Userinfo claims, in order, the placement identity is taken from. Default `sub`. Read at startup. |
-| `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS` | Claims, in order, the person is greeted by. Default `name`. Read at startup. |
-| `HTTP_API_PLACEMENT_DEVICE_CLIENTS` | Comma-separated `client_id`s the device flow accepts. Default `placement_client,curl,`. Set empty to accept none. Read at startup. |
-| `HTTP_API_PLACEMENT_SCHEDD_HOST` | `SCHEDD_HOST` shown with a token for `~/.condor/user_config`. Default: this server's schedd name. Read at startup. |
-| `HTTP_API_PLACEMENT_COLLECTOR_HOST` | `COLLECTOR_HOST` shown with a token. Default: `COLLECTOR_HOST`. Read at startup. |
-| `HTTP_API_PLACEMENTD_NAME` | The placementd to use, by the `Name` in its collector ad (or a sinful string). Unset: `PLACEMENTD_HOST` if set, else this access point's own placementd (address file, then a collector ad from this access point's host). Set it only for a placementd that serves this access point from another host. Read at startup. |
+| [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims) | Userinfo claims, in order, the placement identity is taken from. Default `sub`. Read at startup. |
+| [`HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`](config.md#http_api_placement_display_name_claims) | Claims, in order, the person is greeted by. Default `name`. Read at startup. |
+| [`HTTP_API_PLACEMENT_DEVICE_CLIENTS`](config.md#http_api_placement_device_clients) | Comma-separated `client_id`s the device flow accepts. Default `placement_client,curl,` -- the trailing comma is deliberate: that empty entry admits a client sending no `client_id`, which is what `curl` does. Set empty to accept none. Read at startup. |
+| [`HTTP_API_PLACEMENT_SCHEDD_HOST`](config.md#http_api_placement_schedd_host) | `SCHEDD_HOST` shown with a token for `~/.condor/user_config`. Default: this server's schedd name. Read at startup. |
+| [`HTTP_API_PLACEMENT_COLLECTOR_HOST`](config.md#http_api_placement_collector_host) | `COLLECTOR_HOST` shown with a token. Default: `COLLECTOR_HOST`. Read at startup. |
+| [`HTTP_API_PLACEMENTD_NAME`](config.md#http_api_placementd_name) | The placementd to use, by the `Name` in its collector ad (or a sinful string). Unset: `PLACEMENTD_HOST` if set, else this access point's own placementd (address file, then a collector ad from this access point's host). Set it only for a placementd that serves this access point from another host. Read at startup. |
 
 ## Access requests
 
@@ -212,8 +212,8 @@ hourly; pending ones are kept. Nothing is sent by email.
 
 | Knob | Purpose |
 | --- | --- |
-| `HTTP_API_PLACEMENT_PREFILL_DOMAINS` | Comma-separated identity domains (the part after the last `@`, case-insensitive) whose requests get an account suggested. Empty, the default, suggests none. List only domains where the part before the `@` is the person's own login name. Read at startup. |
-| `HTTP_API_PLACEMENT_REQUEST_RETENTION` | How long approved, denied and withdrawn requests are kept, as a duration with a unit (`2160h`). Default 90 days. Read at startup. |
+| [`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains) | Comma-separated identity domains (the part after the last `@`, case-insensitive) whose requests get an account suggested. Empty, the default, suggests none. List only domains where the part before the `@` is the person's own login name. Read at startup. |
+| [`HTTP_API_PLACEMENT_REQUEST_RETENTION`](config.md#http_api_placement_request_retention) | How long approved, denied and withdrawn requests are kept, as a duration with a unit (`2160h`). Default 90 days. A value without a unit refuses to start. Read at startup. |
 
 
 ## Finding the placementd

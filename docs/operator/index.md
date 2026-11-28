@@ -286,11 +286,11 @@ Set these first:
 
 | Knob | Why |
 | --- | --- |
-| `HTTP_API_KEK_FILE` | Optional master Key Encryption Key for the server's long-lived secrets. Unset, the server seals them with a key of its own, wrapped under the HTCondor signing keys; see [Sealed secrets](#sealed-secrets). The RPM's drop-in names one, and the daemon then refuses to start until that file exists — neither the package nor the daemon will create it: `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
-| `HTTP_API_BASE_URL` | The externally-visible URL. OAuth2 redirects and share links are built from it. |
-| `HTTP_API_LISTEN_ADDR` | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`, and the address a browser uses — see [Its own HTTP port](#its-own-http-port). |
-| `HTTP_API_SIGNING_KEY` | Pool signing key, for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
-| `HTTP_API_DB_PATH` | SQLite database holding sessions, OAuth2 state, the IDP, templates and API keys. Default `$(LOCAL_DIR)/htcondor-api.db`. |
+| [`HTTP_API_KEK_FILE`](config.md#http_api_kek_file) | Optional master Key Encryption Key for the server's long-lived secrets. Unset, the server seals them with a key of its own, wrapped under the HTCondor signing keys; see [Sealed secrets](#sealed-secrets). The RPM's drop-in names one, and the daemon then refuses to start until that file exists — neither the package nor the daemon will create it: `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
+| [`HTTP_API_BASE_URL`](config.md#http_api_base_url) | The externally-visible URL. OAuth2 redirects and share links are built from it. |
+| [`HTTP_API_LISTEN_ADDR`](config.md#http_api_listen_addr) | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`, and the address a browser uses — see [Its own HTTP port](#its-own-http-port). |
+| [`HTTP_API_SIGNING_KEY`](config.md#http_api_signing_key) | Pool signing key, for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
+| [`HTTP_API_DB_PATH`](config.md#http_api_db_path) | SQLite database holding sessions, OAuth2 state, the IDP, templates and API keys. Default `$(LOCAL_DIR)/htcondor-api.db`. |
 
 Then decide who may sign in. Four group knobs gate the surfaces
 separately, each taking a comma-separated list and admitting a user who

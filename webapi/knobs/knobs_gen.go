@@ -64,6 +64,70 @@ var AnyUserWriteGroups = config.DefineString("HTTP_API_ANYUSER_WRITE_GROUPS", ""
 var AnyUserWriteUsers = config.DefineString("HTTP_API_ANYUSER_WRITE_USERS", "", config.Reconfig,
 	"Users who may request the anyuser:write entitlement, named individually rather than through a group. Identities are compared as for HTTP_API_ANYUSER_READ_USERS.")
 
+// APAssignment is HTTP_API_AP_ASSIGNMENT.
+//
+// The ordered chain of assignment backends: static, mapfile and rest.
+// The first to answer wins. An unknown name refuses to start, because
+// a chain with a backend silently dropped from it would send users to
+// the wrong access point rather than fail. See "AP assignment" in the
+// operator guide.
+var APAssignment = config.DefineList("HTTP_API_AP_ASSIGNMENT", nil, config.Startup,
+	"The ordered chain of assignment backends: static, mapfile and rest. The first to answer wins. An unknown name refuses to start, because a chain with a backend silently dropped from it would send users to the wrong access point rather than fail. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentDefault is HTTP_API_AP_ASSIGNMENT_DEFAULT.
+//
+// The access point for a user no backend has an answer for, and the
+// one the static backend assigns to everybody. See "AP assignment" in
+// the operator guide.
+var APAssignmentDefault = config.DefineString("HTTP_API_AP_ASSIGNMENT_DEFAULT", "", config.Startup,
+	"The access point for a user no backend has an answer for, and the one the static backend assigns to everybody. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentMapfile is HTTP_API_AP_ASSIGNMENT_MAPFILE.
+//
+// The mapfile backend's file, in HTCondor mapfile syntax. Re-read when
+// it changes and on a reconfigure. One that does not parse at startup
+// refuses to start; a bad edit afterwards keeps the last good map
+// rather than emptying it, since a map that suddenly matches nobody
+// would look exactly like a map that matched nobody on purpose. See
+// "AP assignment" in the operator guide.
+var APAssignmentMapfile = config.DefineString("HTTP_API_AP_ASSIGNMENT_MAPFILE", "", config.Startup,
+	"The mapfile backend's file, in HTCondor mapfile syntax. Re-read when it changes and on a reconfigure. One that does not parse at startup refuses to start; a bad edit afterwards keeps the last good map rather than emptying it, since a map that suddenly matches nobody would look exactly like a map that matched nobody on purpose. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentRESTTokenFile is HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE.
+//
+// A file whose contents are sent to the assignment service as
+// Authorization: Bearer. Re-read when it changes, so rotating the
+// token does not need a restart. See "AP assignment" in the operator
+// guide.
+var APAssignmentRESTTokenFile = config.DefineString("HTTP_API_AP_ASSIGNMENT_REST_TOKEN_FILE", "", config.Startup,
+	"A file whose contents are sent to the assignment service as Authorization: Bearer. Re-read when it changes, so rotating the token does not need a restart. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentRESTURL is HTTP_API_AP_ASSIGNMENT_REST_URL.
+//
+// Base URL of the site's assignment service, for the rest backend.
+// /v1/assignment is appended. https unless it is loopback. See "AP
+// assignment" in the operator guide.
+var APAssignmentRESTURL = config.DefineString("HTTP_API_AP_ASSIGNMENT_REST_URL", "", config.Startup,
+	"Base URL of the site's assignment service, for the rest backend. /v1/assignment is appended. https unless it is loopback. See \"AP assignment\" in the operator guide.")
+
+// APAssignmentStaleSeconds is HTTP_API_AP_ASSIGNMENT_STALE_SECONDS.
+//
+// How long a user's last known good assignment is used while a backend
+// is failing. A literal 0 never uses one, so a failing backend refuses
+// the submission instead; anything that is not a whole non-negative
+// number refuses to start. See "AP assignment" in the operator guide.
+var APAssignmentStaleSeconds = config.DefineInt("HTTP_API_AP_ASSIGNMENT_STALE_SECONDS", 0, config.Startup,
+	"How long a user's last known good assignment is used while a backend is failing. A literal 0 never uses one, so a failing backend refuses the submission instead; anything that is not a whole non-negative number refuses to start. See \"AP assignment\" in the operator guide.")
+
+// BaseURL is HTTP_API_BASE_URL.
+//
+// The externally-visible URL of this server. OAuth2 redirects, share
+// links and the address a job's helper is told to call back on are
+// built from it. Set it where a proxy or a load balancer means the
+// Host a client sends is not the name others must use.
+var BaseURL = config.DefineString("HTTP_API_BASE_URL", "", config.Startup,
+	"The externally-visible URL of this server. OAuth2 redirects, share links and the address a job's helper is told to call back on are built from it. Set it where a proxy or a load balancer means the Host a client sends is not the name others must use.")
+
 // BuildDefaultCPUs is HTTP_API_BUILD_DEFAULT_CPUS.
 //
 // CPUs a container build requests when the caller does not say. A
@@ -140,6 +204,17 @@ var BuildRequirements = config.DefineString("HTTP_API_BUILD_REQUIREMENTS", "", c
 // placeholder is used verbatim.
 var BuildStagingBase = config.DefineString("HTTP_API_BUILD_STAGING_BASE", "", config.Startup,
 	"Where built images are published when the caller gives a bare name. Unset means every call has to name its own destination. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user staging area can be written osdf:///chtc/staging/{initial}/{user}. A base with no placeholder is used verbatim.")
+
+// BulkFreshSeconds is HTTP_API_BULK_FRESH_SECONDS.
+//
+// Opt in to letting a bulk action skip an access point when the hub
+// says nothing there matches, as long as the hub's copy of that access
+// point is at most this many seconds behind. It trades a round trip
+// for the chance of missing a job the hub has not heard about yet,
+// which is why it is off until a site asks for it. See "Multi-AP mode"
+// in the operator guide.
+var BulkFreshSeconds = config.DefineInt("HTTP_API_BULK_FRESH_SECONDS", 0, config.Startup,
+	"Opt in to letting a bulk action skip an access point when the hub says nothing there matches, as long as the hub's copy of that access point is at most this many seconds behind. It trades a round trip for the chance of missing a job the hub has not heard about yet, which is why it is off until a site asks for it. See \"Multi-AP mode\" in the operator guide.")
 
 // CCBLearnedTTL is HTTP_API_CCB_LEARNED_TTL.
 //
@@ -511,6 +586,15 @@ var InteractiveTerminal = config.DefineBool("HTTP_API_INTERACTIVE_TERMINAL", tru
 var InteractiveVSCode = config.DefineBool("HTTP_API_INTERACTIVE_VSCODE", true, config.Reconfig,
 	"Offer VS Code sessions. On by default, and otherwise exactly as above.")
 
+// JobIDCodec is HTTP_API_JOB_ID_CODEC.
+//
+// The text form of a job id in URLs and SSH gateway usernames. The one
+// built-in codec is "at", which spells a job 123.0@ap40.example.org.
+// An unknown name refuses to start. See "Multi-AP mode" in the
+// operator guide.
+var JobIDCodec = config.DefineString("HTTP_API_JOB_ID_CODEC", "", config.Startup,
+	"The text form of a job id in URLs and SSH gateway usernames. The one built-in codec is \"at\", which spells a job 123.0@ap40.example.org. An unknown name refuses to start. See \"Multi-AP mode\" in the operator guide.")
+
 // JobQueueLog is HTTP_API_JOB_QUEUE_LOG.
 //
 // The schedd's job queue log, tailed to serve the job change stream,
@@ -577,6 +661,19 @@ var JupyterStartGraceSec = config.DefineInt("HTTP_API_JUPYTER_START_GRACE_SEC", 
 var JupyterWorkDir = config.DefineString("HTTP_API_JUPYTER_WORK_DIR", "", config.Startup,
 	"Where the helper binary and token files for JupyterLab submissions are staged. The helper itself is built into this binary, so nothing has to be found on disk; this is only where it is written out to be transferred.")
 
+// KEKFile is HTTP_API_KEK_FILE.
+//
+// A file holding the master key-encryption key the application
+// database's secrets are sealed with: 32 raw bytes or 64 hex
+// characters, mode 0600 or 0400. Generate one with "openssl rand -hex
+// 32 > <path> && chmod 0600 <path>". Set it only to supply the key
+// from somewhere staged out of band; the contents are checked when the
+// key is loaded, not when this is read, so a bad file is reported by
+// the server that needs it rather than here. See "Sealed secrets" in
+// the operator guide.
+var KEKFile = config.DefineString("HTTP_API_KEK_FILE", "", config.Startup,
+	"A file holding the master key-encryption key the application database's secrets are sealed with: 32 raw bytes or 64 hex characters, mode 0600 or 0400. Generate one with \"openssl rand -hex 32 > <path> && chmod 0600 <path>\". Set it only to supply the key from somewhere staged out of band; the contents are checked when the key is loaded, not when this is read, so a bad file is reported by the server that needs it rather than here. See \"Sealed secrets\" in the operator guide.")
+
 // Listen is HTTP_API_LISTEN.
 //
 // Obsolete: superseded by HTTP_API_LISTEN_ADDR. An older spelling of
@@ -587,6 +684,16 @@ var JupyterWorkDir = config.DefineString("HTTP_API_JUPYTER_WORK_DIR", "", config
 // Deprecated: superseded by HTTP_API_LISTEN_ADDR.
 var Listen = config.DefineString("HTTP_API_LISTEN", "", config.Startup,
 	"Obsolete: superseded by HTTP_API_LISTEN_ADDR. An older spelling of the listen address, honored when HTTP_API_LISTEN_ADDR is unset and reported as an alias when it is used. HTTP_API_LISTEN_ADDR wins where both are set.")
+
+// ListenAddr is HTTP_API_LISTEN_ADDR.
+//
+// The address to listen on. Bound in addition to the shared-port
+// endpoint when condor_master started this server, not instead of it.
+// The -listen command-line flag overrides it, for trying a port
+// without editing configuration. An older spelling of this setting is
+// still honoured and names this one in the log when it is used.
+var ListenAddr = config.DefineString("HTTP_API_LISTEN_ADDR", ":8080", config.Startup,
+	"The address to listen on. Bound in addition to the shared-port endpoint when condor_master started this server, not instead of it. The -listen command-line flag overrides it, for trying a port without editing configuration. An older spelling of this setting is still honoured and names this one in the log when it is used.")
 
 // LLMAPIKeyFile is HTTP_API_LLM_API_KEY_FILE.
 //
@@ -948,6 +1055,16 @@ var MCPWriteUsers = config.DefineString("HTTP_API_MCP_WRITE_USERS", "", config.R
 var MetricsPublic = config.DefineBool("HTTP_API_METRICS_PUBLIC", false, config.Startup,
 	"Remove the API-key gate on /metrics. Off by default, so Prometheus must present an API key carrying the metrics scope. See \"Metrics and usage statistics\" in the operator guide.")
 
+// MultiAPStale is HTTP_API_MULTI_AP_STALE.
+//
+// Whether a degraded access point's rows are included in or excluded
+// from list reads: "include" or "exclude". Either way the access point
+// is named in the response's sources.degraded, so a caller that cares
+// can tell -- this decides only whether the rows it did return come
+// with it. See "Multi-AP mode" in the operator guide.
+var MultiAPStale = config.DefineString("HTTP_API_MULTI_AP_STALE", "", config.Startup,
+	"Whether a degraded access point's rows are included in or excluded from list reads: \"include\" or \"exclude\". Either way the access point is named in the response's sources.degraded, so a caller that cares can tell -- this decides only whether the rows it did return come with it. See \"Multi-AP mode\" in the operator guide.")
+
 // OAuth2AccessTokenLifespan is HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN.
 //
 // How long an access token this server issues as an OAuth2
@@ -1146,6 +1263,34 @@ var OTelSampleRatio = config.DefineString("HTTP_API_OTEL_SAMPLE_RATIO", "0.1", c
 var PingInterval = config.DefineDuration("HTTP_API_PING_INTERVAL", time.Duration(60000000000) /* 1m */, config.Startup,
 	"How often the daemon pings the pool to decide what /readyz reports, as a duration with a unit. A bare 0 switches the ping off and is the one value exempt from the unit rule, since there is no ambiguity in zero. Switching it off is what a deployment holding no local HTCondor credential needs: where every request authenticates with a forwarded token and the daemon itself has nothing to ping with, the ping can only fail and drag /readyz down with it. A value with no unit, or one that does not parse, refuses to start rather than being guessed at -- 5 could be seconds or minutes.")
 
+// PlacementdName is HTTP_API_PLACEMENTD_NAME.
+//
+// The placementd to use, by the Name in its collector ad or as a
+// sinful string. Set it only for a placementd that serves this access
+// point from another host; discovery otherwise accepts only this
+// access point's own. See "Placement" in the operator guide.
+var PlacementdName = config.DefineString("HTTP_API_PLACEMENTD_NAME", "", config.Startup,
+	"The placementd to use, by the Name in its collector ad or as a sinful string. Set it only for a placementd that serves this access point from another host; discovery otherwise accepts only this access point's own. See \"Placement\" in the operator guide.")
+
+// PlacementCollectorHost is HTTP_API_PLACEMENT_COLLECTOR_HOST.
+//
+// The COLLECTOR_HOST shown to a user alongside their token, for the
+// same reason as the schedd host above. See "Placement" in the
+// operator guide.
+var PlacementCollectorHost = config.DefineString("HTTP_API_PLACEMENT_COLLECTOR_HOST", "", config.Startup,
+	"The COLLECTOR_HOST shown to a user alongside their token, for the same reason as the schedd host above. See \"Placement\" in the operator guide.")
+
+// PlacementDeviceClients is HTTP_API_PLACEMENT_DEVICE_CLIENTS.
+//
+// The client_ids the placement device flow accepts, separated by
+// commas only. Set it to the empty string to accept none. The default
+// keeps pdwebapp's, trailing comma included: that empty entry admits a
+// client that sends no client_id at all, which is what curl does by
+// default, so dropping it would turn away callers that work today. See
+// "Placement" in the operator guide.
+var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIENTS", "", config.Startup,
+	"The client_ids the placement device flow accepts, separated by commas only. Set it to the empty string to accept none. The default keeps pdwebapp's, trailing comma included: that empty entry admits a client that sends no client_id at all, which is what curl does by default, so dropping it would turn away callers that work today. See \"Placement\" in the operator guide.")
+
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //
 // The claims, in order, a placement user is greeted by. The first that
@@ -1169,6 +1314,25 @@ var PlacementIdentityClaims = config.DefineList("HTTP_API_PLACEMENT_IDENTITY_CLA
 // the operator guide.
 var PlacementPrefillDomains = config.DefineList("HTTP_API_PLACEMENT_PREFILL_DOMAINS", nil, config.Startup,
 	"Identity domains an access request's account is suggested from: for an identity in one of these, the suggestion is the part before its last \"@\", in UID_DOMAIN. Unset suggests nothing. See \"Placement\" in the operator guide.")
+
+// PlacementRequestRetention is HTTP_API_PLACEMENT_REQUEST_RETENTION.
+//
+// How long an approved, denied or withdrawn access request is kept
+// before it is swept. A value without a unit refuses to start, since a
+// bare number is ambiguous by a factor of sixty and this one decides
+// how long a record of somebody's request survives. See "Placement" in
+// the operator guide.
+var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUEST_RETENTION", time.Duration(0) /* 0s */, config.Startup,
+	"How long an approved, denied or withdrawn access request is kept before it is swept. A value without a unit refuses to start, since a bare number is ambiguous by a factor of sixty and this one decides how long a record of somebody's request survives. See \"Placement\" in the operator guide.")
+
+// PlacementScheddHost is HTTP_API_PLACEMENT_SCHEDD_HOST.
+//
+// The SCHEDD_HOST shown to a user alongside their token, for
+// ~/.condor/user_config. It is what the user will put in a config
+// file, so it is separate from how this server reaches the schedd. See
+// "Placement" in the operator guide.
+var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
+	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
 
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
@@ -1294,6 +1458,16 @@ var SandboxCacheMB = config.DefineInt("HTTP_API_SANDBOX_CACHE_MB", 0, config.Sta
 var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup,
 	"The largest job sandbox the +jobs file service will serve, in GiB. A negative number means no limit. Refused the same way as above when it is not a whole number.")
 
+// ScheddConstraint is HTTP_API_SCHEDD_CONSTRAINT.
+//
+// A ScheddAd constraint selecting the access points this server
+// serves. Setting it IS what turns multi-AP mode on, so naming a
+// single schedd as well is a contradiction and is refused rather than
+// resolved in either direction. See "Multi-AP mode" in the operator
+// guide.
+var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
+	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
+
 // SharedPort is HTTP_API_SHARED_PORT.
 //
 // Open an inbound HTCondor port, as a port or host:port, so this
@@ -1313,6 +1487,15 @@ var SharedPort = config.DefineString("HTTP_API_SHARED_PORT", "", config.Startup,
 // port. See "Reaching jobs behind CCB" in the operator guide.
 var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", config.Startup,
 	"The host or host:port execute nodes should dial to reach that port, for when it differs from what this process binds -- behind NAT, a container port map, or a Kubernetes Service. Unset uses TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port. See \"Reaching jobs behind CCB\" in the operator guide.")
+
+// SigningKey is HTTP_API_SIGNING_KEY.
+//
+// The pool signing key this server mints per-request tokens with. It
+// is the pool's own key, so the default is the one HTCondor already
+// names; set this only where the server reads a different copy of it.
+// See "Sealed secrets" in the operator guide.
+var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
+	"The pool signing key this server mints per-request tokens with. It is the pool's own key, so the default is the one HTCondor already names; set this only where the server reads a different copy of it. See \"Sealed secrets\" in the operator guide.")
 
 // SiteAppsGitHub is HTTP_API_SITE_APPS_GITHUB.
 //
@@ -1577,6 +1760,43 @@ var TLSKey = config.DefineString("HTTP_API_TLS_KEY", "", config.Startup,
 var TokenRetention = config.DefineString("HTTP_API_TOKEN_RETENTION", "", config.Startup,
 	"How long rows for dead OAuth2 tokens are kept before being swept, as a duration with a unit, or off (equivalently 0) to keep them forever. A bare number is refused rather than read as nanoseconds, which is what parsing \"90\" would otherwise mean and is never what anybody intends; so is anything else that does not parse, and the server refuses to start rather than sweeping on a figure nobody chose. Only rows that are already dead -- revoked or expired -- are ever removed, because a live grant is somebody's session whatever its age.")
 
+// ToolStatsFlushInterval is HTTP_API_TOOL_STATS_FLUSH_INTERVAL.
+//
+// How often the usage counters are written to the application
+// database. They are also written at shutdown whatever this says, so
+// this decides how much a crash loses rather than whether the numbers
+// are kept. See "Usage statistics" in the operator guide.
+var ToolStatsFlushInterval = config.DefineDuration("HTTP_API_TOOL_STATS_FLUSH_INTERVAL", time.Duration(0) /* 0s */, config.Startup,
+	"How often the usage counters are written to the application database. They are also written at shutdown whatever this says, so this decides how much a crash loses rather than whether the numbers are kept. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsMaxLabelValues is HTTP_API_TOOL_STATS_MAX_LABEL_VALUES.
+//
+// The most distinct values any single /metrics label may take. Past it
+// the quietest values render as "other". The durable table is
+// unaffected and keeps every one, so this narrows the scrape and not
+// the record. See "Usage statistics" in the operator guide.
+var ToolStatsMaxLabelValues = config.DefineInt("HTTP_API_TOOL_STATS_MAX_LABEL_VALUES", 0, config.Startup,
+	"The most distinct values any single /metrics label may take. Past it the quietest values render as \"other\". The durable table is unaffected and keeps every one, so this narrows the scrape and not the record. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsMaxSeries is HTTP_API_TOOL_STATS_MAX_SERIES.
+//
+// The most distinct call combinations held per kind, in memory and in
+// the database alike. Past it a new combination folds into "other".
+// This is the cap that bounds memory and disk, rather than just what a
+// scrape renders. See "Usage statistics" in the operator guide.
+var ToolStatsMaxSeries = config.DefineInt("HTTP_API_TOOL_STATS_MAX_SERIES", 0, config.Startup,
+	"The most distinct call combinations held per kind, in memory and in the database alike. Past it a new combination folds into \"other\". This is the cap that bounds memory and disk, rather than just what a scrape renders. See \"Usage statistics\" in the operator guide.")
+
+// ToolStatsOmitUser is HTTP_API_TOOL_STATS_OMIT_USER.
+//
+// Render every /metrics user label as a single placeholder, for a site
+// that does not want account names on a scrapeable endpoint. The
+// database still records the real name, so this is about who can read
+// them rather than whether they are kept. See "Usernames on /metrics"
+// in the operator guide.
+var ToolStatsOmitUser = config.DefineBool("HTTP_API_TOOL_STATS_OMIT_USER", false, config.Startup,
+	"Render every /metrics user label as a single placeholder, for a site that does not want account names on a scrapeable endpoint. The database still records the real name, so this is about who can read them rather than whether they are kept. See \"Usernames on /metrics\" in the operator guide.")
+
 // TrustedProxies is HTTP_API_TRUSTED_PROXIES.
 //
 // CIDRs, or bare addresses, whose forwarding headers this server
@@ -1634,6 +1854,16 @@ var UserHeaderTrustedProxies = config.DefineString("HTTP_API_USER_HEADER_TRUSTED
 // a real person has an account.
 var UserHeaderTrustAny = config.DefineBool("HTTP_API_USER_HEADER_TRUST_ANY", false, config.Startup,
 	"Accept the user header from any source address. Written true, t, 1, yes or on -- the last two are accepted here although HTCondor configuration does not take them generally, because this setting always has. For demonstration and testing only: with it on, anything that can reach this server can claim to be any user, so it undoes authentication rather than relaxing it. Off by default, and the server logs a warning for as long as it is on. Leave it off anywhere a real person has an account.")
+
+// UtilizationMaxJobs is HTTP_API_UTILIZATION_MAX_JOBS.
+//
+// The most finished jobs one utilization analysis may read; a larger
+// limit in the request is clamped to it. An analysis holds roughly 250
+// bytes per job while it runs, so the default peaks around a quarter
+// of a gigabyte; what is cached afterwards is the answer, not the
+// jobs. See "Usage statistics" in the operator guide.
+var UtilizationMaxJobs = config.DefineInt("HTTP_API_UTILIZATION_MAX_JOBS", 0, config.Startup,
+	"The most finished jobs one utilization analysis may read; a larger limit in the request is clamped to it. An analysis holds roughly 250 bytes per job while it runs, so the default peaks around a quarter of a gigabyte; what is cached afterwards is the answer, not the jobs. See \"Usage statistics\" in the operator guide.")
 
 // VSCodeImage is HTTP_API_VSCODE_IMAGE.
 //
@@ -2046,6 +2276,13 @@ var All = []config.Knob{
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,
 	AnyUserWriteUsers.Knob,
+	APAssignment.Knob,
+	APAssignmentDefault.Knob,
+	APAssignmentMapfile.Knob,
+	APAssignmentRESTTokenFile.Knob,
+	APAssignmentRESTURL.Knob,
+	APAssignmentStaleSeconds.Knob,
+	BaseURL.Knob,
 	BuildDefaultCPUs.Knob,
 	BuildDefaultDiskMB.Knob,
 	BuildDefaultMemoryMB.Knob,
@@ -2055,6 +2292,7 @@ var All = []config.Knob{
 	BuildMaxMemoryMB.Knob,
 	BuildRequirements.Knob,
 	BuildStagingBase.Knob,
+	BulkFreshSeconds.Knob,
 	CCBLearnedTTL.Knob,
 	CCBStreaming.Knob,
 	ConnectorOutputSweepInterval.Knob,
@@ -2093,13 +2331,16 @@ var All = []config.Knob{
 	InteractiveRequirements.Knob,
 	InteractiveTerminal.Knob,
 	InteractiveVSCode.Knob,
+	JobIDCodec.Knob,
 	JobQueueLog.Knob,
 	JupyterKernelIdleSec.Knob,
 	JupyterMaxLifetimeSec.Knob,
 	JupyterReconnectGraceSec.Knob,
 	JupyterStartGraceSec.Knob,
 	JupyterWorkDir.Knob,
+	KEKFile.Knob,
 	Listen.Knob,
+	ListenAddr.Knob,
 	LLMAPIKeyFile.Knob,
 	LLMAPIURL.Knob,
 	LLMAuthScheme.Knob,
@@ -2135,6 +2376,7 @@ var All = []config.Knob{
 	MCPWriteGroups.Knob,
 	MCPWriteUsers.Knob,
 	MetricsPublic.Knob,
+	MultiAPStale.Knob,
 	OAuth2AccessTokenLifespan.Knob,
 	OAuth2AuthURL.Knob,
 	OAuth2ClientID.Knob,
@@ -2155,9 +2397,14 @@ var All = []config.Knob{
 	OTelEndpoint.Knob,
 	OTelSampleRatio.Knob,
 	PingInterval.Knob,
+	PlacementdName.Knob,
+	PlacementCollectorHost.Knob,
+	PlacementDeviceClients.Knob,
 	PlacementDisplayNameClaims.Knob,
 	PlacementIdentityClaims.Knob,
 	PlacementPrefillDomains.Knob,
+	PlacementRequestRetention.Knob,
+	PlacementScheddHost.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,
@@ -2170,8 +2417,10 @@ var All = []config.Knob{
 	SandboxCacheDir.Knob,
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
+	ScheddConstraint.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
+	SigningKey.Knob,
 	SiteAppsGitHub.Knob,
 	SiteAppsUpload.Knob,
 	SpoolBufferDir.Knob,
@@ -2199,11 +2448,16 @@ var All = []config.Knob{
 	TLSCert.Knob,
 	TLSKey.Knob,
 	TokenRetention.Knob,
+	ToolStatsFlushInterval.Knob,
+	ToolStatsMaxLabelValues.Knob,
+	ToolStatsMaxSeries.Knob,
+	ToolStatsOmitUser.Knob,
 	TrustedProxies.Knob,
 	UpstreamRefresh.Knob,
 	UserHeader.Knob,
 	UserHeaderTrustedProxies.Knob,
 	UserHeaderTrustAny.Knob,
+	UtilizationMaxJobs.Knob,
 	VSCodeImage.Knob,
 	Webhooks.Knob,
 	WebhookFanoutLimit.Knob,
