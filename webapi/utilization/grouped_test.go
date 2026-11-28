@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -16,54 +14,13 @@ import (
 // Grouped.Analyze is checked against AnalyzeChunks, which stays the
 // reference: the same chunks must give byte-for-byte the same JSON.
 
-// responseJSON is r as JSON. AnalyzeChunks can produce a NaN, which JSON
-// cannot carry (a removed job stopped for memory after climbing a retry
-// ladder has no known start, and its peak comes out NaN); then both sides
-// are compared through canonical, which spells every float out.
 func responseJSON(t testing.TB, r *Response) string {
 	t.Helper()
-	if b, err := json.Marshal(r); err == nil {
-		return string(b)
-	}
-	b, err := json.Marshal(canonical(reflect.ValueOf(r)))
+	b, err := json.Marshal(r)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	return "canonical:" + string(b)
-}
-
-// canonical is v's exported fields as plain maps, slices and strings,
-// with every float spelled out exactly.
-func canonical(v reflect.Value) any {
-	switch v.Kind() {
-	case reflect.Float32, reflect.Float64:
-		return strconv.FormatFloat(v.Float(), 'g', -1, 64)
-	case reflect.Pointer, reflect.Interface:
-		if v.IsNil() {
-			return nil
-		}
-		return canonical(v.Elem())
-	case reflect.Struct:
-		m := map[string]any{}
-		for i := range v.NumField() {
-			// What JSON would carry: unexported fields are not.
-			if f := v.Type().Field(i); f.IsExported() {
-				m[f.Name] = canonical(v.Field(i))
-			}
-		}
-		return m
-	case reflect.Slice, reflect.Array:
-		if v.Kind() == reflect.Slice && v.IsNil() {
-			return nil
-		}
-		out := make([]any, v.Len())
-		for i := range out {
-			out[i] = canonical(v.Index(i))
-		}
-		return out
-	default:
-		return v.Interface()
-	}
+	return string(b)
 }
 
 // sameAnalysis fails t unless Grouped.Analyze over chunks gives exactly

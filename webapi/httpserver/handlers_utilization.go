@@ -280,7 +280,9 @@ func (s *Handler) utilizationAnalysis(c *utilizationCaller, uq utilizationQuery)
 			if err != nil {
 				return nil, err
 			}
+			_, span := startSpan(computeCtx, "utilization.result")
 			res, err := newUtilizationResult(resp, timing)
+			endCountSpan(span, len(resp.Workflows), err)
 			if err != nil {
 				return nil, err
 			}
@@ -353,23 +355,45 @@ func (s *Handler) computeUtilization(ctx context.Context, c *utilizationCaller, 
 		list, truncated, err = s.multiUtilizationJobs(ctx, c.user, uq.narrow("true"), uq.accessPoint, since, uq.limit)
 		jobs, t.read, t.rows = utilization.GroupChunks([][]utilization.Job{list}), time.Since(start), len(list)
 	} else {
+		// The pool's machines do not depend on the history read, so they are read alongside it
+		// rather than after it. The channel is buffered: a failed history read returns without
+		// waiting, and the read still has somewhere to put its answer.
+		type machinesRead struct {
+			m []utilization.Machine
+			d time.Duration
+		}
+		got := make(chan machinesRead, 1)
+		go func() {
+			start := time.Now()
+			mctx, span := startSpan(ctx, "utilization.machines")
+			m := s.utilizationMachines(mctx)
+			endCountSpan(span, len(m), nil)
+			got <- machinesRead{m, time.Since(start)}
+		}()
 		jobs, truncated, t, err = s.utilizationJobs(ctx, uq.narrow(c.scope), since, uq.limit, c.mirror)
-		machines = s.utilizationMachines(ctx)
+		if err != nil {
+			return nil, t, err
+		}
+		waitStart := time.Now()
+		mr := <-got
+		machines, t.machines, t.machinesWait = mr.m, mr.d, time.Since(waitStart)
 	}
 	if err != nil {
 		return nil, t, err
 	}
 	start := time.Now()
+	_, span := startSpan(ctx, "utilization.analyze")
 	resp := jobs.Analyze(utilization.Options{
 		Since: since, Until: now, Days: uq.days, Truncated: truncated, ShowOwner: c.showOwner,
 		Limit: uq.limit, MaxLimit: s.utilizationMaxLimit(),
 		Machines: machines,
 	})
+	endCountSpan(span, jobs.Count(), nil)
 	t.analyze = time.Since(start)
 	s.logger.Info(logging.DestinationHTTP, "utilization analysed",
 		"source", t.source, "jobs", jobs.Count(), "truncated", truncated, "days", uq.days,
 		"read_ms", t.read.Milliseconds(), "decode_wait_ms", t.decodeWait.Milliseconds(),
-		"analyse_ms", t.analyze.Milliseconds())
+		"machines_wait_ms", t.machinesWait.Milliseconds(), "analyse_ms", t.analyze.Milliseconds())
 	return resp, t, nil
 }
 
@@ -483,14 +507,16 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 			return true
 		})
 	})
-	text := func(stream func(context.Context, string, string, []string, int, func(string) bool) error) func(*utilization.Decoder, func() bool) error {
+	text := func(method string, stream func(context.Context, string, string, []string, int, func(string) bool) error) func(*utilization.Decoder, func() bool) error {
 		return func(dec *utilization.Decoder, take func() bool) error {
-			return stream(ctx, "history", constraint, proj, limit+1, func(row string) bool {
+			return tracedRead(ctx, method, "history", proj, func(row string) bool {
 				if !take() {
 					return false
 				}
 				dec.Row(row)
 				return true
+			}, func(rctx context.Context, yield func(string) bool) error {
+				return stream(rctx, "history", constraint, proj, limit+1, yield)
 			})
 		}
 	}
@@ -499,10 +525,10 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 	// old for it gets the plain projection, where such a request drops
 	// out of the numbers rather than being guessed at.
 	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
-		jobs, truncated, err = read(text(dbc.QueryRawProjectRefsStream))
+		jobs, truncated, err = read(text("QueryRawProjectRefsStream", dbc.QueryRawProjectRefsStream))
 	}
 	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
-		jobs, truncated, err = read(text(dbc.QueryRawProjectStream))
+		jobs, truncated, err = read(text("QueryRawProjectStream", dbc.QueryRawProjectStream))
 	}
 	if err != nil {
 		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonQueryFailed, Note: err.Error()})
