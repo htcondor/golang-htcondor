@@ -6,6 +6,10 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/collections/wire"
 	"github.com/PelicanPlatform/classad/dbrpc"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
 // StreamEvaluatedWire streams a projected read whose records the caller is
@@ -24,14 +28,53 @@ import (
 // advertise the opcode is not asked -- and the caller then makes the text
 // read it always made. The row passed to yield aliases the stream's frame
 // buffer and is valid only until yield returns.
+// Traced as dbrpc.client QueryRawWireRefs, because the dbrpc client
+// instruments its unary calls and not its streams: without this the read
+// this function exists to make is the one read a batch page does not
+// show. It was untraced for exactly as long as it took one merge --
+// the span test asserted dbrpc.client QueryRawProjectRefs under
+// batch.compute, which was the primary read until this one replaced it,
+// and the assertion failed on a tree with no dbrpc span at all.
+//
+// The name follows the client's own convention so a reader does not have
+// to know which calls the library traces and which this package does.
+// rows counts what the stream yielded, which is what makes a slow read
+// legible after the fact.
 func StreamEvaluatedWire(ctx context.Context, dbc *dbrpc.Client, table, constraint string,
 	attrs []string, limit int, yield func(row []byte) bool) error {
 	if !dbc.SupportsNewer(dbrpc.FeatRawWireRefs) {
+		// No span: nothing was asked of the mirror. The caller falls
+		// back to the text read, which the client traces itself.
 		return dbrpc.ErrRawWireUnsupported
 	}
+	ctx, span := tracing.Start(ctx, tracerScope, "dbrpc.client QueryRawWireRefs", trace.SpanKindClient)
+	defer span.End()
+	var rows, bytes int64
 	// Not redacted beyond what the session is entitled to, which is what the
 	// text projection this replaces does.
-	return dbc.QueryRawWireRefsStream(ctx, table, constraint, attrs, limit, false, yield)
+	err := dbc.QueryRawWireRefsStream(ctx, table, constraint, attrs, limit, false, func(row []byte) bool {
+		rows++
+		bytes += int64(len(row))
+		return yield(row)
+	})
+	if span.IsRecording() {
+		// The same attribute vocabulary the dbrpc client puts on the
+		// calls it traces itself, so a reader does not have to know
+		// which span came from where. The byte count is summed from
+		// the rows rather than read off the transport: it is what the
+		// caller was handed, which is the number a slow read is
+		// explained by.
+		span.SetAttributes(
+			attribute.String("rpc.system", "dbrpc"),
+			attribute.String("rpc.method", "QueryRawWireRefs"),
+			attribute.String("db.collection.name", table),
+			attribute.Int64("db.response.returned_rows", rows),
+			attribute.Int64("dbrpc.response.bytes", bytes),
+			attribute.Int64("dbrpc.projection.count", int64(len(attrs))),
+		)
+		tracing.SetError(span, err)
+	}
+	return err
 }
 
 // DecodeWireRow turns one wire-form row from StreamEvaluatedWire into an
