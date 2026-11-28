@@ -3841,6 +3841,11 @@ func (h *Handler) Stop(ctx context.Context) error {
 		h.logger.Warn(logging.DestinationHTTP, "Shutdown timeout waiting for background goroutines")
 	}
 
+	// Close the pooled htcondordb connections. After the background
+	// goroutines, since the job watches hold connections of their own.
+	h.dbMirror.Close()
+	h.multi.closeMirrors()
+
 	// Flush pending client-usage state before the provider closes the
 	// database underneath it. A debounced write that never lands is the
 	// one failure mode this ordering exists to prevent.

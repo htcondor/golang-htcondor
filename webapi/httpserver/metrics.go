@@ -529,6 +529,11 @@ type mirrorCollector struct {
 	historyStale *prometheus.Desc
 	historyGap   *prometheus.Desc
 	adAge        *prometheus.Desc
+
+	connDialed    *prometheus.Desc
+	connReused    *prometheus.Desc
+	connDiscarded *prometheus.Desc
+	connIdle      *prometheus.Desc
 }
 
 func newMirrorCollector(l *dbmirror.Locator) *mirrorCollector {
@@ -544,6 +549,13 @@ func newMirrorCollector(l *dbmirror.Locator) *mirrorCollector {
 		historyStale: n("history_staleness_seconds", "How far the mirror's history was behind when it last advertised."),
 		adAge:        n("ad_age_seconds", "Age of the mirror advertisement these figures come from. The mirror measures its own lag when it advertises and keeps syncing between advertisements, so this is the age of the information, not of the mirror's data."),
 		historyGap:   n("history_gap", "1 if the mirror reported a history durability gap, which stops all history routing."),
+
+		connDialed: n("conn_dials_total", "Connections opened to the htcondordb mirror."),
+		connReused: n("conn_reuses_total", "Mirror reads served by a connection that was already open, saving a dial and handshake."),
+		connDiscarded: prometheus.NewDesc(metricsNamespace+"_dbmirror_conn_discards_total",
+			"Mirror connections closed instead of reused, by reason (broken, abandoned, idle, max_age, full, flushed, closed).",
+			[]string{"reason"}, nil),
+		connIdle: n("conn_idle", "Mirror connections open and waiting for a read."),
 	}
 }
 
@@ -555,6 +567,10 @@ func (c *mirrorCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.historyStale
 	ch <- c.historyGap
 	ch <- c.adAge
+	ch <- c.connDialed
+	ch <- c.connReused
+	ch <- c.connDiscarded
+	ch <- c.connIdle
 }
 
 func (c *mirrorCollector) Collect(ch chan<- prometheus.Metric) {
@@ -563,6 +579,7 @@ func (c *mirrorCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v)
 	}
 	g(c.required, b2f(h.Required))
+	c.collectConns(ch)
 	if !h.Enabled || h.Info == nil {
 		// Routing off, or discovery has never succeeded. Report up=0 and
 		// stop: emitting zero staleness here would read as "perfectly
@@ -582,6 +599,19 @@ func (c *mirrorCollector) Collect(ch chan<- prometheus.Metric) {
 		// the collector expires its ad.
 		g(c.adAge, time.Since(h.InfoAt).Seconds())
 	}
+}
+
+// collectConns exports the mirror connection pool's counters. They are
+// reported whether or not discovery has succeeded: a pool discarding broken
+// connections is worth seeing exactly when the mirror is misbehaving.
+func (c *mirrorCollector) collectConns(ch chan<- prometheus.Metric) {
+	s := c.locator.ConnStats()
+	ch <- prometheus.MustNewConstMetric(c.connDialed, prometheus.CounterValue, float64(s.Dialed))
+	ch <- prometheus.MustNewConstMetric(c.connReused, prometheus.CounterValue, float64(s.Reused))
+	for reason, n := range s.Discarded {
+		ch <- prometheus.MustNewConstMetric(c.connDiscarded, prometheus.CounterValue, float64(n), reason)
+	}
+	ch <- prometheus.MustNewConstMetric(c.connIdle, prometheus.GaugeValue, float64(s.Idle))
 }
 
 func b2f(b bool) float64 {

@@ -79,6 +79,19 @@ func (l *hubLocators) setTokenSource(src func(ctx context.Context) (string, erro
 	}
 }
 
+// closeAll closes every hub locator's pooled connections.
+func (l *hubLocators) closeAll() {
+	l.mu.Lock()
+	locs := make([]*dbmirror.Locator, 0, len(l.locs))
+	for _, loc := range l.locs {
+		locs = append(locs, loc)
+	}
+	l.mu.Unlock()
+	for _, loc := range locs {
+		loc.Close()
+	}
+}
+
 func hubDialer(loc *dbmirror.Locator) multiap.Dialer {
 	return func(ctx context.Context) (*dbrpc.Client, func(), error) {
 		c, closer, _, err := loc.Client(ctx)

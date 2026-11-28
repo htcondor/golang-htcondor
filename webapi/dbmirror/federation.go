@@ -145,8 +145,9 @@ func NewSpokeSetForTest(infos ...*Info) *SpokeSet {
 	return set
 }
 
-// ClientFor dials the database info describes, authenticating the way
-// Client does. The caller must invoke the returned closer.
+// ClientFor returns a client for the database info describes, authenticating
+// the way Client does and pooled the same way: the caller must invoke the
+// returned closer, which hands the connection back for reuse.
 func (l *Locator) ClientFor(ctx context.Context, info *Info) (*dbrpc.Client, func(), error) {
 	if info == nil || info.Address == "" {
 		return nil, nil, fmt.Errorf("no htcondordb address to dial")
@@ -154,16 +155,11 @@ func (l *Locator) ClientFor(ctx context.Context, info *Info) (*dbrpc.Client, fun
 	if l == nil || l.cfg == nil {
 		return nil, nil, fmt.Errorf("no HTCondor config for htcondordb authentication")
 	}
-	sec, err := l.securityConfig(ctx, info.Address)
+	c, closer, _, err := l.checkout(ctx, info.Address)
 	if err != nil {
 		return nil, nil, err
 	}
-	cl, err := htcondor.DialSinful(ctx, info.Address, sec, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("connecting to htcondordb at %s: %w", info.Address, err)
-	}
-	return dbrpc.NewClient(dbrpc.NewCedarConn(ctx, cl.GetStream()), clientOptions(peerAttrs(cl))...),
-		func() { _ = cl.Close() }, nil
+	return c, closer, nil
 }
 
 // Hubs lists every federation hub the collector advertises -- every

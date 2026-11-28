@@ -606,6 +606,9 @@ either becomes visible next to the empty result it produced.
 | `htcondor_api_dbmirror_job_queue_staleness_seconds` | Compare against `jobs_tolerance_seconds` (60): above it, live job reads silently go back to the schedd. |
 | `htcondor_api_dbmirror_history_staleness_seconds` | Same for history (tolerance 300). |
 | `htcondor_api_dbmirror_history_gap` | 1 when the mirror reported a durability gap, which stops all history routing. |
+| `htcondor_api_dbmirror_conn_dials_total` / `_conn_reuses_total` | Connections opened to the mirror, and reads served by one already open. Reuses should dwarf dials; if they do not, look at the discards. |
+| `htcondor_api_dbmirror_conn_discards_total{reason}` | Connections closed instead of reused: `broken` (transport failed), `abandoned` (its request was cancelled), `idle` (unused 90s), `max_age` (10 minutes old), `full` (16 already idle), `flushed` (the mirror's address changed), `closed` (shutdown). |
+| `htcondor_api_dbmirror_conn_idle` | Connections open and waiting. |
 
 The `reason` label is a closed set — `stale`, `not_caught_up`, `no_mirror`,
 `history_gap`, `unsupported_query`, `dial_failed`, and so on — so it is safe to
