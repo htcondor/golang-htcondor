@@ -280,6 +280,10 @@ func (h *Handler) resolveActor(ctx context.Context, r *http.Request, cacheKey st
 			"source", source)
 		return "", errActorResolveThrottled
 	}
+	// A cache miss asks the schedd, which is a connection and a
+	// handshake: traced so a request that paid for one shows it.
+	ctx, span := startSpan(ctx, "identity.resolve_actor")
+	defer span.End()
 	return h.actorForSession(ctx, cacheKey), nil
 }
 

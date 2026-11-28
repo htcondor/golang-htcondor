@@ -19,6 +19,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/authz"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
 // requireAdmin gates admin endpoints on (1) a valid session and (2) the
@@ -284,7 +285,12 @@ func (s *Handler) liveGroupsFor(ctx context.Context, actor string) (groups []str
 	if account == "" {
 		return nil, false
 	}
-	found, err := s.localIdentity.groups.LookupGroups(ctx, account)
+	// The system's account database: SSSD, the group file, or the
+	// cached answer from one. Traced because a miss can be slow.
+	lookupCtx, span := startSpan(ctx, "identity.groups")
+	found, err := s.localIdentity.groups.LookupGroups(lookupCtx, account)
+	tracing.SetError(span, err)
+	span.End()
 	if err != nil {
 		return nil, false
 	}

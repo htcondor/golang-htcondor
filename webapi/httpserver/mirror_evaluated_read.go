@@ -34,10 +34,14 @@ func streamEvaluatedRows(ctx context.Context, dbc *dbrpc.Client, table, constrai
 	attrs []string, limit int, reset func(), yield func(string) bool) error {
 
 	chase := func() error {
-		return dbc.QueryRawProjectRefsStream(ctx, table, constraint, attrs, limit, yield)
+		return tracedRead(ctx, "QueryRawProjectRefs", table, attrs, yield, func(ctx context.Context, yield func(string) bool) error {
+			return dbc.QueryRawProjectRefsStream(ctx, table, constraint, attrs, limit, yield)
+		})
 	}
 	plain := func() error {
-		return dbc.QueryRawProjectStream(ctx, table, constraint, attrs, limit, yield)
+		return tracedRead(ctx, "QueryRawProject", table, attrs, yield, func(ctx context.Context, yield func(string) bool) error {
+			return dbc.QueryRawProjectStream(ctx, table, constraint, attrs, limit, yield)
+		})
 	}
 	return dispatchEvaluatedRead(dbc.Supports(dbrpc.FeatProjectRefs), chase, plain, reset)
 }
