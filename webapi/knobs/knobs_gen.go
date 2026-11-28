@@ -119,6 +119,15 @@ var APAssignmentRESTURL = config.DefineString("HTTP_API_AP_ASSIGNMENT_REST_URL",
 var APAssignmentStaleSeconds = config.DefineInt("HTTP_API_AP_ASSIGNMENT_STALE_SECONDS", 0, config.Startup,
 	"How long a user's last known good assignment is used while a backend is failing. A literal 0 never uses one, so a failing backend refuses the submission instead; anything that is not a whole non-negative number refuses to start. See \"AP assignment\" in the operator guide.")
 
+// BaseURL is HTTP_API_BASE_URL.
+//
+// The externally-visible URL of this server. OAuth2 redirects, share
+// links and the address a job's helper is told to call back on are
+// built from it. Set it where a proxy or a load balancer means the
+// Host a client sends is not the name others must use.
+var BaseURL = config.DefineString("HTTP_API_BASE_URL", "", config.Startup,
+	"The externally-visible URL of this server. OAuth2 redirects, share links and the address a job's helper is told to call back on are built from it. Set it where a proxy or a load balancer means the Host a client sends is not the name others must use.")
+
 // BuildDefaultCPUs is HTTP_API_BUILD_DEFAULT_CPUS.
 //
 // CPUs a container build requests when the caller does not say. A
@@ -652,6 +661,19 @@ var JupyterStartGraceSec = config.DefineInt("HTTP_API_JUPYTER_START_GRACE_SEC", 
 var JupyterWorkDir = config.DefineString("HTTP_API_JUPYTER_WORK_DIR", "", config.Startup,
 	"Where the helper binary and token files for JupyterLab submissions are staged. The helper itself is built into this binary, so nothing has to be found on disk; this is only where it is written out to be transferred.")
 
+// KEKFile is HTTP_API_KEK_FILE.
+//
+// A file holding the master key-encryption key the application
+// database's secrets are sealed with: 32 raw bytes or 64 hex
+// characters, mode 0600 or 0400. Generate one with "openssl rand -hex
+// 32 > <path> && chmod 0600 <path>". Set it only to supply the key
+// from somewhere staged out of band; the contents are checked when the
+// key is loaded, not when this is read, so a bad file is reported by
+// the server that needs it rather than here. See "Sealed secrets" in
+// the operator guide.
+var KEKFile = config.DefineString("HTTP_API_KEK_FILE", "", config.Startup,
+	"A file holding the master key-encryption key the application database's secrets are sealed with: 32 raw bytes or 64 hex characters, mode 0600 or 0400. Generate one with \"openssl rand -hex 32 > <path> && chmod 0600 <path>\". Set it only to supply the key from somewhere staged out of band; the contents are checked when the key is loaded, not when this is read, so a bad file is reported by the server that needs it rather than here. See \"Sealed secrets\" in the operator guide.")
+
 // Listen is HTTP_API_LISTEN.
 //
 // Obsolete: superseded by HTTP_API_LISTEN_ADDR. An older spelling of
@@ -662,6 +684,16 @@ var JupyterWorkDir = config.DefineString("HTTP_API_JUPYTER_WORK_DIR", "", config
 // Deprecated: superseded by HTTP_API_LISTEN_ADDR.
 var Listen = config.DefineString("HTTP_API_LISTEN", "", config.Startup,
 	"Obsolete: superseded by HTTP_API_LISTEN_ADDR. An older spelling of the listen address, honored when HTTP_API_LISTEN_ADDR is unset and reported as an alias when it is used. HTTP_API_LISTEN_ADDR wins where both are set.")
+
+// ListenAddr is HTTP_API_LISTEN_ADDR.
+//
+// The address to listen on. Bound in addition to the shared-port
+// endpoint when condor_master started this server, not instead of it.
+// The -listen command-line flag overrides it, for trying a port
+// without editing configuration. An older spelling of this setting is
+// still honoured and names this one in the log when it is used.
+var ListenAddr = config.DefineString("HTTP_API_LISTEN_ADDR", ":8080", config.Startup,
+	"The address to listen on. Bound in addition to the shared-port endpoint when condor_master started this server, not instead of it. The -listen command-line flag overrides it, for trying a port without editing configuration. An older spelling of this setting is still honoured and names this one in the log when it is used.")
 
 // LLMAPIKeyFile is HTTP_API_LLM_API_KEY_FILE.
 //
@@ -1456,6 +1488,15 @@ var SharedPort = config.DefineString("HTTP_API_SHARED_PORT", "", config.Startup,
 var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", config.Startup,
 	"The host or host:port execute nodes should dial to reach that port, for when it differs from what this process binds -- behind NAT, a container port map, or a Kubernetes Service. Unset uses TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port. See \"Reaching jobs behind CCB\" in the operator guide.")
 
+// SigningKey is HTTP_API_SIGNING_KEY.
+//
+// The pool signing key this server mints per-request tokens with. It
+// is the pool's own key, so the default is the one HTCondor already
+// names; set this only where the server reads a different copy of it.
+// See "Sealed secrets" in the operator guide.
+var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
+	"The pool signing key this server mints per-request tokens with. It is the pool's own key, so the default is the one HTCondor already names; set this only where the server reads a different copy of it. See \"Sealed secrets\" in the operator guide.")
+
 // SiteAppsGitHub is HTTP_API_SITE_APPS_GITHUB.
 //
 // Whether a bundle may be fetched from a GitHub release instead of
@@ -2241,6 +2282,7 @@ var All = []config.Knob{
 	APAssignmentRESTTokenFile.Knob,
 	APAssignmentRESTURL.Knob,
 	APAssignmentStaleSeconds.Knob,
+	BaseURL.Knob,
 	BuildDefaultCPUs.Knob,
 	BuildDefaultDiskMB.Knob,
 	BuildDefaultMemoryMB.Knob,
@@ -2296,7 +2338,9 @@ var All = []config.Knob{
 	JupyterReconnectGraceSec.Knob,
 	JupyterStartGraceSec.Knob,
 	JupyterWorkDir.Knob,
+	KEKFile.Knob,
 	Listen.Knob,
+	ListenAddr.Knob,
 	LLMAPIKeyFile.Knob,
 	LLMAPIURL.Knob,
 	LLMAuthScheme.Knob,
@@ -2376,6 +2420,7 @@ var All = []config.Knob{
 	ScheddConstraint.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
+	SigningKey.Knob,
 	SiteAppsGitHub.Knob,
 	SiteAppsUpload.Knob,
 	SpoolBufferDir.Knob,

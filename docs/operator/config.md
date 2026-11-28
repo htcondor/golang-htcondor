@@ -149,6 +149,15 @@ number refuses to start.
 
 See [AP assignment](multi-ap.md#ap-assignment).
 
+### `HTTP_API_BASE_URL`
+
+**String.** Unset builds each URL from the requesting client's own Host header, which is right whenever the client reached this server directly. Changing it needs a restart.
+
+The externally-visible URL of this server. OAuth2 redirects, share
+links and the address a job's helper is told to call back on are built
+from it. Set it where a proxy or a load balancer means the Host a
+client sends is not the name others must use.
+
 ### `HTTP_API_BUILD_DEFAULT_CPUS`
 
 **Whole number.** Unset requests 8 CPUs. Changing it needs a restart.
@@ -788,6 +797,30 @@ Where the helper binary and token files for JupyterLab submissions are
 staged. The helper itself is built into this binary, so nothing has to
 be found on disk; this is only where it is written out to be
 transferred.
+
+### `HTTP_API_KEK_FILE`
+
+**String.** Unset generates the database key once and wraps it under the HTCondor signing keys. Changing it needs a restart.
+
+A file holding the master key-encryption key the application
+database's secrets are sealed with: 32 raw bytes or 64 hex characters,
+mode 0600 or 0400. Generate one with "openssl rand -hex 32 > <path> &&
+chmod 0600 <path>". Set it only to supply the key from somewhere
+staged out of band; the contents are checked when the key is loaded,
+not when this is read, so a bad file is reported by the server that
+needs it rather than here.
+
+See [Sealed secrets](index.md#sealed-secrets).
+
+### `HTTP_API_LISTEN_ADDR`
+
+**String.** Default `:8080`. Changing it needs a restart.
+
+The address to listen on. Bound in addition to the shared-port
+endpoint when condor_master started this server, not instead of it.
+The -listen command-line flag overrides it, for trying a port without
+editing configuration. An older spelling of this setting is still
+honoured and names this one in the log when it is used.
 
 ### `HTTP_API_LLM_API_KEY_FILE`
 
@@ -1613,6 +1646,16 @@ TCP_FORWARDING_HOST, else FULL_HOSTNAME, paired with the listen port.
 
 See [Reaching jobs behind CCB](networking.md).
 
+### `HTTP_API_SIGNING_KEY`
+
+**String.** Unset uses SEC_TOKEN_POOL_SIGNING_KEY_FILE. Changing it needs a restart.
+
+The pool signing key this server mints per-request tokens with. It is
+the pool's own key, so the default is the one HTCondor already names;
+set this only where the server reads a different copy of it.
+
+See [Sealed secrets](index.md#sealed-secrets).
+
 ### `HTTP_API_SITE_APPS_GITHUB`
 
 **Boolean.** Default `true`. Changing it needs a restart.
@@ -2218,10 +2261,6 @@ each one.
 
 | Knob | Purpose |
 | --- | --- |
-| `HTTP_API_LISTEN_ADDR` | Listen address; default `:8080`. Bound in addition to the shared-port endpoint under `condor_master`. `-listen` on the command line overrides it. |
-| `HTTP_API_BASE_URL` | Externally-visible URL for OAuth2 redirects + share links. |
-| `HTTP_API_SIGNING_KEY` | Pool signing key for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
-| `HTTP_API_KEK_FILE` | Optional. Path to a master Key Encryption Key (32 raw bytes or 64-char hex; mode 0600/0400) to seal the database's secrets with. Unset, the server generates the database key itself and wraps it under the HTCondor signing keys; see [Sealed secrets](index.md#sealed-secrets). Generate a file with `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
 | `HTTP_API_SITE_APPS_DIR` | Directory of `<id>.zip` site-app bundles and their `<id>.yaml` policy files. Unset disables site apps entirely. See [Site apps](site-apps.md). |
 | `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration. Default one minute. |

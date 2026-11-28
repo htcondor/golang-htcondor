@@ -17,6 +17,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
 
@@ -65,7 +66,7 @@ func runNormalMode() error {
 	// Where the REST daemon answers. This server has no listener of its
 	// own, so it is the only way create_input_upload_url can name a URL
 	// somebody could actually PUT to; the tool says so when it is unset.
-	httpBaseURL, _ := cfg.Get("HTTP_API_BASE_URL")
+	httpBaseURL, _ := cfg.Get(knobs.BaseURL.Name())
 
 	// Create logger from configuration
 	logger, err := logging.FromConfig(cfg)

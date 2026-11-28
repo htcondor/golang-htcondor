@@ -25,6 +25,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/webui"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/proxyscrub"
 	"github.com/htcondor/golang-htcondor/webapi/sshgateway"
@@ -125,7 +126,7 @@ func (h *Handler) warnIfMCPCannotMintCredentials() {
 		"MCP is enabled with no way to mint a per-caller HTCondor credential; "+
 			"OAuth2 logins to the MCP endpoint will be refused. Callers that forward "+
 			"an HTCondor token are unaffected.",
-		"setting", "HTTP_API_SIGNING_KEY")
+		"setting", knobs.SigningKey.Name())
 }
 
 // mcpAuthContext authenticates an MCP request and builds the context its

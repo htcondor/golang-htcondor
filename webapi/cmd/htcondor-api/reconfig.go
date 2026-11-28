@@ -412,7 +412,7 @@ var reconfigParams = []reconfigParam{
 	// OAuth2 and IDP issuer: it is the `iss` of every token already issued
 	// and the origin of the redirect URIs registered clients hold, so it
 	// cannot be swapped under live sessions without invalidating them.
-	{name: "HTTP_API_BASE_URL"},
+	fromKnob(knobs.BaseURL.Knob),
 	fromKnob(knobs.MCPBaseURL.Knob),
 
 	// Where this daemon logs, opened once when the logger is built, and
@@ -430,7 +430,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.PingInterval.Knob),
 
 	// Listener and credentials, all bound or opened during startup.
-	{name: "HTTP_API_LISTEN_ADDR"},
+	fromKnob(knobs.ListenAddr.Knob),
 	// The separate MCP listener, bound at the same time.
 	fromKnob(knobs.MCPListenAddr.Knob),
 	// The older spelling of the same thing, listed so a change to it is
@@ -439,8 +439,8 @@ var reconfigParams = []reconfigParam{
 	// surprised.
 	//nolint:staticcheck // SA1019: honoring a setting an operator may still have set
 	fromKnob(knobs.Listen.Knob),
-	{name: "HTTP_API_SIGNING_KEY"},
-	{name: "HTTP_API_KEK_FILE"},
+	fromKnob(knobs.SigningKey.Knob),
+	fromKnob(knobs.KEKFile.Knob),
 	fromKnob(knobs.TLSCert.Knob),
 	fromKnob(knobs.TLSKey.Knob),
 	// Read at startup like the pair above and, until now, listed

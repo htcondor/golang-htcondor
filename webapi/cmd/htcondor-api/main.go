@@ -588,12 +588,12 @@ func loadLLMConfig(cfg *config.Config) (apiKeyFile, url, model, authScheme, oper
 // errors at the server-construction layer keeps this function
 // side-effect free.
 func loadKEKFilePath(cfg *config.Config, logger *logging.Logger) string {
-	path, ok := cfg.Get("HTTP_API_KEK_FILE")
+	path, ok := cfg.Get(knobs.KEKFile.Name())
 	if !ok || path == "" {
 		if logger != nil {
 			logger.Info(logging.DestinationHTTP,
-				"HTTP_API_KEK_FILE is not configured; the application database's key-encryption key will be "+
-					"generated once and wrapped under the HTCondor signing keys. Set HTTP_API_KEK_FILE only to "+
+				knobs.KEKFile.Name()+" is not configured; the application database's key-encryption key will be "+
+					"generated once and wrapped under the HTCondor signing keys. Set it only to "+
 					"supply the key from a file staged out-of-band instead.",
 			)
 		}
@@ -1075,7 +1075,7 @@ func loadSubmitFileLines(cfg *config.Config, k config.StringKnob) string {
 // - Port: appended if non-standard for the protocol
 func loadHTTPBaseURL(cfg *config.Config, listenAddr string, useTLS bool) string {
 	// Check for explicit base URL configuration
-	if baseURL, ok := cfg.Get("HTTP_API_BASE_URL"); ok && baseURL != "" {
+	if baseURL, ok := cfg.Get(knobs.BaseURL.Name()); ok && baseURL != "" {
 		return strings.TrimSuffix(baseURL, "/")
 	}
 
@@ -2342,13 +2342,13 @@ func flagWasSet(name string) bool {
 func getHTTPConfig(cfg *config.Config, logger *logging.Logger) (listenAddrResult, mcpListenAddrResult, tlsCertFile, tlsKeyFile, tlsCACertFile string) {
 	listenAddrResult = *listenAddr
 	if !flagWasSet("listen") {
-		addr, ok := cfg.Get("HTTP_API_LISTEN_ADDR")
+		addr, ok := cfg.Get(knobs.ListenAddr.Name())
 		if !ok || strings.TrimSpace(addr) == "" {
 			//nolint:staticcheck // SA1019: honoring a setting an operator may still have set
 			if alias := knobs.Listen.Get(cfg); strings.TrimSpace(alias) != "" {
 				addr, ok = alias, true
 				logger.Warn(logging.DestinationHTTP,
-					"HTTP_API_LISTEN is an alias; the setting is named HTTP_API_LISTEN_ADDR",
+					"HTTP_API_LISTEN is an alias; the setting is named "+knobs.ListenAddr.Name(),
 					"address", strings.TrimSpace(alias))
 			}
 		}
@@ -2527,7 +2527,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	userHeaderFromConfig, uidDomain, trustDomain := getUserHeaderConfig(cfg)
 
 	// Get optional signing key path - default to SEC_TOKEN_POOL_SIGNING_KEY_FILE
-	signingKeyPath, ok := cfg.Get("HTTP_API_SIGNING_KEY")
+	signingKeyPath, ok := cfg.Get(knobs.SigningKey.Name())
 	if !ok || signingKeyPath == "" {
 		signingKeyPath, _ = cfg.Get("SEC_TOKEN_POOL_SIGNING_KEY_FILE")
 	}
@@ -4704,7 +4704,7 @@ func loadPingInterval(cfg *config.Config, logger *logging.Logger) time.Duration 
 // construction. Returning "" rather than a guess is what lets that
 // fallback happen.
 func publicBaseURL(cfg *config.Config) string {
-	v, ok := cfg.Get("HTTP_API_BASE_URL")
+	v, ok := cfg.Get(knobs.BaseURL.Name())
 	if !ok {
 		return ""
 	}
