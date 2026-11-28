@@ -109,11 +109,12 @@ that are easy to get wrong:
 Refresh tokens are stored in the server's application database, in
 `connector_credentials`, keyed by user and connector.
 
-**Seal them.** With `HTTP_API_KEK_FILE` set, stored values are
-encrypted under that key; without it they sit in the database in
-plaintext, as every other secret on such a deployment does, and
-startup says so. A database holding users' Google refresh tokens is
-worth the one `openssl rand -hex 32`.
+**Seal them.** Stored values are encrypted under the database KEK,
+which the server wraps under the HTCondor signing keys or derives from
+`HTTP_API_KEK_FILE` (see [Sealed secrets](index.md#sealed-secrets)).
+With neither a readable signing key nor a KEK file they sit in the
+database in plaintext, as every other secret on such a deployment does,
+and startup says so.
 
 `HTTP_API_CONNECTOR_PREFIX` (default `webapi`) is the prefix of the
 credd service names — the `webapi-builtin-gdrive` in a submit file's

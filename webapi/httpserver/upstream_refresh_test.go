@@ -23,7 +23,7 @@ func upstreamStore(t *testing.T, sealed bool) *upstreamRefreshStore {
 		if err := os.WriteFile(kekPath, mustRand32(t), 0o600); err != nil {
 			t.Fatalf("write kek: %v", err)
 		}
-		sealer, _, err := setupSealer(context.Background(), db, kekPath, logger)
+		sealer, _, err := setupSealer(context.Background(), db, kekPath, nil, logger)
 		if err != nil {
 			t.Fatalf("setupSealer: %v", err)
 		}

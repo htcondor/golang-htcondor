@@ -225,8 +225,8 @@ type Handler struct {
 	db *sql.DB
 
 	// sealer envelope-encrypts long-lived secrets (RSA / HMAC) in
-	// the unified DB. Non-nil only when the operator configured
-	// HTTP_API_KEK_FILE; nil disables encryption and the storage
+	// the unified DB. Non-nil when there is a KEK (HTTP_API_KEK_FILE,
+	// or a readable HTCondor signing key); nil disables encryption and the storage
 	// helpers fall back to plaintext mode (back-compat with the
 	// pre-KEK schema). Set once in NewHandler after migration; the
 	// underlying AES-GCM is goroutine-safe.
@@ -1111,10 +1111,12 @@ type HandlerConfig struct {
 	// the KEY BYTES never do (HTCondor treats config values as
 	// public).
 	//
-	// Empty disables encryption: secrets are stored in plaintext as
-	// before. When set, the file must contain exactly 32 raw bytes
-	// or a 32-byte hex string and must be 0600/0400. See
-	// httpserver/appdb/seal for the design.
+	// Optional. Empty means the database KEK is a random key wrapped
+	// under the HTCondor signing keys (SEC_PASSWORD_DIRECTORY and
+	// SigningKeyPath); with no readable signing key either, secrets
+	// are stored in plaintext. When set, the file must contain
+	// exactly 32 raw bytes or a 32-byte hex string and must be
+	// 0600/0400. See setupSealer and httpserver/appdb/seal.
 	KEKFilePath string
 
 	// OAuth2DBPath is a deprecated alias for DBPath kept so existing
@@ -1185,7 +1187,8 @@ type HandlerConfig struct {
 	SSHGatewayIssuer string
 	// SSHHostKeyFile and SSHCAKeyFile point at operator-staged private
 	// keys. Empty means generate and keep them sealed in the
-	// application database, which needs HTTP_API_KEK_FILE. The key
+	// application database, which needs a KEK (HTTP_API_KEK_FILE or a
+	// readable HTCondor signing key). The key
 	// bytes deliberately have no environment variable: /proc/<pid>/environ
 	// and crash dumps both leak the environment, a secret volume does not.
 	SSHHostKeyFile string
@@ -2257,21 +2260,29 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.db = appDB
 	logger.Info(logging.DestinationHTTP, "Unified application database opened", "path", dbPath)
 
-	// Construct the envelope-encryption sealer if a KEK file is
-	// configured. setupSealer reads the master KEK from disk, derives
-	// the DB-instance key via HKDF + a salt persisted in kek_metadata,
-	// then walks the sealable rows and encrypts any plaintext that
-	// pre-dates the encryption switch. Idempotent: rows that already
-	// have a non-null DEK are left alone.
+	// Construct the envelope-encryption sealer. The DB-instance KEK
+	// comes from HTTP_API_KEK_FILE when it is set, and otherwise from a
+	// random key wrapped under the HTCondor signing keys; see
+	// setupSealer for every case. It then walks the sealable rows and
+	// encrypts any plaintext that pre-dates the encryption switch.
+	// Idempotent: rows that already have a non-null DEK are left alone.
 	//
-	// When KEKFilePath is empty the sealer stays nil and the storage
-	// helpers fall back to plaintext (back-compat).
+	// With neither a KEK file nor a readable signing key the sealer
+	// stays nil and the storage helpers fall back to plaintext.
+	sealKeys := dbKEKSigningKeys(cfg.HTCondorConfig, cfg.SigningKeyPath, logger)
 	sealCtx, sealCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	sealer, migrated, err := setupSealer(sealCtx, h.db, cfg.KEKFilePath, logger)
+	sealer, migrated, err := setupSealer(sealCtx, h.db, cfg.KEKFilePath, sealKeys, logger)
 	sealCancel()
 	if err != nil {
 		_ = appDB.Close()
 		return nil, fmt.Errorf("KEK setup: %w", err)
+	}
+	if sealer == nil {
+		logger.Warn(logging.DestinationHTTP,
+			"No key-encryption key: HTTP_API_KEK_FILE is not set and no HTCondor signing key is readable "+
+				"(SEC_PASSWORD_DIRECTORY, HTTP_API_SIGNING_KEY). Long-lived secrets (RSA signing keys, HMAC "+
+				"GlobalSecrets, stored tokens) are kept in the application database in plaintext. Make a "+
+				"signing key readable, or set HTTP_API_KEK_FILE to a 32-byte key staged out-of-band, to seal them.")
 	}
 	mode, err := ParseUpstreamRefreshMode(cfg.UpstreamRefresh)
 	if err != nil {
@@ -2293,6 +2304,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		h.sealer = sealer
 		logger.Info(logging.DestinationHTTP, "Envelope encryption enabled",
 			"kek_file", cfg.KEKFilePath,
+			"signing_keys", describeKeyNames(kekIDs(sealKeys)),
 			"rows_migrated", migrated,
 		)
 	}

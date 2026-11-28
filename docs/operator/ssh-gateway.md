@@ -88,15 +88,16 @@ invalidates every certificate it signed. They come from, in order:
    `fsGroup` mount turns 0400 into 0440. Passphrase-protected keys are refused
    with an error saying how to strip it.
 2. Otherwise the daemon generates one and keeps it **sealed in the application
-   database**, which requires `HTTP_API_KEK_FILE`.
+   database**, which requires a database KEK: a readable HTCondor signing key,
+   or `HTTP_API_KEK_FILE` (see [Sealed secrets](index.md#sealed-secrets)).
 
 There is deliberately no setting carrying the key bytes themselves:
 `/proc/<pid>/environ` and crash dumps both leak the environment, and HTCondor
 configuration is public to anyone who can run `condor_config_val`.
 
 A stored key that cannot be decrypted is a **startup error**, never silently
-replaced — the usual cause is a swapped `HTTP_API_KEK_FILE`, which is
-recoverable, while a new host key is indistinguishable from an attack. Enabling
+replaced — the usual cause is a swapped `HTTP_API_KEK_FILE` or signing key,
+which is recoverable, while a new host key is indistinguishable from an attack. Enabling
 the gateway with neither a key file nor a KEK is also a startup error rather
 than a port that quietly is not there.
 

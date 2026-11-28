@@ -195,7 +195,8 @@ func Resolve(ctx context.Context, p Purpose, o Options) (*Key, error) {
 	if o.DB == nil || o.Sealer == nil {
 		return nil, fmt.Errorf(
 			"%s is unavailable: set %s to a private key staged by your secrets mechanism, "+
-				"or configure HTTP_API_KEK_FILE so the key can be generated and stored sealed in the "+
+				"or give the server a key-encryption key (a readable HTCondor signing key, or "+
+				"HTTP_API_KEK_FILE) so the key can be generated and stored sealed in the "+
 				"application database: %w",
 			p.describe(), p.configKnob(), ErrNoKeyStore)
 	}
