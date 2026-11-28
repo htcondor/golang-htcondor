@@ -3907,6 +3907,119 @@
         }
       }
     },
+    "/jobs/{jobId}/match-analysis": {
+      "get": {
+        "summary": "Why a job is or is not matching slots",
+        "description": "Decomposes the job's Requirements into predicates that can be evaluated independently, evaluates each against every slot the collector reports, and counts the outcomes per predicate. full_matches is how many slots satisfy the whole expression; a predicate whose matched count is zero is the one to look at, and narrowing_predicate_index points at the predicate that on its own excludes the most slots that would otherwise have matched. It is -1 when nothing is narrowing, or when no single predicate is uniquely worst. This is a real query against the pool rather than a lookup: the collector read is cached for about thirty seconds, the first uncached call on a large pool is heavy, and the analysis is bounded at thirty seconds -- request it on a gesture rather than on a timer. The job is read with the same scope as GET /jobs/{jobId}, so someone else's job is a 404.",
+        "operationId": "getJobMatchAnalysis",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "live",
+                "archive"
+              ]
+            },
+            "description": "Where to read the job from. live, the default, reads the queue. archive reads the history, which runs the analysis for a job that has already finished or been removed against the pool as it is now. Any other value is a 400."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The analysis.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job_references": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Slot attributes the Requirements expression refers to, across every predicate."
+                    },
+                    "total_slots": {
+                      "type": "integer"
+                    },
+                    "full_matches": {
+                      "type": "integer",
+                      "description": "Slots satisfying the whole expression at once."
+                    },
+                    "predicates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "description": "Position in predicates; what narrowing_predicate_index refers to."
+                          },
+                          "source": {
+                            "type": "string",
+                            "description": "The predicate as written, taken from the job's Requirements."
+                          },
+                          "matched": {
+                            "type": "integer"
+                          },
+                          "not_matched": {
+                            "type": "integer"
+                          },
+                          "undefined": {
+                            "type": "integer",
+                            "description": "Slots where the predicate evaluated to UNDEFINED, usually one that does not advertise the attribute at all."
+                          },
+                          "error": {
+                            "type": "integer",
+                            "description": "Slots where it evaluated to ERROR, which in ClassAd semantics is a type mismatch rather than a missing attribute. Counted apart from undefined because the two say different things about why nothing matched."
+                          }
+                        }
+                      }
+                    },
+                    "narrowing_predicate_index": {
+                      "type": "integer",
+                      "description": "Index into predicates, or -1."
+                    }
+                  },
+                  "required": [
+                    "total_slots",
+                    "full_matches",
+                    "predicates",
+                    "narrowing_predicate_index"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The job id or the source could not be read."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "404": {
+            "description": "No such job, or not one this caller may read."
+          },
+          "500": {
+            "description": "The job could not be queried, or the analysis failed."
+          },
+          "503": {
+            "description": "No collector is configured, so there are no slots to analyse against."
+          }
+        }
+      }
+    },
     "/batches/{batchId}": {
       "get": {
         "summary": "A batch: one row of the jobs page, over its whole life",

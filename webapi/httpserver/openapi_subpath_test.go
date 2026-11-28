@@ -20,10 +20,15 @@ import (
 // passes without being looked at.
 //
 // That is how four endpoints came to be reachable, used, and absent
-// from the document with nothing complaining: match-analysis, which
-// user/jobs.md now tells people to call for a job that never starts;
-// log; peek; and warm. A client generated from openapi.json can reach
-// none of them.
+// from the document with nothing complaining: match-analysis, log, peek
+// and warm. A client generated from openapi.json could reach none of
+// them.
+//
+// match-analysis is now IN the document, which is what the frozen list
+// in openapi_routes_test.go says each prose-only route is for -- "a
+// path to add to openapi.json or a paragraph to stop promising". A
+// paragraph in user/jobs.md now tells people to call it for a job that
+// never starts, so the promise was the one to keep. Three left.
 //
 // warm was found by this test rather than by the reading that prompted
 // it, which is the argument for having it: three were visible to
@@ -50,10 +55,9 @@ import (
 // openapi.json means striking it from here, and this fails in both
 // directions.
 var jobSubpathsNotInOpenAPI = map[string]string{
-	"match-analysis": "why a job is not matching any slot; documented in user/jobs.md",
-	"log":            "the job's event log",
-	"peek":           "output of a job while it is still running",
-	"warm":           "opens the ssh-to-job transport ahead of a connection",
+	"log":  "the job's event log",
+	"peek": "output of a job while it is still running",
+	"warm": "opens the ssh-to-job transport ahead of a connection",
 }
 
 func TestHandDispatchedJobSubpathsAreDocumented(t *testing.T) {
