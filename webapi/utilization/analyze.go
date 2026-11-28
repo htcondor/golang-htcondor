@@ -648,7 +648,22 @@ func memorySample(j *Job) (memoryJob, bool) {
 	case j.Status == statusCompleted && j.MemoryUsage.OK():
 		mj.peak = j.MemoryUsage.V()
 	case j.Status == statusRemoved && j.ExceededMemory:
-		mj.peak = max(orZero(j.MemoryUsage), start.V())
+		// A lower bound: what it used before it was stopped, and the
+		// request it started at. Either may be unknown -- a job that
+		// climbed a ladder never has its start (see startMemory) -- and
+		// an unknown one is NaN, which max would carry into every figure
+		// built on this sample and on into a response that cannot be
+		// encoded. With neither known nothing is known of its peak.
+		switch {
+		case j.MemoryUsage.OK() && start.OK():
+			mj.peak = max(j.MemoryUsage.V(), start.V())
+		case j.MemoryUsage.OK():
+			mj.peak = j.MemoryUsage.V()
+		case start.OK():
+			mj.peak = start.V()
+		default:
+			return memoryJob{}, false
+		}
 		mj.atLeast = true
 	default:
 		return memoryJob{}, false
