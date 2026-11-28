@@ -139,7 +139,12 @@ func NewVocab(kws []oracle.Keyword) *Vocab {
 	v := &Vocab{byUniverse: map[string][]vocabEntry{}, Skipped: map[string]string{}}
 	seen := map[string]bool{}
 	var entries []vocabEntry
-	for _, kw := range kws {
+	// The table first, then the commands that have no row in it; see
+	// nonTableKeywords. Appending to a fresh slice keeps the caller's.
+	all := make([]oracle.Keyword, 0, len(kws)+len(nonTableKeywords))
+	all = append(all, kws...)
+	all = append(all, nonTableKeywords...)
+	for _, kw := range all {
 		switch {
 		case kw.Key == "":
 			continue
@@ -416,6 +421,11 @@ var byName = map[string]func(*stream) string{
 	"kill_sig_timeout":    seconds,
 	"job_lease_duration":  seconds,
 	"job_max_vacate_time": seconds,
+
+	// --- organized output: a relative path that stays below its base,
+	// since one that climbs out is refused by both parsers and would
+	// compare only the refusal ---
+	"organized_output_pattern": enum("out/$(ProcId)", "$(ClusterId)/$(ProcId)", "a/b", "runs/$(JobId)"),
 
 	// --- grid ---
 	"grid_resource":                     gridResource,
