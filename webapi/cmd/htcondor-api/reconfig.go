@@ -700,6 +700,11 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.TemplateGlobalPath.Knob),
 	fromKnob(knobs.UpstreamRefresh.Knob),
 
+	// Tracing. Restart-required: the TracerProvider, the HTTP span
+	// middleware and the dbrpc trace option are installed at startup.
+	fromKnob(knobs.OTelEndpoint.Knob),
+	fromKnob(knobs.OTelSampleRatio.Knob),
+
 	// Placement onboarding, read when the handler is built.
 	fromKnob(knobs.PlacementIdentityClaims.Knob),
 	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
