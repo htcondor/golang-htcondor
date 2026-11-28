@@ -2544,20 +2544,20 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 
 	// Site branding. Every one of these is optional; unset leaves the
 	// web UI exactly as it ships. See webapi/httpserver/branding.go.
-	webuiSiteName, _ := cfg.Get("HTTP_API_WEBUI_SITE_NAME")
-	webuiSiteTagline, _ := cfg.Get("HTTP_API_WEBUI_SITE_TAGLINE")
-	webuiFooterLogos, _ := cfg.Get("HTTP_API_WEBUI_FOOTER_LOGOS")
-	webuiBrandingDir, _ := cfg.Get("HTTP_API_WEBUI_BRANDING_DIR")
-	webuiCustomCSS, _ := cfg.Get("HTTP_API_WEBUI_CUSTOM_CSS")
-	webuiFavicon, _ := cfg.Get("HTTP_API_WEBUI_FAVICON")
+	webuiSiteName, _ := cfg.Get(knobs.WebUISiteName.Name())
+	webuiSiteTagline, _ := cfg.Get(knobs.WebUISiteTagline.Name())
+	webuiFooterLogos, _ := cfg.Get(knobs.WebUIFooterLogos.Name())
+	webuiBrandingDir, _ := cfg.Get(knobs.WebUIBrandingDir.Name())
+	webuiCustomCSS, _ := cfg.Get(knobs.WebUICustomCSS.Name())
+	webuiFavicon, _ := cfg.Get(knobs.WebUIFavicon.Name())
 
 	// The site's policy pages, served at /privacy and /terms. Unset
 	// serves neither and puts no link in the footer; a policy page
 	// nobody has written is worse than none. See httpserver/policy.go.
-	webuiPrivacyFile, _ := cfg.Get("HTTP_API_WEBUI_PRIVACY_FILE")
-	webuiPrivacyURL, _ := cfg.Get("HTTP_API_WEBUI_PRIVACY_URL")
-	webuiTermsFile, _ := cfg.Get("HTTP_API_WEBUI_TERMS_FILE")
-	webuiTermsURL, _ := cfg.Get("HTTP_API_WEBUI_TERMS_URL")
+	webuiPrivacyFile, _ := cfg.Get(knobs.WebUIPrivacyFile.Name())
+	webuiPrivacyURL, _ := cfg.Get(knobs.WebUIPrivacyURL.Name())
+	webuiTermsFile, _ := cfg.Get(knobs.WebUITermsFile.Name())
+	webuiTermsURL, _ := cfg.Get(knobs.WebUITermsURL.Name())
 
 	// Superuser mode is gated on its own group, not on the admin-UI group:
 	// reading the admin pages and acting as any user on the access point are

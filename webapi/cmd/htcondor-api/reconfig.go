@@ -344,27 +344,27 @@ var reconfigParams = []reconfigParam{
 	// restart. The file-valued ones are re-checked, so a path that was
 	// wrong at startup starts working here.
 	{
-		name:  "HTTP_API_WEBUI_SITE_NAME",
+		name:  knobs.WebUISiteName.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUISiteName(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_SITE_TAGLINE",
+		name:  knobs.WebUISiteTagline.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUISiteTagline(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_FOOTER_LOGOS",
+		name:  knobs.WebUIFooterLogos.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIFooterLogos(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_BRANDING_DIR",
+		name:  knobs.WebUIBrandingDir.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIBrandingDir(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_CUSTOM_CSS",
+		name:  knobs.WebUICustomCSS.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUICustomCSS(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_FAVICON",
+		name:  knobs.WebUIFavicon.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIFavicon(v) },
 	},
 	// The site's policy pages. Reloadable on the same terms: the
@@ -372,19 +372,19 @@ var reconfigParams = []reconfigParam{
 	// correcting a sentence does not need a restart -- and neither
 	// does one turning a page on for the first time.
 	{
-		name:  "HTTP_API_WEBUI_PRIVACY_FILE",
+		name:  knobs.WebUIPrivacyFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIPrivacyFile(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_PRIVACY_URL",
+		name:  knobs.WebUIPrivacyURL.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUIPrivacyURL(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_TERMS_FILE",
+		name:  knobs.WebUITermsFile.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUITermsFile(v) },
 	},
 	{
-		name:  "HTTP_API_WEBUI_TERMS_URL",
+		name:  knobs.WebUITermsURL.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetWebUITermsURL(v) },
 	},
 	// Membership only: superuser mode is built at startup, so this cannot

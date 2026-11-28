@@ -72,7 +72,12 @@ func (d policyDoc) configured() bool {
 // policy lives, and quietly publishing the other one because the first
 // had a typo is how a site ends up pointing at the wrong document. It
 // warns and serves neither.
-func (s *brandingState) resolvePolicy(prefix, file, rawURL, path string, def func() []byte) policyDoc {
+// fileKey and urlKey are the two settings' real names, passed in rather
+// than built from a shared stem. A stem produced names like
+// HTTP_API_WEBUI_PRIVACY that no setting has: they read as settings in
+// a warning, and the knob inventory counted them among the undeclared
+// settings, where they could never be declared.
+func (s *brandingState) resolvePolicy(fileKey, urlKey, file, rawURL, path string, def func() []byte) policyDoc {
 	doc := policyDoc{title: policyTitle(path)}
 	file = strings.TrimSpace(file)
 	rawURL = strings.TrimSpace(rawURL)
@@ -83,7 +88,7 @@ func (s *brandingState) resolvePolicy(prefix, file, rawURL, path string, def fun
 		doc.link = path
 	case file != "":
 		if fi, err := os.Stat(file); err != nil || fi.IsDir() {
-			s.warn(prefix+"_FILE is not a readable file; the page will not be served",
+			s.warn(fileKey+" is not a readable file; the page will not be served",
 				"path", file, "error", err)
 			return policyDoc{title: doc.title}
 		}
@@ -91,7 +96,7 @@ func (s *brandingState) resolvePolicy(prefix, file, rawURL, path string, def fun
 		doc.link = path
 	case rawURL != "":
 		if !webui.PolicyURLOK(rawURL) {
-			s.warn(prefix+"_URL is not a site-relative or http(s) URL; the page will not be served",
+			s.warn(urlKey+" is not a site-relative or http(s) URL; the page will not be served",
 				"url", rawURL)
 			return policyDoc{title: doc.title}
 		}
@@ -102,7 +107,7 @@ func (s *brandingState) resolvePolicy(prefix, file, rawURL, path string, def fun
 	}
 
 	if file != "" && rawURL != "" {
-		s.warn(prefix+"_FILE and "+prefix+"_URL are both set; serving the file and ignoring the URL",
+		s.warn(fileKey+" and "+urlKey+" are both set; serving the file and ignoring the URL",
 			"path", file, "url", rawURL)
 	}
 	// An operator who published a template still saying [CONTACT EMAIL]
@@ -110,7 +115,7 @@ func (s *brandingState) resolvePolicy(prefix, file, rawURL, path string, def fun
 	// they already know what it was meant to say.
 	if body, err := s.policyMarkdown(doc); err == nil {
 		if ph := webui.FindPlaceholders(body); len(ph) > 0 {
-			s.warn(prefix+" still contains template placeholders that an operator is expected to replace",
+			s.warn("the document named by "+fileKey+" still contains template placeholders that an operator is expected to replace",
 				"placeholders", strings.Join(ph, " "))
 		}
 	}

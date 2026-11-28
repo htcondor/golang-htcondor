@@ -2049,6 +2049,125 @@ knobs:
       before its last "@", in UID_DOMAIN. Unset suggests nothing.
 
 
+  # Site branding. Every one is optional; unset leaves the web UI
+  # exactly as it ships, and all of them reload on SIGHUP.
+  - name: HTTP_API_WEBUI_SITE_NAME
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      What the pages call this access point.
+
+  - name: HTTP_API_WEBUI_SITE_TAGLINE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A line under the name, for whatever a site wants said beside it.
+
+  - name: HTTP_API_WEBUI_FOOTER_LOGOS
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      The footer's institutional band, as a JSON array of objects with
+      src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW
+      band; an empty array removes it entirely, which is the way to
+      have no band rather than somebody else's.
+
+  - name: HTTP_API_WEBUI_BRANDING_DIR
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A directory of the site's images, served read-only under
+      /branding/. Only image types are served from it.
+
+  - name: HTTP_API_WEBUI_CUSTOM_CSS
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      A stylesheet served at /branding.css and loaded after the app's
+      own, so the --color-brand-* custom properties can be redefined.
+
+  - name: HTTP_API_WEBUI_FAVICON
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Web UI branding
+        url: branding.md
+    doc: >
+      URL for the browser tab icon.
+
+  - name: HTTP_API_WEBUI_PRIVACY_FILE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      A Markdown privacy policy, served at /privacy. The literal
+      "default" serves the shipped template. Unset serves no page and
+      puts no link in the footer: a policy page nobody has written is
+      worse than none. An unreadable file does NOT fall through to the
+      URL below -- the two say different things about where a site's
+      policy lives, and publishing the other one because the first had
+      a typo is how a site ends up pointing at the wrong document. It
+      warns and serves neither.
+
+  - name: HTTP_API_WEBUI_PRIVACY_URL
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      Where /privacy redirects instead, for a site whose policy lives
+      elsewhere. Site-relative or http(s); the file above wins when
+      both are set.
+
+  - name: HTTP_API_WEBUI_TERMS_FILE
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      A Markdown terms document, served at /terms. As for the privacy
+      file above, including that an unreadable one serves nothing
+      rather than falling through to the URL.
+
+  - name: HTTP_API_WEBUI_TERMS_URL
+    type: string
+    default: ""
+    scope: reconfig
+    see:
+      - text: Policy pages
+        url: branding.md#policy-pages
+    doc: >
+      Where /terms redirects instead. As for the privacy URL above.
+
+
 # Families: one group of parameters per named instance, with the name
 # folded into the middle of the parameter. The generator emits a
 # constructor taking the instance name and one accessor per setting, so

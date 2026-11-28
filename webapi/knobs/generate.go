@@ -541,6 +541,7 @@ var initialisms = map[string]string{
 	"CCB":      "CCB",  // HTCondor's connection broker
 	"CIMD":     "CIMD", // client ID metadata document, an OAuth2 client registration mechanism
 	"CPUS":     "CPUs", // two words the configuration spells as one
+	"CSS":      "CSS",
 	"DB":       "DB",
 	"DBMIRROR": "DBMirror", // two words the configuration spells as one
 	"DCR":      "DCR",      // dynamic client registration, the other one

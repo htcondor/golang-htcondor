@@ -1757,6 +1757,101 @@ the web interface answer to its own gate rather than the MCP one.
 
 See [Authorization groups](auth.md#authorization-groups).
 
+### `HTTP_API_WEBUI_BRANDING_DIR`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A directory of the site's images, served read-only under /branding/.
+Only image types are served from it.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_CUSTOM_CSS`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A stylesheet served at /branding.css and loaded after the app's own,
+so the --color-brand-* custom properties can be redefined.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_FAVICON`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+URL for the browser tab icon.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_FOOTER_LOGOS`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The footer's institutional band, as a JSON array of objects with src,
+alt and href. Unset keeps the shipped CHTC/Morgridge/UW band; an empty
+array removes it entirely, which is the way to have no band rather
+than somebody else's.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_PRIVACY_FILE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A Markdown privacy policy, served at /privacy. The literal "default"
+serves the shipped template. Unset serves no page and puts no link in
+the footer: a policy page nobody has written is worse than none. An
+unreadable file does NOT fall through to the URL below -- the two say
+different things about where a site's policy lives, and publishing the
+other one because the first had a typo is how a site ends up pointing
+at the wrong document. It warns and serves neither.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_PRIVACY_URL`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Where /privacy redirects instead, for a site whose policy lives
+elsewhere. Site-relative or http(s); the file above wins when both are
+set.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_SITE_NAME`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+What the pages call this access point.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_SITE_TAGLINE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A line under the name, for whatever a site wants said beside it.
+
+See [Web UI branding](branding.md).
+
+### `HTTP_API_WEBUI_TERMS_FILE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+A Markdown terms document, served at /terms. As for the privacy file
+above, including that an unreadable one serves nothing rather than
+falling through to the URL.
+
+See [Policy pages](branding.md#policy-pages).
+
+### `HTTP_API_WEBUI_TERMS_URL`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Where /terms redirects instead. As for the privacy URL above.
+
+See [Policy pages](branding.md#policy-pages).
+
 ### `HTTP_API_WRITE_TIMEOUT`
 
 **Duration.** Default `30s`. Changing it needs a restart.
@@ -1780,13 +1875,6 @@ each one.
 | `HTTP_API_SIGNING_KEY` | Pool signing key for minting per-request tokens. Defaults to `SEC_TOKEN_POOL_SIGNING_KEY_FILE`. |
 | `HTTP_API_KEK_FILE` | Optional. Path to a master Key Encryption Key (32 raw bytes or 64-char hex; mode 0600/0400) to seal the database's secrets with. Unset, the server generates the database key itself and wraps it under the HTCondor signing keys; see [Sealed secrets](index.md#sealed-secrets). Generate a file with `openssl rand -hex 32 > <path> && chmod 0600 <path>`. |
 | `HTTP_API_WEBUI_ADMIN_GROUP` | Comma-separated group(s) whose members can reach the admin pages. Unset disables the admin UI. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_SITE_NAME` / `HTTP_API_WEBUI_SITE_TAGLINE` | What the pages call this access point. Reloaded on SIGHUP. See [Web UI branding](branding.md). |
-| `HTTP_API_WEBUI_FOOTER_LOGOS` | JSON array of `{"src", "alt", "href"}` for the footer's institutional band. Unset keeps the shipped CHTC/Morgridge/UW band; `[]` removes it. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_BRANDING_DIR` | Directory of the site's images, served read-only under `/branding/`. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_CUSTOM_CSS` | Stylesheet served at `/branding.css` and loaded after the app's own, so `--color-brand-*` can be redefined. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_FAVICON` | URL for the browser tab icon. Reloaded on SIGHUP. |
-| `HTTP_API_WEBUI_PRIVACY_FILE` / `HTTP_API_WEBUI_TERMS_FILE` | Markdown policy documents, served at `/privacy` and `/terms`. The literal `default` serves the shipped template. Unset serves no page and puts no link in the footer. Reloaded on SIGHUP. See [Policy pages](branding.md#policy-pages). |
-| `HTTP_API_WEBUI_PRIVACY_URL` / `HTTP_API_WEBUI_TERMS_URL` | Where those paths redirect instead, for a site whose policy lives elsewhere. The file wins when both are set. Reloaded on SIGHUP. |
 | `HTTP_API_SITE_APPS_DIR` | Directory of `<id>.zip` site-app bundles and their `<id>.yaml` policy files. Unset disables site apps entirely. See [Site apps](site-apps.md). |
 | `HTTP_API_SITE_APPS_RELOAD_INTERVAL` | How often that directory is rescanned, as a Go duration. Default one minute. |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated group(s) whose members land in their site app rather than the dashboard, with the console navigation collapsed. Presentation only; it restricts nothing. Reloaded on SIGHUP. See [Site apps](site-apps.md#app-only-sessions). |

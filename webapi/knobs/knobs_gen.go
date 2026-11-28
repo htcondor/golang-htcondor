@@ -1575,6 +1575,90 @@ var WebUIAccessGroups = config.DefineString("HTTP_API_WEBUI_ACCESS_GROUPS", "", 
 var WebUIAccessUsers = config.DefineString("HTTP_API_WEBUI_ACCESS_USERS", "", config.Reconfig,
 	"Users who may log in to the web interface, named individually rather than through a group. Identities are compared as for HTTP_API_MCP_ACCESS_USERS. Naming somebody here is enough to make the web interface answer to its own gate rather than the MCP one. See \"Authorization groups\" in the operator guide.")
 
+// WebUIBrandingDir is HTTP_API_WEBUI_BRANDING_DIR.
+//
+// A directory of the site's images, served read-only under /branding/.
+// Only image types are served from it. See "Web UI branding" in the
+// operator guide.
+var WebUIBrandingDir = config.DefineString("HTTP_API_WEBUI_BRANDING_DIR", "", config.Reconfig,
+	"A directory of the site's images, served read-only under /branding/. Only image types are served from it. See \"Web UI branding\" in the operator guide.")
+
+// WebUICustomCSS is HTTP_API_WEBUI_CUSTOM_CSS.
+//
+// A stylesheet served at /branding.css and loaded after the app's own,
+// so the --color-brand-* custom properties can be redefined. See "Web
+// UI branding" in the operator guide.
+var WebUICustomCSS = config.DefineString("HTTP_API_WEBUI_CUSTOM_CSS", "", config.Reconfig,
+	"A stylesheet served at /branding.css and loaded after the app's own, so the --color-brand-* custom properties can be redefined. See \"Web UI branding\" in the operator guide.")
+
+// WebUIFavicon is HTTP_API_WEBUI_FAVICON.
+//
+// URL for the browser tab icon. See "Web UI branding" in the operator
+// guide.
+var WebUIFavicon = config.DefineString("HTTP_API_WEBUI_FAVICON", "", config.Reconfig,
+	"URL for the browser tab icon. See \"Web UI branding\" in the operator guide.")
+
+// WebUIFooterLogos is HTTP_API_WEBUI_FOOTER_LOGOS.
+//
+// The footer's institutional band, as a JSON array of objects with
+// src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW band;
+// an empty array removes it entirely, which is the way to have no band
+// rather than somebody else's. See "Web UI branding" in the operator
+// guide.
+var WebUIFooterLogos = config.DefineString("HTTP_API_WEBUI_FOOTER_LOGOS", "", config.Reconfig,
+	"The footer's institutional band, as a JSON array of objects with src, alt and href. Unset keeps the shipped CHTC/Morgridge/UW band; an empty array removes it entirely, which is the way to have no band rather than somebody else's. See \"Web UI branding\" in the operator guide.")
+
+// WebUIPrivacyFile is HTTP_API_WEBUI_PRIVACY_FILE.
+//
+// A Markdown privacy policy, served at /privacy. The literal "default"
+// serves the shipped template. Unset serves no page and puts no link
+// in the footer: a policy page nobody has written is worse than none.
+// An unreadable file does NOT fall through to the URL below -- the two
+// say different things about where a site's policy lives, and
+// publishing the other one because the first had a typo is how a site
+// ends up pointing at the wrong document. It warns and serves neither.
+// See "Policy pages" in the operator guide.
+var WebUIPrivacyFile = config.DefineString("HTTP_API_WEBUI_PRIVACY_FILE", "", config.Reconfig,
+	"A Markdown privacy policy, served at /privacy. The literal \"default\" serves the shipped template. Unset serves no page and puts no link in the footer: a policy page nobody has written is worse than none. An unreadable file does NOT fall through to the URL below -- the two say different things about where a site's policy lives, and publishing the other one because the first had a typo is how a site ends up pointing at the wrong document. It warns and serves neither. See \"Policy pages\" in the operator guide.")
+
+// WebUIPrivacyURL is HTTP_API_WEBUI_PRIVACY_URL.
+//
+// Where /privacy redirects instead, for a site whose policy lives
+// elsewhere. Site-relative or http(s); the file above wins when both
+// are set. See "Policy pages" in the operator guide.
+var WebUIPrivacyURL = config.DefineString("HTTP_API_WEBUI_PRIVACY_URL", "", config.Reconfig,
+	"Where /privacy redirects instead, for a site whose policy lives elsewhere. Site-relative or http(s); the file above wins when both are set. See \"Policy pages\" in the operator guide.")
+
+// WebUISiteName is HTTP_API_WEBUI_SITE_NAME.
+//
+// What the pages call this access point. See "Web UI branding" in the
+// operator guide.
+var WebUISiteName = config.DefineString("HTTP_API_WEBUI_SITE_NAME", "", config.Reconfig,
+	"What the pages call this access point. See \"Web UI branding\" in the operator guide.")
+
+// WebUISiteTagline is HTTP_API_WEBUI_SITE_TAGLINE.
+//
+// A line under the name, for whatever a site wants said beside it. See
+// "Web UI branding" in the operator guide.
+var WebUISiteTagline = config.DefineString("HTTP_API_WEBUI_SITE_TAGLINE", "", config.Reconfig,
+	"A line under the name, for whatever a site wants said beside it. See \"Web UI branding\" in the operator guide.")
+
+// WebUITermsFile is HTTP_API_WEBUI_TERMS_FILE.
+//
+// A Markdown terms document, served at /terms. As for the privacy file
+// above, including that an unreadable one serves nothing rather than
+// falling through to the URL. See "Policy pages" in the operator
+// guide.
+var WebUITermsFile = config.DefineString("HTTP_API_WEBUI_TERMS_FILE", "", config.Reconfig,
+	"A Markdown terms document, served at /terms. As for the privacy file above, including that an unreadable one serves nothing rather than falling through to the URL. See \"Policy pages\" in the operator guide.")
+
+// WebUITermsURL is HTTP_API_WEBUI_TERMS_URL.
+//
+// Where /terms redirects instead. As for the privacy URL above. See
+// "Policy pages" in the operator guide.
+var WebUITermsURL = config.DefineString("HTTP_API_WEBUI_TERMS_URL", "", config.Reconfig,
+	"Where /terms redirects instead. As for the privacy URL above. See \"Policy pages\" in the operator guide.")
+
 // WriteTimeout is HTTP_API_WRITE_TIMEOUT.
 //
 // How long a response may take to write, as a Go duration. This bounds
@@ -1989,6 +2073,16 @@ var All = []config.Knob{
 	WebUIAccessGroup.Knob,
 	WebUIAccessGroups.Knob,
 	WebUIAccessUsers.Knob,
+	WebUIBrandingDir.Knob,
+	WebUICustomCSS.Knob,
+	WebUIFavicon.Knob,
+	WebUIFooterLogos.Knob,
+	WebUIPrivacyFile.Knob,
+	WebUIPrivacyURL.Knob,
+	WebUISiteName.Knob,
+	WebUISiteTagline.Knob,
+	WebUITermsFile.Knob,
+	WebUITermsURL.Knob,
 	WriteTimeout.Knob,
 	ConnectorInstances.Knob,
 	PickerInstances.Knob,
