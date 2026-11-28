@@ -52,7 +52,7 @@ env:
   # The HTCondor release the oracle is built from. To bump: change this
   # to a newer release tag and run the workflow (workflow_dispatch). The
   # ccache key includes it, so the first run after a bump builds cold.
-  HTCONDOR_REF: v25.14.1
+  HTCONDOR_REF: v26.1.0
 
 jobs:
   differential-fuzz:
