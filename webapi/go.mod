@@ -105,8 +105,8 @@ require (
 )
 
 require (
-	github.com/PelicanPlatform/classad v0.44.1
-	github.com/PelicanPlatform/classad/collections v0.44.1
+	github.com/PelicanPlatform/classad v0.45.0
+	github.com/PelicanPlatform/classad/collections v0.45.0
 	github.com/PelicanPlatform/classad/db v0.44.1
 	github.com/PelicanPlatform/classad/dbrpc v0.44.3-0.20261128153050-1f932e7cea2c
 	github.com/glebarez/sqlite v1.11.0

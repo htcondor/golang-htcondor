@@ -1,5 +1,5 @@
-github.com/PelicanPlatform/classad v0.44.1 h1:dCoYtpPQXeeYdT68EnthvSvOBq/w2sU2Gghd7u5uuG8=
-github.com/PelicanPlatform/classad v0.44.1/go.mod h1:PEBQZp1N+KqUcAPMWhHqdCq+P5OSEYT2V14SeiXVM04=
+github.com/PelicanPlatform/classad v0.45.0 h1:Q3wVWXsblXk3umxv3egfu5mhkmRI8kJwjm91vSBE8o0=
+github.com/PelicanPlatform/classad v0.45.0/go.mod h1:PEBQZp1N+KqUcAPMWhHqdCq+P5OSEYT2V14SeiXVM04=
 github.com/bbockelm/gosssd v0.0.4 h1:VfPc8eqINew99vwq3+si4FC+tpcauXrSntGmaii4zqY=
 github.com/bbockelm/gosssd v0.0.4/go.mod h1:Hz8jIcIkQnFmA/ekP2ZWpnPqmyIxftPPFsi+Y3wqRL0=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
