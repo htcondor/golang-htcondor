@@ -1005,7 +1005,7 @@ func resolveJobQueueLog(cfg *config.Config, logger *logging.Logger) string {
 // a placementd on this host advertises). Empty means this access point's
 // own placementd, which is the only one discovery otherwise accepts.
 func loadPlacementdName(cfg *config.Config, logger *logging.Logger) string {
-	for _, knob := range []string{"HTTP_API_PLACEMENTD_NAME", "PLACEMENTD_HOST"} {
+	for _, knob := range []string{knobs.PlacementdName.Name(), "PLACEMENTD_HOST"} {
 		if v := strings.TrimSpace(firstConfigValue(cfg, knob)); v != "" {
 			logger.Info(logging.DestinationHTTP, "Using the configured placementd", "knob", knob, "placementd", v)
 			return v
@@ -2850,10 +2850,10 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementIdentityClaims:    knobs.PlacementIdentityClaims.Get(cfg),
 		PlacementDisplayNameClaims: knobs.PlacementDisplayNameClaims.Get(cfg),
 		PlacementDeviceClients:     placementDeviceClients(cfg),
-		PlacementScheddHost:        firstConfigValue(cfg, "HTTP_API_PLACEMENT_SCHEDD_HOST"),
-		PlacementCollectorHost:     firstConfigValue(cfg, "HTTP_API_PLACEMENT_COLLECTOR_HOST"),
+		PlacementScheddHost:        firstConfigValue(cfg, knobs.PlacementScheddHost.Name()),
+		PlacementCollectorHost:     firstConfigValue(cfg, knobs.PlacementCollectorHost.Name()),
 		PlacementPrefillDomains:    knobs.PlacementPrefillDomains.Get(cfg),
-		PlacementRequestRetention:  configDurationSetting(cfg, "HTTP_API_PLACEMENT_REQUEST_RETENTION", logger),
+		PlacementRequestRetention:  configDurationSetting(cfg, knobs.PlacementRequestRetention.Name(), logger),
 		PlacementdName:             placementdName,
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
@@ -4824,7 +4824,7 @@ func positiveConfigInt(cfg *config.Config, name string, logger *logging.Logger) 
 // nil when unset so the server applies its default. Set to empty, it admits
 // no client.
 func placementDeviceClients(cfg *config.Config) *string {
-	v, ok := cfg.Get("HTTP_API_PLACEMENT_DEVICE_CLIENTS")
+	v, ok := cfg.Get(knobs.PlacementDeviceClients.Name())
 	if !ok {
 		return nil
 	}

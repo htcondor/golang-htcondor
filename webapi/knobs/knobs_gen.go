@@ -1231,6 +1231,34 @@ var OTelSampleRatio = config.DefineString("HTTP_API_OTEL_SAMPLE_RATIO", "0.1", c
 var PingInterval = config.DefineDuration("HTTP_API_PING_INTERVAL", time.Duration(60000000000) /* 1m */, config.Startup,
 	"How often the daemon pings the pool to decide what /readyz reports, as a duration with a unit. A bare 0 switches the ping off and is the one value exempt from the unit rule, since there is no ambiguity in zero. Switching it off is what a deployment holding no local HTCondor credential needs: where every request authenticates with a forwarded token and the daemon itself has nothing to ping with, the ping can only fail and drag /readyz down with it. A value with no unit, or one that does not parse, refuses to start rather than being guessed at -- 5 could be seconds or minutes.")
 
+// PlacementdName is HTTP_API_PLACEMENTD_NAME.
+//
+// The placementd to use, by the Name in its collector ad or as a
+// sinful string. Set it only for a placementd that serves this access
+// point from another host; discovery otherwise accepts only this
+// access point's own. See "Placement" in the operator guide.
+var PlacementdName = config.DefineString("HTTP_API_PLACEMENTD_NAME", "", config.Startup,
+	"The placementd to use, by the Name in its collector ad or as a sinful string. Set it only for a placementd that serves this access point from another host; discovery otherwise accepts only this access point's own. See \"Placement\" in the operator guide.")
+
+// PlacementCollectorHost is HTTP_API_PLACEMENT_COLLECTOR_HOST.
+//
+// The COLLECTOR_HOST shown to a user alongside their token, for the
+// same reason as the schedd host above. See "Placement" in the
+// operator guide.
+var PlacementCollectorHost = config.DefineString("HTTP_API_PLACEMENT_COLLECTOR_HOST", "", config.Startup,
+	"The COLLECTOR_HOST shown to a user alongside their token, for the same reason as the schedd host above. See \"Placement\" in the operator guide.")
+
+// PlacementDeviceClients is HTTP_API_PLACEMENT_DEVICE_CLIENTS.
+//
+// The client_ids the placement device flow accepts, separated by
+// commas only. Set it to the empty string to accept none. The default
+// keeps pdwebapp's, trailing comma included: that empty entry admits a
+// client that sends no client_id at all, which is what curl does by
+// default, so dropping it would turn away callers that work today. See
+// "Placement" in the operator guide.
+var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIENTS", "", config.Startup,
+	"The client_ids the placement device flow accepts, separated by commas only. Set it to the empty string to accept none. The default keeps pdwebapp's, trailing comma included: that empty entry admits a client that sends no client_id at all, which is what curl does by default, so dropping it would turn away callers that work today. See \"Placement\" in the operator guide.")
+
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //
 // The claims, in order, a placement user is greeted by. The first that
@@ -1254,6 +1282,25 @@ var PlacementIdentityClaims = config.DefineList("HTTP_API_PLACEMENT_IDENTITY_CLA
 // the operator guide.
 var PlacementPrefillDomains = config.DefineList("HTTP_API_PLACEMENT_PREFILL_DOMAINS", nil, config.Startup,
 	"Identity domains an access request's account is suggested from: for an identity in one of these, the suggestion is the part before its last \"@\", in UID_DOMAIN. Unset suggests nothing. See \"Placement\" in the operator guide.")
+
+// PlacementRequestRetention is HTTP_API_PLACEMENT_REQUEST_RETENTION.
+//
+// How long an approved, denied or withdrawn access request is kept
+// before it is swept. A value without a unit refuses to start, since a
+// bare number is ambiguous by a factor of sixty and this one decides
+// how long a record of somebody's request survives. See "Placement" in
+// the operator guide.
+var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUEST_RETENTION", time.Duration(0) /* 0s */, config.Startup,
+	"How long an approved, denied or withdrawn access request is kept before it is swept. A value without a unit refuses to start, since a bare number is ambiguous by a factor of sixty and this one decides how long a record of somebody's request survives. See \"Placement\" in the operator guide.")
+
+// PlacementScheddHost is HTTP_API_PLACEMENT_SCHEDD_HOST.
+//
+// The SCHEDD_HOST shown to a user alongside their token, for
+// ~/.condor/user_config. It is what the user will put in a config
+// file, so it is separate from how this server reaches the schedd. See
+// "Placement" in the operator guide.
+var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
+	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
 
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
@@ -2306,9 +2353,14 @@ var All = []config.Knob{
 	OTelEndpoint.Knob,
 	OTelSampleRatio.Knob,
 	PingInterval.Knob,
+	PlacementdName.Knob,
+	PlacementCollectorHost.Knob,
+	PlacementDeviceClients.Knob,
 	PlacementDisplayNameClaims.Knob,
 	PlacementIdentityClaims.Knob,
 	PlacementPrefillDomains.Knob,
+	PlacementRequestRetention.Knob,
+	PlacementScheddHost.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,

@@ -1373,6 +1373,38 @@ only fail and drag /readyz down with it. A value with no unit, or one
 that does not parse, refuses to start rather than being guessed at --
 5 could be seconds or minutes.
 
+### `HTTP_API_PLACEMENTD_NAME`
+
+**String.** Unset uses PLACEMENTD_HOST if that is set, else this access point's own placementd -- its address file, then a collector ad from this host. Changing it needs a restart.
+
+The placementd to use, by the Name in its collector ad or as a sinful
+string. Set it only for a placementd that serves this access point
+from another host; discovery otherwise accepts only this access
+point's own.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_COLLECTOR_HOST`
+
+**String.** Unset shows this pool's COLLECTOR_HOST. Changing it needs a restart.
+
+The COLLECTOR_HOST shown to a user alongside their token, for the same
+reason as the schedd host above.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_DEVICE_CLIENTS`
+
+**String.** Unset accepts placement_client, curl, and an empty client_id. Changing it needs a restart.
+
+The client_ids the placement device flow accepts, separated by commas
+only. Set it to the empty string to accept none. The default keeps
+pdwebapp's, trailing comma included: that empty entry admits a client
+that sends no client_id at all, which is what curl does by default, so
+dropping it would turn away callers that work today.
+
+See [Placement](placement.md).
+
 ### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
 
 **List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
@@ -1398,6 +1430,27 @@ See [Placement](placement.md).
 Identity domains an access request's account is suggested from: for an
 identity in one of these, the suggestion is the part before its last
 "@", in UID_DOMAIN. Unset suggests nothing.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_REQUEST_RETENTION`
+
+**Duration.** Unset keeps them for 90 days. Changing it needs a restart.
+
+How long an approved, denied or withdrawn access request is kept
+before it is swept. A value without a unit refuses to start, since a
+bare number is ambiguous by a factor of sixty and this one decides how
+long a record of somebody's request survives.
+
+See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_SCHEDD_HOST`
+
+**String.** Unset shows this server's own schedd name. Changing it needs a restart.
+
+The SCHEDD_HOST shown to a user alongside their token, for
+~/.condor/user_config. It is what the user will put in a config file,
+so it is separate from how this server reaches the schedd.
 
 See [Placement](placement.md).
 

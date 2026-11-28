@@ -708,14 +708,14 @@ var reconfigParams = []reconfigParam{
 	// Placement onboarding, read when the handler is built.
 	fromKnob(knobs.PlacementIdentityClaims.Knob),
 	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
-	{name: "HTTP_API_PLACEMENT_DEVICE_CLIENTS"},
-	{name: "HTTP_API_PLACEMENT_SCHEDD_HOST"},
-	{name: "HTTP_API_PLACEMENT_COLLECTOR_HOST"},
+	fromKnob(knobs.PlacementDeviceClients.Knob),
+	fromKnob(knobs.PlacementScheddHost.Knob),
+	fromKnob(knobs.PlacementCollectorHost.Knob),
 	fromKnob(knobs.PlacementPrefillDomains.Knob),
-	{name: "HTTP_API_PLACEMENT_REQUEST_RETENTION"},
+	fromKnob(knobs.PlacementRequestRetention.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
-	{name: "HTTP_API_PLACEMENTD_NAME"},
+	fromKnob(knobs.PlacementdName.Knob),
 	{name: "PLACEMENTD_HOST"},
 
 	// Mirror routing, resolved into a discovery locator at startup.

@@ -2375,6 +2375,83 @@ knobs:
       rather than refusing to start, because it costs a noisier page
       and not a wrong answer.
 
+  # The placement flow: which placementd answers, what the generated
+  # user_config says, who may use the device flow, and how long a
+  # decided access request is kept. All five are read at startup
+  # through each knob's Name(): the retention duration refuses to start
+  # without a unit, and the other four are passed on as written.
+  - name: HTTP_API_PLACEMENTD_NAME
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset uses PLACEMENTD_HOST if that is set, else this access
+      point's own placementd -- its address file, then a collector ad
+      from this host.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The placementd to use, by the Name in its collector ad or as a
+      sinful string. Set it only for a placementd that serves this
+      access point from another host; discovery otherwise accepts only
+      this access point's own.
+
+  - name: HTTP_API_PLACEMENT_SCHEDD_HOST
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset shows this server's own schedd name.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The SCHEDD_HOST shown to a user alongside their token, for
+      ~/.condor/user_config. It is what the user will put in a config
+      file, so it is separate from how this server reaches the schedd.
+
+  - name: HTTP_API_PLACEMENT_COLLECTOR_HOST
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset shows this pool's COLLECTOR_HOST.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The COLLECTOR_HOST shown to a user alongside their token, for the
+      same reason as the schedd host above.
+
+  - name: HTTP_API_PLACEMENT_DEVICE_CLIENTS
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset accepts placement_client, curl, and an empty client_id.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      The client_ids the placement device flow accepts, separated by
+      commas only. Set it to the empty string to accept none. The
+      default keeps pdwebapp's, trailing comma included: that empty
+      entry admits a client that sends no client_id at all, which is
+      what curl does by default, so dropping it would turn away callers
+      that work today.
+
+  - name: HTTP_API_PLACEMENT_REQUEST_RETENTION
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps them for 90 days.
+    see:
+      - text: Placement
+        url: placement.md
+    doc: >
+      How long an approved, denied or withdrawn access request is kept
+      before it is swept. A value without a unit refuses to start, since
+      a bare number is ambiguous by a factor of sixty and this one
+      decides how long a record of somebody's request survives.
+
   # The three claim lists the placement flow reads from a session.
   # type: list, so they take commas OR whitespace the way a condor
   # list does -- which is what config.SplitConfigList was doing by
