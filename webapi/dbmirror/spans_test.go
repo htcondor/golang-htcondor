@@ -106,10 +106,15 @@ func TestClientIsTracedStepByStep(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Client: %v", err)
 		}
-		// Only the first connection is used. cedar v0.7.17's server judges a
-		// resumed TOKEN session unauthenticated and refuses the session
-		// command on it, so the second, which resumes, would be hung up
-		// on; what is under test is how it was set up.
+		// Only the first connection is used. The fake mirror runs in this
+		// process, and cedar stores a server's sessions in the
+		// process-global cache that this client also stores its own entry
+		// for the same session in; resuming, the server then reads the
+		// client's entry, which names no user, and refuses the session as
+		// unauthenticated. Two processes (this daemon and htcondordb) have
+		// separate caches and resume fine -- checked with the client given
+		// its own cache, where the resumed connection's dbrpc calls work.
+		// What is under test here is how the connection was set up.
 		if i == 0 {
 			if _, err := dbc.Tables(ctx); err != nil {
 				t.Fatalf("Tables: %v", err)
