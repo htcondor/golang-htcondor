@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -21,9 +22,9 @@ import (
 //
 // Built on golang.org/x/oauth2, which this server already uses as a
 // client of its upstream identity provider. What is here rather than
-// there is the part that is ours: binding a flow to the session that
-// started it, insisting on a refresh token, and telling a revoked grant
-// apart from a provider having a bad minute.
+// there is the part that is ours: binding a flow to the browser and the
+// session that started it, insisting on a refresh token, and telling a
+// revoked grant apart from a provider having a bad minute.
 
 // FlowTTL is how long an authorization may stay in flight.
 //
@@ -82,10 +83,32 @@ type Flow struct {
 }
 
 type pendingFlow struct {
-	subject  string
+	starter  Starter
 	id       ID
 	verifier string
 	started  time.Time
+}
+
+// Starter is who began a flow, recorded at Begin and handed back by
+// Complete.
+//
+// The callback arrives as a top-level navigation from the provider's site,
+// so a SameSite=Strict session cookie does not come with it; Complete
+// cannot learn the user from the request. It learns them from here
+// instead, and accepts the callback only from the browser that began it.
+type Starter struct {
+	// Subject is the user the grant will belong to.
+	Subject string
+	// Binding is a nonce the starting browser also holds in a cookie that
+	// survives the cross-site return. Complete refuses a callback that
+	// does not present it: without that, a callback URL produced by one
+	// person's flow could be completed in another person's browser,
+	// attaching the second person's provider account to the first
+	// person's connector.
+	Binding string
+	// Session is the caller's own handle on the session that began the
+	// flow, opaque here, so the callback can confirm it is still live.
+	Session string
 }
 
 // NewFlow builds a Flow.
@@ -124,14 +147,14 @@ func (d Definition) config(secret, redirectURI string) *oauth2.Config {
 
 // Begin starts a flow and returns where to send the browser.
 //
-// subject is the authenticated session's user. It is recorded so that
-// Complete can refuse a callback presented by anybody else: the state
-// value travels through the user's browser and a query string, and
-// binding it to the session is what stops a stolen or planted one from
-// attaching somebody else's provider account to this user's connector.
-func (f *Flow) Begin(d Definition, secret, subject, redirectURI string) (string, error) {
-	if subject == "" {
+// s records who is starting it; see Starter. A flow with no user or no
+// browser binding is refused, since Complete could not safely finish it.
+func (f *Flow) Begin(d Definition, secret string, s Starter, redirectURI string) (string, error) {
+	if s.Subject == "" {
 		return "", errors.New("a connector flow needs an authenticated user")
+	}
+	if s.Binding == "" {
+		return "", errors.New("a connector flow needs a browser binding")
 	}
 	if d.AuthorizationURL == "" || d.TokenURL == "" {
 		return "", fmt.Errorf("connector %s has no endpoints configured", d.ID)
@@ -152,7 +175,7 @@ func (f *Flow) Begin(d Definition, secret, subject, redirectURI string) (string,
 	f.mu.Lock()
 	f.sweepLocked()
 	f.pending[state] = &pendingFlow{
-		subject:  subject,
+		starter:  s,
 		id:       d.ID,
 		verifier: verifier,
 		started:  f.clock(),
@@ -177,9 +200,10 @@ func (f *Flow) Begin(d Definition, secret, subject, redirectURI string) (string,
 
 // Complete finishes a flow from the callback's state and code.
 //
-// The subject is the session presenting the callback, and it has to be
-// the session that began the flow.
-func (f *Flow) Complete(ctx context.Context, d Definition, secret, subject, state, code, redirectURI string) (Grant, error) {
+// binding is the nonce the presenting browser holds; it has to be the one
+// recorded at Begin. On success the Starter recorded at Begin comes back,
+// and the grant belongs to its Subject.
+func (f *Flow) Complete(ctx context.Context, d Definition, secret, state, code, redirectURI, binding string) (Starter, Grant, error) {
 	f.mu.Lock()
 	f.sweepLocked()
 	p, ok := f.pending[state]
@@ -191,25 +215,25 @@ func (f *Flow) Complete(ctx context.Context, d Definition, secret, subject, stat
 	f.mu.Unlock()
 
 	if !ok {
-		return Grant{}, errors.New("this authorization is unknown or has expired; start it again")
+		return Starter{}, Grant{}, errors.New("this authorization is unknown or has expired; start it again")
 	}
-	if p.subject != subject {
+	if binding == "" || subtle.ConstantTimeCompare([]byte(binding), []byte(p.starter.Binding)) != 1 {
 		// Not reported in detail to the caller: the useful version of
 		// this message belongs in a log, not in a response to whoever
 		// presented somebody else's state.
-		return Grant{}, errors.New("this authorization was not started by you")
+		return Starter{}, Grant{}, errors.New("this authorization was not started in this browser")
 	}
 	if p.id != d.ID {
-		return Grant{}, fmt.Errorf("this authorization was for %s, not %s", p.id, d.ID)
+		return Starter{}, Grant{}, fmt.Errorf("this authorization was for %s, not %s", p.id, d.ID)
 	}
 
 	tok, err := d.config(secret, redirectURI).Exchange(f.ctxClient(ctx), code,
 		oauth2.SetAuthURLParam("code_verifier", p.verifier))
 	if err != nil {
-		return Grant{}, classifyTokenError(err)
+		return Starter{}, Grant{}, classifyTokenError(err)
 	}
 	if tok.RefreshToken == "" {
-		return Grant{}, ErrNoRefreshToken
+		return Starter{}, Grant{}, ErrNoRefreshToken
 	}
 
 	g := Grant{
@@ -224,7 +248,7 @@ func (f *Flow) Complete(ctx context.Context, d Definition, secret, subject, stat
 	} else {
 		g.GrantedScopes = append([]string(nil), d.Scopes...)
 	}
-	return g, nil
+	return p.starter, g, nil
 }
 
 // Refresh exchanges a stored refresh token for an access token.

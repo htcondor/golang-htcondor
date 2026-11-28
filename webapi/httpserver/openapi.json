@@ -41,7 +41,13 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "htcondor_session",
-        "description": "The browser session this server sets at login. The /connect endpoints accept ONLY this, deliberately: completing a third-party authorization requires a browser, so a bearer token or an API key arriving there is a program doing something these endpoints were not designed for, and treating one as a login would hand a user's third-party credential to whatever held it. GET /connect/{connector}/token goes further and refuses any request carrying its own Authorization header, whatever else that request also carries."
+        "description": "The browser session this server sets at login. The /connect endpoints accept ONLY this, deliberately: completing a third-party authorization requires a browser, so a bearer token or an API key arriving there is a program doing something these endpoints were not designed for, and treating one as a login would hand a user's third-party credential to whatever held it. GET /connect/{connector}/token goes further and refuses any request carrying its own Authorization header, whatever else that request also carries. The one exception is GET /connect/{connector}/callback, which uses loginBindingCookie instead."
+      },
+      "loginBindingCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-htcondor_login",
+        "description": "A short-lived nonce set when a login or a connector authorization leaves for an outside provider, SameSite=Lax so that it survives the provider's cross-site redirect back. It authenticates nothing on its own: a callback is accepted only when it matches the nonce stored with that flow's state, and a connector callback additionally requires the session that began the flow to still be live."
       },
       "oauth2": {
         "type": "oauth2",
@@ -1930,13 +1936,13 @@
     "/connect/{connector}/callback": {
       "get": {
         "summary": "Finish authorizing a third-party account",
-        "description": "Where the provider sends the browser back. Not called directly: it is the redirect_uri, and an operator registers it with the provider as <public base URL>/api/v1/connect/<connector id>/callback. That string is derived in one place from this server's configured base URL rather than from the request's Host header, because a redirect_uri taken from a header is one a caller can choose, and it has to be byte-identical at the start and the end of the flow.\n\nOn success a browser is sent to /?connected=<connector id> and anything else gets the fact as JSON.",
+        "description": "Where the provider sends the browser back. Not called directly: it is the redirect_uri, and an operator registers it with the provider as <public base URL>/api/v1/connect/<connector id>/callback. That string is derived in one place from this server's configured base URL rather than from the request's Host header, because a redirect_uri taken from a header is one a caller can choose, and it has to be byte-identical at the start and the end of the flow.\n\nIt does not read the session cookie: the provider's redirect is cross-site, and a SameSite=Strict cookie does not come with it. Instead it accepts the callback only from the browser that began the flow, which holds a short-lived binding cookie set at the start, and only while the session that began it is still live; the grant belongs to that session's user.\n\nOn success a browser is sent to /connectors?connected=<connector id> and anything else gets the fact as JSON.",
         "operationId": "finishConnect",
-        "security": [{"sessionCookie": []}],
+        "security": [{"loginBindingCookie": []}],
         "parameters": [
           {"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "builtin:gdrive"},
           {"name": "code", "in": "query", "schema": {"type": "string"}, "description": "The provider's authorization code."},
-          {"name": "state", "in": "query", "schema": {"type": "string"}, "description": "Checked against the flow this session started. A caller presenting somebody else's gets 400 and learns nothing more."},
+          {"name": "state", "in": "query", "schema": {"type": "string"}, "description": "Checked against the flow this browser started. A browser presenting somebody else's gets 400 and learns nothing more."},
           {"name": "error", "in": "query", "schema": {"type": "string"}, "description": "Set when the provider refused, which is usually just somebody clicking cancel."}
         ],
         "responses": {

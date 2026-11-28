@@ -20,6 +20,14 @@ import (
 // per-connector URL is safe to print in a tool result, in a log or in
 // documentation, because without an authenticated browser session it
 // yields a login redirect rather than a credential.
+//
+// The callback is the one path that does not read the session cookie. It
+// is a top-level navigation from the provider's site, which a
+// SameSite=Strict cookie does not accompany, so requiring the cookie there
+// sent every user back through sign-in in the middle of connecting. It
+// instead accepts only the browser that began the flow (the login binding
+// cookie, SameSite=Lax) and confirms on the server that the session which
+// began it is still live; see finishConnect.
 
 // connectPathPrefix is the fixed part of every connector URL.
 const connectPathPrefix = "/api/v1/connect"
@@ -148,6 +156,15 @@ func (h *Handler) handleConnectItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if tail == "callback" {
+		if r.Method != http.MethodGet {
+			h.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+		h.finishConnect(w, r, id)
+		return
+	}
+
 	session, ok := h.requireConnectSession(w, r)
 	if !ok {
 		return
@@ -173,8 +190,6 @@ func (h *Handler) handleConnectItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.beginConnect(w, r, session, def)
-	case "callback":
-		h.finishConnect(w, r, session, def)
 	case "token":
 		h.connectorToken(w, r, session, def)
 	default:
@@ -241,7 +256,25 @@ func (h *Handler) beginConnect(w http.ResponseWriter, r *http.Request, session *
 		return
 	}
 
-	authURL, err := h.connectorFlow().Begin(def, secret, session.Username, h.connectorRedirectURI(r, def.ID))
+	// requireConnectSession found a session, so the cookie is there.
+	sessionID, err := getSessionCookie(r)
+	if err != nil {
+		h.writeError(w, http.StatusUnauthorized, "Sign in to use connectors")
+		return
+	}
+	binding, err := h.bindLoginToBrowser(w, r)
+	if err != nil {
+		h.logger.Error(logging.DestinationHTTP, "could not bind a connector flow to the browser",
+			"connector", def.ID.String(), "user", session.Username, "error", err)
+		h.writeError(w, http.StatusInternalServerError, "Could not start this authorization")
+		return
+	}
+
+	authURL, err := h.connectorFlow().Begin(def, secret, connectors.Starter{
+		Subject: session.Username,
+		Binding: binding,
+		Session: sessionID,
+	}, h.connectorRedirectURI(r, def.ID))
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "could not begin a connector flow",
 			"connector", def.ID.String(), "user", session.Username, "error", err)
@@ -263,7 +296,19 @@ func (h *Handler) beginConnect(w http.ResponseWriter, r *http.Request, session *
 }
 
 // finishConnect completes a flow and stores the grant.
-func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, session *SessionData, def connectors.Definition) {
+//
+// It runs without the session cookie, which the provider's cross-site
+// redirect does not carry. Who the grant belongs to comes from the flow
+// as Begin recorded it, and three things have to hold before it is
+// stored:
+//
+//   - the browser presents the binding nonce Begin gave it, so a callback
+//     URL from one person's flow cannot be completed in somebody else's
+//     browser;
+//   - the session that began the flow is still live and still that user's,
+//     so signing out (or a revoked session) in the meantime stops it;
+//   - that session's groups still permit the connector.
+func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, id connectors.ID) {
 	q := r.URL.Query()
 
 	// The provider reporting a refusal is the ordinary case of a person
@@ -274,6 +319,12 @@ func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, session 
 		return
 	}
 
+	def, found := h.connectorDefinition(id)
+	if !found || !def.Enabled {
+		h.writeError(w, http.StatusNotFound, fmt.Sprintf("No connector %q is configured", id))
+		return
+	}
+
 	secret, err := h.connectorSecret(r.Context(), def)
 	if err != nil {
 		h.writeError(w, http.StatusServiceUnavailable,
@@ -281,13 +332,17 @@ func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, session 
 		return
 	}
 
-	grant, err := h.connectorFlow().Complete(r.Context(), def, secret, session.Username,
-		q.Get("state"), q.Get("code"), h.connectorRedirectURI(r, def.ID))
+	binding := ""
+	if c, err := r.Cookie(loginBindingCookieName); err == nil {
+		binding = c.Value
+	}
+	starter, grant, err := h.connectorFlow().Complete(r.Context(), def, secret,
+		q.Get("state"), q.Get("code"), h.connectorRedirectURI(r, def.ID), binding)
 	if err != nil {
 		// The detail goes to the log. A caller presenting somebody
 		// else's state learns only that it did not work.
 		h.logger.Warn(logging.DestinationHTTP, "a connector authorization did not complete",
-			"connector", def.ID.String(), "user", session.Username, "error", err)
+			"connector", def.ID.String(), "error", err)
 		switch {
 		case errors.Is(err, connectors.ErrNoRefreshToken):
 			h.writeError(w, http.StatusBadGateway,
@@ -297,6 +352,21 @@ func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, session 
 			h.writeError(w, http.StatusBadRequest,
 				"This authorization could not be completed. Start it again.")
 		}
+		return
+	}
+
+	session := h.liveSession(starter.Session)
+	if session == nil || session.Username != starter.Subject {
+		h.logger.Warn(logging.DestinationHTTP,
+			"a connector authorization finished after the session that began it ended",
+			"connector", def.ID.String(), "user", starter.Subject)
+		h.writeError(w, http.StatusUnauthorized,
+			"Your sign-in ended before this authorization finished. Sign in and start it again.")
+		return
+	}
+	if !def.Permits(session.Groups) {
+		h.writeError(w, http.StatusForbidden,
+			fmt.Sprintf("Connector %q is not available to you", def.ID))
 		return
 	}
 
@@ -340,6 +410,19 @@ func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, session 
 		"connected": true,
 		"scopes":    grant.GrantedScopes,
 	})
+}
+
+// liveSession is the full (not placement-only) session with this id, or
+// nil when it has expired, been signed out, or never existed.
+func (h *Handler) liveSession(sessionID string) *SessionData {
+	if sessionID == "" || h.sessionStore == nil {
+		return nil
+	}
+	session := h.sessionStore.Get(sessionID)
+	if session == nil || session.IsPlacementOnly() || session.Username == "" {
+		return nil
+	}
+	return session
 }
 
 // connectURL is the fixed entry point for a connector.

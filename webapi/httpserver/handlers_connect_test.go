@@ -410,36 +410,151 @@ func TestWholeFlowStoresACredential(t *testing.T) {
 	}
 }
 
-// A callback presented by a different session stores nothing. The state
-// travels through a browser and a query string.
-func TestCallbackFromAnotherSessionStoresNothing(t *testing.T) {
-	f := newConnectFixture(t, "smith_lab")
-	alice := f.login(t, "alice", "smith_lab")
-	mallory := f.login(t, "mallory", "smith_lab")
-
-	resp := f.get(t, alice, "/api/v1/connect/builtin:gdrive", "text/html")
+// beginAndReturn starts a flow in c and follows the provider back,
+// returning the callback path and query as the browser would present it.
+func (f *connectFixture) beginAndReturn(t *testing.T, c *http.Client) string {
+	t.Helper()
+	resp := f.get(t, c, "/api/v1/connect/builtin:gdrive", "text/html")
 	_ = resp.Body.Close()
-	authURL, _ := resp.Location()
-
-	provResp, err := alice.Get(authURL.String()) //nolint:noctx,bodyclose // followed immediately below
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("begin status %d, want a redirect to the provider", resp.StatusCode)
+	}
+	authURL, err := resp.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provResp, err := c.Get(authURL.String()) //nolint:noctx,bodyclose // closed immediately below
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = provResp.Body.Close()
-	back, _ := provResp.Location()
-
-	cb := f.get(t, mallory, back.Path+"?"+back.RawQuery, "application/json")
-	defer func() { _ = cb.Body.Close() }()
-	if cb.StatusCode == http.StatusOK {
-		t.Fatal("mallory completed alice's authorization")
+	back, err := provResp.Location()
+	if err != nil {
+		t.Fatalf("the provider did not redirect back: %v", err)
 	}
+	return back.Path + "?" + back.RawQuery
+}
 
-	for _, who := range []string{"alice", "mallory"} {
-		if _, found, _ := f.h.connectorStore().Credential(t.Context(), who,
-			connectors.MustParse("builtin:gdrive")); found {
-			t.Errorf("a credential was stored for %q", who)
+// withoutSession is c as the provider's cross-site redirect presents it:
+// every cookie except the SameSite=Strict session.
+func (f *connectFixture) withoutSession(t *testing.T, c *http.Client) *http.Client {
+	t.Helper()
+	u, err := url.Parse(f.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []*http.Cookie
+	for _, ck := range c.Jar.Cookies(u) {
+		if ck.Name != sessionCookieName {
+			kept = append(kept, &http.Cookie{Name: ck.Name, Value: ck.Value, Path: "/"}) //nolint:gosec // G124: a test cookie on an httptest server
 		}
 	}
+	if len(kept) == 0 {
+		t.Fatal("beginning the flow left the browser holding no binding cookie")
+	}
+	jar.SetCookies(u, kept)
+	return &http.Client{Jar: jar, CheckRedirect: c.CheckRedirect}
+}
+
+// sessionIDOf is the session id c's cookie carries.
+func (f *connectFixture) sessionIDOf(t *testing.T, c *http.Client) string {
+	t.Helper()
+	u, _ := url.Parse(f.srv.URL)
+	for _, ck := range c.Jar.Cookies(u) {
+		if ck.Name == sessionCookieName {
+			return ck.Value
+		}
+	}
+	t.Fatal("no session cookie")
+	return ""
+}
+
+func (f *connectFixture) noCredentialFor(t *testing.T, who ...string) {
+	t.Helper()
+	for _, w := range who {
+		if _, found, _ := f.h.connectorStore().Credential(t.Context(), w,
+			connectors.MustParse("builtin:gdrive")); found {
+			t.Errorf("a credential was stored for %q", w)
+		}
+	}
+}
+
+// The provider's redirect back is cross-site, so the browser leaves the
+// SameSite=Strict session cookie behind. The callback completes anyway,
+// for the user who began the flow, and lands on the connectors page
+// rather than in sign-in.
+func TestCallbackCompletesWithoutTheSessionCookie(t *testing.T) {
+	f := newConnectFixture(t, "smith_lab")
+	alice := f.login(t, "alice", "smith_lab")
+	back := f.beginAndReturn(t, alice)
+
+	cb := f.get(t, f.withoutSession(t, alice), back, "text/html")
+	defer func() { _ = cb.Body.Close() }()
+	if cb.StatusCode != http.StatusFound {
+		t.Fatalf("callback status %d, want a redirect", cb.StatusCode)
+	}
+	if loc, _ := cb.Location(); loc == nil || loc.Path != "/connectors" {
+		t.Errorf("callback sent the browser to %v, want /connectors (not sign-in)", loc)
+	}
+	cred, found, err := f.h.connectorStore().Credential(t.Context(), "alice",
+		connectors.MustParse("builtin:gdrive"))
+	if err != nil || !found {
+		t.Fatalf("no credential stored: found=%v err=%v", found, err)
+	}
+	if cred.Subject != "alice" {
+		t.Errorf("credential filed under %q", cred.Subject)
+	}
+}
+
+// A callback presented by a browser that did not begin the flow stores
+// nothing, whoever is signed in there. The callback URL travels through a
+// query string; this is what stops one produced by mallory's flow from
+// filing alice's provider account under mallory, or the reverse.
+func TestCallbackFromAnotherBrowserStoresNothing(t *testing.T) {
+	for name, other := range map[string]func(f *connectFixture) *http.Client{
+		"signed in as someone else": func(f *connectFixture) *http.Client {
+			return f.login(t, "mallory", "smith_lab")
+		},
+		"signed in as the same user": func(f *connectFixture) *http.Client {
+			return f.login(t, "alice", "smith_lab")
+		},
+		"not signed in": func(*connectFixture) *http.Client { return anonymous() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConnectFixture(t, "smith_lab")
+			alice := f.login(t, "alice", "smith_lab")
+			back := f.beginAndReturn(t, alice)
+
+			cb := f.get(t, other(f), back, "application/json")
+			defer func() { _ = cb.Body.Close() }()
+			if cb.StatusCode == http.StatusOK || cb.StatusCode == http.StatusFound {
+				t.Fatalf("another browser completed alice's authorization (status %d)", cb.StatusCode)
+			}
+			f.noCredentialFor(t, "alice", "mallory")
+		})
+	}
+}
+
+// Signing out between beginning the flow and returning from the provider
+// stops it: the grant would otherwise be stored for a user with no live
+// session, on the strength of a browser cookie alone.
+func TestCallbackAfterSignOutStoresNothing(t *testing.T) {
+	f := newConnectFixture(t, "smith_lab")
+	alice := f.login(t, "alice", "smith_lab")
+	back := f.beginAndReturn(t, alice)
+
+	f.h.sessionStore.Delete(f.sessionIDOf(t, alice))
+
+	cb := f.get(t, f.withoutSession(t, alice), back, "application/json")
+	defer func() { _ = cb.Body.Close() }()
+	if cb.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("callback status %d, want 401", cb.StatusCode)
+	}
+	f.noCredentialFor(t, "alice")
 }
 
 func TestProviderRefusalIsReportedNotStored(t *testing.T) {
@@ -857,8 +972,10 @@ func TestConnectRoutesAreDocumented(t *testing.T) {
 	if err := json.Unmarshal(openAPISchema, &doc); err != nil {
 		t.Fatalf("openapi does not parse: %v", err)
 	}
-	if _, ok := doc.Components.SecuritySchemes["sessionCookie"]; !ok {
-		t.Error("no sessionCookie security scheme, so these routes cannot say what they accept")
+	for _, scheme := range []string{"sessionCookie", "loginBindingCookie"} {
+		if _, ok := doc.Components.SecuritySchemes[scheme]; !ok {
+			t.Errorf("no %s security scheme, so these routes cannot say what they accept", scheme)
+		}
 	}
 
 	// Every HTTP method an OpenAPI path item may carry, so that a method
@@ -891,9 +1008,16 @@ func TestConnectRoutesAreDocumented(t *testing.T) {
 					m, path, len(op.Security))
 				continue
 			}
-			if _, ok := op.Security[0]["sessionCookie"]; !ok {
-				t.Errorf("%s %s does not declare sessionCookie, so it inherits the document's bearerAuth default",
-					m, path)
+			// The callback is the provider's cross-site redirect, which the
+			// SameSite=Strict session cookie does not accompany; it is
+			// accepted on the browser binding instead.
+			scheme := "sessionCookie"
+			if path == "/connect/{connector}/callback" {
+				scheme = "loginBindingCookie"
+			}
+			if _, ok := op.Security[0][scheme]; !ok {
+				t.Errorf("%s %s does not declare %s, so it inherits the document's bearerAuth default",
+					m, path, scheme)
 			}
 		}
 	}
