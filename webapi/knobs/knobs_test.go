@@ -519,3 +519,102 @@ func firstUnsorted(keys []string) []string {
 	}
 	return nil
 }
+
+// Every HTTP_API_* name written inside a message is a setting that
+// exists.
+//
+// TestNoDeclaredSettingIsAlsoSpelledByHand matches a name only when the
+// closing quote follows it immediately, so it sees cfg.Get("HTTP_API_X")
+// and not
+//
+//	fmt.Errorf("HTTP_API_X must be a positive duration, not %q", v)
+//
+// A sentence is where a setting's name most often appears, because that
+// is what an operator is told when they get one wrong -- and it is the
+// string they then grep for. 77 of the declared settings are named this
+// way somewhere.
+//
+// Rewriting all 77 to build the name from the knob was the obvious
+// reading of that number and the wrong one. It would trade readable
+// prose for concatenation at every site, and it would not be checking
+// anything: what can actually go wrong is a message naming a setting
+// that does not exist -- a typo, or a rename that updated the reads and
+// left the sentences behind. So this verifies the mention resolves
+// rather than forbidding the mention, which is what the documentation
+// tree's link checker does with a link.
+//
+// A name in a comment is not checked. A comment is read beside the code
+// that explains it; a message is read by somebody who has only the
+// message.
+func TestEverySettingNamedInAMessageExists(t *testing.T) {
+	declared := map[string]bool{}
+	for _, k := range knobs.All {
+		declared[k.Name()] = true
+	}
+	prefixes := familyPrefixesFromYAML(t)
+
+	name := regexp.MustCompile(`HTTP_API_[A-Z0-9_]+`)
+	lit := regexp.MustCompile(`"([^"\\]*(?:\\.[^"\\]*)*)"`)
+	err := filepath.Walk("..", func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			switch info.Name() {
+			case "node_modules", "testdata", ".worktrees":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch {
+		case !strings.HasSuffix(path, ".go"),
+			strings.HasSuffix(path, "_test.go"),
+			strings.HasSuffix(path, "_gen.go"),
+			strings.HasSuffix(path, "generate.go"):
+			return nil
+		}
+		b, err := os.ReadFile(path) //nolint:gosec // G304: path comes from walking the module
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, m := range lit.FindAllStringSubmatch(line, -1) {
+				for _, n := range name.FindAllString(m[1], -1) {
+					if declared[n] || strings.HasSuffix(n, "_") {
+						continue
+					}
+					if slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(n, p) }) {
+						continue
+					}
+					t.Errorf("%s:%d names %s, which no declaration carries. "+
+						"An operator who reads this message will grep for a setting that does not exist: "+
+						"correct the name, or declare the setting.", path, i+1, n)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// familyPrefixesFromYAML reads the family stems, which are not settings
+// themselves: a connector's parameters are built as
+// "HTTP_API_CONNECTOR_" + id + "_KIND", so a message naming one names
+// something no declaration can carry on its own.
+func familyPrefixesFromYAML(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile("knobs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range regexp.MustCompile(`(?m)^\s*prefix:\s*(HTTP_API_[A-Z0-9_]*)`).FindAllStringSubmatch(string(b), -1) {
+		out = append(out, m[1])
+	}
+	if len(out) == 0 {
+		t.Fatal("no family prefixes found in knobs.yaml; this helper is no longer reading it")
+	}
+	return out
+}

@@ -620,14 +620,30 @@ applied nor reported, and an authorization bug in which
 HTTP_API_WEBUI_ADMIN_GROUP silently carried cross-user read and write
 over every user's jobs.
 
-Two ratchet blind spots are worth recording because neither is fixed:
+Two ratchet blind spots were worth recording, and the first is now
+closed -- not the way it looked like it should be.
+
 TestNoDeclaredSettingIsAlsoSpelledByHand matches a name only when the
 closing quote follows it immediately, so a name inside a longer error
-string is invisible to it; and TestNoKnobIsDocumentedTwice reads
-docs/operator/config.md and no other page, so the second description
-every operator page carries is unchecked. The second is deliberate --
-see the duplication rule in AGENTS.md -- but "deliberate" and
-"unchecked" are different things.
+string was invisible to it. The obvious reading was that those sites
+should be rewritten to build the name from the knob. Counting them says
+otherwise: 77 of the declared settings are named inside a sentence
+somewhere, and rewriting all 77 would trade readable prose for
+concatenation at every site while checking nothing. What can actually
+go wrong is a message naming a setting that does NOT exist -- a typo,
+or a rename that updated the reads and left the sentences behind --
+and an operator who reads such a message greps for something that is
+not there. TestEverySettingNamedInAMessageExists verifies the mention
+resolves rather than forbidding the mention, which is what the link
+checker does with a link. It passes on the tree as it stands; a
+one-character typo in any of those 77 sentences fails it by file and
+line.
+
+TestNoKnobIsDocumentedTwice still reads docs/operator/config.md and no
+other page, so the second description every operator page carries is
+unchecked. That duplication is deliberate -- see the rule in AGENTS.md
+-- but "deliberate" and "unchecked" are different things, and the audit
+that found six stale entries in those copies found them by hand.
 
 The lint this stage planned did not happen and is not going to. Two
 tests do its work without a golangci-lint plugin and with failure
