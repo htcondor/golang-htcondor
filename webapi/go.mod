@@ -105,10 +105,10 @@ require (
 )
 
 require (
-	github.com/PelicanPlatform/classad v0.45.0
-	github.com/PelicanPlatform/classad/collections v0.45.0
-	github.com/PelicanPlatform/classad/db v0.45.0
-	github.com/PelicanPlatform/classad/dbrpc v0.45.0
+	github.com/PelicanPlatform/classad v0.46.0
+	github.com/PelicanPlatform/classad/collections v0.46.0
+	github.com/PelicanPlatform/classad/db v0.46.0
+	github.com/PelicanPlatform/classad/dbrpc v0.46.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/golang-jwt/jwt/v5 v5.3.1

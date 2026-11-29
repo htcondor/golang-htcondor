@@ -2,13 +2,16 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/issues"
 )
 
@@ -53,7 +56,7 @@ func (h handlerIssueSource) mirrorRows(ctx context.Context, table, constraint st
 	if !h.mirror {
 		return nil, errMirrorNotVerified
 	}
-	return h.s.mirrorRows(ctx, table, constraint, projection, limit)
+	return h.s.mirrorEvaluatedRows(ctx, table, constraint, projection, limit)
 }
 
 func (h handlerIssueSource) JobAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
@@ -103,8 +106,10 @@ func (s *Handler) mirrorRows(ctx context.Context, table, constraint string, proj
 	defer closer()
 
 	qctx, span := startDBRPCSpan(ctx, "QueryRawProject", table, projection)
+	qctx, tally := countRecv(qctx, span)
 	rows, err := dbc.QueryRawProject(qctx, table, constraint, projection, limit)
-	endDBRPCSpan(span, tallyOf(span, rows), err)
+	tally.addRows(rows)
+	endDBRPCSpan(span, tally, err)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +120,57 @@ func (s *Handler) mirrorRows(ctx context.Context, table, constraint string, proj
 			continue
 		}
 		out = append(out, ad)
+	}
+	return out, nil
+}
+
+// mirrorEvaluatedRows is one bounded projected read of a mirror table whose
+// records the caller evaluates: wire-form rows where the mirror serves them,
+// the text projection with references otherwise, decoded as they arrive.
+//
+// The issues page reads up to issues.MaxRecords run attempts this way. As a
+// unary text read, the whole reply was buffered and only then parsed, one
+// record at a time: on ap2001, 20,000 epoch records took 1.6 s to read and
+// another 0.56 s to parse after the read had finished. Streaming overlaps the
+// decoding with the read, and a wire row decodes without the text parser.
+//
+// The closure (the attributes the projected expressions refer to) comes with
+// both reads, which is what an evaluator needs: a projected JobBatchName
+// written as strcat over a sibling evaluates to undefined without it.
+func (s *Handler) mirrorEvaluatedRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
+	if !s.dbMirror.Enabled() {
+		return nil, fmt.Errorf("no htcondordb mirror is configured")
+	}
+	dbc, closer, _, err := s.dbMirror.Client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closer()
+
+	var out []*classad.ClassAd
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
+		if ad, derr := dbmirror.DecodeWireRow(row); derr == nil {
+			out = append(out, ad)
+		}
+		return true
+	})
+	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	// Refused before any row, so out is empty; the reset is for the text
+	// read's own retry.
+	reset := func() { out = out[:0] }
+	err = streamEvaluatedRows(ctx, dbc, table, constraint, projection, limit, reset, func(raw string) bool {
+		if ad, perr := classad.ParseOld(raw); perr == nil {
+			out = append(out, ad)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
