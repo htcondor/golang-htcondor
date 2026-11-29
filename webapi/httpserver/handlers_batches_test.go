@@ -33,7 +33,23 @@ func batchAd(t *testing.T, cluster, proc int, owner string, attrs ...string) *cl
 // and bob's own "sweep", 800.
 func batchFixture(t *testing.T) *twoOwnerFixture {
 	t.Helper()
+	jobs, history := batchFixtureAds(t)
+	return batchFixtureFrom(t, jobs, history)
+}
+
+// batchFixtureFrom is batchFixture over the given queue and history, so
+// two servers can hold the very same ads.
+func batchFixtureFrom(t *testing.T, jobs, history []*classad.ClassAd) *twoOwnerFixture {
+	t.Helper()
 	f := twoOwnerScheddServer(t)
+	f.schedd.AddJobs(jobs...)
+	f.schedd.AddHistory(history...)
+	return f
+}
+
+// batchFixtureAds is batchFixture's queue and history.
+func batchFixtureAds(t *testing.T) (jobs, history []*classad.ClassAd) {
+	t.Helper()
 	base := time.Now().Unix() - 10000
 	at := func(name string, off int64) string { return fmt.Sprintf("%s = %d", name, base+off) }
 	dag := `JobBatchName = "ny50.dag+500"`
@@ -42,7 +58,7 @@ func batchFixture(t *testing.T) *twoOwnerFixture {
 			at("CompletionDate", off+10+wall), at("EnteredHistoryTime", off+11+wall),
 			fmt.Sprintf("RemoteWallClockTime = %d.0", wall), fmt.Sprintf("CommittedTime = %d", wall), "NumJobStarts = 1"}
 	}
-	f.schedd.AddJobs(
+	jobs = []*classad.ClassAd{
 		batchAd(t, 500, 0, "alice", dag, `Cmd = "/usr/bin/condor_dagman"`, "JobUniverse = 7", "JobStatus = 2", at("QDate", 0),
 			"DAG_NodesTotal = 6", "DAG_NodesDone = 3", "DAG_NodesFailed = 1", "DAG_NodesQueued = 1", "DAG_Status = 0", `DAG_Name = "ny50"`),
 		batchAd(t, 502, 0, "alice", dag, `Cmd = "/usr/bin/condor_dagman"`, "JobUniverse = 7", "JobStatus = 2", at("QDate", 20),
@@ -59,8 +75,8 @@ func batchFixture(t *testing.T) *twoOwnerFixture {
 		batchAd(t, 601, 1, "alice", `JobBatchName = "sweep"`, `Cmd = "/home/alice/sweep"`, "JobStatus = 2", at("QDate", 500), "TotalSubmitProcs = 2",
 			at("JobCurrentStartDate", 600)),
 		batchAd(t, 800, 0, "bob", `JobBatchName = "sweep"`, `Cmd = "/home/bob/sweep"`, "JobStatus = 1", at("QDate", 900), "TotalSubmitProcs = 1"),
-	)
-	f.schedd.AddHistory(
+	}
+	history = []*classad.ClassAd{
 		batchAd(t, 501, 0, "alice", append(done(10, 100), dag, `Cmd = "/home/alice/prep.sh"`, "DAGManJobId = 500", `DAGNodeName = "A"`, "ExitCode = 0")...),
 		batchAd(t, 503, 0, "alice", append(done(30, 200), dag, `Cmd = "/home/alice/fit.sh"`, "DAGManJobId = 502", `DAGNodeName = "B"`, "ExitCode = 1")...),
 		batchAd(t, 505, 0, "alice", dag, `Cmd = "/home/alice/fit.sh"`, "JobStatus = 3", at("QDate", 50), at("EnteredHistoryTime", 400),
@@ -79,8 +95,8 @@ func batchFixture(t *testing.T) *twoOwnerFixture {
 		// Spooled: held while its inputs uploaded, which is no problem.
 		batchAd(t, 700, 1, "alice", append(done(800, 70), `Cmd = "/home/alice/one"`, "ExitCode = 0", "TotalSubmitProcs = 2",
 			`LastHoldReason = "Spooling input data files"`, "LastHoldReasonCode = 16")...),
-	)
-	return f
+	}
+	return jobs, history
 }
 
 func (f *twoOwnerFixture) batch(t *testing.T, path string, auth func(*http.Request)) BatchResponse {
