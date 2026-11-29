@@ -111,7 +111,7 @@ func TestSubmitIsTracedStepByStep(t *testing.T) {
 		t.Errorf("submit.remote htcondor.submit.procs = %d, want 2", got)
 	}
 	// Parsing counts nothing, so it says nothing rather than 0.
-	if v := attrOf(st.one(t, schedd, "htcondor.submit.parse"), "htcondor.step.count"); v.Type() != attribute.INVALID {
+	if v := attrOf(st.one(t, schedd, "htcondor.submit.parse"), "htcondor.step.count"); v.Type() != attribute.EMPTY {
 		t.Errorf("htcondor.submit.parse carries a count: %v", v.AsInterface())
 	}
 	if got := attrOf(st.one(t, schedd, "htcondor.submit.generate"), "htcondor.step.count").AsInt64(); got != 2 {
