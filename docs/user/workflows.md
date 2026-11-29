@@ -128,6 +128,20 @@ status file it cannot write, so on a full or read-only spool the
 instrumentation turns a degraded run into a dead one. With it off there
 is no graph and no per-node state for that workflow.
 
+Those two files are what the batch page's **Workflow graph** panel
+draws:
+
+![A workflow graph drawn as five boxes. "prepare", 1 done, points down
+to "align", marked ×4, with 2 running and 2 done. Arrows from "align"
+fan out to "qc", 1 idle, and "assemble", 1 unready, and arrows from
+both of those converge on "report", 1 unready. Each box carries a bar
+underneath it divided by node state.](../images/workflow-graph.svg)
+
+Nodes that run the same thing collapse into one box with a count, so a
+thousand-way parameter sweep is one box rather than a thousand. A box
+takes the colour of the most urgent state inside it: one failure among
+a hundred finished nodes is a red box, not a grey one.
+
 ## Getting the results
 
 **Node output comes back to the workflow's spool, not to the node jobs'

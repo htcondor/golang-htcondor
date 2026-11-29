@@ -68,3 +68,16 @@ fuller entry is one click away:
 `docs/operator/placement.md` is the pattern. `make docs-check` validates
 those anchors against the target page's headings, so a typo in one fails
 the build rather than rotting quietly.
+
+## A picture in the documentation is generated, not pasted
+
+`docs/images/` is SVG lifted out of the running app by
+`webapi/frontend/e2e/docsimages.smoke.spec.ts`, never a screenshot
+dropped in by hand. Do not hand-edit a file in there: redraw it with
+`make docs-images`, and change the component or its smoke fixture if the
+picture is wrong.
+
+Adding one means four things, not one: a case in that spec, the file,
+an entry in `packaging/nfpm.yaml`, and **hand-written alt text** in the
+Markdown. See `docs/README.md` for why it is SVG and how the site gets
+hold of it.

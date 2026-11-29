@@ -2,7 +2,7 @@
 // local mock server: a batch with jobs in the queue and finished ones, a
 // batch that has finished, a DAG, and one just submitted.
 
-import type { DisplayStatus } from './api';
+import type { DagGraphResponse, DisplayStatus } from './api';
 import type { BatchJobRow, BatchJobSort, BatchJobsResponse, BatchResponse, FinishedStats } from './batchPage';
 
 const NO_FINISHED: FinishedStats = {
@@ -195,6 +195,91 @@ export function dagBatchFixture(now: number): BatchResponse {
     workflows: [],
     has_history: true,
     fetched_at: now,
+  };
+}
+
+/**
+ * The collapsed graph of the DAG above, as GET /api/v1/jobs/{id}/dag
+ * answers it.
+ *
+ * Its node states agree with dagBatchFixture's DAG_Nodes* counts --
+ * 8 nodes, 3 done, 3 in the queue, 2 waiting on a parent -- because the
+ * batch page draws both at once and a reader comparing them would
+ * otherwise be reading a contradiction.
+ *
+ * The shape is a fan-out and a fan-in: one preparation node, four
+ * alignments that collapse into a single box, two independent steps
+ * over their results, and a report that waits for both. That is the
+ * structure a picture is worth drawing, and the smallest one that shows
+ * every part of the drawing -- a collapsed group with a count, a split
+ * status bar, an edge that fans out and edges that converge.
+ */
+export function dagGraphFixture(cluster: number, now: number): DagGraphResponse {
+  return {
+    cluster,
+    dag_file: 'assembly.dag',
+    dot_file: 'assembly.dag.dot',
+    status_file: 'assembly.dag.status',
+    node_count: 8,
+    edge_count: 14,
+    group_count: 5,
+    groups: [
+      {
+        id: 'prepare',
+        label: 'prepare',
+        description: 'reference/prepare.sh',
+        count: 1,
+        parent_ids: [],
+        status: { done: 1 },
+      },
+      {
+        id: 'align',
+        label: 'align',
+        description: 'bin/align --shard',
+        count: 4,
+        parent_ids: ['prepare'],
+        status: { done: 2, running: 2 },
+      },
+      {
+        id: 'qc',
+        label: 'qc',
+        description: 'bin/qc-report',
+        count: 1,
+        parent_ids: ['align'],
+        status: { idle: 1 },
+      },
+      {
+        id: 'assemble',
+        label: 'assemble',
+        description: 'bin/assemble',
+        count: 1,
+        parent_ids: ['align'],
+        status: { unready: 1 },
+      },
+      {
+        id: 'report',
+        label: 'report',
+        description: 'bin/report',
+        count: 1,
+        parent_ids: ['qc', 'assemble'],
+        status: { unready: 1 },
+      },
+    ],
+    nodes: [
+      { name: 'prepare', group_id: 'prepare', state: 'done', job_id: '501.0', source: 'status-file' },
+      { name: 'align_0', group_id: 'align', state: 'done', job_id: '502.0', source: 'status-file' },
+      { name: 'align_1', group_id: 'align', state: 'done', job_id: '503.0', source: 'status-file' },
+      { name: 'align_2', group_id: 'align', state: 'running', job_id: '504.0', source: 'queue' },
+      { name: 'align_3', group_id: 'align', state: 'running', job_id: '505.0', source: 'queue' },
+      { name: 'qc', group_id: 'qc', state: 'idle', job_id: '506.0', source: 'queue' },
+      { name: 'assemble', group_id: 'assemble', state: 'unready', source: 'status-file' },
+      { name: 'report', group_id: 'report', state: 'unready', source: 'status-file' },
+    ],
+    link_count: 5,
+    dangling_edges: 0,
+    state_sources: ['status-file', 'queue'],
+    status_file_time: now - 90,
+    fetched_at: new Date(now * 1000).toISOString(),
   };
 }
 

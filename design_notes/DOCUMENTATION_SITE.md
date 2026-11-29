@@ -497,24 +497,84 @@ someone running a specific deployment, and the in-product copy already
 pins itself to the version they are running. Adding a version matrix
 later is easy; unwinding one is not.
 
-### Screenshots: Playwright against the demo pool, regenerated on release
+### Pictures: SVG lifted out of the app, not screenshots of it
 
-`webapi/frontend/` already has `playwright.config.ts`, an `e2e/` suite
-and a demo-mode harness. Add a `docs-shots` Playwright project whose
-only job is to drive the demo pool with fixed data and write PNGs to a
-known path.
+*Written as "Playwright against the demo pool, write PNGs to a known
+path". Two of the three constraints below survived building it; the
+PNGs and the demo pool did not.*
 
-Three constraints, learned the hard way:
+The panels worth a picture draw **SVG** -- the workflow graph is
+`<rect>`s and `<path>`s in `DagGraphPanel.tsx` -- so the picture can be
+*lifted* rather than photographed. The spec serialises the live `<svg>`
+with its styling inlined and writes a standalone file.
 
-- Screenshot specs break every time a UI panel moves. Keep them few and
-  the selectors semantic.
-- Regenerate on release, not per-PR, and never let them gate a merge, or
-  they become the standing reason the branch is red.
-- Alt text has to be hand-written. A screenshot with no alt text is dead
-  weight now and unusable in the HTCondor manual later.
+What that is worth, measured rather than assumed:
 
-This is the most fragile automation of the three and the least
-load-bearing, which is why it is last in the plan.
+| the same drawing, as a file | size |
+| --- | --- |
+| **lifted as SVG** | **3.5 KB** (916 B gzipped) |
+| PNG of the `<svg>` alone, dpr 1 | 15 KB |
+| PNG of the `<svg>` alone, dpr 2 | 36 KB |
+| PNG of the panel, dpr 1 | 45 KB |
+| PNG of the panel, dpr 2 | 105 KB |
+| full-page PNG, Playwright's default dpr 2 | 477 KB |
+| *the whole upstream HTCondor manual, all 12 images* | *544 KB, median ~30 KB* |
+
+(PNG rows measured with Playwright on this page, not estimated.)
+
+So: 4x smaller than the tightest PNG anyone would actually produce,
+30x smaller than the obvious one, and 135x smaller than the
+`fullPage: true` a screenshot helper reaches for by default -- which on
+its own would cost nearly as much as every picture in the upstream
+manual put together.
+
+But size is the weakest of the four reasons, and the 4x is the number
+to keep in mind rather than the 135x: a 15 KB PNG would have been
+perfectly affordable. The SVG is resolution-independent, which the
+HTCondor manual needs because Sphinx renders PDF; it reviews as a text
+diff instead of "binary file changed", which is what keeps a
+regenerate-on-release artifact reviewable at all; and it needs no image
+optimiser in the build.
+
+Two things it costs. Tailwind styles through classes, so a lifted
+`<svg>` has to carry computed `fill`/`stroke`/`font-size`/`font-weight`
+as presentation attributes -- written only where they differ from what
+the element inherits, because repeating all four on all sixty elements
+(together with the app-only attributes a drawing has no use for) took
+the first file from 4.1 KB to 5.6 KB. And Tailwind v4 states its
+palette in **oklch**, which rsvg and cairosvg do not know and draw as
+black; the colours are
+resolved by painting a pixel on a canvas and reading it back, because
+`ctx.fillStyle` hands an oklch colour straight back as oklch.
+
+The demo pool lost to the smoke suite's frozen fixtures. A documentation
+picture has to come out identical every time it is regenerated or every
+release rewrites every image for nothing, and the demo pool's data is
+live. The fixture is in `src/lib/batchPage.fixture.ts` beside the batch
+it belongs to, and it is built to agree with that batch's node counts --
+a reader comparing the drawing with the numbers above it would otherwise
+be reading a contradiction.
+
+The three original constraints, as they stand:
+
+- Specs break when a panel moves. There is one spec, and it selects by
+  `data-testid` and by group id.
+- Regenerate deliberately, never gate a merge. `make docs-images` writes
+  the files; without `DOCS_IMAGES` set the same spec only *checks* that
+  the drawing renders, so CI still fails when the picture breaks and
+  still never rewrites it.
+- Alt text hand-written. Enforced socially (`AGENTS.md`) and, weakly, by
+  a length check in `docs.smoke.spec.ts`.
+
+One thing the plan did not anticipate: `docs/` is outside the Next.js
+app, so a picture reaches the site only because `npm run prebuild`
+copies `docs/images/` into `public/docs/images/`. That makes the one
+relative path in the Markdown -- `../images/workflow-graph.svg` --
+correct on disk, on GitHub, in the installed package and in the browser,
+with no rewriting in the renderer. Nothing else in the build would
+notice if the copy stopped happening: the page still renders, with a
+broken image on it. `docs.smoke.spec.ts` checks `naturalWidth`, which is
+the only assertion that can tell a loaded image from a missing one.
 
 ## Rejected alternatives
 
@@ -785,7 +845,20 @@ a streamed upload; and that node output comes back to the workflow's
 spool rather than to the node sandboxes, which is the one place nobody
 thinks to look once the node jobs are gone.
 
-**5. Screenshots.**
+**5. Pictures.** *Started.* `docs/images/workflow-graph.svg` is the
+first, and it set the convention: SVG lifted out of the app by
+`e2e/docsimages.smoke.spec.ts`, a `prebuild` copy into the app's
+`public/`, an `nfpm.yaml` entry, and hand-written alt text. The
+reasoning and the measurements are under "Pictures: SVG lifted out of
+the app, not screenshots of it" above; `docs/README.md` is the
+operational version of it.
+
+The workflow graph went first because it is the one panel whose *shape*
+carries the information -- a fan-out and a fan-in say in one glance what
+a paragraph says badly -- and because it is explicit-load and
+spool-backed, so a reader who has not seen it does not know the page
+offers it at all. The remaining candidates are the batch page's
+progress bar and the issues page's clustering; neither is urgent.
 
 **6. In-product rendering.** *Done.* The `/docs/[...slug]` route,
 prerendered from `docs/nav.json` at build time and shipped inside the

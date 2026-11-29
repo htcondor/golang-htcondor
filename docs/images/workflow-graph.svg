@@ -1,0 +1,74 @@
+<svg width="410" height="480" viewBox="0 0 410 480" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>A workflow graph on the batch page</title>
+<rect width="100%" height="100%" fill="#ffffff">
+</rect>
+<defs>
+<marker id="dag-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0,1 L7,4 L0,7 z" fill="#99a1af">
+</path>
+</marker>
+</defs>
+<path d="M205,74 C205,110 205,110 205,146" stroke-width="1.25" marker-end="url(#dag-arrow)" fill="none" stroke="#99a1af">
+</path>
+<path d="M205,204 C205,240 104,240 104,276" stroke-width="1.25" marker-end="url(#dag-arrow)" fill="none" stroke="#99a1af">
+</path>
+<path d="M205,204 C205,240 306,240 306,276" stroke-width="1.25" marker-end="url(#dag-arrow)" fill="none" stroke="#99a1af">
+</path>
+<path d="M104,334 C104,370 205,370 205,406" stroke-width="1.25" marker-end="url(#dag-arrow)" fill="none" stroke="#99a1af">
+</path>
+<path d="M306,334 C306,370 205,370 205,406" stroke-width="1.25" marker-end="url(#dag-arrow)" fill="none" stroke="#99a1af">
+</path>
+<g>
+<title>prepare — reference/prepare.sh
+1 done</title>
+<rect x="117" y="16" width="176" height="58" rx="4" stroke-width="1" fill="#e5e7eb" stroke="#99a1af">
+</rect>
+<text x="127" y="35" fill="#101828" font-size="11" font-weight="500">prepare</text>
+<text x="127" y="50" fill="#4a5565" font-size="10">1 done</text>
+<rect x="127" y="58" width="156" height="5" rx="1" stroke-width="0.5" fill="#e5e7eb" stroke="#99a1af">
+</rect>
+</g>
+<g>
+<title>align (4 nodes) — bin/align --shard
+2 running · 2 done</title>
+<rect x="117" y="146" width="176" height="58" rx="4" stroke-width="1" fill="#dbfce7" stroke="#00c950">
+</rect>
+<text x="127" y="165" fill="#101828" font-size="11" font-weight="500">align</text>
+<text x="283" y="165" text-anchor="end" fill="#4a5565" font-size="11">×4</text>
+<text x="127" y="180" fill="#4a5565" font-size="10">2 running · 2 done</text>
+<rect x="127" y="188" width="78" height="5" rx="1" stroke-width="0.5" fill="#dbfce7" stroke="#00c950">
+</rect>
+<rect x="205" y="188" width="78" height="5" rx="1" stroke-width="0.5" fill="#e5e7eb" stroke="#99a1af">
+</rect>
+</g>
+<g>
+<title>qc — bin/qc-report
+1 idle</title>
+<rect x="16" y="276" width="176" height="58" rx="4" stroke-width="1" fill="#dbeafe" stroke="#50a2ff">
+</rect>
+<text x="26" y="295" fill="#101828" font-size="11" font-weight="500">qc</text>
+<text x="26" y="310" fill="#4a5565" font-size="10">1 idle</text>
+<rect x="26" y="318" width="156" height="5" rx="1" stroke-width="0.5" fill="#dbeafe" stroke="#50a2ff">
+</rect>
+</g>
+<g>
+<title>assemble — bin/assemble
+1 unready</title>
+<rect x="218" y="276" width="176" height="58" rx="4" stroke-width="1" fill="#ffffff" stroke="#d1d5dc">
+</rect>
+<text x="228" y="295" fill="#101828" font-size="11" font-weight="500">assemble</text>
+<text x="228" y="310" fill="#4a5565" font-size="10">1 unready</text>
+<rect x="228" y="318" width="156" height="5" rx="1" stroke-width="0.5" fill="#ffffff" stroke="#d1d5dc">
+</rect>
+</g>
+<g>
+<title>report — bin/report
+1 unready</title>
+<rect x="117" y="406" width="176" height="58" rx="4" stroke-width="1" fill="#ffffff" stroke="#d1d5dc">
+</rect>
+<text x="127" y="425" fill="#101828" font-size="11" font-weight="500">report</text>
+<text x="127" y="440" fill="#4a5565" font-size="10">1 unready</text>
+<rect x="127" y="448" width="156" height="5" rx="1" stroke-width="0.5" fill="#ffffff" stroke="#d1d5dc">
+</rect>
+</g>
+</svg>

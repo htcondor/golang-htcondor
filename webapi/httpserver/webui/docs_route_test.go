@@ -27,6 +27,11 @@ func TestSPAHandlerServesDocumentationPages(t *testing.T) {
 		"docs/user/jobs.html": {Data: []byte("<html><body>submitting a job</body></html>")},
 		"docs/operator.html":  {Data: []byte("<html><body>operator guide</body></html>")},
 		"docs/user/jobs.txt":  {Data: []byte("flight payload")},
+		// A picture a page references. The documentation tree is
+		// copied into the app's public/ at build time so that the
+		// relative path in the Markdown -- ../images/<file> from a
+		// page in user/ -- resolves here too.
+		"docs/images/workflow-graph.svg": {Data: []byte("<svg/>")},
 	}
 	h := NewSPAHandlerFS(fsys)
 
@@ -42,6 +47,12 @@ func TestSPAHandlerServesDocumentationPages(t *testing.T) {
 		"/docs/operator":  "operator guide",
 		// Next prefetches the route payload beside the page.
 		"/docs/user/jobs.txt": "flight payload",
+		// The picture a page points at. It is an exact file, so it is
+		// rule 1 rather than rule 2 -- but it sits under /docs/, where
+		// everything else is resolved by extension or falls through to
+		// the SPA, and a fall-through here would answer an <img> with
+		// the dashboard's HTML.
+		"/docs/images/workflow-graph.svg": "<svg/>",
 	} {
 		rec := get(path)
 		if rec.Code != http.StatusOK {

@@ -20,7 +20,7 @@ import {
   utilizationWorkflowFixture,
 } from '../../src/lib/utilization.fixture';
 import type { UtilJobSort } from '../../src/lib/utilization';
-import { BATCH_FIXTURES, batchJobsFixture } from '../../src/lib/batchPage.fixture';
+import { BATCH_FIXTURES, batchJobsFixture, dagGraphFixture } from '../../src/lib/batchPage.fixture';
 import type { BatchJobSort } from '../../src/lib/batchPage';
 import type { MetricsResponse } from '../../src/lib/metrics';
 import type { Branding } from '../../src/lib/branding';
@@ -580,6 +580,20 @@ export async function installApiFixtures(page: Page, opts: { multiAP?: boolean }
       await route.fulfill(body ? { json: body } : { status: 404, json: { error: 'Not Found', message: 'no such workflow' } });
       return;
     }
+    // The DAG batch's collapsed workflow graph, as the panel asks for
+    // it by the DAGMan job's id. Only that workflow has one; any other
+    // job falls through to the 501 below, which is what a job that is
+    // not a DAGMan manager gets.
+    const dag = path.match(/^\/api\/v1\/jobs\/([^/]+)\/dag$/);
+    if (dag) {
+      const id = decodeURIComponent(dag[1]);
+      const cluster = Number(id.split('@')[0].split('.')[0]);
+      if (BATCH_FIXTURES[cluster]) {
+        await route.fulfill({ json: dagGraphFixture(cluster, SMOKE_NOW) });
+        return;
+      }
+    }
+
     // A batch's page and its jobs (single-AP only: a multi-AP server
     // answers 501 for both, which the default below already does). Any
     // cluster of a fixture batch finds it, as on the server.
