@@ -236,7 +236,7 @@ func TestSessionRenewalReadsTheSessionFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/jobs", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid})
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
 	remint := h.requestReminter(req, "alice@test.htcondor.org")
 	if remint == nil {
 		t.Fatal("no reminter for a session-cookie request")
@@ -273,7 +273,7 @@ func TestSessionMintIsLoggedAtInfoOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b, err := os.ReadFile(logPath)
+	b, err := os.ReadFile(logPath) //nolint:gosec // G304: the test's own log file
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestPlacementdSessionRenewalReadsTheSessionFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/jobs", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid})
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
 	remint := h.requestReminter(req, acct.Account)
 	if remint == nil {
 		t.Fatal("no reminter for a placementd session")

@@ -79,7 +79,7 @@ func sessionCookieBenchHandler(tb testing.TB, logLevel logging.Verbosity) (*Hand
 		cookieSessionCaches: newTokenCache(""),
 	}
 	req := httptest.NewRequestWithContext(tb.Context(), http.MethodGet, "/api/v1/jobs", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid})
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
 	return h, req
 }
 
