@@ -231,7 +231,7 @@ func (c gatedConn) ReadMsg() ([]byte, error) {
 	for _, table := range gatedTables {
 		// A query names its table as a dbrpc string -- a little-endian
 		// length and the bytes -- and follows it with its row limit.
-		name := binary.LittleEndian.AppendUint32(nil, uint32(len(table)))
+		name := binary.LittleEndian.AppendUint32(nil, uint32(len(table))) //nolint:gosec // a table name is a short constant
 		name = append(name, table...)
 		i := bytes.Index(b, name)
 		if i < 0 {
@@ -243,7 +243,7 @@ func (c gatedConn) ReadMsg() ([]byte, error) {
 		if c.g.before != nil {
 			var limit int32
 			if rest := b[i+len(name):]; len(rest) >= 4 {
-				limit = int32(binary.LittleEndian.Uint32(rest))
+				limit = int32(binary.LittleEndian.Uint32(rest)) //nolint:gosec // the wire field is an int32 written as its bits
 			}
 			c.g.before(table, limit)
 		}
@@ -273,10 +273,11 @@ func lookupMirrorFixture(t *testing.T, g *tableGate, opts fakemirror.Options) (*
 	return f, m
 }
 
-// lookupAs is lookupJob for the caller auth presents, with ctx live until
-// the test ends.
-func lookupAs(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), cluster, proc int) (*classad.ClassAd, bool) {
+// lookupAs is lookupJob of cluster.0 for the caller auth presents, with ctx
+// live until the test ends.
+func lookupAs(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), cluster int) (*classad.ClassAd, bool) {
 	t.Helper()
+	const proc = 0
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d.%d/similar", cluster, proc), nil)
 	auth(req)
 	ctx, _, err := f.s.requireAuthentication(req)
@@ -306,14 +307,14 @@ func TestLookupJobMirrorQueueThenHistory(t *testing.T) {
 	f, _ := lookupMirrorFixture(t, g, fakemirror.Options{})
 	alice := f.bearer(t, "alice")
 	for c, want := range map[int]string{400: "/queue/400", 450: "/queue/450"} {
-		if ad, found := lookupAs(t, f, alice, c, 0); !found || cmdOf(ad) != want {
+		if ad, found := lookupAs(t, f, alice, c); !found || cmdOf(ad) != want {
 			t.Errorf("job %d.0: found %v, Cmd %q; want %q", c, found, cmdOf(ad), want)
 		}
 	}
 	if j, h := g.count("jobs"), g.count("history"); j != 2 || h != 0 {
 		t.Errorf("%d queue and %d history reads for jobs the queue holds, want 2 and 0", j, h)
 	}
-	if ad, found := lookupAs(t, f, alice, 303, 0); !found || cmdOf(ad) != "/history/303" {
+	if ad, found := lookupAs(t, f, alice, 303); !found || cmdOf(ad) != "/history/303" {
 		t.Errorf("finished job: found %v, Cmd %q; want history's", found, cmdOf(ad))
 	}
 	if j, h := g.count("jobs"), g.count("history"); j != 3 || h != 1 {
@@ -330,10 +331,10 @@ func TestLookupJobStaleQueueReadsHistoryOnly(t *testing.T) {
 	// The schedd's job 1.0, with a Cmd the schedd's copy does not have.
 	m.Put(t, "jobs", "1.0", "ClusterId = 1\nProcId = 0\nOwner = \"alice\"\nCmd = \"/queue/1\"\nJobStatus = 1")
 	alice := f.bearer(t, "alice")
-	if ad, found := lookupAs(t, f, alice, 1, 0); !found || cmdOf(ad) != "" {
+	if ad, found := lookupAs(t, f, alice, 1); !found || cmdOf(ad) != "" {
 		t.Errorf("job 1.0: found %v, Cmd %q; want the schedd's copy, which has none", found, cmdOf(ad))
 	}
-	if ad, found := lookupAs(t, f, alice, 303, 0); !found || cmdOf(ad) != "/history/303" {
+	if ad, found := lookupAs(t, f, alice, 303); !found || cmdOf(ad) != "/history/303" {
 		t.Errorf("finished job: found %v, Cmd %q; want history's", found, cmdOf(ad))
 	}
 	if j, h := g.count("jobs"), g.count("history"); j != 0 || h != 2 {
@@ -349,10 +350,10 @@ func TestLookupJobMirrorNotAllowedReadsNothing(t *testing.T) {
 	m.Put(t, "jobs", "1.0", "ClusterId = 1\nProcId = 0\nOwner = \"alice\"\nCmd = \"/queue/1\"\nJobStatus = 1")
 	f.s.mirrorReaders.put("alice", "", time.Hour)
 	alice := f.session(t, "alice")
-	if ad, found := lookupAs(t, f, alice, 1, 0); !found || cmdOf(ad) != "" {
+	if ad, found := lookupAs(t, f, alice, 1); !found || cmdOf(ad) != "" {
 		t.Errorf("job 1.0: found %v, Cmd %q; want the schedd's copy", found, cmdOf(ad))
 	}
-	if _, found := lookupAs(t, f, alice, 303, 0); found {
+	if _, found := lookupAs(t, f, alice, 303); found {
 		t.Error("a job only the mirror holds was found for a caller the mirror may not answer")
 	}
 	if j, h := g.count("jobs"), g.count("history"); j != 0 || h != 0 {
@@ -368,7 +369,7 @@ func TestLookupJobMirrorScope(t *testing.T) {
 	f, _ := lookupMirrorFixture(t, g, fakemirror.Options{})
 	bob := f.bearer(t, "bob")
 	for _, c := range []int{400, 303, 450} {
-		if ad, found := lookupAs(t, f, bob, c, 0); found {
+		if ad, found := lookupAs(t, f, bob, c); found {
 			t.Errorf("bob found alice's job %d.0 (Cmd %q)", c, cmdOf(ad))
 		}
 	}
@@ -376,7 +377,7 @@ func TestLookupJobMirrorScope(t *testing.T) {
 		t.Errorf("%d queue and %d history reads, want 3 of each: the mirror was asked, and refused", j, h)
 	}
 	for c, want := range map[int]string{500: "/queue/500", 503: "/history/503"} {
-		if ad, found := lookupAs(t, f, bob, c, 0); !found || cmdOf(ad) != want {
+		if ad, found := lookupAs(t, f, bob, c); !found || cmdOf(ad) != want {
 			t.Errorf("bob's job %d.0: found %v, Cmd %q; want %q", c, found, cmdOf(ad), want)
 		}
 	}

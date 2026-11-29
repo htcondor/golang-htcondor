@@ -93,17 +93,6 @@ func tallyRows(ctx context.Context, span trace.Span, yield func(string) bool) (c
 	}, t
 }
 
-// addRows counts the rows a non-streaming read returned. t may be nil.
-func (t *rowTally) addRows(rows []string) {
-	if t == nil {
-		return
-	}
-	t.rows += len(rows)
-	for _, r := range rows {
-		t.rowBytes += len(r)
-	}
-}
-
 // endDBRPCSpan records what the call returned and ends span.
 func endDBRPCSpan(span trace.Span, t *rowTally, err error) {
 	if t != nil {

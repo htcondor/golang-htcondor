@@ -36,7 +36,7 @@ type batchMirror struct {
 
 // withBatchMirror puts jobs and history -- the ads f's schedd holds -- in
 // an htcondordb mirror as well, and routes f's reads to it.
-func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.ClassAd, opts batchMirror) *fakemirror.Mirror {
+func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.ClassAd, opts batchMirror) {
 	t.Helper()
 	m := fakemirror.StartWith(t, f.keyFile, "test.domain", fakemirror.Options{QueueStale: opts.staleQueue, WrapConn: opts.wrap})
 	key := func(ad *classad.ClassAd) string {
@@ -57,7 +57,6 @@ func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.
 	loc.SetTokenSource(f.s.mirrorTokenSource())
 	f.s.dbMirror = loc
 	warmMirrorPool(t, loc, 2)
-	return m
 }
 
 // warmMirrorPool opens n connections to the mirror at once and hands
@@ -383,7 +382,7 @@ func TestBatchReadsOverlap(t *testing.T) {
 			var arrived atomic.Int32
 			var alone atomic.Bool
 			both := make(chan struct{})
-			hold := func(table string, limit int32) {
+			hold := func(_ string, limit int32) {
 				if limit == 1 {
 					return
 				}

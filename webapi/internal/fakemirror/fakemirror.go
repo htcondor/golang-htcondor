@@ -217,7 +217,7 @@ func advertised(hide []dbrpc.Feature) map[string]string {
 }
 
 func (m *Mirror) session(ctx context.Context, c *cedarserver.Conn) error {
-	var conn dbrpc.MsgConn = dbrpc.NewCedarConn(ctx, c.Stream)
+	conn := dbrpc.NewCedarConn(ctx, c.Stream)
 	if m.opts.WrapConn != nil {
 		conn = m.opts.WrapConn(conn)
 	}
