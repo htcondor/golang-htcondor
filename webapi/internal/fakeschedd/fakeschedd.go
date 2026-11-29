@@ -5,9 +5,12 @@ package fakeschedd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -73,6 +76,11 @@ type Schedd struct {
 	submitted   []Submitted
 	spools      []Spool
 	nextCluster int
+
+	// config answers DC_CONFIG_VAL once SetConfig has set it, by
+	// upper-cased name; configReads is every name asked, in order.
+	config      map[string]string
+	configReads []string
 }
 
 // ServerTrace is a command the schedd's cedar server dispatched, as the
@@ -148,6 +156,7 @@ func Start(t testing.TB, keyFile, trustDomain string) *Schedd {
 	srv.Handle(commands.TRANSFER_DATA_WITH_PERMS, f.transferData, "WRITE")
 	srv.Handle(commands.QMGMT_WRITE_CMD, f.qmgmtWrite, "WRITE")
 	srv.Handle(commands.SPOOL_JOB_FILES_WITH_PERMS, f.spoolJobFiles, "WRITE")
+	srv.Handle(commands.DC_CONFIG_VAL, f.configVal, "READ")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Serve(ctx, ln) }()
 	t.Cleanup(func() { cancel(); _ = ln.Close() })
@@ -282,6 +291,75 @@ func (f *Schedd) StartdQueries() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.startdQueries
+}
+
+// SetConfig makes the schedd answer DC_CONFIG_VAL from values, as daemon
+// core does: a parameter's expanded value followed by the name it was
+// found under, where it was set, its default and a use count, or a lone
+// empty value for a parameter it does not have; and "?names:<pattern>"
+// with the names matching pattern, without regard to case. Until it is
+// called the schedd refuses DC_CONFIG_VAL.
+func (f *Schedd) SetConfig(values map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.config = map[string]string{}
+	for k, v := range values {
+		f.config[strings.ToUpper(k)] = v
+	}
+}
+
+// ConfigReads is every DC_CONFIG_VAL request so far, in order: a
+// parameter name, or "?names:<pattern>".
+func (f *Schedd) ConfigReads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.configReads...)
+}
+
+func (f *Schedd) configVal(ctx context.Context, c *cedarserver.Conn) error {
+	name, err := message.NewMessageFromStream(c.Stream).GetString(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.configReads = append(f.configReads, name)
+	cfg := f.config
+	var reply []string
+	switch {
+	case cfg == nil:
+	case strings.HasPrefix(name, "?names:"):
+		re, rerr := regexp.Compile("(?i)" + strings.TrimPrefix(name, "?names:"))
+		if rerr != nil {
+			reply = []string{"!error:regex:0: error code 1"}
+			break
+		}
+		for k := range cfg {
+			if re.MatchString(k) {
+				reply = append(reply, k)
+			}
+		}
+		if len(reply) == 0 {
+			reply = []string{""}
+		}
+	default:
+		v, ok := cfg[strings.ToUpper(name)]
+		if !ok {
+			reply = []string{""}
+			break
+		}
+		reply = []string{v, strings.ToUpper(name) + " = " + v, "/etc/condor/condor_config.local, line 1", "", "1"}
+	}
+	f.mu.Unlock()
+	if cfg == nil {
+		return errors.New("DC_CONFIG_VAL is not answered until SetConfig")
+	}
+	out := message.NewMessageForStream(c.Stream)
+	for _, r := range reply {
+		if err := out.PutString(ctx, r); err != nil {
+			return err
+		}
+	}
+	return out.FinishMessage(ctx)
 }
 
 // queryStartds answers as a collector does: every matching ad in ONE

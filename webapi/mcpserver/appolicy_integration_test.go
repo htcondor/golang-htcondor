@@ -54,6 +54,36 @@ JOB_TRANSFORM_Tag @=end
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A submission with nothing cached: it asks for the request defaults
+	// alone, and its job still carries the access point's.
+	cold := &Server{schedd: schedd, logger: logger, apPolicy: appolicy.NewCache()}
+	coldRes, err := cold.toolSubmitJob(ctx, map[string]interface{}{
+		"submit_file": "executable = /bin/sleep\narguments = 1\ntransfer_executable = false\nqueue\n",
+	})
+	if err != nil {
+		t.Fatalf("cold submit: %v", err)
+	}
+	coldCluster, ok := coldRes.(map[string]interface{})["metadata"].(map[string]interface{})["cluster_id"].(int)
+	if !ok {
+		t.Fatalf("no cluster_id in %+v", coldRes)
+	}
+	defer func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer ccancel()
+		_, _ = schedd.RemoveJobsByID(cctx, []string{fmt.Sprintf("%d.0", coldCluster)}, "test cleanup")
+	}()
+	coldAds, _, err := schedd.QueryWithOptions(ctx, fmt.Sprintf("ClusterId == %d", coldCluster),
+		&htcondor.QueryOptions{Projection: []string{"RequestMemory", "RequestCpus"}})
+	if err != nil || len(coldAds) != 1 {
+		t.Fatalf("query: %d ads, %v", len(coldAds), err)
+	}
+	if v, _ := coldAds[0].EvaluateAttrInt("RequestMemory"); v != 777 {
+		t.Errorf("cold-cache RequestMemory = %d, want the access point's 777", v)
+	}
+	if v, _ := coldAds[0].EvaluateAttrInt("RequestCpus"); v != 2 {
+		t.Errorf("cold-cache RequestCpus = %d, want the access point's 2", v)
+	}
+
 	server := &Server{schedd: schedd, logger: logger, apPolicy: appolicy.NewCache()}
 
 	params, _ := json.Marshal(map[string]any{"name": "get_access_point_policy", "arguments": map[string]any{}})

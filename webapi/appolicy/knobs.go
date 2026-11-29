@@ -64,13 +64,16 @@ var staticGroups = []struct {
 }
 
 // RequestDefaultKnobs are the knobs the submit engine reads for a job
-// that omits a request_* command.
+// that omits a request_* command (requestDefaultKnobs in the root
+// package's submit_defaults.go). They are the only knobs a submission
+// reads from the access point, and the first part of every reading: a
+// submission with nothing cached waits for these four, not the policy.
 var RequestDefaultKnobs = []string{
 	"JOB_DEFAULT_REQUESTCPUS", "JOB_DEFAULT_REQUESTMEMORY", "JOB_DEFAULT_REQUESTDISK", "JOB_DEFAULT_REQUESTGPUS",
 }
 
-// staticKnobs is every fixed knob, in reading order. The first is the
-// one fetch reads alone to see whether the schedd answers at all.
+// staticKnobs is every fixed knob, in reporting order. A reading asks for
+// RequestDefaultKnobs first (see fetchDefaults) and the rest after.
 func staticKnobs() []string {
 	var out []string
 	for _, g := range staticGroups {
@@ -118,17 +121,28 @@ var codeDefaults = map[string]string{
 // A default that is built from other knobs ("$(SPOOL)/epoch_history")
 // cannot be compared with the expanded value the schedd reports, so a
 // knob with one counts as changed only when it was cleared.
+//
+// A schedd that says where a value came from (Value.Sourced) settles it
+// without any of that: a value from the built-in default is not the
+// site's, and one the configuration set is compared, as written, with
+// the schedd's own default as written -- which also settles defaults
+// built from other knobs.
 func isNonDefault(name string, v Value) bool {
 	if v.Err != nil {
 		return false
 	}
+	if v.Sourced {
+		if v.FromDefault {
+			return false
+		}
+		if v.Default != "" {
+			return !v.Set || !sameValue(v.Unexpanded, v.Default)
+		}
+		return differsFromCodeDefault(name, v)
+	}
 	def, ok := config.BuiltinDefault(name)
 	if !ok || strings.TrimSpace(def) == "" {
-		code, ok := codeDefaults[strings.ToUpper(name)]
-		if !ok {
-			return v.Set
-		}
-		return v.Set && !sameValue(v.Raw, code)
+		return differsFromCodeDefault(name, v)
 	}
 	if !v.Set {
 		return true
@@ -137,6 +151,16 @@ func isNonDefault(name string, v Value) bool {
 		return false
 	}
 	return !sameValue(v.Raw, def)
+}
+
+// differsFromCodeDefault is isNonDefault for a knob with no built-in
+// default: set and unlike the reading code's default, if it has one.
+func differsFromCodeDefault(name string, v Value) bool {
+	code, ok := codeDefaults[strings.ToUpper(name)]
+	if !ok {
+		return v.Set
+	}
+	return v.Set && !sameValue(v.Raw, code)
 }
 
 // sameValue compares two configuration values as the daemons would read

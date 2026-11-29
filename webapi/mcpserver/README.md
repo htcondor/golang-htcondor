@@ -332,11 +332,21 @@ taken from this server's own configuration, and only from an allowlist:
   `SUBMIT_ADD_LOCAL_CREDMON_PROVIDERS`, `SUBMIT_ADD_LOCAL_CREDMON_PROVIDER_NAMES`,
   `SUBMIT_TEMPLATE_NAMES`.
 
-Each access point is read at most once every 10 minutes. A setting the
-schedd cannot report is shown as unknown; the call fails only when the
-schedd cannot be reached at all. Every submission through this server
-takes its `JOB_DEFAULT_REQUEST*` values from the same reading, falling
-back to the server's own configuration when the schedd cannot be asked.
+Each access point is read at most once every 10 minutes. A reading older
+than that is still answered from, for up to an hour, while a new one is
+made in the background; only past an hour, or with nothing read yet, does
+a call wait for the schedd. A reading first asks the schedd which of
+these settings it has (`DC_CONFIG_VAL ?names`) and then asks only for
+those, one command each: the schedd answers one per connection. Whether
+a value is the site's or HTCondor's default is what the schedd says of
+it. A setting the schedd cannot report is shown as unknown; the call
+fails only when the schedd cannot be reached at all.
+
+Every submission through this server takes its `JOB_DEFAULT_REQUEST*`
+values from the same reading, falling back to the server's own
+configuration when the schedd cannot be asked. A submission never waits
+for the rest of the policy: with nothing cached it asks for those four
+settings alone and goes ahead, and the rest is read after.
 
 ## Interactive Sessions
 

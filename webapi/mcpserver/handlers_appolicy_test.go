@@ -277,13 +277,19 @@ func TestSubmitDefaultsComeFromTheAccessPoint(t *testing.T) {
 		t.Errorf("RequestDisk = %d, want the access point's 4 GiB", v)
 	}
 
-	reads := aps.reads.Load()
+	// The submission waited only for the request defaults; the rest of
+	// the reading it started is the one the tool reports from, so the
+	// two together make one reading's reads, not two.
 	res, err := callPolicy(context.Background(), t, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if aps.reads.Load() != reads {
-		t.Error("the tool read the schedd again instead of the reading submission used")
+	ref, refAPs := policyServer(t, map[string]string{"MAX_JOBS_PER_SUBMISSION": "20000"})
+	if _, err := callPolicy(context.Background(), t, ref, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := aps.reads.Load(), refAPs.reads.Load(); got != want {
+		t.Errorf("submission and tool made %d reads, want one reading's %d", got, want)
 	}
 	if text := skillResultText(t, res); !strings.Contains(text, "- JOB_DEFAULT_REQUESTMEMORY = 2GB [site]") {
 		t.Errorf("the tool does not report the value submission used:\n%s", text)

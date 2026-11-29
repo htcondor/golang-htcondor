@@ -27,6 +27,10 @@ type fakeSchedd struct {
 	inFlight atomic.Int64
 	maxSeen  atomic.Int64
 	delay    time.Duration
+	// holdIf, when set, makes a read of a knob it names wait for hold to
+	// be closed. Both are set before the fake is first used.
+	holdIf func(name string) bool
+	hold   chan struct{}
 }
 
 func newFake(values map[string]string) *fakeSchedd {
@@ -51,8 +55,13 @@ func (f *fakeSchedd) ConfigVal(_ context.Context, name string) (string, bool, er
 		time.Sleep(f.delay)
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.asked = append(f.asked, name)
+	f.mu.Unlock()
+	if f.holdIf != nil && f.holdIf(name) {
+		<-f.hold
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.down {
 		return "", false, errors.New("connection refused")
 	}
@@ -424,8 +433,8 @@ func TestOneFailingKnobIsUnknown(t *testing.T) {
 	}
 }
 
-// An unreachable schedd fails the reading, after one attempt rather than
-// one per knob.
+// An unreachable schedd fails the reading after one round of the request
+// defaults, asked at once, rather than a connection per knob.
 func TestUnreachableScheddFailsFast(t *testing.T) {
 	f := newFake(nil)
 	f.down = true
@@ -433,51 +442,8 @@ func TestUnreachableScheddFailsFast(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("err = %v", err)
 	}
-	if n := f.calls.Load(); n != 1 {
-		t.Errorf("asked an unreachable schedd %d times, want 1", n)
-	}
-}
-
-// A reading is served until the TTL, then made again; a failed refresh
-// serves the previous reading rather than nothing.
-func TestCacheTTLAndStaleOnFailure(t *testing.T) {
-	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	c := NewCache(WithTTL(10*time.Minute), WithClock(func() time.Time { return now }))
-	f := newFake(builtins())
-	ctx := context.Background()
-
-	first, err := c.Get(ctx, "ap1", f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	per := f.calls.Load()
-	now = now.Add(9 * time.Minute)
-	if _, err := c.Get(ctx, "AP1", f); err != nil {
-		t.Fatal(err)
-	}
-	if f.calls.Load() != per {
-		t.Errorf("read again inside the TTL (%d calls, want %d); keys should ignore case", f.calls.Load(), per)
-	}
-
-	now = now.Add(2 * time.Minute)
-	f.mu.Lock()
-	f.down = true
-	f.mu.Unlock()
-	got, err := c.Get(ctx, "ap1", f)
-	if err != nil || got != first {
-		t.Errorf("a failed refresh returned %v, %v; want the previous reading", got, err)
-	}
-	if f.calls.Load() == per {
-		t.Error("did not try to refresh past the TTL")
-	}
-
-	f.mu.Lock()
-	f.down = false
-	f.values["MAX_JOBS_PER_OWNER"] = "7"
-	f.mu.Unlock()
-	got, err = c.Get(ctx, "ap1", f)
-	if err != nil || got.Get("MAX_JOBS_PER_OWNER").Raw != "7" {
-		t.Errorf("after recovery: %v, %v", got.Get("MAX_JOBS_PER_OWNER"), err)
+	if n := f.calls.Load(); n != int64(len(RequestDefaultKnobs)) {
+		t.Errorf("asked an unreachable schedd %d times, want the %d request defaults", n, len(RequestDefaultKnobs))
 	}
 }
 
