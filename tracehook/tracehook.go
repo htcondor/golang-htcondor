@@ -51,6 +51,29 @@ type Hooks struct {
 	// span. It is called with the context Command returned. A C++ daemon
 	// ignores what it sends.
 	TraceContext func(context.Context) (rpctrace.TraceContext, bool)
+
+	// QueueOp is called for each job-queue (QMGMT) operation on a schedd
+	// connection -- creating a cluster or a proc, a batch of attributes,
+	// the commit -- with the context the connection's command is traced
+	// under, and the function it returns with the outcome. Use it with
+	// StartQueueOp.
+	QueueOp func(ctx context.Context, op QueueOp) func(QueueOpResult)
+
+	// Transfer is called when a file-transfer session starts -- spooling
+	// a job's input, fetching its sandbox -- with the context its command
+	// is traced under. Use it with StartTransfer.
+	Transfer func(ctx context.Context, s TransferSession) TransferHooks
+
+	// Step is called for a step of a caller's request that is not a CEDAR
+	// command: parsing a submit description ("htcondor.submit.parse"),
+	// generating its job ads ("htcondor.submit.generate"). Use it with
+	// StartStep.
+	Step func(ctx context.Context, name string) func(StepResult)
+}
+
+// empty reports whether h sets no hook.
+func (h *Hooks) empty() bool {
+	return h.Command == nil && h.TraceContext == nil && h.QueueOp == nil && h.Transfer == nil && h.Step == nil
 }
 
 var installed atomic.Pointer[Hooks]
@@ -59,7 +82,7 @@ var installed atomic.Pointer[Hooks]
 // returns a function that puts the previous ones back. A nil h, or one with
 // no field set, uninstalls them.
 func Set(h *Hooks) (restore func()) {
-	if h != nil && h.Command == nil && h.TraceContext == nil {
+	if h != nil && h.empty() {
 		h = nil
 	}
 	prev := installed.Swap(h)

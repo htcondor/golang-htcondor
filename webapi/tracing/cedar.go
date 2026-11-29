@@ -28,7 +28,11 @@ const htcondorScope = "github.com/htcondor/golang-htcondor/tracehook"
 // A CEDAR command becomes a client span named "cedar.command <NAME>", with a
 // cedar.dial and a cedar.handshake child for the connection and the
 // security handshake, and the trace context rides in the handshake so a Go
-// daemon records its side as the command's child.
+// daemon records its side as the command's child. Under a job-queue
+// command each queue operation is a "qmgmt.<Op>" span, and under a spool
+// or sandbox command the file transfer is a "filetransfer.session" span.
+// The library's other steps -- parsing a submit description, generating
+// its job ads -- are spans named for the step.
 //
 // A hook records only under a span that is recording: a command made
 // outside any traced request -- a background poll -- is not made into a
@@ -38,6 +42,9 @@ func HTCondorHooks() *tracehook.Hooks {
 	return &tracehook.Hooks{
 		Command:      traceCEDARCommand,
 		TraceContext: CEDARTraceContext,
+		QueueOp:      traceQueueOp,
+		Transfer:     traceTransfer,
+		Step:         traceStep,
 	}
 }
 
@@ -59,12 +66,11 @@ func CEDARTraceContext(ctx context.Context) (rpctrace.TraceContext, bool) {
 
 // startChild starts a span named name under ctx's span when that span is
 // recording, and otherwise returns ctx and nil: hook spans are never roots.
-func startChild(ctx context.Context, name string, kind trace.SpanKind, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+func startChild(ctx context.Context, name string, kind trace.SpanKind) (context.Context, trace.Span) {
 	if !Enabled() || !trace.SpanFromContext(ctx).IsRecording() {
 		return ctx, nil
 	}
-	opts = append(opts, trace.WithSpanKind(kind))
-	return otel.GetTracerProvider().Tracer(htcondorScope).Start(ctx, name, opts...)
+	return otel.GetTracerProvider().Tracer(htcondorScope).Start(ctx, name, trace.WithSpanKind(kind))
 }
 
 // traceCEDARCommand is the tracehook.Hooks.Command adapter.

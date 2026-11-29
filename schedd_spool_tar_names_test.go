@@ -69,7 +69,7 @@ func sendTarToSink(t *testing.T, allowed []string, tarBytes []byte) ([]byte, err
 	}
 	info := map[procID]*jobInfo{id: {inputFiles: set, jobID: id}}
 	err := (&Schedd{}).sendJobFilesFromTar(context.Background(), stream.NewStream(c1),
-		bytes.NewReader(tarBytes), info, []procID{id}, true)
+		bytes.NewReader(tarBytes), info, []procID{id}, true, ftOpts)
 	_ = c1.Close()
 	wg.Wait()
 	_ = c2.Close()

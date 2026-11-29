@@ -285,6 +285,22 @@ What is recorded:
   collector or CCB broker) records its side as the span's child; a C++
   daemon ignores it. A command made outside a sampled request -- a
   background poll -- is not traced.
+- Inside a job-queue command, each queue operation as a `qmgmt.<Op>`
+  span (`qmgmt.NewCluster`, `qmgmt.NewProc`, `qmgmt.CommitTransaction`);
+  the attributes sent to one ad are one `qmgmt.SetAttributes` span
+  carrying how many were sent and their size, never which or what.
+- Inside a spool or sandbox command, the file transfer as a
+  `filetransfer.session` span (direction, jobs, files, bytes), with an
+  event per file carrying its size and time -- never its name -- for
+  the first 32 files.
+- A submission (`POST /api/v1/jobs`, `POST /api/v1/jobs/dag`) as a
+  `submit.job` or `submit.dag` span, with the cluster and proc counts,
+  the jobs that take spooled input, the jobs spooled and the warning
+  count, and a span for each step under it: reading the request, the
+  submit-file checks, site policy, credentials, the idempotency check,
+  the submission to the schedd (`submit.remote`, over the parse, the
+  queue transaction and any spool) and the response. No span carries
+  the submit file, an attribute value or a file name.
 
 What is not:
 

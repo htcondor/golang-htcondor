@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/message"
@@ -121,6 +122,13 @@ type Options struct {
 	// which is not the same as an empty sandbox, so a size limit has
 	// nothing to judge and the caller decides what to do about that.
 	OnPreamble func(size int64, known bool) error
+
+	// OnFile, if set, is called after each regular file is sent or
+	// received, with its size and the time it took: from its transfer
+	// command to its last byte. A file a Sink skipped is still counted,
+	// since its bytes crossed the wire. It is given no name: it is for
+	// tracing and metrics, which must not carry one.
+	OnFile func(bytes int64, d time.Duration)
 }
 
 func (o Options) logf(format string, args ...any) {
@@ -285,6 +293,10 @@ func SendMkdir(ctx context.Context, st *stream.Stream, name string, opts Options
 // GO_AHEAD_ALWAYS latch across files.
 func SendFile(ctx context.Context, st *stream.Stream, spec FileSpec, state *SendState, opts Options) (err error) {
 	opts.logf("filetransfer: sending file %q (%d bytes, mode %o)", spec.WireName, spec.Size, spec.Mode)
+	var start time.Time
+	if opts.OnFile != nil {
+		start = time.Now()
+	}
 
 	msg := message.NewMessageForStream(st)
 	if err := msg.PutInt32(ctx, int32(CmdXferFile)); err != nil {
@@ -376,6 +388,9 @@ func SendFile(ctx context.Context, st *stream.Stream, spec FileSpec, state *Send
 		if err := eom.FinishMessage(ctx); err != nil {
 			return fmt.Errorf("finish zero-length EOM marker for %q: %w", spec.WireName, err)
 		}
+	}
+	if opts.OnFile != nil {
+		opts.OnFile(total, time.Since(start))
 	}
 	return nil
 }
@@ -512,9 +527,16 @@ func ReceiveStream(ctx context.Context, st *stream.Stream, sink Sink, opts Optio
 			res.Dirs = append(res.Dirs, name)
 
 		case CmdXferFile:
-			name, err := receiveOneFile(ctx, st, sink, state, opts)
+			var start time.Time
+			if opts.OnFile != nil {
+				start = time.Now()
+			}
+			name, size, err := receiveOneFile(ctx, st, sink, state, opts)
 			if err != nil {
 				return nil, err
+			}
+			if opts.OnFile != nil {
+				opts.OnFile(size, time.Since(start))
 			}
 			if name != "" {
 				res.Files = append(res.Files, name)
@@ -539,17 +561,17 @@ type recvState struct {
 
 // receiveOneFile reads one CommandXferFile body: filename, go-ahead (downloader
 // side), permissions, size + buffer size, then the data. Returns the wire name
-// of the file written, or "" if the sink skipped it.
-func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *recvState, opts Options) (string, error) {
+// of the file written, or "" if the sink skipped it, and its size.
+func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *recvState, opts Options) (string, int64, error) {
 	nameMsg := message.NewMessageFromStream(st)
 	name, err := nameMsg.GetString(ctx)
 	if err != nil {
-		return "", fmt.Errorf("receive filename: %w", err)
+		return "", 0, fmt.Errorf("receive filename: %w", err)
 	}
 
 	if !opts.NoGoAhead && (state.fileIndex == 0 || !state.goAheadAlways) {
 		if err := downloaderGoAhead(ctx, st, state, opts); err != nil {
-			return "", err
+			return "", 0, err
 		}
 	}
 	state.fileIndex++
@@ -557,17 +579,17 @@ func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *re
 	permMsg := message.NewMessageFromStream(st)
 	mode, err := permMsg.GetInt64(ctx)
 	if err != nil {
-		return "", fmt.Errorf("receive permissions for %q: %w", name, err)
+		return "", 0, fmt.Errorf("receive permissions for %q: %w", name, err)
 	}
 
 	sizeMsg := message.NewMessageFromStream(st)
 	size, err := sizeMsg.GetInt64(ctx)
 	if err != nil {
-		return "", fmt.Errorf("receive size for %q: %w", name, err)
+		return "", 0, fmt.Errorf("receive size for %q: %w", name, err)
 	}
 	bufSize, err := sizeMsg.GetInt32(ctx)
 	if err != nil {
-		return "", fmt.Errorf("receive buffer size for %q: %w", name, err)
+		return "", 0, fmt.Errorf("receive buffer size for %q: %w", name, err)
 	}
 	chunkSize := int64(bufSize)
 	if chunkSize <= 0 {
@@ -576,7 +598,7 @@ func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *re
 
 	w, err := sink.File(name, mode, size)
 	if err != nil {
-		return "", fmt.Errorf("sink open %q: %w", name, err)
+		return "", 0, fmt.Errorf("sink open %q: %w", name, err)
 	}
 
 	var read int64
@@ -591,12 +613,12 @@ func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *re
 			if w != nil {
 				_ = w.Close()
 			}
-			return "", fmt.Errorf("receive data chunk for %q: %w", name, err)
+			return "", 0, fmt.Errorf("receive data chunk for %q: %w", name, err)
 		}
 		if w != nil {
 			if _, werr := w.Write(data); werr != nil {
 				_ = w.Close()
-				return "", fmt.Errorf("write %q: %w", name, werr)
+				return "", 0, fmt.Errorf("write %q: %w", name, werr)
 			}
 		}
 		read += int64(len(data))
@@ -611,7 +633,7 @@ func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *re
 			if w != nil {
 				_ = w.Close()
 			}
-			return "", fmt.Errorf("receive zero-length EOM marker for %q: %w", name, err)
+			return "", 0, fmt.Errorf("receive zero-length EOM marker for %q: %w", name, err)
 		}
 		if marker != putFileEOMNum {
 			opts.logf("filetransfer: unexpected zero-length marker %d for %q (want %d)", marker, name, putFileEOMNum)
@@ -619,13 +641,13 @@ func receiveOneFile(ctx context.Context, st *stream.Stream, sink Sink, state *re
 	}
 	if w == nil {
 		opts.logf("filetransfer: skipped file %q (%d bytes drained)", name, size)
-		return "", nil
+		return "", size, nil
 	}
 	if err := w.Close(); err != nil {
-		return "", fmt.Errorf("close %q: %w", name, err)
+		return "", 0, fmt.Errorf("close %q: %w", name, err)
 	}
 	opts.logf("filetransfer: received file %q (%d bytes, mode %o)", name, size, mode)
-	return name, nil
+	return name, size, nil
 }
 
 // downloaderGoAhead runs the go-ahead handshake from the RECEIVER's side:

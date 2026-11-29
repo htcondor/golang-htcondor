@@ -32,6 +32,10 @@ import (
 // does not filter job-ad reads by owner either, so whatever this returns
 // is exactly what the constraint the client sent admits.
 //
+// It also takes submissions: the QMGMT_WRITE_CMD queue transaction a
+// submit sends and the SPOOL_JOB_FILES_WITH_PERMS spool that follows (see
+// SubmittedJobs and Spools).
+//
 // It authenticates TOKEN only, verified with the pool signing key it was
 // started with.
 type Schedd struct {
@@ -63,6 +67,12 @@ type Schedd struct {
 	// traces is every command the cedar server dispatched, as its
 	// TraceCommand hook saw it.
 	traces []ServerTrace
+
+	// submitted is every ad a QMGMT commit committed, spools every input
+	// spool, and nextCluster the last cluster id handed out, less 100.
+	submitted   []Submitted
+	spools      []Spool
+	nextCluster int
 }
 
 // ServerTrace is a command the schedd's cedar server dispatched, as the
@@ -136,6 +146,8 @@ func Start(t testing.TB, keyFile, trustDomain string) *Schedd {
 	srv.Handle(commands.QUERY_STARTD_ADS, f.queryStartds, "READ")
 	srv.Handle(commands.ACT_ON_JOBS, f.actOnJobs, "WRITE")
 	srv.Handle(commands.TRANSFER_DATA_WITH_PERMS, f.transferData, "WRITE")
+	srv.Handle(commands.QMGMT_WRITE_CMD, f.qmgmtWrite, "WRITE")
+	srv.Handle(commands.SPOOL_JOB_FILES_WITH_PERMS, f.spoolJobFiles, "WRITE")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Serve(ctx, ln) }()
 	t.Cleanup(func() { cancel(); _ = ln.Close() })

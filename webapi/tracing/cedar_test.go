@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -351,3 +352,72 @@ func assertNoSecret(t *testing.T, spans []sdktrace.ReadOnlySpan, secrets ...stri
 		}
 	}
 }
+
+// A file-transfer session records an event per file up to maxFileEvents,
+// and counts the rest.
+func TestTransferSessionBoundsItsEvents(t *testing.T) {
+	rec := recordSpans(t)
+	ctx, root := otel.Tracer("test").Start(context.Background(), "request")
+	tt := tracehook.StartTransfer(ctx, tracehook.TransferSession{Direction: tracehook.Download, Jobs: 3, Protocol: "cedar"})
+	if tt == nil {
+		t.Fatal("no session started under a recording span")
+	}
+	const files = maxFileEvents + 8
+	for range files {
+		tt.File(10, time.Millisecond)
+	}
+	tt.End(nil)
+	root.End()
+	s := childrenNamed(rec.Ended(), root.SpanContext())["filetransfer.session"][0]
+	if n := len(s.Events()); n != maxFileEvents {
+		t.Errorf("%d events, want %d", n, maxFileEvents)
+	}
+	for key, want := range map[string]any{
+		"filetransfer.files": int64(files), "filetransfer.bytes": int64(files * 10),
+		"filetransfer.files.unrecorded": int64(files - maxFileEvents), "filetransfer.jobs": int64(3),
+		"filetransfer.direction": "download",
+	} {
+		if v, _ := attrValue(s, key); v.AsInterface() != want {
+			t.Errorf("%s = %v, want %v", key, v.AsInterface(), want)
+		}
+	}
+}
+
+// Queue operations and steps are spans under their parent, a batch with
+// its counts and a failure with its class and no text; with no recording
+// parent there is nothing.
+func TestQueueOpAndStepSpans(t *testing.T) {
+	rec := recordSpans(t)
+	ctx, root := otel.Tracer("test").Start(context.Background(), "request")
+	tracehook.StartQueueOp(ctx, tracehook.QueueOp{Op: "SetAttributes", Code: 10006}).
+		End(tracehook.QueueOpResult{Attributes: 7, Bytes: 99})
+	tracehook.StartQueueOp(ctx, tracehook.QueueOp{Op: "CommitTransaction", Code: 10007}).
+		End(tracehook.QueueOpResult{Err: errSecret})
+	tracehook.StartStep(ctx, "htcondor.submit.generate").End(tracehook.StepResult{Count: 4})
+	tracehook.StartQueueOp(context.Background(), tracehook.QueueOp{Op: "NewProc"}).End(tracehook.QueueOpResult{})
+	root.End()
+
+	kids := childrenNamed(rec.Ended(), root.SpanContext())
+	batch, commit, step := kids["qmgmt.SetAttributes"][0], kids["qmgmt.CommitTransaction"][0], kids["htcondor.submit.generate"][0]
+	if v, _ := attrValue(batch, "qmgmt.attributes.count"); v.AsInt64() != 7 {
+		t.Errorf("batch count %v", v.AsInterface())
+	}
+	if v, _ := attrValue(batch, "qmgmt.attributes.bytes"); v.AsInt64() != 99 {
+		t.Errorf("batch bytes %v", v.AsInterface())
+	}
+	if _, ok := attrValue(commit, "qmgmt.attributes.count"); ok {
+		t.Error("a commit carries an attribute count")
+	}
+	if commit.Status().Code != codes.Error || commit.Status().Description != "" {
+		t.Errorf("failed commit status %+v", commit.Status())
+	}
+	if v, _ := attrValue(step, "htcondor.step.count"); v.AsInt64() != 4 {
+		t.Errorf("step count %v", v.AsInterface())
+	}
+	if n := len(rec.Ended()); n != 4 {
+		t.Errorf("%d spans, want 4: an operation with no recording parent was traced", n)
+	}
+	assertNoSecret(t, rec.Ended(), errSecret.Error())
+}
+
+var errSecret = errors.New("ErrorReason: s3cr3t attribute value")

@@ -73,6 +73,46 @@ type QmgmtConnection struct {
 	// knows and refuses.
 	allowsLateMat      bool
 	lateMaterializeVer int
+
+	// traceCtx is the context the connection's command is traced under
+	// (tracehook.Connect), the parent of its queue operations' traces;
+	// nil for a connection built without one.
+	traceCtx context.Context
+	// sentAttrs and sentBytes count the attributes SetAttribute has sent
+	// and the bytes of their names and values, so a batch can report how
+	// much it sent without keeping any of it.
+	sentAttrs int
+	sentBytes int64
+}
+
+// startOp reports a queue operation to the installed tracehook, if any.
+func (q *QmgmtConnection) startOp(op string, code int) tracehook.QueueOpTrace {
+	return tracehook.StartQueueOp(q.traceCtx, tracehook.QueueOp{Op: op, Code: code})
+}
+
+// endOp reports a queue operation's outcome and returns err.
+func endOp(t tracehook.QueueOpTrace, err error) error {
+	t.End(tracehook.QueueOpResult{Err: err})
+	return err
+}
+
+// attrBatch is a batch of SetAttribute calls in progress, traced as one
+// "SetAttributes" queue operation.
+type attrBatch struct {
+	t     tracehook.QueueOpTrace
+	attrs int
+	bytes int64
+}
+
+func (q *QmgmtConnection) startBatch() attrBatch {
+	return attrBatch{t: q.startOp("SetAttributes", qmgmt.OpSetAttribute), attrs: q.sentAttrs, bytes: q.sentBytes}
+}
+
+// end reports how many attributes the batch sent and their size, and
+// returns err.
+func (b attrBatch) end(q *QmgmtConnection, err error) error {
+	b.t.End(tracehook.QueueOpResult{Err: err, Attributes: q.sentAttrs - b.attrs, Bytes: q.sentBytes - b.bytes})
+	return err
 }
 
 // NewQmgmtConnection establishes a queue management connection to the schedd
@@ -92,9 +132,9 @@ func newQmgmtConnection(ctx context.Context, cfg *config.Config, address string)
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
 
-	// Establish connection and authenticate
-	// ConnectAndAuthenticate now provides access to negotiation details via GetSecurityNegotiation()
-	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, address, secConfig)
+	// Establish connection and authenticate. traceCtx is the context the
+	// command is traced under, the parent of the queue operations' traces.
+	htcondorClient, traceCtx, err := tracehook.Connect(ctx, &client.ClientConfig{Address: address, Security: secConfig}, tracehook.Options{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", address, err)
 	}
@@ -131,28 +171,11 @@ func newQmgmtConnection(ctx context.Context, cfg *config.Config, address string)
 	cedarStream.SetAuthenticated(true)
 
 	// Query capabilities - this is required before other QMGMT operations
-	// Send CONDOR_GetCapabilities (10036) command
-	capMsg := message.NewMessageForStream(cedarStream)
-	if err := capMsg.PutInt(ctx, CONDOR_GetCapabilities); err != nil {
+	t := tracehook.StartQueueOp(traceCtx, tracehook.QueueOp{Op: "GetCapabilities", Code: CONDOR_GetCapabilities})
+	capabilities, err := getCapabilities(ctx, cedarStream)
+	if endOp(t, err) != nil {
 		_ = htcondorClient.Close()
-		return nil, fmt.Errorf("failed to send GetCapabilities command: %w", err)
-	}
-	if err := capMsg.PutInt(ctx, 0); err != nil { // flags = 0
-		_ = htcondorClient.Close()
-		return nil, fmt.Errorf("failed to send GetCapabilities flags: %w", err)
-	}
-	if err := capMsg.FinishMessage(ctx); err != nil {
-		_ = htcondorClient.Close()
-		return nil, fmt.Errorf("failed to finish GetCapabilities message: %w", err)
-	}
-
-	// Read capabilities response
-	// Note: GetCapabilities is special - it returns a ClassAd directly, no status code
-	capResponse := message.NewMessageFromStream(cedarStream)
-	capabilities, err := capResponse.GetClassAd(ctx)
-	if err != nil {
-		_ = htcondorClient.Close()
-		return nil, fmt.Errorf("failed to read capabilities ClassAd: %w", err)
+		return nil, err
 	}
 
 	q := &QmgmtConnection{
@@ -161,11 +184,32 @@ func newQmgmtConnection(ctx context.Context, cfg *config.Config, address string)
 		stream:            cedarStream,
 		authenticatedUser: negotiation.User, // Store authenticated user
 		inTransaction:     true,             // GetCapabilities implicitly starts a transaction
+		traceCtx:          traceCtx,
 	}
 	q.readCapabilities(capabilities)
 
 	// Success!
 	return q, nil
+}
+
+// getCapabilities sends CONDOR_GetCapabilities (10036) and reads the
+// schedd's capability ad, which it sends with no status code.
+func getCapabilities(ctx context.Context, cedarStream *stream.Stream) (*classad.ClassAd, error) {
+	capMsg := message.NewMessageForStream(cedarStream)
+	if err := capMsg.PutInt(ctx, CONDOR_GetCapabilities); err != nil {
+		return nil, fmt.Errorf("failed to send GetCapabilities command: %w", err)
+	}
+	if err := capMsg.PutInt(ctx, 0); err != nil { // flags = 0
+		return nil, fmt.Errorf("failed to send GetCapabilities flags: %w", err)
+	}
+	if err := capMsg.FinishMessage(ctx); err != nil {
+		return nil, fmt.Errorf("failed to finish GetCapabilities message: %w", err)
+	}
+	capabilities, err := message.NewMessageFromStream(cedarStream).GetClassAd(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read capabilities ClassAd: %w", err)
+	}
+	return capabilities, nil
 }
 
 // readCapabilities records the parts of the schedd's capability ad this
@@ -220,6 +264,11 @@ func (q *QmgmtConnection) Close() error {
 
 // BeginTransaction starts a queue management transaction
 func (q *QmgmtConnection) BeginTransaction(ctx context.Context) error {
+	return endOp(q.startOp("BeginTransaction", CONDOR_BeginTransaction), q.beginTransaction(ctx))
+}
+
+// beginTransaction is BeginTransaction, untraced.
+func (q *QmgmtConnection) beginTransaction(ctx context.Context) error {
 	if q.inTransaction {
 		return fmt.Errorf("transaction already in progress")
 	}
@@ -255,6 +304,11 @@ func (q *QmgmtConnection) BeginTransaction(ctx context.Context) error {
 
 // CommitTransaction commits a queue management transaction
 func (q *QmgmtConnection) CommitTransaction(ctx context.Context) error {
+	return endOp(q.startOp("CommitTransaction", CONDOR_CommitTransactionNoFlags), q.commitTransaction(ctx))
+}
+
+// commitTransaction is CommitTransaction, untraced.
+func (q *QmgmtConnection) commitTransaction(ctx context.Context) error {
 	if !q.inTransaction {
 		return fmt.Errorf("no transaction in progress")
 	}
@@ -310,6 +364,12 @@ func (q *QmgmtConnection) CommitTransaction(ctx context.Context) error {
 //
 //nolint:revive // ctx will be used when implementing CONDOR_AbortTransaction protocol
 func (q *QmgmtConnection) AbortTransaction(ctx context.Context) error {
+	return endOp(q.startOp("AbortTransaction", CONDOR_AbortTransaction), q.abortTransaction())
+}
+
+// abortTransaction is AbortTransaction, untraced. It sends nothing yet,
+// so it takes no context.
+func (q *QmgmtConnection) abortTransaction() error {
 	if !q.inTransaction {
 		return fmt.Errorf("no transaction in progress")
 	}
@@ -320,6 +380,13 @@ func (q *QmgmtConnection) AbortTransaction(ctx context.Context) error {
 
 // NewCluster allocates a new cluster ID
 func (q *QmgmtConnection) NewCluster(ctx context.Context) (int, error) {
+	t := q.startOp("NewCluster", CONDOR_NewCluster)
+	id, err := q.newCluster(ctx)
+	return id, endOp(t, err)
+}
+
+// newCluster is NewCluster, untraced.
+func (q *QmgmtConnection) newCluster(ctx context.Context) (int, error) {
 	if !q.inTransaction {
 		return -1, fmt.Errorf("must be in a transaction to create a new cluster")
 	}
@@ -354,6 +421,13 @@ func (q *QmgmtConnection) NewCluster(ctx context.Context) (int, error) {
 
 // NewProc allocates a new proc ID within a cluster
 func (q *QmgmtConnection) NewProc(ctx context.Context, clusterID int) (int, error) {
+	t := q.startOp("NewProc", CONDOR_NewProc)
+	id, err := q.newProc(ctx, clusterID)
+	return id, endOp(t, err)
+}
+
+// newProc is NewProc, untraced.
+func (q *QmgmtConnection) newProc(ctx context.Context, clusterID int) (int, error) {
 	if !q.inTransaction {
 		return -1, fmt.Errorf("must be in a transaction to create a new proc")
 	}
@@ -416,6 +490,8 @@ func (q *QmgmtConnection) SetAttribute(ctx context.Context, clusterID, procID in
 	if err := msg.FinishMessage(ctx); err != nil {
 		return fmt.Errorf("failed to finish SetAttribute message: %w", err)
 	}
+	q.sentAttrs++
+	q.sentBytes += int64(len(attrName) + len(attrValue))
 
 	// Check for NoAck flag
 	if flags&SetAttributeNoAck != 0 {
@@ -450,6 +526,11 @@ func (q *QmgmtConnection) SetAttributeInt(ctx context.Context, clusterID, procID
 // SetEffectiveOwner sets the effective owner for subsequent job operations
 // This must be called before setting job attributes as it determines the owner of the jobs
 func (q *QmgmtConnection) SetEffectiveOwner(ctx context.Context, owner string) error {
+	return endOp(q.startOp("SetEffectiveOwner", CONDOR_SetEffectiveOwner), q.setEffectiveOwner(ctx, owner))
+}
+
+// setEffectiveOwner is SetEffectiveOwner, untraced.
+func (q *QmgmtConnection) setEffectiveOwner(ctx context.Context, owner string) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to set effective owner")
 	}
@@ -581,7 +662,16 @@ var sentAheadOfLoop = map[string]struct{}{
 //
 // ClusterId is sent first, as condor_submit does. Attributes obliged to live
 // in a proc ad are skipped.
+//
+// Traced as one SetAttributes queue operation, counting the attributes
+// sent and their size.
 func (q *QmgmtConnection) SendClusterAttributes(ctx context.Context, clusterID int, ad *classad.ClassAd) error {
+	b := q.startBatch()
+	return b.end(q, q.sendClusterAttributes(ctx, clusterID, ad))
+}
+
+// sendClusterAttributes is SendClusterAttributes, untraced.
+func (q *QmgmtConnection) sendClusterAttributes(ctx context.Context, clusterID int, ad *classad.ClassAd) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to send cluster attributes")
 	}
@@ -611,7 +701,16 @@ func (q *QmgmtConnection) SendClusterAttributes(ctx context.Context, clusterID i
 // not accept Owner, User or ProjectName on a proc whose id is above zero: it
 // logs at D_FULLDEBUG and returns success without storing them, so sending
 // them there is a silent no-op, not an error the caller would see.
+//
+// Traced as one SetAttributes queue operation, counting the attributes
+// sent and their size.
 func (q *QmgmtConnection) SendProcAttributes(ctx context.Context, clusterID, procID int, ad, clusterAd *classad.ClassAd) error {
+	b := q.startBatch()
+	return b.end(q, q.sendProcAttributes(ctx, clusterID, procID, ad, clusterAd))
+}
+
+// sendProcAttributes is SendProcAttributes, untraced.
+func (q *QmgmtConnection) sendProcAttributes(ctx context.Context, clusterID, procID int, ad, clusterAd *classad.ClassAd) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to send job attributes")
 	}
@@ -734,6 +833,12 @@ func selectAttributes(ad, dedupAgainst *classad.ClassAd, keep attrPlacement) []s
 // discarded by the schedd, which reports success. The behavior is kept as it
 // was for callers that depend on it.
 func (q *QmgmtConnection) SendJobAttributes(ctx context.Context, clusterID, procID int, ad *classad.ClassAd) error {
+	b := q.startBatch()
+	return b.end(q, q.sendJobAttributes(ctx, clusterID, procID, ad))
+}
+
+// sendJobAttributes is SendJobAttributes, untraced.
+func (q *QmgmtConnection) sendJobAttributes(ctx context.Context, clusterID, procID int, ad *classad.ClassAd) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to send job attributes")
 	}

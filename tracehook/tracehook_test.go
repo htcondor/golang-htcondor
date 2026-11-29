@@ -150,3 +150,105 @@ func TestHandshakeOnlyReportsOnce(t *testing.T) {
 		t.Errorf("completion called %d times, want 1", n)
 	}
 }
+
+// With nothing installed, every hook site costs a load and a nil check and
+// allocates nothing; with hooks installed but no traced parent, the same.
+func TestOpHookSitesAllocateNothingUntraced(t *testing.T) {
+	ctx := context.Background()
+	run := func(t *testing.T, parent context.Context) {
+		t.Helper()
+		if n := testing.AllocsPerRun(1000, func() {
+			StartQueueOp(parent, QueueOp{Op: "NewProc", Code: 10003}).End(QueueOpResult{Attributes: 2, Bytes: 9})
+			tt := StartTransfer(parent, TransferSession{Direction: Upload, Jobs: 1, Protocol: "cedar"})
+			tt.File(10, time.Millisecond)
+			tt.End(nil)
+		}); n != 0 {
+			t.Errorf("%v allocations, want 0", n)
+		}
+	}
+	restore := Set(nil)
+	t.Run("no hooks", func(t *testing.T) { run(t, ctx) })
+	if n := testing.AllocsPerRun(1000, func() { StartStep(ctx, "htcondor.submit.parse").End(StepResult{}) }); n != 0 {
+		t.Errorf("StartStep with no hooks: %v allocations, want 0", n)
+	}
+	restore()
+
+	// A connection that is not traced has no parent, and its hooks are
+	// not called at all: there is nothing to hang a span on.
+	called := 0
+	restore = Set(&Hooks{
+		QueueOp: func(context.Context, QueueOp) func(QueueOpResult) {
+			called++
+			return func(QueueOpResult) {}
+		},
+		Transfer: func(context.Context, TransferSession) TransferHooks {
+			called++
+			return TransferHooks{End: func(TransferResult) {}}
+		},
+	})
+	defer restore()
+	t.Run("hooks, no traced connection", func(t *testing.T) { run(t, nil) })
+	if called != 0 {
+		t.Errorf("hooks called %d times with no parent, want 0", called)
+	}
+}
+
+// The hooks are handed what was asked, and a session reports the totals of
+// the files it recorded, once.
+func TestOpHooksReport(t *testing.T) {
+	var (
+		ops     []QueueOp
+		results []QueueOpResult
+		files   []TransferFile
+		ended   []TransferResult
+		steps   []string
+	)
+	restore := Set(&Hooks{
+		QueueOp: func(_ context.Context, op QueueOp) func(QueueOpResult) {
+			ops = append(ops, op)
+			return func(r QueueOpResult) { results = append(results, r) }
+		},
+		Transfer: func(_ context.Context, s TransferSession) TransferHooks {
+			if s.Direction != Download || s.Jobs != 2 {
+				t.Errorf("session %+v", s)
+			}
+			return TransferHooks{
+				File: func(f TransferFile) { files = append(files, f) },
+				End:  func(r TransferResult) { ended = append(ended, r) },
+			}
+		},
+		Step: func(_ context.Context, name string) func(StepResult) {
+			steps = append(steps, name)
+			return func(StepResult) {}
+		},
+	})
+	defer restore()
+	ctx := context.Background()
+	StartQueueOp(ctx, QueueOp{Op: "SetAttributes", Code: 10006}).End(QueueOpResult{Attributes: 3, Bytes: 40})
+	tt := StartTransfer(ctx, TransferSession{Direction: Download, Jobs: 2})
+	tt.File(5, time.Second)
+	tt.File(7, time.Second)
+	tt.End(nil)
+	StartStep(ctx, "htcondor.submit.parse").End(StepResult{})
+	if len(ops) != 1 || ops[0].Op != "SetAttributes" || len(results) != 1 || results[0].Attributes != 3 || results[0].Bytes != 40 {
+		t.Errorf("queue op %+v -> %+v", ops, results)
+	}
+	if len(files) != 2 || files[1].Bytes != 7 || len(ended) != 1 || ended[0].Files != 2 || ended[0].Bytes != 12 {
+		t.Errorf("files %+v, end %+v", files, ended)
+	}
+	if len(steps) != 1 || steps[0] != "htcondor.submit.parse" {
+		t.Errorf("steps %v", steps)
+	}
+	if Direction(0).String() != "unknown" || Upload.String() != "upload" {
+		t.Error("Direction names")
+	}
+}
+
+// A Transfer hook that declines (no functions) leaves no trace to feed.
+func TestTransferHookMayDecline(t *testing.T) {
+	restore := Set(&Hooks{Transfer: func(context.Context, TransferSession) TransferHooks { return TransferHooks{} }})
+	defer restore()
+	if tt := StartTransfer(context.Background(), TransferSession{}); tt != nil {
+		t.Error("a declined session returned a trace")
+	}
+}
