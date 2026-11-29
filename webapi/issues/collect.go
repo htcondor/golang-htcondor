@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -244,6 +245,10 @@ type Set struct {
 	HoldDuration  time.Duration
 	EpochCount    int
 	EpochDuration time.Duration
+
+	// The records filed by kind, built on the first Section call.
+	sectionsOnce sync.Once
+	sections     map[string]*Section
 }
 
 // Collect reads both sources for one scope and window.
