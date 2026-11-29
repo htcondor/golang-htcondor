@@ -61,3 +61,31 @@ test('a reader with no session gets the documentation, not the login page', asyn
   );
   expect(page.url()).toContain('/docs/operator');
 });
+
+// A picture in the tree is referenced the same way a page is: a
+// relative path that resolves on disk, on GitHub, in the installed
+// copy, and in the export. The last of those is the one that can be
+// wrong on its own -- docs/ is outside this app, so the pictures reach
+// the site only because `npm run prebuild` copies them into
+// public/docs/images (scripts/copy-docs-images.mjs). Nothing else in
+// the build would notice if that stopped happening: the page still
+// renders, with a broken image on it.
+test('a picture in a documentation page loads', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.goto('/docs/user/workflows');
+
+  const img = page.getByTestId('docs-article').getByRole('img').first();
+  // Written in the Markdown as ../images/workflow-graph.svg, which the
+  // browser resolves against /docs/user/.
+  await expect(img).toHaveAttribute('src', '../images/workflow-graph.svg');
+  // A missing image is still an <img> element, and still visible. Only
+  // the decoded size says the bytes arrived.
+  await expect
+    .poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth))
+    .toBeGreaterThan(0);
+  // Alt text is hand-written, never generated: a picture with none is
+  // unusable to a reader who cannot see it, and unusable in the
+  // HTCondor manual.
+  const alt = await img.getAttribute('alt');
+  expect(alt?.length ?? 0).toBeGreaterThan(40);
+});

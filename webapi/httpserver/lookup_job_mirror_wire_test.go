@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -11,25 +10,22 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/dbrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakemirror"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 )
 
-// A job's pages find the job in the mirror -- its queue and its history,
-// asked at once -- and read the job's group from the mirror's history as
-// wire rows, falling back to the text projection on a mirror that has
-// none. These tests hold both reads to what the text reads answered, and
-// the overlapped lookup to what the sequential one did.
+// A job's pages find the job in the mirror -- its queue, then its history
+// -- and read the job's group from its history, all as wire rows with the
+// projection's closure, falling back to the text projection on a mirror
+// that has none. These tests hold the wire reads to what the text reads
+// answered, and the lookup to the cascade it has always made.
 
 // similarMirrorCorpus is groupsFixture's history, written for the mirror's
 // archive against base: alice's five "sim --seed N" runs of a sweep, five
@@ -199,32 +195,12 @@ func decodeJSON(t *testing.T, body string, v any) {
 	}
 }
 
-// latch is a channel closed once.
-type latch struct {
-	once sync.Once
-	ch   chan struct{}
-}
-
-func newLatch() *latch { return &latch{ch: make(chan struct{})} }
-
-func (l *latch) fire() { l.once.Do(func() { close(l.ch) }) }
-
-// wait reports whether the latch fired within d.
-func (l *latch) wait(d time.Duration) bool {
-	select {
-	case <-l.ch:
-		return true
-	case <-time.After(d):
-		return false
-	}
-}
-
-// tableGate sees every request the mirror reads of its jobs and history
-// tables, before the mirror does, and may hold it there.
+// tableGate counts the requests the mirror reads of its jobs and history
+// tables.
 type tableGate struct {
-	arrived map[string]*latch // a read of the table has reached the mirror
-	// before, when set, runs as a read arrives, before the mirror sees it.
-	before func(table string)
+	// before, when set, is called with each such request's table and row
+	// limit before the mirror reads it, and may hold it back.
+	before func(table string, limit int32)
 
 	mu    sync.Mutex
 	reads map[string]int
@@ -232,13 +208,7 @@ type tableGate struct {
 
 var gatedTables = []string{"jobs", "history"}
 
-func newTableGate() *tableGate {
-	g := &tableGate{arrived: map[string]*latch{}, reads: map[string]int{}}
-	for _, table := range gatedTables {
-		g.arrived[table] = newLatch()
-	}
-	return g
-}
+func newTableGate() *tableGate { return &tableGate{reads: map[string]int{}} }
 
 func (g *tableGate) wrap(c dbrpc.MsgConn) dbrpc.MsgConn { return gatedConn{MsgConn: c, g: g} }
 
@@ -259,29 +229,34 @@ func (c gatedConn) ReadMsg() ([]byte, error) {
 		return b, err
 	}
 	for _, table := range gatedTables {
-		// A request names its table as a dbrpc string: a little-endian
-		// length and the bytes.
+		// A query names its table as a dbrpc string -- a little-endian
+		// length and the bytes -- and follows it with its row limit.
 		name := binary.LittleEndian.AppendUint32(nil, uint32(len(table)))
-		if !bytes.Contains(b, append(name, table...)) {
+		name = append(name, table...)
+		i := bytes.Index(b, name)
+		if i < 0 {
 			continue
 		}
 		c.g.mu.Lock()
 		c.g.reads[table]++
 		c.g.mu.Unlock()
-		c.g.arrived[table].fire()
 		if c.g.before != nil {
-			c.g.before(table)
+			var limit int32
+			if rest := b[i+len(name):]; len(rest) >= 4 {
+				limit = int32(binary.LittleEndian.Uint32(rest))
+			}
+			c.g.before(table, limit)
 		}
 		break
 	}
 	return b, nil
 }
 
-// overlapFixture is a mirror, its reads gated by g, holding alice's queued
+// lookupMirrorFixture is a mirror, its reads counted by g, holding alice's queued
 // job 400 in its queue, her finished job 303 in its history, and job 450
 // in both -- as it is for a moment while a job leaves the queue -- with a
 // different Cmd in each, so an answer says which table it came from.
-func overlapFixture(t *testing.T, g *tableGate, opts fakemirror.Options) (*twoOwnerFixture, *fakemirror.Mirror) {
+func lookupMirrorFixture(t *testing.T, g *tableGate, opts fakemirror.Options) (*twoOwnerFixture, *fakemirror.Mirror) {
 	t.Helper()
 	opts.WrapConn = g.wrap
 	f, m := mirrorFixture(t, opts)
@@ -302,13 +277,7 @@ func overlapFixture(t *testing.T, g *tableGate, opts fakemirror.Options) (*twoOw
 // the test ends.
 func lookupAs(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), cluster, proc int) (*classad.ClassAd, bool) {
 	t.Helper()
-	return lookupAsCtx(t, t.Context(), f, auth, cluster, proc)
-}
-
-// lookupAsCtx is lookupAs for a request whose context is ctx.
-func lookupAsCtx(t *testing.T, ctx context.Context, f *twoOwnerFixture, auth func(*http.Request), cluster, proc int) (*classad.ClassAd, bool) {
-	t.Helper()
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d.%d/similar", cluster, proc), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d.%d/similar", cluster, proc), nil)
 	auth(req)
 	ctx, _, err := f.s.requireAuthentication(req)
 	if err != nil {
@@ -329,182 +298,26 @@ func cmdOf(ad *classad.ClassAd) string {
 	return cmd
 }
 
-// TestLookupJobAsksQueueAndHistoryAtOnce: each read is held at the mirror
-// until the other has arrived, so a lookup that asked them in turn would
-// wait out the timeout. A job the queue does not hold is answered from
-// history.
-func TestLookupJobAsksQueueAndHistoryAtOnce(t *testing.T) {
+// TestLookupJobMirrorQueueThenHistory: the mirror's queue answers for a
+// job it holds -- one also in history is the queue's -- and history is
+// asked only when the queue misses.
+func TestLookupJobMirrorQueueThenHistory(t *testing.T) {
 	g := newTableGate()
-	var timedOut atomic.Bool
-	g.before = func(table string) {
-		other := "jobs"
-		if table == "jobs" {
-			other = "history"
-		}
-		if !g.arrived[other].wait(5 * time.Second) {
-			timedOut.Store(true)
+	f, _ := lookupMirrorFixture(t, g, fakemirror.Options{})
+	alice := f.bearer(t, "alice")
+	for c, want := range map[int]string{400: "/queue/400", 450: "/queue/450"} {
+		if ad, found := lookupAs(t, f, alice, c, 0); !found || cmdOf(ad) != want {
+			t.Errorf("job %d.0: found %v, Cmd %q; want %q", c, found, cmdOf(ad), want)
 		}
 	}
-	f, _ := overlapFixture(t, g, fakemirror.Options{})
-	ad, found := lookupAs(t, f, f.bearer(t, "alice"), 303, 0)
-	if timedOut.Load() {
-		t.Error("one read waited for the other: the queue and history were asked in turn")
+	if j, h := g.count("jobs"), g.count("history"); j != 2 || h != 0 {
+		t.Errorf("%d queue and %d history reads for jobs the queue holds, want 2 and 0", j, h)
 	}
-	if !found || cmdOf(ad) != "/history/303" {
+	if ad, found := lookupAs(t, f, alice, 303, 0); !found || cmdOf(ad) != "/history/303" {
 		t.Errorf("finished job: found %v, Cmd %q; want history's", found, cmdOf(ad))
 	}
-	if j, h := g.count("jobs"), g.count("history"); j != 1 || h != 1 {
-		t.Errorf("%d queue and %d history reads, want one of each", j, h)
-	}
-}
-
-// TestLookupJobQueueHitCancelsHistory: a job the queue holds is answered
-// at once, without waiting for the history read, which is cancelled -- at
-// the mirror, where it is still held -- and whose connection goes back to
-// the pool rather than being closed.
-func TestLookupJobQueueHitCancelsHistory(t *testing.T) {
-	rec := installSpanRecorder(t, true)
-	g := newTableGate()
-	release := newLatch()
-	t.Cleanup(release.fire)
-	g.before = func(table string) {
-		switch table {
-		case "jobs":
-			// Answer the queue only once the history read is in flight.
-			g.arrived["history"].wait(5 * time.Second)
-		case "history":
-			release.wait(30 * time.Second)
-		}
-	}
-	f, _ := overlapFixture(t, g, fakemirror.Options{})
-	ad, found := lookupAs(t, f, f.bearer(t, "alice"), 400, 0)
-	if !found || cmdOf(ad) != "/queue/400" {
-		t.Fatalf("queued job: found %v, Cmd %q; want the queue's", found, cmdOf(ad))
-	}
-	historyRead := waitForSpan(t, rec, func(s sdktrace.ReadOnlySpan) bool {
-		return s.Name() == "dbrpc.client QueryRawWireRefs" && attrOf(s, "db.collection.name").AsString() == "history"
-	})
-	if historyRead == nil {
-		t.Fatal("the history read never ended: it was not cancelled")
-	}
-	if got := attrOf(historyRead, "error.type").AsString(); got != "canceled" {
-		t.Errorf("history read ended with error.type %q, want canceled", got)
-	}
-	// Both connections are handed back, and neither is closed for having
-	// been abandoned.
-	pool := f.s.dbMirror
-	deadline := time.Now().Add(5 * time.Second)
-	for pool.ConnStats().Idle < 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if st := pool.ConnStats(); st.Idle != 2 || st.Discarded[dbmirror.DiscardAbandoned] != 0 {
-		t.Errorf("pool after the lookup: %d idle, discarded %v; want both connections kept", st.Idle, st.Discarded)
-	}
-}
-
-// TestLookupJobOutlivesItsRequestCleanly: a history read still finding its
-// connection when the lookup has its answer, and the request has ended, is
-// never sent -- but the connection it was dialing is finished and kept,
-// rather than cut off and recorded as the mirror refusing connections.
-func TestLookupJobOutlivesItsRequestCleanly(t *testing.T) {
-	g := newTableGate()
-	f, _ := overlapFixture(t, g, fakemirror.Options{})
-	alice := f.bearer(t, "alice")
-	// Hold the history read's checkout -- the only one made under a
-	// deadline of its own -- at its token, before it dials.
-	mint := f.s.mirrorTokenSource()
-	held, release := newLatch(), newLatch()
-	t.Cleanup(release.fire)
-	f.s.dbMirror.SetTokenSource(func(ctx context.Context) (string, error) {
-		if _, ok := ctx.Deadline(); ok {
-			held.fire()
-			release.wait(10 * time.Second)
-		}
-		return mint(ctx)
-	})
-	ctx, cancel := context.WithCancel(t.Context())
-	ad, found := lookupAsCtx(t, ctx, f, alice, 400, 0)
-	if !found || cmdOf(ad) != "/queue/400" {
-		t.Fatalf("queued job: found %v, Cmd %q; want the queue's", found, cmdOf(ad))
-	}
-	if !held.wait(5 * time.Second) {
-		t.Fatal("the history read never looked for a connection")
-	}
-	// Take the connection the queue's read handed back, so the history
-	// read has to dial one of its own.
-	pool := f.s.dbMirror
-	_, closer, _, err := pool.Client(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel() // the request is over
-	release.fire()
-	deadline := time.Now().Add(5 * time.Second)
-	for pool.ConnStats().Idle < 1 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	closer()
-
-	if st := pool.ConnStats(); st.Idle != 2 || st.Dialed != 2 || len(st.Discarded) != 0 {
-		t.Errorf("pool: %d idle, %d dialed, discarded %v; want both dialed connections kept", st.Idle, st.Dialed, st.Discarded)
-	}
-	// The mirror reads each connection's requests in order, so once it has
-	// answered one more request on each, it has read anything sent before.
-	var clients []*dbrpc.Client
-	var closers []func()
-	for range 2 {
-		c, cl, _, err := pool.Client(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		clients, closers = append(clients, c), append(closers, cl)
-	}
-	for i, c := range clients {
-		if _, err := c.QueryRawProject(t.Context(), "jobs", "false", []string{"ClusterId"}, 1); err != nil {
-			t.Fatalf("sync read: %v", err)
-		}
-		closers[i]()
-	}
-	if e := pool.Health().LastDialError; e != "" {
-		t.Errorf("a dial failure was recorded: %s", e)
-	}
-	if n := g.count("history"); n != 0 {
-		t.Errorf("%d history reads reached the mirror after the lookup had its answer, want 0", n)
-	}
-}
-
-// waitForSpan waits up to 5s for an ended span match accepts.
-func waitForSpan(t *testing.T, rec *tracetest.SpanRecorder, match func(sdktrace.ReadOnlySpan) bool) sdktrace.ReadOnlySpan {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		for _, s := range rec.Ended() {
-			if match(s) {
-				return s
-			}
-		}
-		if time.Now().After(deadline) {
-			return nil
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-// TestLookupJobPrefersTheQueue: a job in both tables is the queue's, even
-// when history has answered first.
-func TestLookupJobPrefersTheQueue(t *testing.T) {
-	rec := installSpanRecorder(t, true)
-	g := newTableGate()
-	g.before = func(table string) {
-		if table == "jobs" {
-			waitForSpan(t, rec, func(s sdktrace.ReadOnlySpan) bool {
-				return strings.HasPrefix(s.Name(), "dbrpc.client ") && attrOf(s, "db.collection.name").AsString() == "history"
-			})
-		}
-	}
-	f, _ := overlapFixture(t, g, fakemirror.Options{})
-	if ad, found := lookupAs(t, f, f.bearer(t, "alice"), 450, 0); !found || cmdOf(ad) != "/queue/450" {
-		t.Errorf("job in both: found %v, Cmd %q; want the queue's", found, cmdOf(ad))
+	if j, h := g.count("jobs"), g.count("history"); j != 3 || h != 1 {
+		t.Errorf("%d queue and %d history reads in all, want 3 and 1", j, h)
 	}
 }
 
@@ -513,7 +326,7 @@ func TestLookupJobPrefersTheQueue(t *testing.T) {
 // answer -- and history still is.
 func TestLookupJobStaleQueueReadsHistoryOnly(t *testing.T) {
 	g := newTableGate()
-	f, m := overlapFixture(t, g, fakemirror.Options{QueueStale: true})
+	f, m := lookupMirrorFixture(t, g, fakemirror.Options{QueueStale: true})
 	// The schedd's job 1.0, with a Cmd the schedd's copy does not have.
 	m.Put(t, "jobs", "1.0", "ClusterId = 1\nProcId = 0\nOwner = \"alice\"\nCmd = \"/queue/1\"\nJobStatus = 1")
 	alice := f.bearer(t, "alice")
@@ -532,7 +345,7 @@ func TestLookupJobStaleQueueReadsHistoryOnly(t *testing.T) {
 // accepted for reading is answered by the schedd alone.
 func TestLookupJobMirrorNotAllowedReadsNothing(t *testing.T) {
 	g := newTableGate()
-	f, m := overlapFixture(t, g, fakemirror.Options{})
+	f, m := lookupMirrorFixture(t, g, fakemirror.Options{})
 	m.Put(t, "jobs", "1.0", "ClusterId = 1\nProcId = 0\nOwner = \"alice\"\nCmd = \"/queue/1\"\nJobStatus = 1")
 	f.s.mirrorReaders.put("alice", "", time.Hour)
 	alice := f.session(t, "alice")
@@ -552,7 +365,7 @@ func TestLookupJobMirrorNotAllowedReadsNothing(t *testing.T) {
 // the caller's own are.
 func TestLookupJobMirrorScope(t *testing.T) {
 	g := newTableGate()
-	f, _ := overlapFixture(t, g, fakemirror.Options{})
+	f, _ := lookupMirrorFixture(t, g, fakemirror.Options{})
 	bob := f.bearer(t, "bob")
 	for _, c := range []int{400, 303, 450} {
 		if ad, found := lookupAs(t, f, bob, c, 0); found {

@@ -236,6 +236,13 @@ docs-check: ## Validate docs front matter, links and nav.json
 	@echo "Checking documentation tree..."
 	go test ./internal/docsmeta/
 
+.PHONY: docs-images
+docs-images: ## Redraw the pictures in docs/images from the app itself
+	@echo "Redrawing docs/images..."
+	@echo "  the export must be built and served at :3100 first:"
+	@echo "    cd $(FRONTEND_DIR) && npm run build && npx serve out -l 3100"
+	cd $(FRONTEND_DIR) && DOCS_IMAGES=1 npx playwright test docsimages
+
 .PHONY: knobs
 knobs: ## Regenerate the knob accessors and the configuration reference from knobs.yaml
 	@echo "Generating webapi/knobs/knobs_gen.go and the generated region of docs/operator/config.md..."

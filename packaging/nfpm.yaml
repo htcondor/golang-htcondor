@@ -188,6 +188,15 @@ contents:
     file_info:
       mode: 0644
 
+  # The pictures the pages above reference, by a relative path that has
+  # to keep working in the installed copy: ../images/<file> from a page
+  # in user/ or operator/.
+  - src: docs/images/workflow-graph.svg
+    dst: /usr/share/doc/htcondor-api/images/workflow-graph.svg
+    type: doc
+    file_info:
+      mode: 0644
+
   - src: docs/user/interactive.md
     dst: /usr/share/doc/htcondor-api/user/interactive.md
     type: doc
