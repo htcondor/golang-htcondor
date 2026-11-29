@@ -902,13 +902,38 @@ marker second.
 - Naming. What users see is "the HTCondor API server and web interface",
   not "golang-htcondor". Titles should use the former from the start,
   since they are what survives the merge.
-- A design note describes intent at a moment and drifts from the code
+- ~~A design note describes intent at a moment and drifts from the code
   like anything else. Once stage 2 exists, the generated reference is
-  authoritative for knobs and this note should stop restating counts.
-- Where do the generated knob accessors live? `webapi/knobs` is the
-  natural home for `HTTP_API_*`, but stock HTCondor knobs generated from
-  `param_info.in` belong to the base module, so there will be two
-  packages and call sites will import both.
+  authoritative for knobs and this note should stop restating counts.~~
+  **Resolved, and not by restraint.** The count stopped being something
+  this note has to maintain when it became something a test maintains:
+  `testdata/undeclared-settings.txt` is empty, and the ratchet fails in
+  both directions, so "every setting is declared" is enforced rather
+  than asserted. The historical figures that remain -- 121 to 0 -- are
+  what happened, not a measurement that can go stale. This section is
+  itself the live version of the risk: see the connectors section, which
+  described a gap as open for however long after both its pages were
+  written.
+- ~~Where do the generated knob accessors live?~~ **Resolved as
+  predicted: two packages.** `webapi/knobs` holds the `HTTP_API_*`
+  accessors generated from `knobs.yaml`; `config/param_defaults.go`
+  holds the stock HTCondor defaults, generated from `param/param_info.in`
+  by `go:generate` in `config.go`. They are in different modules, which
+  is why they are different packages, and a call site that needs both
+  imports both. Nothing came of the worry: the names do not collide,
+  because one set is all `HTTP_API_*` and the other is everything else.
 - Does a `secret: true` knob (client secrets, API keys) need anything
   from the type system beyond documentation -- a `SecretKnob` whose
-  value does not land in a log line by accident?
+  value does not land in a log line by accident? **Half answered.**
+  `secret: true` exists and seven settings carry it, but it is
+  documentation only: the generator appends one sentence to the
+  paragraph ("Holds or names a credential: keep it readable only by the
+  account the server runs as") and nothing in `config` treats the value
+  differently. What protects a secret today is a convention each call
+  site keeps on its own -- `reconfigure` logs which parameters changed
+  and never what they changed to, and says so in a comment. That is the
+  right behaviour arrived at the wrong way: a convention is kept by
+  whoever remembers it. The open half is whether the type system should
+  carry it, and the cheap version is not a new type but a test, since
+  the declarations already say which settings are secret and the
+  question "does this value reach a log" is answerable without one.
