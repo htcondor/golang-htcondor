@@ -47,8 +47,7 @@ func installSpanRecorder(t *testing.T, on bool) *tracetest.SpanRecorder {
 // does in production.
 func mirrorBatchFixture(t *testing.T) (*twoOwnerFixture, *fakemirror.Mirror) {
 	t.Helper()
-	f := twoOwnerScheddServer(t)
-	m := fakemirror.Start(t, f.keyFile, "test.domain")
+	f, m := mirrorFixture(t, fakemirror.Options{})
 	base := time.Now().Unix() - 10000
 	for proc, wall := range []int64{60, 70} {
 		m.Put(t, "history", fmt.Sprintf("700.%d", proc), fmt.Sprintf(
@@ -57,6 +56,15 @@ func mirrorBatchFixture(t *testing.T) (*twoOwnerFixture, *fakemirror.Mirror) {
 				"QDate = %d\nJobStartDate = %d\nCompletionDate = %d\nEnteredHistoryTime = %d\nRemoteWallClockTime = %d.0\nCommittedTime = %d",
 			proc, base, base+10, base+10+wall, base+11+wall, wall, wall))
 	}
+	return f, m
+}
+
+// mirrorFixture is twoOwnerScheddServer with an empty htcondordb mirror,
+// varied by opts, and the server routing reads to it.
+func mirrorFixture(t *testing.T, opts fakemirror.Options) (*twoOwnerFixture, *fakemirror.Mirror) {
+	t.Helper()
+	f := twoOwnerScheddServer(t)
+	m := fakemirror.StartWith(t, f.keyFile, "test.domain", opts)
 	loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
 	loc.SetTokenSource(f.s.mirrorTokenSource())
 	f.s.dbMirror = loc

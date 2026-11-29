@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -48,11 +49,11 @@ var jobLookupAttrs = slices.Concat(runtimeest.FinishedQueryAttrs, []string{"Args
 // lookupJob reads one job the caller may see. found is false for a job
 // that is not there or not theirs.
 //
-// The mirror is asked first, its queue and then its history: a lookup by
-// id is the read it exists to take off the schedd, and asking the
-// schedd's queue first cost a round trip on every page that shows a job.
-// The mirror's queue is used only while JobsDecision finds it caught up
-// and fresh. A job the mirror does not hold -- submitted since its last
+// The mirror is asked first, its queue and its history (mirrorLookupJob):
+// a lookup by id is the read it exists to take off the schedd, and asking
+// the schedd's queue first cost a round trip on every page that shows a
+// job. The mirror's queue is used only while JobsDecision finds it caught
+// up and fresh. A job the mirror does not hold -- submitted since its last
 // sync, or the mirror unreachable -- falls through to the schedd's queue
 // and then its history, so a miss costs the old round trips and never a
 // wrong "not found".
@@ -62,12 +63,7 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 		return nil, false, err
 	}
 	if s.mirrorAllowed(ctx, r) == nil {
-		if s.mirrorQueueFresh(ctx) {
-			if ad, ok := s.mirrorJob(ctx, "jobs", constraint, projection); ok {
-				return ad, true, nil
-			}
-		}
-		if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
+		if ad, ok := s.mirrorLookupJob(ctx, constraint, projection); ok {
 			return ad, true, nil
 		}
 	}
@@ -88,10 +84,97 @@ func (s *Handler) mirrorQueueFresh(ctx context.Context) bool {
 	return err == nil && dbmirror.JobsDecision(info, "").Use
 }
 
+// mirrorLookupJob reads the job constraint selects from the mirror: from
+// its queue when that may answer, else from its history.
+//
+// With the queue fresh, the two are asked at once. A job is in one or the
+// other, and which one is not known until the queue has answered, so asking
+// them in turn made every finished job wait for the queue's miss first --
+// two round trips, each with its own server-side planning, before a
+// finished job's page could start its own reads. The queue's answer wins
+// whenever it has the job; history answers only when the queue misses. A
+// live job costs one history read it did not need. It is cancelled as soon
+// as the queue has answered, but by then the mirror has usually done most
+// of the work, so it costs the mirror about what a history lookup does.
+func (s *Handler) mirrorLookupJob(ctx context.Context, constraint string, projection []string) (*classad.ClassAd, bool) {
+	if !s.mirrorQueueFresh(ctx) {
+		return s.mirrorJob(ctx, "history", constraint, projection)
+	}
+	historyCtx, cancelHistory := context.WithCancel(ctx)
+	defer cancelHistory()
+	// Buffered, so the history read never waits to hand over an answer
+	// nobody is going to take: once the queue has answered, its goroutine
+	// ends as soon as its read does.
+	history := make(chan mirrorJobResult, 1)
+	go func() {
+		// The connection is found under a context neither cancelling the
+		// read nor the lookup's return ends (see mirrorJobOn), bounded so
+		// the goroutine cannot outlive the request by more than that.
+		checkoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mirrorCheckoutBound)
+		defer cancel()
+		ad, ok := s.mirrorJobOn(checkoutCtx, historyCtx, "history", constraint, projection)
+		history <- mirrorJobResult{ad: ad, ok: ok}
+	}()
+	if ad, ok := s.mirrorJob(ctx, "jobs", constraint, projection); ok {
+		return ad, true
+	}
+	select {
+	case h := <-history:
+		return h.ad, h.ok
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+// mirrorCheckoutBound bounds finding a mirror connection for a read that
+// may be given up on before it is made: mirrorLookupJob's history read.
+const mirrorCheckoutBound = 10 * time.Second
+
+// mirrorJobResult is one answer of mirrorJobOn.
+type mirrorJobResult struct {
+	ad *classad.ClassAd
+	ok bool
+}
+
 // mirrorJob reads the one row of a mirror table that constraint selects.
 // ok is false when the mirror does not hold it or could not be read.
+//
+// Every caller evaluates the row -- runtimeest's features and query,
+// utilization.FromAd -- so it is read with the projection's closure, as
+// wire rows where the mirror serves them (see mirrorEvaluatedRows): a
+// projected expression over an attribute nobody asked for evaluates to
+// undefined without it.
 func (s *Handler) mirrorJob(ctx context.Context, table, constraint string, projection []string) (*classad.ClassAd, bool) {
-	ads, err := s.mirrorRows(ctx, table, constraint, projection, 1)
+	return s.mirrorJobOn(ctx, ctx, table, constraint, projection)
+}
+
+// mirrorJobOn is mirrorJob with the read made under readCtx, on a
+// connection checked out under ctx.
+//
+// The two differ for a read that may be given up on, which must not take
+// the connection down with it. The pool closes a connection whose checkout
+// context has ended by the time it is handed back, as one that may have
+// been left mid-request; but dbrpc multiplexes requests by id, and a
+// stream given up on is cancelled at the server and drained by the client,
+// so the connection under a cancelled read is still good, and closing it
+// would cost the next request a dial. And a dial cut off part way is
+// recorded as the mirror refusing connections, which sends the next
+// request to the collector to rediscover it. So the checkout context is
+// one the read's cancellation does not reach.
+func (s *Handler) mirrorJobOn(ctx, readCtx context.Context, table, constraint string, projection []string) (*classad.ClassAd, bool) {
+	if !s.dbMirror.Enabled() {
+		return nil, false
+	}
+	dbc, closer, _, err := s.dbMirror.Client(ctx)
+	if err != nil {
+		return nil, false
+	}
+	defer closer()
+	if readCtx.Err() != nil {
+		// Given up on while the connection was being found.
+		return nil, false
+	}
+	ads, err := evaluatedRows(readCtx, dbc, table, constraint, projection, 1)
 	if err != nil || len(ads) == 0 {
 		return nil, false
 	}
@@ -198,7 +281,25 @@ func (s *Handler) streamMirrorHistory(ctx context.Context, constraint string, pr
 	}
 	defer closer()
 	// Callers evaluate what comes back -- runtimeest.HistoryRecord and
-	// utilization.FromAd -- so the projection needs its closure.
+	// utilization.FromAd -- so the projection needs its closure, which both
+	// reads below carry. Wire rows first: the text projection renders each
+	// record to old-ClassAd text on the mirror for this side to parse
+	// straight back, which made it most of a similar-jobs page's wait.
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, projection, limit, func(row []byte) bool {
+		ad, derr := dbmirror.DecodeWireRow(row)
+		if derr != nil {
+			return true
+		}
+		return yield(ad)
+	})
+	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		return err
+	}
+	// Refused before any row, so there is nothing to discard; reset anyway,
+	// because the text read below takes the same reset for its own retry.
+	if reset != nil {
+		reset()
+	}
 	return streamEvaluatedRows(ctx, dbc, "history", constraint, projection, limit, reset, func(row string) bool {
 		ad, perr := classad.ParseOld(row)
 		if perr != nil {

@@ -146,9 +146,14 @@ func (s *Handler) mirrorEvaluatedRows(ctx context.Context, table, constraint str
 		return nil, err
 	}
 	defer closer()
+	return evaluatedRows(ctx, dbc, table, constraint, projection, limit)
+}
 
+// evaluatedRows is mirrorEvaluatedRows on a client the caller has checked
+// out.
+func evaluatedRows(ctx context.Context, dbc *dbrpc.Client, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
 	var out []*classad.ClassAd
-	err = dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
+	err := dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
 		if ad, derr := dbmirror.DecodeWireRow(row); derr == nil {
 			out = append(out, ad)
 		}
