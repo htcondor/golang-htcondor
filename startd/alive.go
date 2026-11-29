@@ -18,8 +18,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Alive is the HTCondor ALIVE command integer (SCHED_VERS+41). Unlike the other
@@ -89,7 +89,7 @@ func SendAlive(ctx context.Context, scheddAddr, claimID string, cache *security.
 		SessionCache: cache,
 		SessionID:    sessionID,
 	}
-	hc, err := client.ConnectAndAuthenticate(ctx, scheddAddr, sec)
+	hc, err := tracehook.ConnectAndAuthenticate(ctx, scheddAddr, sec)
 	if err != nil {
 		return 0, fmt.Errorf("startd: connect/resume session for ALIVE: %w", err)
 	}

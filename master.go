@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // DC command identifiers used by the master for daemon lifecycle signaling.
@@ -370,7 +370,7 @@ func (s *cedarMasterSender) sendKeepAlive(ctx context.Context, req keepAliveRequ
 		return err
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, req.Address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, req.Address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", req.Address, err)
 	}
@@ -399,7 +399,7 @@ func (s *cedarMasterSender) sendReady(ctx context.Context, req readyRequest) err
 		return err
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, req.Address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, req.Address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", req.Address, err)
 	}

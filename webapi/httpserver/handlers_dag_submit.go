@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/dagman"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // POST /api/v1/jobs/dag submits a DAGMan workflow.
@@ -283,7 +284,15 @@ func (s *Handler) handleSubmitDag(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Traced as submit.dag, with a span per step under it; see
+	// submit_spans.go.
+	ctx, span := startSpan(ctx, "submit.dag")
+	var sum submitSummary
+	defer func() { sum.end(span) }()
+
+	_, dspan := startSpan(ctx, "submit.decode")
 	req, opaque, cleanup, err := s.readDagSubmission(w, r)
+	endStep(dspan, err)
 	if cleanup != nil {
 		// After the spool, not after the parse: an opaque upload is a
 		// temp file that is still being read while the sandbox is sent.
@@ -298,6 +307,7 @@ func (s *Handler) handleSubmitDag(w http.ResponseWriter, r *http.Request) {
 	if req.Instrument != nil {
 		instrument = *req.Instrument
 	}
+	_, pspan := startSpan(ctx, "dag.prepare")
 	prep, err := dagman.Prepare(dagman.Submission{
 		DagName:    req.DagName,
 		Dag:        req.Dag,
@@ -315,6 +325,10 @@ func (s *Handler) handleSubmitDag(w http.ResponseWriter, r *http.Request) {
 		ExtraEnv:   s.dagmanEnv,
 		Policy:     s.submitPolicy,
 	})
+	if pspan.IsRecording() && prep != nil {
+		pspan.SetAttributes(attribute.Int("htcondor.dag.files", len(prep.Names())))
+	}
+	endStep(pspan, err)
 	if err != nil {
 		// Everything Prepare refuses is about what the caller sent: a
 		// name the spool cannot carry, more inline bytes than this path
@@ -355,10 +369,16 @@ func (s *Handler) handleSubmitDag(w http.ResponseWriter, r *http.Request) {
 	// applying it twice is refused (see submitApplied).
 	clusterID, procAds, err := s.submitApplied(ctx, prep.SubmitFile)
 	if err != nil {
+		sum.err = err
 		s.writeSubmitFailure(ctx, w, err)
 		return
 	}
-	if err := s.scheddFor(ctx).SpoolJobFilesFromFS(ctx, procAds, prep.FS()); err != nil {
+	sum.noteProcs(span, procAds)
+	sctx, sspan := startSpan(ctx, "submit.spool")
+	err = s.scheddFor(ctx).SpoolJobFilesFromFS(sctx, procAds, prep.FS())
+	endStep(sspan, err)
+	if err != nil {
+		sum.err = err
 		// The submit succeeded, so a DAGMan job is sitting in the queue
 		// held for input it will never get. Remove it, and say plainly
 		// whether that worked: the manager job exists either way, and
@@ -378,12 +398,15 @@ func (s *Handler) handleSubmitDag(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadGateway, msg)
 		return
 	}
+	sum.spooledJobs = len(procAds)
 
 	s.logger.Info(logging.DestinationHTTP, "workflow submitted",
 		"cluster", clusterID, "dag", prep.DagName, "staged", len(prep.Names()),
 		"user", htcondor.GetAuthenticatedUserFromContext(ctx), "access_point", routedSchedd(ctx))
 
+	_, rspan := startSpan(ctx, "submit.respond")
 	s.writeJSON(w, http.StatusCreated, s.dagSubmitResponse(ctx, clusterID, prep, member, assign))
+	rspan.End()
 }
 
 // dagSubmitTarget is multi-AP authentication plus assignment for a

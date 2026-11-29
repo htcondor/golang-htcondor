@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // JobAction represents an action to perform on jobs
@@ -174,7 +174,7 @@ func (s *Schedd) actOnJobs(
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd: %w", err)
 	}

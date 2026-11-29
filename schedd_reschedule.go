@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // DefaultRescheduleInterval is the minimum wall-clock gap between
@@ -96,7 +96,7 @@ func (s *Schedd) RescheduleWithOptions(ctx context.Context, opts *RescheduleOpti
 		return fmt.Errorf("reschedule: build security config: %w", err)
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return wrapScheddConnectError(s.address, err)
 	}

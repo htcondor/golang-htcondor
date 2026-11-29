@@ -15,7 +15,6 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
-	"github.com/htcondor/golang-htcondor/webapi/submitlint"
 )
 
 // Submission and credentials in multi-AP mode.
@@ -109,11 +108,18 @@ func (h *Handler) handleMultiSubmitJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Traced as single-AP submit.job is, with the assignment as a step.
+	ctx, span := startSpan(ctx, "submit.job")
+	var sum submitSummary
+	defer func() { sum.end(span) }()
 	var req JobSubmitRequest
+	_, dspan := startSpan(ctx, "submit.decode")
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		endStep(dspan, err)
 		h.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
 		return
 	}
+	endStepCount(dspan, "htcondor.submit.bytes", len(req.SubmitFile), nil)
 	if req.SubmitFile == "" {
 		h.writeError(w, http.StatusBadRequest, "submit_file is required")
 		return
@@ -144,8 +150,11 @@ func (h *Handler) handleMultiSubmitJob(w http.ResponseWriter, r *http.Request) {
 	// Same read of the submit file as the single-AP path, and advisory
 	// for the same reason: this endpoint has accepted these submit files
 	// since it existed, and a 400 would break working clients.
-	warnings := submitlint.Inspect(req.SubmitFile).Advisory()
-	m, a, err := h.multi.svc.SubmitTarget(ctx, h.jobAssignRequest(ctx, r, user), r.URL.Query().Get("schedd"))
+	warnings := inspectSubmit(ctx, req.SubmitFile)
+	sum.warnings = len(warnings)
+	actx, aspan := startSpan(ctx, "multiap.assign")
+	m, a, err := h.multi.svc.SubmitTarget(actx, h.jobAssignRequest(ctx, r, user), r.URL.Query().Get("schedd"))
+	endStep(aspan, err)
 	if err != nil {
 		h.multiAPError(w, err)
 		return
@@ -162,6 +171,7 @@ func (h *Handler) handleMultiSubmitJob(w http.ResponseWriter, r *http.Request) {
 	defer h.multi.svc.NoteWrite(m.Name)
 
 	clusterID, procAds, err := h.submitJob(ctx, req.SubmitFile)
+	sum.err = err
 	if err != nil {
 		// An AP that left the collector or turned untrusted since it was
 		// chosen is refused by scheddFor; say that, not "submission
@@ -173,6 +183,7 @@ func (h *Handler) handleMultiSubmitJob(w http.ResponseWriter, r *http.Request) {
 		h.writeSubmitFailure(ctx, w, err)
 		return
 	}
+	sum.noteProcs(span, procAds)
 	resp := JobSubmitResponse{ClusterID: clusterID, Schedd: m.Name, Assignment: &a, Warnings: warnings}
 	for _, ad := range procAds {
 		cluster, _ := ad.EvaluateAttrInt("ClusterId")
@@ -188,7 +199,9 @@ func (h *Handler) handleMultiSubmitJob(w http.ResponseWriter, r *http.Request) {
 	h.logger.Info(logging.DestinationHTTP, "Submitted to the assigned access point",
 		"user", user, "access_point", m.Name, "cluster", clusterID, "procs", len(procAds),
 		"assignment_source", a.Source, "submit_warnings", len(warnings))
+	_, rspan := startSpan(ctx, "submit.respond")
 	h.writeJSON(w, http.StatusCreated, resp)
+	rspan.End()
 }
 
 // --- per-AP credds -----------------------------------------------------------

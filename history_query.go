@@ -11,6 +11,7 @@ import (
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // historyEndpoint is the daemon a history query is sent to. The schedd and the startd speak the
@@ -53,7 +54,7 @@ func (e historyEndpoint) connect(ctx context.Context, requestAd *classad.ClassAd
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, e.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, e.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to %s at %s: %w", e.daemon, e.address, err)
 	}

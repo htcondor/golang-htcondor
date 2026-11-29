@@ -44,6 +44,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -85,7 +86,7 @@ func (s *Schedd) GetJobConnectInfo(ctx context.Context, clusterID, procID int) (
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}

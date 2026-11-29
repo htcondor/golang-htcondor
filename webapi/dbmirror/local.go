@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
-	cedarclient "github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Finding the database without the collector.
@@ -112,7 +112,7 @@ func (l *Locator) queryStatus(ctx context.Context, addr string) (*classad.ClassA
 		return nil, err
 	}
 
-	cl, err := cedarclient.ConnectAndAuthenticate(ctx, addr, sec)
+	cl, err := tracehook.ConnectAndAuthenticate(ctx, addr, sec)
 	if err != nil {
 		return nil, err
 	}

@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // securityConfigContextKey is the type for the security configuration context key
@@ -264,7 +264,7 @@ func (s *Schedd) QueryStreamWithOptions(ctx context.Context, constraint string, 
 		}
 
 		// Establish connection and authenticate
-		htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+		htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 		if err != nil {
 			ch <- JobAdResult{Err: fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)}
 			return
@@ -403,7 +403,7 @@ func (s *Schedd) queryWithAuth(ctx context.Context, constraint string, useAuth b
 
 	// Establish connection and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -569,8 +569,10 @@ func createJobQueryAd(constraint string, opts *QueryOptions) (*classad.ClassAd, 
 // built-in one.
 func (s *Schedd) Submit(ctx context.Context, submitFileContent string) (string, error) {
 	// Parse the submit file
+	step := tracehook.StartStep(ctx, "htcondor.submit.parse")
 	submitFile, err := ParseSubmitFileWithOptions(strings.NewReader(submitFileContent),
 		SubmitParseOptions{Params: SubmitParamsFromContext(ctx)})
+	step.End(tracehook.StepResult{Err: err})
 	if err != nil {
 		return "", fmt.Errorf("failed to parse submit file: %w", err)
 	}
@@ -631,7 +633,9 @@ func (s *Schedd) Submit(ctx context.Context, submitFileContent string) (string, 
 	if qmgmt.AllowsLateMaterialize() {
 		generate = submitFile.SubmitLate
 	}
+	step = tracehook.StartStep(ctx, "htcondor.submit.generate")
 	submitResult, err := generate(clusterID)
+	step.End(generatedStep(submitResult, err))
 	if err != nil {
 		submissionErr = fmt.Errorf("failed to generate job ads: %w", err)
 		return "", submissionErr
@@ -709,8 +713,10 @@ func (s *Schedd) Submit(ctx context.Context, submitFileContent string) (string, 
 // attached to ctx.
 func (s *Schedd) SubmitRemote(ctx context.Context, submitFileContent string) (clusterID int, procAds []*classad.ClassAd, err error) {
 	// Parse the submit file
+	step := tracehook.StartStep(ctx, "htcondor.submit.parse")
 	submitFile, err := ParseSubmitFileWithOptions(strings.NewReader(submitFileContent),
 		SubmitParseOptions{Params: SubmitParamsFromContext(ctx)})
+	step.End(tracehook.StepResult{Err: err})
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to parse submit file: %w", err)
 	}
@@ -758,7 +764,9 @@ func (s *Schedd) SubmitRemote(ctx context.Context, submitFileContent string) (cl
 	}
 
 	// Generate job ads from the submit file
+	step = tracehook.StartStep(ctx, "htcondor.submit.generate")
 	submitResult, err := submitFile.Submit(clusterIDInt)
+	step.End(generatedStep(submitResult, err))
 	if err != nil {
 		submissionErr = fmt.Errorf("failed to generate job ads: %w", err)
 		return 0, nil, submissionErr
@@ -846,6 +854,17 @@ func (s *Schedd) SubmitRemote(ctx context.Context, submitFileContent string) (cl
 	}
 
 	return clusterIDInt, resultProcAds, nil
+}
+
+// generatedStep is the outcome of generating a submission's job ads, for
+// its trace: how many proc ads it produced (none, for a job factory, whose
+// procs the schedd materializes).
+func generatedStep(res *SubmitResult, err error) tracehook.StepResult {
+	out := tracehook.StepResult{Err: err}
+	if res != nil {
+		out.Count = len(res.ProcAds)
+	}
+	return out
 }
 
 // configureRemoteJobAd sets up job attributes for remote submission and determines if spooling is needed.

@@ -15,6 +15,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/cedar/rpctrace"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
 
@@ -30,6 +31,10 @@ import (
 // is the property that matters to an owner-scoping test: a real schedd
 // does not filter job-ad reads by owner either, so whatever this returns
 // is exactly what the constraint the client sent admits.
+//
+// It also takes submissions: the QMGMT_WRITE_CMD queue transaction a
+// submit sends and the SPOOL_JOB_FILES_WITH_PERMS spool that follows (see
+// SubmittedJobs and Spools).
 //
 // It authenticates TOKEN only, verified with the pool signing key it was
 // started with.
@@ -58,6 +63,33 @@ type Schedd struct {
 	// refuseRead makes the schedd refuse every READ-level command; see
 	// RefuseRead.
 	refuseRead atomic.Bool
+
+	// traces is every command the cedar server dispatched, as its
+	// TraceCommand hook saw it.
+	traces []ServerTrace
+
+	// submitted is every ad a QMGMT commit committed, spools every input
+	// spool, and nextCluster the last cluster id handed out, less 100.
+	submitted   []Submitted
+	spools      []Spool
+	nextCluster int
+}
+
+// ServerTrace is a command the schedd's cedar server dispatched, as the
+// server's TraceCommand hook saw it: the command, the trace context the
+// client sent in the security handshake, and whether the server trusted
+// it as its parent.
+type ServerTrace struct {
+	Command int
+	Trace   rpctrace.TraceContext
+	Trusted bool
+}
+
+// ServerTraces is every command dispatched so far, in order.
+func (f *Schedd) ServerTraces() []ServerTrace {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ServerTrace(nil), f.traces...)
 }
 
 // JobAd builds a minimal job ad.
@@ -96,6 +128,15 @@ func Start(t testing.TB, keyFile, trustDomain string) *Schedd {
 	srv.Authorizer = func(perm, _, _ string) bool {
 		return perm != "READ" || !f.refuseRead.Load()
 	}
+	// Recording what the server's trace hook sees also makes the server
+	// read the trace context a client sends: it does only when a hook is
+	// set.
+	srv.TraceCommand = func(ctx context.Context, cmd cedarserver.TracedCommand) (context.Context, func(cedarserver.TraceResult)) {
+		f.mu.Lock()
+		f.traces = append(f.traces, ServerTrace{Command: cmd.Command, Trace: cmd.Trace, Trusted: cmd.Trusted})
+		f.mu.Unlock()
+		return ctx, nil
+	}
 	nop := func(context.Context, *cedarserver.Conn) error { return nil }
 	srv.Handle(commands.DC_NOP, nop, "ALLOW")
 	srv.Handle(commands.DC_NOP_READ, nop, "READ")
@@ -105,6 +146,8 @@ func Start(t testing.TB, keyFile, trustDomain string) *Schedd {
 	srv.Handle(commands.QUERY_STARTD_ADS, f.queryStartds, "READ")
 	srv.Handle(commands.ACT_ON_JOBS, f.actOnJobs, "WRITE")
 	srv.Handle(commands.TRANSFER_DATA_WITH_PERMS, f.transferData, "WRITE")
+	srv.Handle(commands.QMGMT_WRITE_CMD, f.qmgmtWrite, "WRITE")
+	srv.Handle(commands.SPOOL_JOB_FILES_WITH_PERMS, f.spoolJobFiles, "WRITE")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Serve(ctx, ln) }()
 	t.Cleanup(func() { cancel(); _ = ln.Close() })

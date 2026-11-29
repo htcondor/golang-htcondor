@@ -7,11 +7,11 @@ import (
 	"os"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/cedar/stream"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // TransferCommand represents file transfer protocol commands.
@@ -142,7 +142,7 @@ func (ftc *FileTransferClient) UploadFile(ctx context.Context, item FileTransfer
 
 	// 3. Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, addr, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, addr, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd: %w", err)
 	}
@@ -250,7 +250,7 @@ func (ftc *FileTransferClient) DownloadFile(ctx context.Context, remotePath stri
 
 	// 2. Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, addr, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, addr, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s:%d: %w", ftc.daemonAddr, ftc.daemonPort, err)
 	}

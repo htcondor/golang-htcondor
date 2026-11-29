@@ -204,7 +204,7 @@ func spoolToAckingPeer(t *testing.T, jobIDs []procID, allow map[procID][]string,
 		info[id] = &jobInfo{inputFiles: set, jobID: id}
 	}
 	err := (&Schedd{}).sendJobFilesFromTar(context.Background(), stream.NewStream(c1),
-		bytes.NewReader(tarBytes), info, jobIDs, false)
+		bytes.NewReader(tarBytes), info, jobIDs, false, ftOpts)
 	_ = c1.Close()
 	_ = c2.Close()
 	wg.Wait()

@@ -39,8 +39,8 @@ func postSubmit(t *testing.T, f *twoOwnerFixture, submitFile string) *httptest.R
 // integration tests submit `executable = /bin/sleep` exactly this way --
 // so here the same finding is advice, not a refusal.
 //
-// The fixture's schedd accepts no submissions, so this reaches it and
-// fails there. Any 400 would mean the diagnostic had become a rejection.
+// The fixture's schedd takes the submission. Any 400 would mean the
+// diagnostic had become a rejection.
 func TestRESTSubmitDoesNotRefuseWhatMCPRefuses(t *testing.T) {
 	f := twoOwnerScheddServer(t)
 	rec := postSubmit(t, f,

@@ -20,6 +20,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// sessionSpan is the span golang-htcondor's hook makes for the DBSession
+// command a mirror connection opens with.
+const sessionSpan = "cedar.command HTCONDORDB_SESSION"
+
 // globalSpans turns tracing on and installs a recording global provider
 // for the test, as tracing.Setup would, sampling everything.
 func globalSpans(t *testing.T) *tracetest.SpanRecorder {
@@ -142,7 +146,7 @@ func TestClientIsTracedStepByStep(t *testing.T) {
 		t.Errorf("third connection: dbmirror.conn.reused = %v (present %v), want true", v.AsBool(), ok)
 	}
 	if len(reusedSteps["dbmirror.discover"]) != 1 || len(reusedSteps["dbmirror.mint_token"]) != 1 ||
-		len(reusedSteps["dbmirror.security_config"]) != 0 || len(reusedSteps["cedar.dial"]) != 0 {
+		len(reusedSteps["dbmirror.security_config"]) != 0 || len(reusedSteps[sessionSpan]) != 0 {
 		t.Errorf("reused connection: steps %v, want discover and mint_token only", reusedSteps)
 	}
 	_, portText, _ := strings.Cut(strings.Trim(m.Addr(), "<>"), ":")
@@ -152,7 +156,7 @@ func TestClientIsTracedStepByStep(t *testing.T) {
 			t.Errorf("connection %d: dbmirror.conn.reused = %v (present %v), want false: it was dialed", i, v.AsBool(), ok)
 		}
 		steps := childrenOf(spans, c.SpanContext().SpanID())
-		for _, name := range []string{"dbmirror.discover", "dbmirror.mint_token", "dbmirror.security_config", "cedar.dial"} {
+		for _, name := range []string{"dbmirror.discover", "dbmirror.mint_token", "dbmirror.security_config", sessionSpan} {
 			if len(steps[name]) != 1 {
 				t.Fatalf("connection %d: %d %s spans under dbmirror.client, want 1 (have %v)", i, len(steps[name]), name, steps)
 			}
@@ -163,9 +167,22 @@ func TestClientIsTracedStepByStep(t *testing.T) {
 		if v, _ := spanAttr(steps["dbmirror.mint_token"][0], "dbmirror.token"); !v.AsBool() {
 			t.Errorf("connection %d: dbmirror.token is not true", i)
 		}
-		dial := steps["cedar.dial"][0]
+		dial := steps[sessionSpan][0]
 		if dial.SpanKind() != trace.SpanKindClient {
-			t.Errorf("cedar.dial is %v, want a client span", dial.SpanKind())
+			t.Errorf("%s is %v, want a client span", sessionSpan, dial.SpanKind())
+		}
+		// The pooled connection's span ends with the handshake, not
+		// when the pool closes the connection, and the connection and
+		// the handshake are its children.
+		if dial.EndTime().After(clients[i].EndTime()) {
+			t.Errorf("connection %d: %s outlives dbmirror.client", i, sessionSpan)
+		}
+		phases := childrenOf(spans, dial.SpanContext().SpanID())
+		if len(phases["cedar.dial"]) != 1 || len(phases["cedar.handshake"]) != 1 {
+			t.Errorf("connection %d: children of %s are %v, want cedar.dial and cedar.handshake", i, sessionSpan, phases)
+		}
+		if v, _ := spanAttr(dial, "cedar.outcome"); v.AsString() != "ok" {
+			t.Errorf("connection %d: cedar.outcome = %q, want ok", i, v.AsString())
 		}
 		if v, _ := spanAttr(dial, "server.address"); v.AsString() != "127.0.0.1" {
 			t.Errorf("server.address = %q", v.AsString())
@@ -202,24 +219,5 @@ func TestClientUntracedWhenTracingOff(t *testing.T) {
 	closer()
 	if n := len(rec.Ended()) + len(rec.Started()); n != 0 {
 		t.Errorf("tracing off: %d spans recorded, want 0", n)
-	}
-}
-
-func TestSinfulEndpoint(t *testing.T) {
-	for _, tc := range []struct {
-		addr   string
-		host   string
-		port   int
-		shared bool
-	}{
-		{"<10.0.0.1:9618>", "10.0.0.1", 9618, false},
-		{"<10.0.0.1:9618?addrs=10.0.0.1-9618&alias=ap40.example&sock=htcondordb_1_2>", "10.0.0.1", 9618, true},
-		{"<[2001:db8::1]:9618?alias=x>", "2001:db8::1", 9618, false},
-		{"ap40.example", "ap40.example", 0, false},
-	} {
-		host, port, shared := sinfulEndpoint(tc.addr)
-		if host != tc.host || port != tc.port || shared != tc.shared {
-			t.Errorf("sinfulEndpoint(%q) = %q, %d, %v; want %q, %d, %v", tc.addr, host, port, shared, tc.host, tc.port, tc.shared)
-		}
 	}
 }

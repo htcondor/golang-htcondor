@@ -23,6 +23,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // This file is the administrative half of talking to a startd: changing
@@ -242,7 +243,7 @@ func (a *Admin) connect(ctx context.Context, command int) (*client.HTCondorClien
 			"a command would carry neither credentials nor a command number", a.addr)
 	}
 
-	hc, err := client.ConnectAndAuthenticate(ctx, a.addr, sec)
+	hc, err := tracehook.ConnectAndAuthenticate(ctx, a.addr, sec)
 	if err != nil {
 		return nil, fmt.Errorf("startd: connecting to %s for command %d: %w", a.addr, command, err)
 	}

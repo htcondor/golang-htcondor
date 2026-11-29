@@ -28,6 +28,8 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/submitlint"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // isBrowserRequest checks if the request is from a browser
@@ -552,35 +554,16 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request body
-	var req JobSubmitRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
-		return
-	}
+	// Traced as submit.job, with a span per step under it; see
+	// submit_spans.go.
+	ctx, span := startSpan(ctx, "submit.job")
+	var sum submitSummary
+	defer func() { sum.end(span) }()
 
-	if req.SubmitFile == "" {
-		s.writeError(w, http.StatusBadRequest, "submit_file is required")
+	req, submitFile, badRequest := readSubmitRequest(ctx, r)
+	if badRequest != "" {
+		s.writeError(w, http.StatusBadRequest, badRequest)
 		return
-	}
-
-	// A caller with a table of per-job parameters sends it as rows and
-	// this builds the queue statement, so the caller never has to
-	// reproduce HTCondor's item-row split. See queue_rows.go.
-	submitFile := req.SubmitFile
-	if len(req.QueueRows) > 0 || len(req.QueueVars) > 0 {
-		if queueStatementRE.MatchString(submitFile) {
-			s.writeError(w, http.StatusBadRequest,
-				"submit_file already has a queue statement, so queue_rows would add a second one; "+
-					"send the submit file without it")
-			return
-		}
-		composed, cerr := composeQueueRows(submitFile, req.QueueVars, req.QueueRows)
-		if cerr != nil {
-			s.writeError(w, http.StatusBadRequest, cerr.Error())
-			return
-		}
-		submitFile = composed
 	}
 
 	// The Idempotency-Key header, carried on the context down to the one
@@ -608,13 +591,15 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 	// that submit file since it existed. Turning an accepted request
 	// into a 400 would break working clients to prevent a hold they may
 	// not even get.
-	warnings := submitlint.Inspect(submitFile).Advisory()
+	warnings := inspectSubmit(ctx, submitFile)
 
 	// A nominated output spreadsheet is checked BEFORE the jobs are
 	// queued, so a destination that cannot be written, or a results
 	// file that will never come back, is a 400 rather than a batch of
 	// identical warnings about jobs that are already running.
-	binding, bindWarnings, err := s.prepareOutputBinding(ctx, r, req.OutputSheet, submitFile)
+	bctx, bspan := startSpan(ctx, "submit.output_binding")
+	binding, bindWarnings, err := s.prepareOutputBinding(bctx, r, req.OutputSheet, submitFile)
+	endStep(bspan, err)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -623,9 +608,11 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 
 	clusterID, procAds, err := s.submitJob(ctx, submitFile)
 	if err != nil {
+		sum.err = err
 		s.writeSubmitFailure(ctx, w, err)
 		return
 	}
+	sum.noteProcs(span, procAds)
 
 	// Recorded after the submit, because the cluster id is half of what
 	// the binding authorizes. A failure here is advice, not an error:
@@ -637,7 +624,9 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 	// A job whose every awaited input comes from a connector has
 	// nothing this caller could upload, so finish its spool here.
 	// Without this it waits for an upload that is never coming.
-	warnings = append(warnings, s.finishConnectorOnlySpool(ctx, r, procAds)...)
+	spoolWarnings, spooled := s.finishConnectorOnlySpool(ctx, r, procAds)
+	warnings = append(warnings, spoolWarnings...)
+	sum.spooledJobs = spooled
 
 	// Build job IDs list
 	jobIDs := make([]string, len(procAds))
@@ -654,11 +643,67 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 			"warnings", strings.Join(warnings, "; "))
 	}
 
+	sum.warnings = len(warnings)
+	_, rspan := startSpan(ctx, "submit.respond")
 	s.writeJSON(w, http.StatusCreated, JobSubmitResponse{
 		ClusterID: clusterID,
 		JobIDs:    jobIDs,
 		Warnings:  warnings,
 	})
+	rspan.End()
+}
+
+// readSubmitRequest reads POST /api/v1/jobs's body and builds its submit
+// file, composing the queue statement from queue_rows when the caller sent
+// them. badRequest, when not empty, is why the request is refused with a
+// 400.
+//
+// Traced as submit.decode, recording the submit file's size and never its
+// text.
+func readSubmitRequest(ctx context.Context, r *http.Request) (req JobSubmitRequest, submitFile, badRequest string) {
+	_, span := startSpan(ctx, "submit.decode")
+	defer func() {
+		if span.IsRecording() {
+			span.SetAttributes(attribute.Int("htcondor.submit.bytes", len(submitFile)))
+			if badRequest != "" {
+				span.SetStatus(codes.Error, "")
+			}
+		}
+		span.End()
+	}()
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return req, "", fmt.Sprintf("Invalid request body: %v", err)
+	}
+	if req.SubmitFile == "" {
+		return req, "", "submit_file is required"
+	}
+
+	// A caller with a table of per-job parameters sends it as rows and
+	// this builds the queue statement, so the caller never has to
+	// reproduce HTCondor's item-row split. See queue_rows.go.
+	submitFile = req.SubmitFile
+	if len(req.QueueRows) > 0 || len(req.QueueVars) > 0 {
+		if queueStatementRE.MatchString(submitFile) {
+			return req, "", "submit_file already has a queue statement, so queue_rows would add a second one; " +
+				"send the submit file without it"
+		}
+		composed, cerr := composeQueueRows(submitFile, req.QueueVars, req.QueueRows)
+		if cerr != nil {
+			return req, "", cerr.Error()
+		}
+		submitFile = composed
+	}
+	return req, submitFile, ""
+}
+
+// inspectSubmit is the advisory reading of a submit file, traced as
+// submit.inspect with the number of warnings it produced.
+func inspectSubmit(ctx context.Context, submitFile string) []string {
+	_, span := startSpan(ctx, "submit.inspect")
+	warnings := submitlint.Inspect(submitFile).Advisory()
+	endStepCount(span, "htcondor.submit.warnings", len(warnings), nil)
+	return warnings
 }
 
 // writeSubmitFailure writes the response for a failed submission.
