@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +38,7 @@ const (
 type Mirror struct {
 	addr string
 	rpc  *dbrpc.Server
+	opts Options
 
 	mu     sync.Mutex
 	traced []dbrpc.TracedRequest
@@ -48,17 +51,38 @@ type Mirror struct {
 	onTraced atomic.Pointer[func(op string)]
 }
 
+// Options vary the fake from the htcondordb Start runs.
+type Options struct {
+	// HideFeatures are dbrpc features left out of the advertisement, as a
+	// mirror built before them would: dbrpc.FeatRawWireRefs makes a mirror
+	// whose callers fall back to the text projection.
+	HideFeatures []dbrpc.Feature
+	// QueueStale starts the mirror with its job queue stale, as
+	// SetJobQueueStale(true) does, before any client has discovered it.
+	QueueStale bool
+	// WrapConn, when set, wraps the server side of every dbrpc session:
+	// a test can watch or hold the requests it reads.
+	WrapConn func(dbrpc.MsgConn) dbrpc.MsgConn
+}
+
 // Start runs a fake htcondordb for the life of the test. It authenticates
 // TOKEN only, verified with the pool signing key keyFile (whose basename
 // is the key id) for issuer trustDomain, and advertises the dbrpc
 // features of this build, as htcondordb does.
 func Start(t testing.TB, keyFile, trustDomain string) *Mirror {
 	t.Helper()
+	return StartWith(t, keyFile, trustDomain, Options{})
+}
+
+// StartWith is Start, varied by opts.
+func StartWith(t testing.TB, keyFile, trustDomain string, opts Options) *Mirror {
+	t.Helper()
 	cat, err := db.OpenCatalog(t.TempDir())
 	if err != nil {
 		t.Fatalf("opening the catalog: %v", err)
 	}
-	m := &Mirror{rpc: dbrpc.NewServerCatalog(cat)}
+	m := &Mirror{rpc: dbrpc.NewServerCatalog(cat), opts: opts}
+	m.queueStale.Store(opts.QueueStale)
 	t.Cleanup(func() { m.rpc.Close(); _ = cat.Close() })
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
@@ -66,15 +90,21 @@ func Start(t testing.TB, keyFile, trustDomain string) *Mirror {
 		t.Fatalf("listen: %v", err)
 	}
 	sec := &security.SecurityConfig{
-		AuthMethods:             []security.AuthMethod{security.AuthToken},
-		Authentication:          security.SecurityRequired,
+		AuthMethods: []security.AuthMethod{security.AuthToken},
+		// OPTIONAL on this side only, as tokenDaemonSecurity's fakes do: the
+		// API server still requires it, so every connection authenticates;
+		// but cedar's server restores a resumed session without its
+		// authenticated flag, and at REQUIRED it refuses the command -- so a
+		// second connection, which resumes the first one's session, was
+		// closed before its first request was answered.
+		Authentication:          security.SecurityOptional,
 		CryptoMethods:           []security.CryptoMethod{security.CryptoAES},
 		Encryption:              security.SecurityOptional,
 		Integrity:               security.SecurityOptional,
 		TrustDomain:             trustDomain,
 		TokenPoolSigningKeyFile: keyFile,
 		SessionCache:            security.NewSessionCache(),
-		SessionAttrs:            dbrpc.ServerSessionAttrs(),
+		SessionAttrs:            advertised(opts.HideFeatures),
 	}
 	srv := cedarserver.New(sec)
 	srv.Handle(sessionCommand, m.session, "READ")
@@ -118,6 +148,21 @@ func (m *Mirror) Put(t testing.TB, table, key, ad string) {
 	}
 }
 
+// Append appends ad (old ClassAd syntax) to the archive table, as the
+// mirror's history is kept, creating it -- zoned on EnteredHistoryTime and
+// CompletionDate -- if it is not there.
+func (m *Mirror) Append(t testing.TB, table, ad string) {
+	t.Helper()
+	ctx := context.Background()
+	c := m.direct(t)
+	defer func() { _ = c.Close() }()
+	// Already there is fine; anything else shows up as the append failing.
+	_ = c.CreateArchiveTable(ctx, table, db.ArchiveConfig{ZoneAttrs: []string{"EnteredHistoryTime", "CompletionDate"}})
+	if err := c.ArchiveAppend(ctx, table, ad); err != nil {
+		t.Fatalf("appending to %s: %v", table, err)
+	}
+}
+
 // CreateTable creates table, empty, if it is not there: a mirror whose
 // queue has been synced but holds none of the jobs a test reads.
 func (m *Mirror) CreateTable(t testing.TB, table string) {
@@ -155,8 +200,28 @@ func (m *Mirror) direct(t testing.TB) *dbrpc.Client {
 	return dbrpc.NewClient(dbrpc.NewStreamConn(cc))
 }
 
+// advertised is this build's dbrpc session attributes without hide.
+func advertised(hide []dbrpc.Feature) map[string]string {
+	attrs := dbrpc.ServerSessionAttrs()
+	if len(hide) == 0 {
+		return attrs
+	}
+	var kept []string
+	for _, f := range strings.Split(attrs[dbrpc.SessionAttrFeatures], ",") {
+		if !slices.Contains(hide, dbrpc.Feature(f)) {
+			kept = append(kept, f)
+		}
+	}
+	attrs[dbrpc.SessionAttrFeatures] = strings.Join(kept, ",")
+	return attrs
+}
+
 func (m *Mirror) session(ctx context.Context, c *cedarserver.Conn) error {
-	return m.rpc.ServeConnOpts(dbrpc.NewCedarConn(ctx, c.Stream), dbrpc.ServeOptions{
+	conn := dbrpc.NewCedarConn(ctx, c.Stream)
+	if m.opts.WrapConn != nil {
+		conn = m.opts.WrapConn(conn)
+	}
+	return m.rpc.ServeConnOpts(conn, dbrpc.ServeOptions{
 		TraceRequest: func(_ context.Context, req dbrpc.TracedRequest) func(dbrpc.TraceResult) {
 			m.mu.Lock()
 			m.traced = append(m.traced, req)

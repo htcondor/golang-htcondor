@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/security"
+	"github.com/PelicanPlatform/classad/dbrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -30,14 +30,15 @@ type batchMirror struct {
 	noQueue bool
 	// staleQueue has it advertise a queue last synced an hour ago.
 	staleQueue bool
+	// wrap, when set, wraps the mirror's side of each dbrpc session.
+	wrap func(dbrpc.MsgConn) dbrpc.MsgConn
 }
 
 // withBatchMirror puts jobs and history -- the ads f's schedd holds -- in
 // an htcondordb mirror as well, and routes f's reads to it.
-func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.ClassAd, opts batchMirror) *fakemirror.Mirror {
+func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.ClassAd, opts batchMirror) {
 	t.Helper()
-	m := fakemirror.Start(t, f.keyFile, "test.domain")
-	m.SetJobQueueStale(opts.staleQueue)
+	m := fakemirror.StartWith(t, f.keyFile, "test.domain", fakemirror.Options{QueueStale: opts.staleQueue, WrapConn: opts.wrap})
 	key := func(ad *classad.ClassAd) string {
 		c, _ := ad.EvaluateAttrInt("ClusterId")
 		p, _ := ad.EvaluateAttrInt("ProcId")
@@ -56,29 +57,22 @@ func withBatchMirror(t *testing.T, f *twoOwnerFixture, jobs, history []*classad.
 	loc.SetTokenSource(f.s.mirrorTokenSource())
 	f.s.dbMirror = loc
 	warmMirrorPool(t, loc, 2)
-	return m
 }
 
-// warmMirrorPool opens n connections to the mirror at once, each with a
-// full handshake, and hands them back to the pool, so n reads can run at
-// once without dialing.
+// warmMirrorPool opens n connections to the mirror at once and hands
+// them back to the pool, so n reads can run at once without dialing, and
+// a traced request finds every connection it takes already open.
 //
 // A batch read makes two mirror reads at once, and the second needs a
-// second connection. Dialing it here would resume the first one's
-// session, which the fake mirror then refuses as unauthenticated: it runs
-// in this process, and cedar keeps a server's sessions in the
-// process-global cache that this client also keeps its own entry for the
-// same session in, which names no user (see TestClientIsTracedStepByStep
-// in dbmirror). This daemon and htcondordb are two processes, with two
-// caches. Clearing the cache between the dials makes each a fresh
-// handshake.
+// second connection. The second dial resumes the first one's session,
+// which the fake mirror accepts because it authenticates at OPTIONAL on
+// its side (see fakemirror.StartWith).
 func warmMirrorPool(t *testing.T, loc *dbmirror.Locator, n int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var closers []func()
 	for range n {
-		security.GetSessionCache().Clear()
 		dbc, closer, _, err := loc.Client(ctx)
 		if err != nil {
 			t.Fatalf("warming the mirror pool: %v", err)
@@ -292,8 +286,8 @@ func TestBatchMirrorMissFallsThroughOnce(t *testing.T) {
 		name, table string
 		want        int
 	}{
-		{"dbrpc.client QueryRawProject", "jobs", 1},
-		{"dbrpc.client QueryRawProject", "history", 1},
+		{"dbrpc.client QueryRawWireRefs", "jobs", 1},
+		{"dbrpc.client QueryRawWireRefs", "history", 1},
 		{"schedd.find_job", "", 1},
 		{"schedd.find_history", "", 1},
 	} {
@@ -382,15 +376,14 @@ func TestBatchReadsOverlap(t *testing.T) {
 			rec := installSpanRecorder(t, true)
 			jobs, history := batchFixtureAds(t)
 			f := batchFixtureFrom(t, jobs, history)
-			m := withBatchMirror(t, f, jobs, history, batchMirror{})
 
-			// The lookup is a projection; the two reads of the batch are
-			// the only wire reads.
+			// The batch's two reads are the only reads of the queue and
+			// history that are not one-row job lookups.
 			var arrived atomic.Int32
 			var alone atomic.Bool
 			both := make(chan struct{})
-			m.OnTracedRequest(func(op string) {
-				if op != "QueryRawWireOpts" {
+			hold := func(_ string, limit int32) {
+				if limit == 1 {
 					return
 				}
 				if arrived.Add(1) == 2 {
@@ -402,7 +395,10 @@ func TestBatchReadsOverlap(t *testing.T) {
 				case <-time.After(5 * time.Second):
 					alone.Store(true)
 				}
-			})
+			}
+			withBatchMirror(t, f, jobs, history, batchMirror{wrap: func(c dbrpc.MsgConn) dbrpc.MsgConn {
+				return gatedConn{MsgConn: c, g: &tableGate{reads: map[string]int{}, before: hold}}
+			}})
 			a := tracedGet(t, f, rec, path, f.bearer(t, "alice"))
 			if a.code != http.StatusOK {
 				t.Fatalf("GET %s: %d %s", path, a.code, a.body)

@@ -51,8 +51,7 @@ func installSpanRecorder(t *testing.T, on bool) *tracetest.SpanRecorder {
 // carry no trace context.
 func mirrorBatchFixture(t *testing.T) (*twoOwnerFixture, *fakemirror.Mirror) {
 	t.Helper()
-	f := twoOwnerScheddServer(t)
-	m := fakemirror.Start(t, f.keyFile, "test.domain")
+	f, m := mirrorFixture(t, fakemirror.Options{})
 	m.CreateTable(t, "jobs")
 	base := time.Now().Unix() - 10000
 	for proc, wall := range []int64{60, 70} {
@@ -62,6 +61,16 @@ func mirrorBatchFixture(t *testing.T) (*twoOwnerFixture, *fakemirror.Mirror) {
 				"QDate = %d\nJobStartDate = %d\nCompletionDate = %d\nEnteredHistoryTime = %d\nRemoteWallClockTime = %d.0\nCommittedTime = %d",
 			proc, base, base+10, base+10+wall, base+11+wall, wall, wall))
 	}
+	return f, m
+}
+
+// mirrorFixture is twoOwnerScheddServer with an empty htcondordb mirror,
+// varied by opts, and the server routing reads to it, its pool holding two
+// connections (see warmMirrorPool).
+func mirrorFixture(t *testing.T, opts fakemirror.Options) (*twoOwnerFixture, *fakemirror.Mirror) {
+	t.Helper()
+	f := twoOwnerScheddServer(t)
+	m := fakemirror.StartWith(t, f.keyFile, "test.domain", opts)
 	loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
 	loc.SetTokenSource(f.s.mirrorTokenSource())
 	f.s.dbMirror = loc
@@ -156,9 +165,11 @@ func assertMirrorConnection(t *testing.T, st spanTree, client sdktrace.ReadOnlyS
 }
 
 // assertDBRPCCall checks a dbrpc client span and that htcondordb recorded
-// its side of the call, the opcode op, as that span's child.
-func assertDBRPCCall(t *testing.T, call sdktrace.ReadOnlySpan, method, op, table string, rows int64, m *fakemirror.Mirror) {
+// its side of the call as that span's child.
+func assertDBRPCCall(t *testing.T, call sdktrace.ReadOnlySpan, table string, rows int64, m *fakemirror.Mirror) {
 	t.Helper()
+	// Every mirror read the batch page makes is a wire-row read.
+	const method, op = "QueryRawWireRefs", "QueryRawWireOpts"
 	if call.SpanKind() != trace.SpanKindClient {
 		t.Errorf("%s is %v, want a client span", call.Name(), call.SpanKind())
 	}
@@ -258,14 +269,15 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	}
 
 	// Finding the job: the mirror's queue, which does not hold it, and
-	// then its history, which does; from the request.
+	// then its history, which does; from the request. Wire rows, as
+	// mirrorJob reads every job it finds: its callers evaluate it.
 	if !attrOf(st.one(t, root, "dbmirror.discover"), "dbmirror.discover.cached").AsBool() {
 		t.Error("the queue's freshness was not read from the cached discovery")
 	}
 	assertConnections(root)
-	find := byTable(root, "dbrpc.client QueryRawProject")
-	assertDBRPCCall(t, find["jobs"], "QueryRawProject", "QueryRawProj", "jobs", 0, m)
-	assertDBRPCCall(t, find["history"], "QueryRawProject", "QueryRawProj", "history", 1, m)
+	find := byTable(root, "dbrpc.client QueryRawWireRefs")
+	assertDBRPCCall(t, find["jobs"], "jobs", 0, m)
+	assertDBRPCCall(t, find["history"], "history", 1, m)
 
 	// Reading the batch: a cache miss, so computed. Its queue and its
 	// history, both from the mirror, both as wire rows. The span for the
@@ -281,8 +293,8 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	}
 	assertConnections(compute)
 	read := byTable(compute, "dbrpc.client QueryRawWireRefs")
-	assertDBRPCCall(t, read["jobs"], "QueryRawWireRefs", "QueryRawWireOpts", "jobs", 0, m)
-	assertDBRPCCall(t, read["history"], "QueryRawWireRefs", "QueryRawWireOpts", "history", 2, m)
+	assertDBRPCCall(t, read["jobs"], "jobs", 0, m)
+	assertDBRPCCall(t, read["history"], "history", 2, m)
 	if n := attrOf(st.one(t, compute, "batch.decode"), "batch.records").AsInt64(); n != 2 {
 		t.Errorf("batch.decode: %d records, want 2", n)
 	}

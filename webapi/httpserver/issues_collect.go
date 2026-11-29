@@ -94,36 +94,6 @@ func (h handlerIssueSource) EpochAds(ctx context.Context, constraint string, pro
 	return ads, "schedd", nil
 }
 
-// mirrorRows is one bounded projected read of a mirror table.
-func (s *Handler) mirrorRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
-	if !s.dbMirror.Enabled() {
-		return nil, fmt.Errorf("no htcondordb mirror is configured")
-	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer closer()
-
-	qctx, span := startDBRPCSpan(ctx, "QueryRawProject", table, projection)
-	qctx, tally := countRecv(qctx, span)
-	rows, err := dbc.QueryRawProject(qctx, table, constraint, projection, limit)
-	tally.addRows(rows)
-	endDBRPCSpan(span, tally, err)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*classad.ClassAd, 0, len(rows))
-	for _, raw := range rows {
-		ad, perr := classad.ParseOld(raw)
-		if perr != nil {
-			continue
-		}
-		out = append(out, ad)
-	}
-	return out, nil
-}
-
 // mirrorEvaluatedRows is one bounded projected read of a mirror table whose
 // records the caller evaluates: wire-form rows where the mirror serves them,
 // the text projection with references otherwise, decoded as they arrive.

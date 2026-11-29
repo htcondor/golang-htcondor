@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -90,8 +91,14 @@ func (s *Handler) mirrorQueueFresh(ctx context.Context) bool {
 
 // mirrorJob reads the one row of a mirror table that constraint selects.
 // ok is false when the mirror does not hold it or could not be read.
+//
+// Every caller evaluates the row -- runtimeest's features and query,
+// utilization.FromAd -- so it is read with the projection's closure, as
+// wire rows where the mirror serves them (see mirrorEvaluatedRows): a
+// projected expression over an attribute nobody asked for evaluates to
+// undefined without it.
 func (s *Handler) mirrorJob(ctx context.Context, table, constraint string, projection []string) (*classad.ClassAd, bool) {
-	ads, err := s.mirrorRows(ctx, table, constraint, projection, 1)
+	ads, err := s.mirrorEvaluatedRows(ctx, table, constraint, projection, 1)
 	if err != nil || len(ads) == 0 {
 		return nil, false
 	}
@@ -198,7 +205,25 @@ func (s *Handler) streamMirrorHistory(ctx context.Context, constraint string, pr
 	}
 	defer closer()
 	// Callers evaluate what comes back -- runtimeest.HistoryRecord and
-	// utilization.FromAd -- so the projection needs its closure.
+	// utilization.FromAd -- so the projection needs its closure, which both
+	// reads below carry. Wire rows first: the text projection renders each
+	// record to old-ClassAd text on the mirror for this side to parse
+	// straight back, which made it most of a similar-jobs page's wait.
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, projection, limit, func(row []byte) bool {
+		ad, derr := dbmirror.DecodeWireRow(row)
+		if derr != nil {
+			return true
+		}
+		return yield(ad)
+	})
+	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		return err
+	}
+	// Refused before any row, so there is nothing to discard; reset anyway,
+	// because the text read below takes the same reset for its own retry.
+	if reset != nil {
+		reset()
+	}
 	return streamEvaluatedRows(ctx, dbc, "history", constraint, projection, limit, reset, func(row string) bool {
 		ad, perr := classad.ParseOld(row)
 		if perr != nil {
