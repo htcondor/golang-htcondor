@@ -269,26 +269,14 @@ func issueSections(set *issues.Set, granularity float64, start, end int64) []iss
 		{issues.KindHold, "Holds"},
 		{issues.KindRunFailure, "Jobs that could not keep running"},
 	} {
-		c := issues.NewClusterer()
-		users := map[string]bool{}
-		total := 0
-		for _, rec := range set.Records {
-			if rec.Kind != section.kind {
-				continue
-			}
-			c.Add(rec)
-			total++
-			if rec.Owner != "" {
-				users[rec.Owner] = true
-			}
-		}
-		if total == 0 {
+		sec := set.Section(section.kind)
+		if sec == nil {
 			continue
 		}
 		out = append(out, issueSectionView{
 			kind: section.kind, title: section.title,
-			total: total, users: len(users),
-			clusters: c.Clusters(issues.RenderOptions{
+			total: sec.Total, users: sec.Users,
+			clusters: sec.Clusters(issues.RenderOptions{
 				Granularity: granularity,
 				LabelCode:   issues.HoldReasonLabel,
 				Start:       start,

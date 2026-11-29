@@ -226,7 +226,11 @@ func NewClusterer() *Clusterer {
 
 // Add files one record.
 func (c *Clusterer) Add(rec Record) {
-	tokens := MaskedTokens(rec.Message)
+	c.addTokens(rec, MaskedTokens(rec.Message))
+}
+
+// addTokens files one record whose message masked to tokens.
+func (c *Clusterer) addTokens(rec Record, tokens []string) {
 	if len(tokens) == 0 {
 		// Nothing to cluster on. Kept rather than dropped -- a hold with
 		// an empty reason is itself worth seeing -- under a template

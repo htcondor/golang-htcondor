@@ -13,6 +13,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/issues"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // The issues page's endpoint: what is going wrong on this access point,
@@ -276,7 +277,15 @@ func (s *Handler) issuesAnswer(ctx context.Context, r *http.Request, q issueQuer
 	}
 
 	clusterStart := time.Now()
+	_, clusterSpan := startSpan(ctx, "issues.cluster")
 	resp := buildIssuesResponse(set, window, granularity, q.includeEnded)
+	if clusterSpan.IsRecording() {
+		clusterSpan.SetAttributes(
+			attribute.Int("issues.records", len(set.Records)),
+			attribute.Bool("issues.cached", cached),
+		)
+	}
+	clusterSpan.End()
 	resp.OwnedByMe = ownedByMe
 	resp.Constraint = filter
 	resp.Sources = sources
@@ -328,28 +337,16 @@ func buildIssuesResponse(set *issues.Set, window time.Duration, granularity floa
 		{issues.KindHold, "Holds"},
 		{issues.KindRunFailure, "Jobs that could not keep running"},
 	} {
-		c := issues.NewClusterer()
-		users := map[string]bool{}
-		total := 0
-		for _, rec := range set.Records {
-			if rec.Kind != section.kind {
-				continue
-			}
-			c.Add(rec)
-			total++
-			if rec.Owner != "" {
-				users[rec.Owner] = true
-			}
-		}
-		if total == 0 {
+		sec := set.Section(section.kind)
+		if sec == nil {
 			continue
 		}
 		resp.Sections = append(resp.Sections, IssueSection{
 			Kind:  section.kind,
 			Title: section.title,
-			Total: total,
-			Users: len(users),
-			Clusters: c.Clusters(issues.RenderOptions{
+			Total: sec.Total,
+			Users: sec.Users,
+			Clusters: sec.Clusters(issues.RenderOptions{
 				Granularity: granularity,
 				LabelCode:   holdReasonLabel,
 				Start:       start,
