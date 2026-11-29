@@ -85,7 +85,7 @@ func workflowNamed(t *testing.T, resp *Response, name string) Workflow {
 // GPU jobs that use their GPUs poorly, and use a known amount of GPU
 // memory, get GPU advice -- from the attributes such jobs actually have.
 func TestRealisticGPUWorkloadGetsGPUAdvice(t *testing.T) {
-	resp := Analyze(realisticGPUWorkload(t), Options{Days: 7})
+	resp := analyzeChecked(t, realisticGPUWorkload(t), Options{Days: 7})
 
 	train := workflowNamed(t, resp, "train")
 	if train.GPU == nil || train.GPU.Jobs != 30 || train.GPU.Measured != 29 {

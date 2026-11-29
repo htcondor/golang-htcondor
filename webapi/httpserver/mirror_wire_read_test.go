@@ -276,8 +276,9 @@ func TestWireUtilizationMatchesText(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("text read: %v", err)
 	}
-	wchunks, _ := wdec.Finish()
-	tchunks, _ := tdec.Finish()
+	wgrouped, _ := wdec.FinishGrouped()
+	tgrouped, _ := tdec.FinishGrouped()
+	wchunks, tchunks := wgrouped.Chunks(), tgrouped.Chunks()
 	wjobs, tjobs := sortedJobs(wchunks), sortedJobs(tchunks)
 	if len(tjobs) != wireDiffRecords {
 		t.Fatalf("text read decoded %d jobs, want %d", len(tjobs), wireDiffRecords)
@@ -286,8 +287,17 @@ func TestWireUtilizationMatchesText(t *testing.T) {
 		t.Errorf("jobs differ:\nwire %s\ntext %s", w, x)
 	}
 	opts := utilization.Options{Since: wireDiffBase, Until: wireDiffBase + 1000, Days: 1, ShowOwner: true, Limit: 100}
-	if w, x := wireDiffJSON(t, utilization.AnalyzeChunks(wchunks, opts)), wireDiffJSON(t, utilization.AnalyzeChunks(tchunks, opts)); w != x {
+	w, x := wireDiffJSON(t, utilization.AnalyzeChunks(wchunks, opts)), wireDiffJSON(t, utilization.AnalyzeChunks(tchunks, opts))
+	if w != x {
 		t.Errorf("analyses differ:\nwire %s\ntext %s", w, x)
+	}
+	// The workflows the decoder grouped the rows into while reading give
+	// the same analysis as grouping them afterwards.
+	if g := wireDiffJSON(t, wgrouped.Analyze(opts)); g != w {
+		t.Errorf("grouped wire analysis differs:\ngrouped %s\nafter %s", g, w)
+	}
+	if g := wireDiffJSON(t, tgrouped.Analyze(opts)); g != x {
+		t.Errorf("grouped text analysis differs:\ngrouped %s\nafter %s", g, x)
 	}
 }
 

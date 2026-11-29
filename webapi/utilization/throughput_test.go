@@ -16,7 +16,7 @@ func machines(n int, cpus, memoryMiB, gpus float64) []Machine {
 
 func analyzeOn(t *testing.T, jobs []Job, pool []Machine) (*Response, Workflow) {
 	t.Helper()
-	resp := Analyze(jobs, Options{Machines: pool})
+	resp := analyzeChecked(t, jobs, Options{Machines: pool})
 	if len(resp.Workflows) != 1 {
 		t.Fatalf("got %d workflows, want 1", len(resp.Workflows))
 	}
@@ -221,7 +221,7 @@ func TestThroughputOverallCountsUnchangedWorkflows(t *testing.T) {
 	for i := range other {
 		other[i].Cmd = "/home/alice/other"
 	}
-	resp := Analyze(append(jobs, other...), Options{Machines: machines(10, 4, 16384, 0)})
+	resp := analyzeChecked(t, append(jobs, other...), Options{Machines: machines(10, 4, 16384, 0)})
 	if g := resp.Overall.ThroughputGain; g == nil || math.Abs(*g-1.8) > 1e-9 {
 		t.Errorf("overall gain = %v, want 1.8", g)
 	}

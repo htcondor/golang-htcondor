@@ -164,7 +164,11 @@ func (s *Handler) handleUtilizationJobs(w http.ResponseWriter, r *http.Request) 
 				jobs, truncated, rerr = s.multiUtilizationJobs(computeCtx, user, sel, schedd, since, uq.limit)
 				chunks = [][]utilization.Job{jobs}
 			} else {
-				chunks, truncated, _, rerr = s.utilizationJobs(computeCtx, sel, since, uq.limit, mirror)
+				var grouped *utilization.Grouped
+				grouped, truncated, _, rerr = s.utilizationJobs(computeCtx, sel, since, uq.limit, mirror)
+				if rerr == nil {
+					chunks = grouped.Chunks()
+				}
 			}
 			if rerr != nil {
 				return utilizationJobSet{}, rerr

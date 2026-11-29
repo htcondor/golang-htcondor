@@ -67,7 +67,7 @@ func TestGPUsLower(t *testing.T) {
 		jobs[i].GPUsAverageUsage = f(1.0)
 	}
 	pool := machines(2, 32, 256*1024, 4)
-	resp := Analyze(jobs, Options{Machines: pool})
+	resp := analyzeChecked(t, jobs, Options{Machines: pool})
 	w := resp.Workflows[0]
 	a := adviceByID(w, "gpus-lower")
 	if a == nil || !slices.Equal(a.Submit, []string{"request_gpus = 1"}) || a.Saves == nil || a.Saves.Unit != UnitGPUHours || a.Saves.Amount != 60 {

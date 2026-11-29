@@ -276,7 +276,7 @@ func TestClimberIsInTheRequestSummary(t *testing.T) {
 		}
 		jobs = append(jobs, reader.FromAd(ladderAd(i, s, true), ""))
 	}
-	resp := Analyze(jobs, Options{Days: 30})
+	resp := analyzeChecked(t, jobs, Options{Days: 30})
 	if len(resp.Workflows) != 1 {
 		t.Fatalf("want 1 workflow, got %d", len(resp.Workflows))
 	}
@@ -358,7 +358,7 @@ func TestLadderIsFlaggedOnTheRequestSummary(t *testing.T) {
 		}
 		jobs = append(jobs, reader.FromAd(ladderAd(i, s, true), ""))
 	}
-	req := Analyze(jobs, Options{Days: 30}).Workflows[0].Memory.Request
+	req := analyzeChecked(t, jobs, Options{Days: 30}).Workflows[0].Memory.Request
 	if req == nil {
 		t.Fatal("no request summary")
 	}
@@ -381,7 +381,7 @@ func TestNoLadderLeavesTheFlagOff(t *testing.T) {
 	for i := range 200 {
 		jobs = append(jobs, reader.FromAd(ladderAd(i, fitted, false), ""))
 	}
-	req := Analyze(jobs, Options{Days: 30}).Workflows[0].Memory.Request
+	req := analyzeChecked(t, jobs, Options{Days: 30}).Workflows[0].Memory.Request
 	if req == nil {
 		t.Fatal("no request summary")
 	}
@@ -408,7 +408,7 @@ func TestRetryAdviceSaysWhyItCannotBeApplied(t *testing.T) {
 		}
 		jobs = append(jobs, reader.FromAd(ladderAd(i, s, true), ""))
 	}
-	w := Analyze(jobs, Options{Days: 30}).Workflows[0]
+	w := analyzeChecked(t, jobs, Options{Days: 30}).Workflows[0]
 	a := adviceByResource(w, ResourceMemory)
 	if a == nil {
 		t.Fatal("no memory advice")
@@ -455,7 +455,7 @@ func TestLadderAlreadySizedGetsNoAdvice(t *testing.T) {
 		}
 		jobs = append(jobs, reader.FromAd(ladderAd(i, s, true), ""))
 	}
-	w := Analyze(jobs, Options{Days: 30}).Workflows[0]
+	w := analyzeChecked(t, jobs, Options{Days: 30}).Workflows[0]
 	a := adviceByResource(w, ResourceMemory)
 	if a == nil {
 		t.Fatal("no memory advice")
@@ -506,7 +506,7 @@ func TestLadderThatRanOutStillWarns(t *testing.T) {
 		}
 		jobs = append(jobs, reader.FromAd(ladderAd(i, s, true), ""))
 	}
-	w := Analyze(jobs, Options{Days: 30}).Workflows[0]
+	w := analyzeChecked(t, jobs, Options{Days: 30}).Workflows[0]
 	a := adviceByResource(w, ResourceMemory)
 	if a == nil {
 		t.Fatal("no memory advice")

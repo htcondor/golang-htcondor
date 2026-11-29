@@ -20,7 +20,7 @@ func TestWorkflowJobsMatchesAnalyze(t *testing.T) {
 	running.Status = 2
 	jobs = append(jobs, running)
 
-	for _, w := range Analyze(jobs, Options{}).Workflows {
+	for _, w := range analyzeChecked(t, jobs, Options{}).Workflows {
 		got := WorkflowJobs(jobs, w.Key)
 		if len(got) != w.Jobs {
 			t.Errorf("%s/%s: %d jobs listed, the analysis counted %d", w.Name, w.Executable, len(got), w.Jobs)

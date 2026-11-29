@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/collections/wire"
 )
 
 // The analysis is asked to handle up to HTTP_API_UTILIZATION_MAX_JOBS
@@ -305,4 +308,87 @@ func BenchmarkDecode(b *testing.B) {
 		}
 		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(rows)), "ns/record")
 	})
+}
+
+// BenchmarkStreamToResponse is the Utilization page's analysis from the
+// first row to the Response, with 50,000 wire rows fed at the rate the
+// mirror served them in production (1.26 s for 50k), through the old
+// path -- Finish, then AnalyzeChunks -- and the grouped one. What the
+// grouping changes is the time after the last row; the arms alternate,
+// so neither always runs on a warmer heap.
+//
+//	go test ./utilization/ -run '^$' -bench StreamToResponse -benchtime 10x
+func BenchmarkStreamToResponse(b *testing.B) {
+	const n = 50000
+	const perRow = 1260 * time.Millisecond / n
+	var wires [][]byte
+	for _, text := range randomCorpus(n, 11) {
+		ad, err := classad.ParseOld(text)
+		if err != nil {
+			b.Fatal(err)
+		}
+		wires = append(wires, wire.EncodeInline(nil, ad.AST()))
+	}
+	pool := make([]Machine, 100)
+	for i := range pool {
+		pool[i] = Machine{Cpus: 32, MemoryMiB: 128 * 1024, DiskKiB: 1 << 30, GPUs: float64(i % 2 * 4)}
+	}
+	opts := Options{Days: 30, ShowOwner: true, Limit: n, MaxLimit: 1000000, Machines: pool}
+
+	// feed queues every row at the production rate and returns when the
+	// last one was queued.
+	feed := func(d *Decoder) time.Time {
+		start := time.Now()
+		for i, row := range wires {
+			if i%decodeBatch == 0 {
+				if ahead := time.Until(start.Add(time.Duration(i) * perRow)); ahead > 0 {
+					time.Sleep(ahead)
+				}
+			}
+			d.Wire(row)
+		}
+		return time.Now()
+	}
+	arms := []struct {
+		name string
+		run  func(d *Decoder) *Response
+	}{
+		{"old", func(d *Decoder) *Response {
+			chunks, _ := d.Finish()
+			return AnalyzeChunks(chunks, opts)
+		}},
+		{"grouped", func(d *Decoder) *Response {
+			g, _ := d.FinishGrouped()
+			return g.Analyze(opts)
+		}},
+	}
+	after := make([][]time.Duration, len(arms))
+	total := make([][]time.Duration, len(arms))
+	i := 0
+	for b.Loop() {
+		for k := range arms {
+			a := (k + i) % len(arms)
+			runtime.GC()
+			d := NewDecoder(0)
+			first := time.Now()
+			last := feed(d)
+			resp := arms[a].run(d)
+			done := time.Now()
+			if resp.JobsConsidered == 0 {
+				b.Fatal("nothing analysed")
+			}
+			after[a] = append(after[a], done.Sub(last))
+			total[a] = append(total[a], done.Sub(first))
+		}
+		i++
+	}
+	median := func(ds []time.Duration) float64 {
+		s := slices.Clone(ds)
+		slices.Sort(s)
+		return float64(s[len(s)/2].Microseconds()) / 1000
+	}
+	for a, arm := range arms {
+		b.ReportMetric(median(after[a]), arm.name+"-after-last-row-ms")
+		b.ReportMetric(median(total[a]), arm.name+"-total-ms")
+	}
 }

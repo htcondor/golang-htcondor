@@ -35,11 +35,16 @@ func decodeWire(row []byte) (*classad.ClassAd, error) {
 // per record, and each worker keeps its own JobReader, so interning
 // needs no lock. The Jobs come back in no particular order; nothing in
 // the analysis depends on it.
+//
+// Each worker also files every job it decodes under its workflow (see
+// partial), so the analysis starts from groups rather than from a pass
+// over every job after the last one arrives.
 type Decoder struct {
 	work    chan []decodeItem
 	batch   []decodeItem
 	wg      sync.WaitGroup
 	results [][]Job
+	parts   []*partial
 	busy    []time.Duration
 }
 
@@ -63,10 +68,12 @@ func NewDecoder(workers int) *Decoder {
 	d := &Decoder{
 		work:    make(chan []decodeItem, 2*workers),
 		results: make([][]Job, workers),
+		parts:   make([]*partial, workers),
 		busy:    make([]time.Duration, workers),
 		batch:   make([]decodeItem, 0, decodeBatch),
 	}
 	for w := range workers {
+		d.parts[w] = newPartial()
 		d.wg.Add(1)
 		go d.run(w)
 	}
@@ -94,6 +101,7 @@ func (d *Decoder) run(w int) {
 				ad = parsed
 			}
 			d.results[w] = append(d.results[w], reader.FromAd(ad, it.schedd))
+			d.parts[w].add(d.results[w], len(d.results[w])-1)
 		}
 		d.busy[w] += time.Since(start)
 	}
@@ -123,6 +131,13 @@ func (d *Decoder) add(it decodeItem) {
 // the workers spent decoding, summed across them. The Decoder may not be
 // used again.
 func (d *Decoder) Finish() ([][]Job, time.Duration) {
+	g, busy := d.FinishGrouped()
+	return g.Chunks(), busy
+}
+
+// FinishGrouped is Finish, keeping the workflows the workers grouped the
+// Jobs into for Grouped.Analyze.
+func (d *Decoder) FinishGrouped() (*Grouped, time.Duration) {
 	if len(d.batch) > 0 {
 		d.work <- d.batch
 		d.batch = nil
@@ -130,14 +145,15 @@ func (d *Decoder) Finish() ([][]Job, time.Duration) {
 	close(d.work)
 	d.wg.Wait()
 	var busy time.Duration
-	chunks := make([][]Job, 0, len(d.results))
+	g := &Grouped{chunks: make([][]Job, 0, len(d.results))}
 	for w := range d.results {
 		busy += d.busy[w]
 		if len(d.results[w]) > 0 {
-			chunks = append(chunks, d.results[w])
+			g.chunks = append(g.chunks, d.results[w])
+			g.parts = append(g.parts, d.parts[w])
 		}
 	}
-	return chunks, busy
+	return g, busy
 }
 
 // Count is how many Jobs chunks hold.
