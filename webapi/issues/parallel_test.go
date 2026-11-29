@@ -43,6 +43,11 @@ func (g *gatedSource) EpochAds(ctx context.Context, _ string, _ []string, _ int)
 	select {
 	case <-g.jobsStarted:
 	case <-ctx.Done():
+		// Collect may cancel this read before it gets here: a failing
+		// queue read can return, and Collect cancel, while this goroutine
+		// is still starting. When both cases are ready, select picks one
+		// at random, so a cancellation seen here is still a cancellation.
+		g.epochCancelled.Store(true)
 		return nil, "", ctx.Err()
 	}
 	if g.jobErr != nil {

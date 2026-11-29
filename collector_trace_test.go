@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/client"
@@ -135,7 +136,15 @@ func TestAdvertiseGoesThroughTheCommandHook(t *testing.T) {
 			t.Errorf("advertise %d: result %+v, want a completed direct dial with a negotiation and bytes", i, r)
 		}
 	}
-	got := traces()
+	// The collector records a command's trace context on its side of the
+	// handshake, and an advertise is not acked, so the second one can still
+	// be in flight on the server when Advertise has returned.
+	var got []rpctrace.TraceContext
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if got = traces(); len(got) >= 2 || time.Now().After(deadline) {
+			break
+		}
+	}
 	if len(got) != 2 || got[0] != hookTrace || got[1] != callerTrace {
 		t.Errorf("the collector saw trace contexts %v, want the hook's %s then the caller's %s",
 			got, hookTrace.TraceParent(), callerTrace.TraceParent())
