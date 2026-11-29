@@ -264,14 +264,60 @@ func Collect(ctx context.Context, src Source, opts Options) (*Set, error) {
 	}
 	set := &Set{ComputedAt: now()}
 
+	// The two reads run at once. Neither depends on the other -- only
+	// merging them does, since a run attempt is dropped when the queue
+	// already holds its job -- and the run-attempt read is the long one,
+	// so reading the queue first and then starting it added the queue
+	// read's whole time to every answer for nothing.
+	readCtx, cancelReads := context.WithCancel(ctx)
+	defer cancelReads()
+	type epochRead struct {
+		ads    []*classad.ClassAd
+		source string
+		err    error
+		took   time.Duration
+	}
+	var epochDone chan epochRead
+	if opts.IncludeEnded {
+		// Run attempts that ended badly. This is both "jobs failing to
+		// start" and the holds that have since been released or removed --
+		// one read, because they are the same record with different codes.
+		// The zone-mapped time bound goes first, ahead of the existence test.
+		//
+		// Epoch history is append-only and unbounded -- it holds every run
+		// attempt this access point has ever made, not just this window's --
+		// so which predicate the storage can prune on is the difference
+		// between reading a day and reading a year. See EpochTimeAttr.
+		// "VacateReasonCode isnt undefined" can prune nothing on its own: it
+		// is an existence test, true of no rows or many, with no range for a
+		// zone map to skip on.
+		epochConstraint := fmt.Sprintf(
+			"(%s) && %s >= %d && VacateReasonCode isnt undefined"+
+				" && (EpochAdType =?= undefined || EpochAdType == %q)",
+			scope, EpochTimeAttr, since, epochRunInstanceType)
+		epochDone = make(chan epochRead, 1)
+		go func() {
+			start := now()
+			ads, source, err := src.EpochAds(readCtx, epochConstraint, EpochProjection, MaxRecords)
+			epochDone <- epochRead{ads: ads, source: source, err: err, took: now().Sub(start)}
+		}()
+	}
+
 	// Currently held. The window is when the job entered the held state,
 	// so a backlog held last Tuesday does not drown out this morning.
 	holdConstraint := fmt.Sprintf("(%s) && EnteredCurrentStatus >= %d && JobStatus == 5", scope, since)
 	holdStart := now()
-	held, heldSource, err := src.JobAds(ctx, holdConstraint, HoldProjection, MaxRecords)
+	held, heldSource, err := src.JobAds(readCtx, holdConstraint, HoldProjection, MaxRecords)
 	set.HoldDuration = now().Sub(holdStart)
 	set.HoldCount = len(held)
 	if err != nil {
+		// No answer without the queue: stop the other read, and wait for
+		// it so nothing is still running against the source when this
+		// returns.
+		if epochDone != nil {
+			cancelReads()
+			<-epochDone
+		}
 		return nil, fmt.Errorf("reading held jobs: %w", err)
 	}
 	if len(held) >= MaxRecords {
@@ -294,25 +340,9 @@ func Collect(ctx context.Context, src Source, opts Options) (*Set, error) {
 		return set, nil
 	}
 
-	// Run attempts that ended badly. This is both "jobs failing to
-	// start" and the holds that have since been released or removed --
-	// one read, because they are the same record with different codes.
-	// The zone-mapped time bound goes first, ahead of the existence test.
-	//
-	// Epoch history is append-only and unbounded -- it holds every run
-	// attempt this access point has ever made, not just this window's --
-	// so which predicate the storage can prune on is the difference
-	// between reading a day and reading a year. See EpochTimeAttr.
-	// "VacateReasonCode isnt undefined" can prune nothing on its own: it
-	// is an existence test, true of no rows or many, with no range for a
-	// zone map to skip on.
-	epochConstraint := fmt.Sprintf(
-		"(%s) && %s >= %d && VacateReasonCode isnt undefined"+
-			" && (EpochAdType =?= undefined || EpochAdType == %q)",
-		scope, EpochTimeAttr, since, epochRunInstanceType)
-	epochStart := now()
-	attempts, epochSource, eerr := src.EpochAds(ctx, epochConstraint, EpochProjection, MaxRecords)
-	set.EpochDuration = now().Sub(epochStart)
+	r := <-epochDone
+	attempts, epochSource, eerr := r.ads, r.source, r.err
+	set.EpochDuration = r.took
 	set.EpochCount = len(attempts)
 	if eerr != nil {
 		// A missing epoch history is a configuration fact, not an error.
