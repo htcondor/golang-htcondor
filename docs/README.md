@@ -16,3 +16,33 @@ unambiguous, that every relative link and anchor resolves, and that
 `nav.json` matches the tree.
 
 Regenerate the manifest with `make docs-nav`.
+
+## Pictures
+
+`images/` holds the pictures the pages reference, as **SVG**, and they
+are not drawn by hand: they are lifted out of the running app by
+`webapi/frontend/e2e/docsimages.smoke.spec.ts`, which draws the panel
+against the frozen smoke fixtures and serialises its `<svg>` with the
+styling inlined.
+
+SVG rather than a screenshot because these panels draw SVG already, so
+the picture can be lifted instead of photographed. The workflow graph is
+3.5 KB where the same panel as a PNG is 25-100 KB; it stays sharp at any
+size, which matters where the pages are rendered to PDF; and a change to
+it reviews as a diff rather than as "binary file changed".
+
+A page references one by a relative path — `../images/workflow-graph.svg`
+— which resolves on disk, on GitHub, in the installed package and on the
+site. The site serves it because `npm run prebuild` copies `images/` into
+the app's `public/docs/images/`; `docs.smoke.spec.ts` fails if that stops
+working. A new picture also has to be added to `packaging/nfpm.yaml`, or
+the installed copy has a broken image in it.
+
+Redraw them with `make docs-images` (the export has to be built and
+served first; the target prints how). Regenerating is deliberate — at
+release time, say — and never gates a merge. The spec still runs on
+every CI build, where it checks that the drawing renders without
+rewriting the file.
+
+**Alt text is written by hand, always.** A picture whose alt text is
+"workflow graph" is dead weight to a reader who cannot see it.
