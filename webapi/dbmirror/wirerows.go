@@ -49,27 +49,38 @@ func StreamEvaluatedWire(ctx context.Context, dbc *dbrpc.Client, table, constrai
 	}
 	ctx, span := tracing.Start(ctx, tracerScope, "dbrpc.client QueryRawWireRefs", trace.SpanKindClient)
 	defer span.End()
-	var rows, bytes int64
+	var rows, rowBytes int64
+	var recv *dbrpc.RecvStats
+	if span.IsRecording() {
+		recv = new(dbrpc.RecvStats)
+		ctx = dbrpc.WithRecvStats(ctx, recv)
+	}
 	// Not redacted beyond what the session is entitled to, which is what the
 	// text projection this replaces does.
 	err := dbc.QueryRawWireRefsStream(ctx, table, constraint, attrs, limit, false, func(row []byte) bool {
 		rows++
-		bytes += int64(len(row))
+		rowBytes += int64(len(row))
 		return yield(row)
 	})
 	if span.IsRecording() {
 		// The same attribute vocabulary the dbrpc client puts on the
 		// calls it traces itself, so a reader does not have to know
-		// which span came from where. The byte count is summed from
-		// the rows rather than read off the transport: it is what the
-		// caller was handed, which is the number a slow read is
-		// explained by.
+		// which span came from where.
+		//
+		// dbrpc.response.bytes is what crossed the connection.
+		// dbrpc.response.row_bytes is the rows this function handed
+		// on: a mirror that sends attribute names once per stream
+		// sends less than that, because the client re-inlines the
+		// names into every row, so the two side by side show what the
+		// name table saved.
 		span.SetAttributes(
 			attribute.String("rpc.system", "dbrpc"),
 			attribute.String("rpc.method", "QueryRawWireRefs"),
 			attribute.String("db.collection.name", table),
 			attribute.Int64("db.response.returned_rows", rows),
-			attribute.Int64("dbrpc.response.bytes", bytes),
+			attribute.Int64("dbrpc.response.bytes", recv.Bytes()),
+			attribute.Int64("dbrpc.response.frames", recv.Frames()),
+			attribute.Int64("dbrpc.response.row_bytes", rowBytes),
 			attribute.Int64("dbrpc.projection.count", int64(len(attrs))),
 		)
 		tracing.SetError(span, err)
