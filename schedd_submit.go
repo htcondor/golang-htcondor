@@ -11,6 +11,7 @@ import (
 	"github.com/htcondor/cedar/stream"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/qmgmt"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // SetAttributeFlags controls behavior when setting job attributes. It aliases
@@ -93,7 +94,7 @@ func newQmgmtConnection(ctx context.Context, cfg *config.Config, address string)
 
 	// Establish connection and authenticate
 	// ConnectAndAuthenticate now provides access to negotiation details via GetSecurityNegotiation()
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", address, err)
 	}

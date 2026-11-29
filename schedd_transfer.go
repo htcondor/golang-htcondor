@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/stream"
 	"github.com/htcondor/golang-htcondor/filetransfer"
 	"github.com/htcondor/golang-htcondor/internal/nullfile"
+	"github.com/htcondor/golang-htcondor/tracehook"
 	"github.com/htcondor/golang-htcondor/version"
 )
 
@@ -118,7 +118,7 @@ func (s *Schedd) doReceiveJobSandbox(ctx context.Context, constraint string, w i
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -503,7 +503,7 @@ func (s *Schedd) spoolJobFilesFromFS(ctx context.Context, jobAds []*classad.Clas
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -659,7 +659,7 @@ func (s *Schedd) spoolJobFilesFromTar(ctx context.Context, jobAds []*classad.Cla
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}

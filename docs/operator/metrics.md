@@ -272,6 +272,19 @@ What is recorded:
 - On a sampled request, the trace context is passed to htcondordb with
   each query, so a mirror that records traces shows its work under the
   request. A mirror too old to accept it gets the request without it.
+- Every CEDAR command a sampled request sends -- to the schedd, the
+  collector, the credd, a startd, htcondordb -- as a client span named
+  `cedar.command <COMMAND>` (`cedar.command QMGMT_WRITE_CMD`), with
+  `cedar.dial` and `cedar.handshake` children for the connection and
+  the security handshake. It carries the daemon's address and port
+  (`server.address`, `server.port`), the command number, how the
+  daemon was reached (`cedar.route`: direct, shared port or CCB), the
+  authentication method, whether a cached session was resumed, the
+  bytes each way and the outcome (`cedar.outcome`). Its trace context
+  rides in the security handshake, so a Go daemon (htcondordb, a Go
+  collector or CCB broker) records its side as the span's child; a C++
+  daemon ignores it. A command made outside a sampled request -- a
+  background poll -- is not traced.
 
 What is not:
 

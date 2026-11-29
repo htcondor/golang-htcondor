@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Command codes for credd daemon (from condor_commands.h)
@@ -307,7 +307,7 @@ func (c *CedarCredd) CheckCreds(ctx context.Context, requests []CredRequest) (st
 	secConfig.Encryption = "REQUIRED"
 	secConfig.Authentication = "REQUIRED"
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, c.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, c.address, secConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to connect to credd: %w", err)
 	}
@@ -399,7 +399,7 @@ func (c *CedarCredd) storeCredential(ctx context.Context, user string, mode int,
 	secConfig.Authentication = "REQUIRED"
 
 	// Connect and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, c.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, c.address, secConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect to credd: %w", err)
 	}
@@ -499,7 +499,7 @@ func (c *CedarCredd) queryCredential(ctx context.Context, user string, mode int,
 	secConfig.Authentication = "REQUIRED"
 
 	// Connect and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, c.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, c.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to credd: %w", err)
 	}
@@ -575,7 +575,7 @@ func (c *CedarCredd) getToken(ctx context.Context, _ string, commandAd *classad.
 	secConfig.Authentication = "REQUIRED"
 
 	// Connect and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, c.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, c.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to credd: %w", err)
 	}

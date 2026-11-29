@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // securityConfigContextKey is the type for the security configuration context key
@@ -264,7 +264,7 @@ func (s *Schedd) QueryStreamWithOptions(ctx context.Context, constraint string, 
 		}
 
 		// Establish connection and authenticate
-		htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+		htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 		if err != nil {
 			ch <- JobAdResult{Err: fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)}
 			return
@@ -403,7 +403,7 @@ func (s *Schedd) queryWithAuth(ctx context.Context, constraint string, useAuth b
 
 	// Establish connection and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}

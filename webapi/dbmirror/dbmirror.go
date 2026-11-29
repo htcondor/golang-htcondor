@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -831,7 +830,7 @@ func classadStringLit(v string) string {
 // Traced as dbmirror.client, with dbmirror.conn.reused saying whether a
 // pooled connection was reused, over dbmirror.discover, dbmirror.mint_token
 // and, only when a connection is dialed, dbmirror.security_config and
-// cedar.dial. The requests made on the client are the caller's to trace.
+// cedar.command HTCONDORDB_SESSION. The requests made on the client are the caller's to trace.
 func (l *Locator) Client(ctx context.Context) (*dbrpc.Client, func(), *Info, error) {
 	ctx, span := tracing.Start(ctx, tracerScope, "dbmirror.client", trace.SpanKindInternal)
 	defer span.End()
@@ -908,7 +907,9 @@ func (l *Locator) tracedMintToken(ctx context.Context) string {
 // ("" offers only the configuration's own methods). ctx bounds the dial;
 // the returned connection does its I/O under connCtx.
 //
-// Traced as dbmirror.security_config and cedar.dial, under ctx's span.
+// Traced as dbmirror.security_config and, by golang-htcondor's hook
+// (tracing.HTCondorHooks), cedar.command HTCONDORDB_SESSION, under ctx's
+// span.
 func (l *Locator) dialSession(ctx, connCtx context.Context, address, token string) (dbrpc.MsgConn, map[string]string, error) {
 	if l.dialHook != nil {
 		return l.dialHook(ctx, connCtx, address, token)
@@ -917,7 +918,10 @@ func (l *Locator) dialSession(ctx, connCtx context.Context, address, token strin
 	if err != nil {
 		return nil, nil, err
 	}
-	cl, err := dialTraced(ctx, address, sec)
+	// Traced by golang-htcondor's hook as a cedar.command span, which
+	// ends with the handshake: the connection goes into the pool and
+	// outlives this request.
+	cl, err := htcondor.DialSinful(ctx, address, sec, &htcondor.DialOptions{TraceHandshakeOnly: true})
 	if err != nil {
 		return nil, nil, &dialError{fmt.Errorf("connecting to htcondordb at %s: %w", address, err)}
 	}
@@ -942,68 +946,6 @@ func (l *Locator) tracedSessionSecurityConfig(ctx context.Context, address, toke
 	sec, err := l.sessionSecurityConfig(ctx, address, token)
 	tracing.SetError(span, err)
 	return sec, err
-}
-
-// dialTraced is htcondor.DialSinful traced as cedar.dial: the TCP
-// connection and the CEDAR security handshake. The span names the peer
-// (server.address, server.port, and whether the address goes through a
-// shared port) and, once connected, how the session was set up:
-// cedar.session.resumed is whether a cached security session was resumed
-// rather than a full handshake run, and cedar.auth.method the
-// authentication method the session carries.
-func dialTraced(ctx context.Context, address string, sec *security.SecurityConfig) (*cedarclient.HTCondorClient, error) {
-	ctx, span := tracing.Start(ctx, tracerScope, "cedar.dial", trace.SpanKindClient)
-	defer span.End()
-	if span.IsRecording() {
-		host, port, sharedPort := sinfulEndpoint(address)
-		attrs := []attribute.KeyValue{
-			attribute.String("server.address", host),
-			attribute.Bool("cedar.shared_port", sharedPort),
-			attribute.Int("cedar.command", sec.Command),
-		}
-		if port > 0 {
-			attrs = append(attrs, attribute.Int("server.port", port))
-		}
-		span.SetAttributes(attrs...)
-	}
-	cl, err := htcondor.DialSinful(ctx, address, sec, nil)
-	if span.IsRecording() {
-		if neg := negotiationOf(cl); neg != nil {
-			span.SetAttributes(
-				attribute.Bool("cedar.session.resumed", neg.SessionResumed),
-				attribute.String("cedar.auth.method", string(neg.NegotiatedAuth)),
-			)
-		}
-		tracing.SetError(span, err)
-	}
-	return cl, err
-}
-
-// negotiationOf is cl's security negotiation, nil for no client or one
-// that never handshook.
-func negotiationOf(cl *cedarclient.HTCondorClient) *security.SecurityNegotiation {
-	if cl == nil {
-		return nil
-	}
-	return cl.GetSecurityNegotiation()
-}
-
-// sinfulEndpoint is the host and port a sinful string connects to, and
-// whether it names a shared-port endpoint behind them. port is 0 when the
-// address has none that parses.
-func sinfulEndpoint(addr string) (host string, port int, sharedPort bool) {
-	s := strings.TrimPrefix(strings.TrimSpace(addr), "<")
-	s = strings.TrimSuffix(s, ">")
-	if i := strings.IndexByte(s, '?'); i >= 0 {
-		sharedPort = strings.Contains(s[i+1:], "sock=")
-		s = s[:i]
-	}
-	h, p, err := net.SplitHostPort(s)
-	if err != nil {
-		return s, 0, sharedPort
-	}
-	port, _ = strconv.Atoi(p)
-	return h, port, sharedPort
 }
 
 // RecordDialForTest records a connection outcome without dialing, so a

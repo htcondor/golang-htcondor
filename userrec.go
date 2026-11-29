@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // UserRecord is one of the schedd's per-user records, as returned by
@@ -87,7 +87,7 @@ func (s *Schedd) queryUserRecords(ctx context.Context, kind UserRecordKind, opts
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, wrapScheddConnectError(s.address, err)
 	}
@@ -300,7 +300,7 @@ func (s *Schedd) actOnUserRecord(ctx context.Context, cmd int, kind UserRecordKi
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, wrapScheddConnectError(s.address, err)
 	}

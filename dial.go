@@ -7,6 +7,7 @@ import (
 	"github.com/htcondor/cedar/ccb"
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // DialOptions configures DialSinful, principally for reaching daemons behind a
@@ -39,6 +40,13 @@ type DialOptions struct {
 	// Ignored when CCBRequireStreaming or CCBReturnAddr select streaming: in
 	// streaming mode nothing reverses.
 	CCBReverseListener ccb.ReverseListenerFunc
+
+	// TraceHandshakeOnly ends the command's trace (see tracehook) when the
+	// security handshake completes rather than when the client is closed:
+	// for a connection a pool keeps and reuses, whose span would otherwise
+	// last as long as the connection and belong to whichever request
+	// happened to open it.
+	TraceHandshakeOnly bool
 }
 
 // ccbProxyPlaceholderAddr stands in for a streaming client's reverse-connect
@@ -66,7 +74,8 @@ const ccbProxyPlaceholderAddr = "<0.0.0.0:0>"
 // for the intended command. The returned client's stream is ready for the
 // command payload.
 func DialSinful(ctx context.Context, address string, secConfig *security.SecurityConfig, opts *DialOptions) (*client.HTCondorClient, error) {
-	return client.ConnectAndAuthenticateWithConfig(ctx, dialConfig(address, secConfig, opts))
+	cl, _, err := tracehook.Connect(ctx, dialConfig(address, secConfig, opts), tracehook.Options{HandshakeOnly: opts != nil && opts.TraceHandshakeOnly})
+	return cl, err
 }
 
 // dialConfig builds the cedar client config for DialSinful. Separated so the

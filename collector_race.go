@@ -38,6 +38,7 @@ import (
 
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // DefaultCollectorRaceStagger is the time between successive
@@ -253,7 +254,7 @@ func (c *Collector) dialAddress(ctx context.Context, addr string, cmd commands.C
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
-	cl, err := client.ConnectAndAuthenticate(ctx, addr, secConfig)
+	cl, err := tracehook.ConnectAndAuthenticate(ctx, addr, secConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +302,7 @@ func (c *Collector) dialAndAuthenticate(ctx context.Context, cmd commands.Comman
 			if err != nil {
 				return nil, fmt.Errorf("failed to create security config: %w", err)
 			}
-			return client.ConnectAndAuthenticate(actx, addr, secConfig)
+			return tracehook.ConnectAndAuthenticate(actx, addr, secConfig)
 		})
 	if err != nil {
 		return nil, err
