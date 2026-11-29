@@ -34,6 +34,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
+
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
@@ -443,24 +445,8 @@ func (s *Handler) handleInteractiveListTerminals(w http.ResponseWriter, r *http.
 		s.multiListInteractiveTerminals(ctx, w, owner)
 		return
 	}
-	// FetchMyJobs feeds opts.Owner into the schedd's MyJobs constraint
-	// as `Owner == Me`. The schedd stores the job's Owner attribute with
-	// whatever string the negotiation surfaced (typically the full
-	// `user@TRUST_DOMAIN` form on this codepath), so passing the raw,
-	// unstripped identity is what produces a match. An earlier version
-	// stripped `@TRUST_DOMAIN` here and silently matched zero rows;
-	// keep this in sync with the dashboard handler, which is the
-	// canonical example.
-	opts := &htcondor.QueryOptions{
-		Limit:      500,
-		Projection: interactiveTerminalAttrs,
-		FetchOpts:  htcondor.FetchMyJobs,
-		Owner:      owner,
-	}
-	ads, _, err := s.getSchedd().QueryWithOptions(ctx, "true", opts)
+	ads, err := s.queryInteractiveTerminalAds(ctx, r, owner)
 	if err != nil {
-		s.logger.Error(logging.DestinationHTTP, "interactive list query failed",
-			"owner", owner, "error", err)
 		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("schedd query failed: %v", err))
 		return
 	}
@@ -474,6 +460,41 @@ func (s *Handler) handleInteractiveListTerminals(w http.ResponseWriter, r *http.
 
 	s.writeJSON(w, http.StatusOK, map[string]any{"terminals": out})
 }
+
+// queryInteractiveTerminalAds reads the caller's queue for the terminal
+// list, up to interactiveListLimit jobs, from the htcondordb mirror when
+// it may answer, else the schedd (readQueue).
+//
+// The constraint names the caller's own jobs (scopeToActor), and both
+// stores are asked it: the mirror has nothing else to confine the read
+// by, and a schedd drops the MyJobs filter for a connection it
+// authenticated as a queue superuser. FetchMyJobs stays for the schedd,
+// with the raw, unstripped identity: the schedd stores Owner with
+// whatever the negotiation surfaced (typically the full
+// `user@TRUST_DOMAIN` form on this codepath), and an earlier version
+// that stripped `@TRUST_DOMAIN` here silently matched zero rows.
+func (s *Handler) queryInteractiveTerminalAds(ctx context.Context, r *http.Request, owner string) ([]*classad.ClassAd, error) {
+	scope, err := scopeToActor(ctx, owner, "true")
+	if err != nil {
+		return nil, err
+	}
+	ads, from, err := s.readQueue(ctx, r, scope, htcondor.QueryOptions{
+		Limit:      interactiveListLimit,
+		Projection: interactiveTerminalAttrs,
+		FetchOpts:  htcondor.FetchMyJobs,
+		Owner:      owner,
+	}, "schedd.query_terminals")
+	if err != nil {
+		s.logger.Error(logging.DestinationHTTP, "interactive list query failed",
+			"owner", owner, "error", err)
+		return nil, err
+	}
+	s.logger.Debug(logging.DestinationHTTP, "interactive list read", "jobs", len(ads), "from", from)
+	return ads, nil
+}
+
+// interactiveListLimit bounds the queue read behind the terminal list.
+const interactiveListLimit = 500
 
 // startInteractiveHeartbeat runs a goroutine that, while the SSH
 // bridge is up, periodically opens a fresh ssh.Session on the existing

@@ -62,6 +62,13 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 	if err != nil {
 		return nil, false, err
 	}
+	return s.lookupScopedJob(ctx, r, constraint, projection)
+}
+
+// lookupScopedJob is lookupJob for a constraint already confined to the
+// caller (jobReadScope), for a handler that answers a scope it cannot
+// build differently from a failed read.
+func (s *Handler) lookupScopedJob(ctx context.Context, r *http.Request, constraint string, projection []string) (*classad.ClassAd, bool, error) {
 	if s.mirrorAllowed(ctx, r) == nil {
 		if s.mirrorQueueFresh(ctx) {
 			if ad, ok := s.mirrorJob(ctx, "jobs", constraint, projection); ok {
@@ -103,18 +110,6 @@ func (s *Handler) mirrorJob(ctx context.Context, table, constraint string, proje
 		return nil, false
 	}
 	return ads[0], true
-}
-
-// lookupFinishedJob is lookupJob's history half: the job constraint
-// selects, already scoped to the caller, from the mirror when it may
-// answer, else the schedd's history.
-func (s *Handler) lookupFinishedJob(ctx context.Context, r *http.Request, constraint string, projection []string) (*classad.ClassAd, bool, error) {
-	if s.mirrorAllowed(ctx, r) == nil {
-		if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
-			return ad, true, nil
-		}
-	}
-	return s.scheddFinishedJob(ctx, constraint, projection)
 }
 
 // scheddFinishedJob reads the job from the schedd's history.

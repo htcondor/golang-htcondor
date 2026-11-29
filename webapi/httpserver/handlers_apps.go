@@ -343,7 +343,7 @@ func (s *Handler) handleAppList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ads, err := s.queryAppAds(ctx, owner)
+	ads, err := s.queryAppAds(ctx, r, owner)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("schedd query failed: %v", err))
 		return
@@ -358,17 +358,40 @@ func (s *Handler) handleAppList(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, AppListResponse{Apps: out})
 }
 
-// queryAppAds returns the caller's app jobs.
+// queryAppAds returns the caller's app jobs, for the app list: from the
+// htcondordb mirror when it may answer, else the schedd (readQueue).
 //
-// FetchMyJobs with the raw, unstripped identity: the schedd stores
-// Owner with whatever the negotiation surfaced, typically the full
-// user@TRUST_DOMAIN form, and an earlier handler that stripped the
-// domain here silently matched zero rows. The batch-name filter is
-// applied after the query rather than as a constraint, matching the
-// interactive terminal list.
-func (s *Handler) queryAppAds(ctx context.Context, owner string) ([]*classad.ClassAd, error) {
-	return s.queryAppAdsWithConstraint(ctx, owner, appConstraint)
+// The constraint names the caller's own jobs (scopeToActor), and both
+// stores are asked it. The mirror has nothing else to confine the read
+// by. The schedd also gets FetchMyJobs with the raw, unstripped identity,
+// as before, but that is no confinement on its own: a schedd drops the
+// MyJobs filter for a connection it authenticated as a queue superuser,
+// as the jobs listing explains.
+//
+// Only the list comes here. Looking one app up (findApp) stays on the
+// schedd: it is what a client polls right after creating an app, and what
+// a delete acts on.
+func (s *Handler) queryAppAds(ctx context.Context, r *http.Request, owner string) ([]*classad.ClassAd, error) {
+	scope, err := scopeToActor(ctx, owner, appConstraint)
+	if err != nil {
+		return nil, err
+	}
+	ads, from, err := s.readQueue(ctx, r, scope, htcondor.QueryOptions{
+		Limit:      appListLimit,
+		Projection: appAdAttrs,
+		FetchOpts:  htcondor.FetchMyJobs,
+		Owner:      owner,
+	}, "schedd.query_apps")
+	if err != nil {
+		s.logger.Error(logging.DestinationHTTP, "app list query failed", "owner", owner, "error", err)
+		return nil, err
+	}
+	s.logger.Debug(logging.DestinationHTTP, "app list read", "apps", len(ads), "from", from)
+	return ads, nil
 }
+
+// appListLimit bounds an app listing, and a lookup of one.
+const appListLimit = 200
 
 // appConstraint matches any of our app jobs. Equality on a custom
 // attribute rather than a prefix match on JobBatchName: it is what
@@ -395,7 +418,7 @@ var errNoSuchApp = errors.New("no such app")
 // or in multi-AP mode the AP ctx was routed to.
 func (s *Handler) queryAppAdsWithConstraint(ctx context.Context, owner, constraint string) ([]*classad.ClassAd, error) {
 	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
-		Limit:      200,
+		Limit:      appListLimit,
 		Projection: appAdAttrs,
 		FetchOpts:  htcondor.FetchMyJobs,
 		Owner:      owner,

@@ -606,11 +606,9 @@ type batchLiveRead struct {
 
 // readBatchLive reads the batch's jobs in the queue: from the mirror while
 // its copy of the queue is caught up and fresh and the caller may be
-// answered from it, else from the schedd. The mirror's rows carry the
-// closure of the projection (mirrorEvaluatedRows), since they are
-// evaluated -- RequestMemory written over MemoryUsage, say -- not relayed.
-// A mirror read that fails falls back to the schedd whole; nothing it
-// read is kept.
+// answered from it, else from the schedd (readQueue). The mirror's rows
+// carry the closure of the projection, since they are evaluated --
+// RequestMemory written over MemoryUsage, say -- not relayed.
 func (s *Handler) readBatchLive(ctx context.Context, r *http.Request, scope string) (batchLiveRead, error) {
 	ads, from, err := s.queryBatchLive(ctx, r, scope)
 	if err != nil {
@@ -627,20 +625,7 @@ func (s *Handler) readBatchLive(ctx context.Context, r *http.Request, scope stri
 // queryBatchLive is readBatchLive's read, one more than batchLiveLimit so
 // a batch at the bound is told from one past it.
 func (s *Handler) queryBatchLive(ctx context.Context, r *http.Request, scope string) ([]*classad.ClassAd, string, error) {
-	if s.mirrorAllowed(ctx, r) == nil && s.mirrorQueueFresh(ctx) {
-		ads, err := s.mirrorEvaluatedRows(ctx, "jobs", scope, batchProjection, batchLiveLimit+1)
-		if err == nil {
-			return ads, fromMirror, nil
-		}
-		s.logger.Debug(logging.DestinationHTTP, "batch queue: the mirror could not answer", "error", err)
-	}
-	qctx, span := startScheddSpan(ctx, "schedd.query_live", batchLiveLimit+1)
-	ads, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1})
-	endCountSpan(span, len(ads), err)
-	if err != nil {
-		return nil, "", err
-	}
-	return ads, fromSchedd, nil
+	return s.readQueue(ctx, r, scope, htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1}, "schedd.query_live")
 }
 
 // readBoth runs a and b at once and returns both answers, or the error

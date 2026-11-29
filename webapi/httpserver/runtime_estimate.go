@@ -419,34 +419,26 @@ func (h *Handler) handleJobRuntimeEstimate(w http.ResponseWriter, r *http.Reques
 		h.writeError(w, http.StatusBadRequest, scopeErr.Error())
 		return
 	}
-	ads, _, err := h.getSchedd().QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
-		Projection: runtimeest.QueryAttrs,
-		Limit:      1,
-	})
+	// The job as every job page reads it (lookupJob): the mirror's queue
+	// and history first when they may answer, then the schedd's. A
+	// finished job is answered too, from its history record: the estimate
+	// is what it would have had when submitted, its memory block compares
+	// its peak with its group's, and exceeded_history and
+	// memory.above_usual say whether its run was unusual -- which is what
+	// the archived job's page shows. The history attributes are read of a
+	// job still in the queue too, and QueryFromAd reads them only of one
+	// that has completed, where they are what its history record will say.
+	ad, found, err := h.lookupScopedJob(ctx, r, constraint, runtimeest.FinishedQueryAttrs)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "runtime-estimate: query job", "error", err, "job", jobID)
 		h.writeError(w, http.StatusInternalServerError, "Failed to query job")
 		return
 	}
-	if len(ads) == 0 {
-		// A finished job is answered too, from its history record: the
-		// estimate is what it would have had when submitted, its memory
-		// block compares its peak with its group's, and exceeded_history
-		// and memory.above_usual say whether its run was unusual --
-		// which is what the archived job's page shows.
-		ad, found, herr := h.lookupFinishedJob(ctx, r, constraint, runtimeest.FinishedQueryAttrs)
-		if herr != nil {
-			h.logger.Error(logging.DestinationHTTP, "runtime-estimate: query job history", "error", herr, "job", jobID)
-			h.writeError(w, http.StatusInternalServerError, "Failed to query job")
-			return
-		}
-		if !found {
-			h.writeError(w, http.StatusNotFound, fmt.Sprintf("Job not found: %s", jobID))
-			return
-		}
-		ads = append(ads, ad)
+	if !found {
+		h.writeError(w, http.StatusNotFound, fmt.Sprintf("Job not found: %s", jobID))
+		return
 	}
-	res := h.runtimeEst.Estimate(runtimeest.QueryFromAd(ads[0], time.Now()))
+	res := h.runtimeEst.Estimate(runtimeest.QueryFromAd(ad, time.Now()))
 	h.writeJSON(w, http.StatusOK, response{JobID: jobID, Result: res})
 }
 
