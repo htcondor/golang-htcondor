@@ -224,6 +224,52 @@ A job held **for its input** is a different thing and is not a failure:
 submit steps. Completing the upload is what clears it. If you see that
 code on a job you thought was running, the sandbox never arrived.
 
+### A job that never starts
+
+A job that is idle is not failing, so it carries no hold reason to
+read. It is waiting for a slot that matches what it asked for, and the
+question is which part of the request nothing can satisfy:
+
+```bash
+curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/match-analysis"
+```
+
+This takes the job's `Requirements`, splits it into parts that can be
+evaluated separately, and runs each part against every slot the
+collector knows about. The answer counts, per part, how many slots it
+matched — so a part matching **zero** slots is the one to look at, and
+`narrowing_predicate_index` points straight at it. `full_matches` is
+how many slots satisfy the whole expression; when that is zero and one
+predicate's count is also zero, you have your answer without reading
+the rest.
+
+It is a real query against the pool rather than a lookup, so ask for it
+when you want it rather than on a timer. The result is cached for about
+thirty seconds; the first call on a large pool is the slow one.
+
+It also answers the counterfactual. Add `?source=archive` and the
+analysis runs against a job that has already finished or been removed,
+using the pool as it is now — which is how you ask whether a job that
+sat idle yesterday would match today.
+
+### What is going wrong in general
+
+When the question is not about one job:
+
+```bash
+curl -s -H "$AUTH" "$AP/api/v1/issues"
+```
+
+groups what is currently wrong into problems rather than listing ads.
+It clusters hold reasons and run failures by their message, which is
+the grouping neither attribute gives you on its own: `HoldReasonCode`
+is too coarse — a dozen codes cover everything that can go wrong — and
+`HoldReason` is too fine, because one root cause appears as thousands
+of distinct strings once the execute node, the sandbox path and the
+output file name are substituted into it. Seeing that four hundred jobs
+failed for one reason, rather than four hundred separate strings, is
+usually the whole diagnosis.
+
 ## Changing your mind
 
 ```bash
