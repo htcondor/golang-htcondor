@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // notDefinedReply is what daemon core sends when the requested parameter has
@@ -46,7 +46,7 @@ func (s *Schedd) ConfigVal(ctx context.Context, name string) (value string, ok b
 		return "", false, fmt.Errorf("failed to create security config: %w", err)
 	}
 
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return "", false, wrapScheddConnectError(s.address, err)
 	}

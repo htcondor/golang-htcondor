@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"go.opentelemetry.io/otel/attribute"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -258,15 +259,27 @@ func connectorsSupplyAll(awaiting []string, refs []connectors.InputRef) bool {
 // finishes the spool, and spooling here would release the job without
 // it -- the partial sandbox that connectorUploadReader exists to avoid.
 //
-// Returns a warning per job it could not finish. The job is already in
-// the queue by then, so a failure here is advice about a job that will
-// stay held, not a reason to fail the submission.
+// Returns a warning per job it could not finish, and how many it spooled.
+// The job is already in the queue by then, so a failure here is advice
+// about a job that will stay held, not a reason to fail the submission.
+//
+// Traced as submit.connector_spool, with the jobs it spooled; each spool
+// is a cedar.command SPOOL_JOB_FILES_WITH_PERMS span under it.
 func (s *Handler) finishConnectorOnlySpool(
 	ctx context.Context,
 	r *http.Request,
 	ads []*classad.ClassAd,
-) []string {
-	var warnings []string
+) (warnings []string, spooled int) {
+	ctx, span := startSpan(ctx, "submit.connector_spool")
+	defer func() {
+		if span.IsRecording() {
+			span.SetAttributes(
+				attribute.Int("htcondor.submit.spooled_jobs", spooled),
+				attribute.Int("htcondor.submit.warnings", len(warnings)),
+			)
+		}
+		span.End()
+	}()
 	schedd := s.scheddFor(ctx)
 
 	for _, ad := range ads {
@@ -298,9 +311,11 @@ func (s *Handler) finishConnectorOnlySpool(
 				"job", jobID, "error", err)
 			warnings = append(warnings, fmt.Sprintf(
 				"Job %s stays held: its connector files could not be spooled (%v).", jobID, err))
+			continue
 		}
+		spooled++
 	}
-	return warnings
+	return warnings, spooled
 }
 
 // jobIDOf is "cluster.proc", for a message about one job.

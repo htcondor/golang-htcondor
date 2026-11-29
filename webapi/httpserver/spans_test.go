@@ -146,17 +146,19 @@ func assertMirrorConnection(t *testing.T, st spanTree, client sdktrace.ReadOnlyS
 	}
 	if reused {
 		steps := st.children(client)
-		if len(steps["dbmirror.security_config"]) != 0 || len(steps["cedar.dial"]) != 0 {
+		if len(steps["dbmirror.security_config"]) != 0 || len(steps["cedar.command HTCONDORDB_SESSION"]) != 0 {
 			t.Errorf("a reused connection was dialed: %v", steps)
 		}
 		return
 	}
 	st.one(t, client, "dbmirror.security_config")
-	dial := st.one(t, client, "cedar.dial")
+	dial := st.one(t, client, "cedar.command HTCONDORDB_SESSION")
 	if dial.SpanKind() != trace.SpanKindClient || attrOf(dial, "server.address").AsString() != "127.0.0.1" ||
 		attrOf(dial, "server.port").AsInt64() == 0 || attrOf(dial, "cedar.auth.method").AsString() != "TOKEN" {
-		t.Errorf("cedar.dial = kind %v, attributes %v", dial.SpanKind(), dial.Attributes())
+		t.Errorf("%s = kind %v, attributes %v", dial.Name(), dial.SpanKind(), dial.Attributes())
 	}
+	st.one(t, dial, "cedar.dial")
+	st.one(t, dial, "cedar.handshake")
 	if v := attrOf(dial, "cedar.session.resumed"); v.Type() != attribute.BOOL {
 		t.Errorf("cedar.session.resumed missing: %v", dial.Attributes())
 	}

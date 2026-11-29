@@ -13,6 +13,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Command codes for the placement daemon (condor_placementd), from
@@ -353,7 +354,7 @@ func (p *Placementd) connectTo(ctx context.Context, cmd int, addr string) (*clie
 	secConfig.Authentication = security.SecurityRequired
 	secConfig.Encryption = security.SecurityRequired
 
-	c, err := client.ConnectAndAuthenticate(ctx, addr, secConfig)
+	c, err := tracehook.ConnectAndAuthenticate(ctx, addr, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to placementd at %s: %w", addr, err)
 	}

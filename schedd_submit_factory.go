@@ -56,6 +56,13 @@ func (q *QmgmtConnection) LateMaterializeVersion() (int, bool) {
 // The returned path is what the submit digest's queue statement has to name,
 // so this runs before SetJobFactory.
 func (q *QmgmtConnection) SendMaterializeData(ctx context.Context, clusterID int, rows []string) (string, int, error) {
+	t := q.startOp("SendMaterializeData", qmgmt.OpSendMaterializeData)
+	name, n, err := q.sendMaterializeData(ctx, clusterID, rows)
+	return name, n, endOp(t, err)
+}
+
+// sendMaterializeData is SendMaterializeData, untraced.
+func (q *QmgmtConnection) sendMaterializeData(ctx context.Context, clusterID int, rows []string) (string, int, error) {
 	if !q.inTransaction {
 		return "", 0, fmt.Errorf("must be in a transaction to send materialize data")
 	}
@@ -132,6 +139,11 @@ func (q *QmgmtConnection) SendMaterializeData(ctx context.Context, clusterID int
 // filename names a digest already on the schedd's disk and is empty for the
 // ordinary case, where the digest travels in text.
 func (q *QmgmtConnection) SetJobFactory(ctx context.Context, clusterID, maxMaterialize int, filename, text string) error {
+	return endOp(q.startOp("SetJobFactory", qmgmt.OpSetJobFactory), q.setJobFactory(ctx, clusterID, maxMaterialize, filename, text))
+}
+
+// setJobFactory is SetJobFactory, untraced.
+func (q *QmgmtConnection) setJobFactory(ctx context.Context, clusterID, maxMaterialize int, filename, text string) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to set a job factory")
 	}

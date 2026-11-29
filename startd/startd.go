@@ -37,6 +37,7 @@ import (
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/cedar/stream"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // HTCondor command integers for the claim protocol. Values are SCHED_VERS(400)
@@ -181,7 +182,7 @@ func (c *Client) connect(ctx context.Context, command int) (*client.HTCondorClie
 		SessionCache: c.cache,
 		SessionID:    c.sessionID,
 	}
-	hc, err := client.ConnectAndAuthenticate(ctx, c.addr, sec)
+	hc, err := tracehook.ConnectAndAuthenticate(ctx, c.addr, sec)
 	if err != nil {
 		return nil, fmt.Errorf("startd: connect/resume session for command %d: %w", command, err)
 	}

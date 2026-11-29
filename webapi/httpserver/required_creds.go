@@ -286,7 +286,9 @@ func (s *Handler) checkSubmitCredentials(ctx context.Context, credd htcondor.Cre
 // credd handle, the list of required services and the cache that keeps
 // this off the hot path all live here.
 func (s *Handler) submitJob(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error) {
+	_, span := startSpan(ctx, "submit.policy")
 	applied, err := s.submitPolicy.Apply(submitFile)
+	endStep(span, err)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -309,11 +311,16 @@ func (s *Handler) submitJob(ctx context.Context, submitFile string) (int, []*cla
 // credential bootstrap submitJob exists to guarantee is here, not above
 // it, so neither path can skip it.
 func (s *Handler) submitApplied(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error) {
+	// Each step is a span under the caller's (submit_spans.go).
+	_, span := startSpan(ctx, "submit.connector_inputs")
 	submitFile, err := s.prepareConnectorInputs(submitFile)
+	endStep(span, err)
 	if err != nil {
 		return 0, nil, err
 	}
-	s.ensureRequiredCredentials(ctx)
+	cctx, span := startSpan(ctx, "submit.credentials")
+	s.ensureRequiredCredentials(cctx)
+	span.End()
 
 	// The idempotency key is checked, claimed and stamped onto the job
 	// here rather than in the REST handler, for the reason this function
@@ -324,7 +331,9 @@ func (s *Handler) submitApplied(ctx context.Context, submitFile string) (int, []
 	//
 	// With no key on the context this is one map-free function call and
 	// a line scan of the submit file.
-	claim, submitFile, err := s.idempotency.Begin(ctx, htcondor.GetAuthenticatedUserFromContext(ctx), submitFile)
+	ictx, span := startSpan(ctx, "submit.idempotency")
+	claim, submitFile, err := s.idempotency.Begin(ictx, htcondor.GetAuthenticatedUserFromContext(ctx), submitFile)
+	endStep(span, err)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -335,7 +344,14 @@ func (s *Handler) submitApplied(ctx context.Context, submitFile string) (int, []
 	// scheddFor: the one schedd, or in multi-AP mode the AP the
 	// submission was assigned and routed to.
 	schedd := s.scheddFor(ctx)
-	cluster, ads, err := schedd.SubmitRemote(s.withSubmitDefaults(ctx, schedd), submitFile)
+	dctx, span := startSpan(ctx, "submit.defaults")
+	submitCtx := withSpanOf(s.withSubmitDefaults(dctx, schedd), ctx)
+	span.End()
+	// The submission: golang-htcondor's hooks trace the parse, the queue
+	// transaction and its operations, and any spool, under this span.
+	submitCtx, span = startSpan(submitCtx, "submit.remote")
+	cluster, ads, err := schedd.SubmitRemote(submitCtx, submitFile)
+	endStepCount(span, "htcondor.submit.procs", len(ads), err)
 	if err != nil {
 		// The submission did not happen, so the key is unused: the
 		// deferred Abandon frees it and an immediate retry is allowed.

@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 
 	"github.com/PelicanPlatform/classad/dbrpc"
+	"github.com/htcondor/golang-htcondor/tracehook"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -66,13 +67,25 @@ func Enabled() bool { return enabled.Load() }
 
 // SetEnabledForTest sets what Enabled reports and returns a function that
 // restores the previous value. Not for production use: Setup sets it.
+//
+// It installs golang-htcondor's hooks (HTCondorHooks) while on, and
+// removes them while off, as Setup and its shutdown do.
 func SetEnabledForTest(on bool) (restore func()) {
 	prev := enabled.Swap(on)
-	return func() { enabled.Store(prev) }
+	var hooks *tracehook.Hooks
+	if on {
+		hooks = HTCondorHooks()
+	}
+	restoreHooks := tracehook.Set(hooks)
+	return func() {
+		restoreHooks()
+		enabled.Store(prev)
+	}
 }
 
 // Setup installs the global TracerProvider and the W3C trace-context
-// propagator, and returns a function that flushes and stops the
+// propagator, and golang-htcondor's hooks (HTCondorHooks) so the CEDAR
+// commands a request makes are traced under it, and returns a function that flushes and stops the
 // exporter; the caller bounds it with its context.
 //
 // With an empty Endpoint it installs nothing, leaves Enabled false and
@@ -107,7 +120,9 @@ func Setup(ctx context.Context, cfg Config) (shutdown func(context.Context) erro
 	// data, and nothing here reads it.
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	enabled.Store(true)
+	tracehook.Set(HTCondorHooks())
 	return func(ctx context.Context) error {
+		tracehook.Set(nil)
 		enabled.Store(false)
 		return tp.Shutdown(ctx)
 	}, nil

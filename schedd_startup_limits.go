@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Command codes for startup limits (from condor_commands.h)
@@ -135,7 +135,7 @@ func (s *Schedd) CreateStartupLimit(ctx context.Context, req *StartupLimitReques
 	}
 
 	// Establish connection and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -261,7 +261,7 @@ func (s *Schedd) QueryStartupLimits(ctx context.Context, uuid, tag string) ([]*S
 	}
 
 	// Establish connection and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}

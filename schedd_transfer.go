@@ -22,6 +22,7 @@ import (
 	"github.com/htcondor/cedar/stream"
 	"github.com/htcondor/golang-htcondor/filetransfer"
 	"github.com/htcondor/golang-htcondor/internal/nullfile"
+	"github.com/htcondor/golang-htcondor/tracehook"
 	"github.com/htcondor/golang-htcondor/version"
 )
 
@@ -93,6 +94,10 @@ type SandboxOptions struct {
 	// "cluster.proc", which a caller reading one job's files needs to
 	// know.
 	OnJobCount func(count int) error
+
+	// onFile is the trace's per-file hook (tracehook.TransferTrace.File),
+	// set by doReceiveJobSandbox when the session is traced.
+	onFile func(bytes int64, d time.Duration)
 }
 
 // ReceiveJobSandboxWithOptions is ReceiveJobSandbox with per-call options.
@@ -118,7 +123,7 @@ func (s *Schedd) doReceiveJobSandbox(ctx context.Context, constraint string, w i
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, traceCtx, err := tracehook.Connect(ctx, &client.ClientConfig{Address: s.address, Security: secConfig}, tracehook.Options{})
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -157,6 +162,16 @@ func (s *Schedd) doReceiveJobSandbox(ctx context.Context, constraint string, w i
 		if err := opts.OnJobCount(int(jobCount)); err != nil {
 			return err
 		}
+	}
+
+	// One file-transfer session for every job's files, traced under the
+	// command.
+	tt := tracehook.StartTransfer(traceCtx, tracehook.TransferSession{
+		Direction: tracehook.Download, Jobs: int(jobCount), Protocol: "cedar",
+	})
+	defer func() { tt.End(err) }()
+	if tt != nil {
+		opts.onFile = tt.File
 	}
 
 	// 7. EOM (implicit)
@@ -326,6 +341,7 @@ func (s *Schedd) receiveJobFiles(ctx context.Context, cedarStream *stream.Stream
 	}
 	o := ftOpts
 	o.OnPreamble = opts.OnPreamble
+	o.OnFile = opts.onFile
 	_, err := filetransfer.ReceiveStream(ctx, cedarStream, sink, o)
 	return err
 }
@@ -503,7 +519,7 @@ func (s *Schedd) spoolJobFilesFromFS(ctx context.Context, jobAds []*classad.Clas
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, traceCtx, err := tracehook.Connect(ctx, &client.ClientConfig{Address: s.address, Security: secConfig}, tracehook.Options{})
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -549,9 +565,12 @@ func (s *Schedd) spoolJobFilesFromFS(ctx context.Context, jobAds []*classad.Clas
 		return fmt.Errorf("failed to finish job IDs message: %w", err)
 	}
 
-	// 8. For each job, send files using file transfer protocol
+	// 8. For each job, send files using file transfer protocol, as one
+	// traced file-transfer session.
+	tt, opts := startSpoolTrace(traceCtx, len(jobAds))
+	defer func() { tt.End(err) }()
 	for i, ad := range jobAds {
-		if err := s.sendJobFiles(ctx, cedarStream, ad, fsys, fileLists[i], jobIDs[i]); err != nil {
+		if err := s.sendJobFiles(ctx, cedarStream, ad, fsys, fileLists[i], jobIDs[i], opts); err != nil {
 			return fmt.Errorf("failed to send files for job %d.%d: %w", jobIDs[i].cluster, jobIDs[i].proc, err)
 		}
 	}
@@ -559,12 +578,27 @@ func (s *Schedd) spoolJobFilesFromFS(ctx context.Context, jobAds []*classad.Clas
 	return nil
 }
 
+// startSpoolTrace starts the traced file-transfer session for a spool of
+// jobs' input, under the command's trace context, and returns the wire
+// options its files are sent with: ftOpts, plus the session's per-file
+// hook when it is traced.
+func startSpoolTrace(traceCtx context.Context, jobs int) (*tracehook.TransferTrace, filetransfer.Options) {
+	opts := ftOpts
+	tt := tracehook.StartTransfer(traceCtx, tracehook.TransferSession{
+		Direction: tracehook.Upload, Jobs: jobs, Protocol: "cedar",
+	})
+	if tt != nil {
+		opts.OnFile = tt.File
+	}
+	return tt, opts
+}
+
 // sendSingleFile sends a single file using the HTCondor file transfer protocol.
 // It is a thin adapter over filetransfer.SendFile (the shared stream core):
 // fileReader supplies the bytes, and peerGoesAheadAlways/fileIndex are bridged
 // into a filetransfer.SendState so the GO_AHEAD_ALWAYS latch carries across a
 // job's files exactly as before.
-func (s *Schedd) sendSingleFile(ctx context.Context, cedarStream *stream.Stream, fileName string, fileSize int64, fileMode int64, fileReader io.Reader, peerGoesAheadAlways *bool, fileIndex int) error {
+func (s *Schedd) sendSingleFile(ctx context.Context, cedarStream *stream.Stream, fileName string, fileSize int64, fileMode int64, fileReader io.Reader, peerGoesAheadAlways *bool, fileIndex int, opts filetransfer.Options) error {
 	state := &filetransfer.SendState{PeerGoesAheadAlways: *peerGoesAheadAlways, FileIndex: fileIndex}
 	spec := filetransfer.FileSpec{
 		WireName: fileName,
@@ -572,7 +606,7 @@ func (s *Schedd) sendSingleFile(ctx context.Context, cedarStream *stream.Stream,
 		Size:     fileSize,
 		Open:     func() (io.ReadCloser, error) { return io.NopCloser(fileReader), nil },
 	}
-	err := filetransfer.SendFile(ctx, cedarStream, spec, state, ftOpts)
+	err := filetransfer.SendFile(ctx, cedarStream, spec, state, opts)
 	*peerGoesAheadAlways = state.PeerGoesAheadAlways
 	return err
 }
@@ -586,7 +620,7 @@ func (s *Schedd) sendSingleFile(ctx context.Context, cedarStream *stream.Stream,
 // 3. EOM
 // 4. For each file: send CommandXferFile, filename, file data
 // 5. Send CommandFinished
-func (s *Schedd) sendJobFiles(ctx context.Context, cedarStream *stream.Stream, _ *classad.ClassAd, fsys fs.FS, fileList []spoolFile, _ procID) error {
+func (s *Schedd) sendJobFiles(ctx context.Context, cedarStream *stream.Stream, _ *classad.ClassAd, fsys fs.FS, fileList []spoolFile, _ procID, opts filetransfer.Options) error {
 	// Use provided file list
 	inputFiles := fileList
 
@@ -613,7 +647,7 @@ func (s *Schedd) sendJobFiles(ctx context.Context, cedarStream *stream.Stream, _
 		})
 	}
 
-	return filetransfer.SendStream(ctx, cedarStream, plan, ftOpts)
+	return filetransfer.SendStream(ctx, cedarStream, plan, opts)
 }
 
 // SpoolJobFilesFromTar uploads input files to the schedd for the specified jobs.
@@ -659,7 +693,7 @@ func (s *Schedd) spoolJobFilesFromTar(ctx context.Context, jobAds []*classad.Cla
 
 	// Connect to schedd and authenticate using cedar client
 	// This handles session resumption failures automatically
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, traceCtx, err := tracehook.Connect(ctx, &client.ClientConfig{Address: s.address, Security: secConfig}, tracehook.Options{})
 	if err != nil {
 		return fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}
@@ -707,7 +741,9 @@ func (s *Schedd) spoolJobFilesFromTar(ctx context.Context, jobAds []*classad.Cla
 
 	// 8. Process tar archive and send files for each job
 	singleJobMode := len(jobAds) == 1
-	if err := s.sendJobFilesFromTar(ctx, cedarStream, r, jobInfoMap, jobIDs, singleJobMode); err != nil {
+	tt, opts := startSpoolTrace(traceCtx, len(jobAds))
+	defer func() { tt.End(err) }()
+	if err := s.sendJobFilesFromTar(ctx, cedarStream, r, jobInfoMap, jobIDs, singleJobMode, opts); err != nil {
 		return fmt.Errorf("failed to send files from tar: %w", err)
 	}
 
@@ -1104,8 +1140,11 @@ func dirInAllowSet(allowed map[string]string, dir string) bool {
 
 // sendJobFilesFromTar processes the tar archive and sends files to schedd
 //
+// opts is the wire configuration each file is sent with: ftOpts, plus the
+// trace's per-file hook when the session is traced.
+//
 //nolint:gocyclo // Complex function handling tar streaming, job switching, and file transfer protocol
-func (s *Schedd) sendJobFilesFromTar(ctx context.Context, cedarStream *stream.Stream, r io.Reader, jobInfoMap map[procID]*jobInfo, jobIDs []procID, singleJobMode bool) error {
+func (s *Schedd) sendJobFilesFromTar(ctx context.Context, cedarStream *stream.Stream, r io.Reader, jobInfoMap map[procID]*jobInfo, jobIDs []procID, singleJobMode bool, opts filetransfer.Options) error {
 	tarReader := tar.NewReader(r)
 
 	var currentJobID *procID
@@ -1376,7 +1415,7 @@ func (s *Schedd) sendJobFilesFromTar(ctx context.Context, cedarStream *stream.St
 		fileMode := header.FileInfo().Mode().Perm()
 
 		// Use the shared sendSingleFile function with tarReader as the file reader
-		if err := s.sendSingleFile(ctx, cedarStream, wireName, fileSize, int64(fileMode), tarReader, &peerGoesAheadAlways, fileIndex); err != nil {
+		if err := s.sendSingleFile(ctx, cedarStream, wireName, fileSize, int64(fileMode), tarReader, &peerGoesAheadAlways, fileIndex, opts); err != nil {
 			return err
 		}
 

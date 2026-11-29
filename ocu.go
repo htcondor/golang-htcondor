@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Owned Capacity Units: persistent claims the schedd holds for a user.
@@ -202,7 +202,7 @@ func (s *Schedd) QueryOCUs(ctx context.Context) (ocus []*OCU, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, wrapScheddConnectError(s.address, err)
 	}
@@ -268,7 +268,7 @@ func (s *Schedd) ocuCommand(ctx context.Context, cmd int, request *classad.Class
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, wrapScheddConnectError(s.address, err)
 	}

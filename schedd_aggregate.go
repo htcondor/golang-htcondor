@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
-	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Counting jobs without shipping them.
@@ -58,7 +58,7 @@ func (s *Schedd) AggregateJobs(ctx context.Context, constraint string, groupBy [
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
 	}
-	hc, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	hc, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect and authenticate to schedd at %s: %w", s.address, err)
 	}

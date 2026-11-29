@@ -272,6 +272,35 @@ What is recorded:
 - On a sampled request, the trace context is passed to htcondordb with
   each query, so a mirror that records traces shows its work under the
   request. A mirror too old to accept it gets the request without it.
+- Every CEDAR command a sampled request sends -- to the schedd, the
+  collector, the credd, a startd, htcondordb -- as a client span named
+  `cedar.command <COMMAND>` (`cedar.command QMGMT_WRITE_CMD`), with
+  `cedar.dial` and `cedar.handshake` children for the connection and
+  the security handshake. It carries the daemon's address and port
+  (`server.address`, `server.port`), the command number, how the
+  daemon was reached (`cedar.route`: direct, shared port or CCB), the
+  authentication method, whether a cached session was resumed, the
+  bytes each way and the outcome (`cedar.outcome`). Its trace context
+  rides in the security handshake, so a Go daemon (htcondordb, a Go
+  collector or CCB broker) records its side as the span's child; a C++
+  daemon ignores it. A command made outside a sampled request -- a
+  background poll -- is not traced.
+- Inside a job-queue command, each queue operation as a `qmgmt.<Op>`
+  span (`qmgmt.NewCluster`, `qmgmt.NewProc`, `qmgmt.CommitTransaction`);
+  the attributes sent to one ad are one `qmgmt.SetAttributes` span
+  carrying how many were sent and their size, never which or what.
+- Inside a spool or sandbox command, the file transfer as a
+  `filetransfer.session` span (direction, jobs, files, bytes), with an
+  event per file carrying its size and time -- never its name -- for
+  the first 32 files.
+- A submission (`POST /api/v1/jobs`, `POST /api/v1/jobs/dag`) as a
+  `submit.job` or `submit.dag` span, with the cluster and proc counts,
+  the jobs that take spooled input, the jobs spooled and the warning
+  count, and a span for each step under it: reading the request, the
+  submit-file checks, site policy, credentials, the idempotency check,
+  the submission to the schedd (`submit.remote`, over the parse, the
+  queue transaction and any spool) and the response. No span carries
+  the submit file, an attribute value or a file name.
 
 What is not:
 

@@ -12,6 +12,7 @@ import (
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/tracehook"
 )
 
 // Permission levels for DC_SEC_QUERY authorization checking.
@@ -169,7 +170,7 @@ func (c *Collector) PingWithOptions(ctx context.Context, opts *PingOptions) (*Pi
 	}
 
 	// Establish connection and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, addr, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, addr, secConfig)
 	if err != nil {
 		if result := secQueryRefusal(opts, err); result != nil {
 			return result, nil
@@ -249,7 +250,7 @@ func (s *Schedd) PingWithOptions(ctx context.Context, opts *PingOptions) (*PingR
 	}
 
 	// Establish connection and authenticate
-	htcondorClient, err := client.ConnectAndAuthenticate(ctx, s.address, secConfig)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, s.address, secConfig)
 	if err != nil {
 		if result := secQueryRefusal(opts, err); result != nil {
 			return result, nil
