@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/ratelimit"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
 )
 
@@ -257,7 +258,14 @@ func (s *Handler) utilizationCall(w http.ResponseWriter, r *http.Request, uq uti
 		s.writeError(w, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err))
 		return nil, false
 	}
-	scope, showOwner, status, err := s.utilizationScope(ctx, r, uq.ownedByMe)
+	// Scoping and the mirror check are traced: one reads the caller's
+	// policy, groups and project leads, the other asks the schedd, and a
+	// request was seen spending 600 ms between authentication and the
+	// analysis with neither visible.
+	sctx, span := startSpan(ctx, "utilization.scope")
+	scope, showOwner, status, err := s.utilizationScope(sctx, r, uq.ownedByMe)
+	tracing.SetError(span, err)
+	span.End()
 	if err != nil {
 		s.writeError(w, status, err.Error())
 		return nil, false
@@ -267,7 +275,9 @@ func (s *Handler) utilizationCall(w http.ResponseWriter, r *http.Request, uq uti
 	// it there. The scope constraint names whose jobs these are, so two
 	// people never share an entry and two administrators asking for
 	// everyone do.
-	mirror := s.mirrorAllowed(ctx, r) == nil
+	mctx, span := startSpan(ctx, "utilization.mirror_allowed")
+	mirror := s.mirrorAllowed(mctx, r) == nil
+	span.End()
 	return &utilizationCaller{ctx: ctx, scope: scope, mirror: mirror, showOwner: showOwner, key: uq.key(scope, mirror)}, true
 }
 
