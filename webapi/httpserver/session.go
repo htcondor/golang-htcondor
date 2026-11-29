@@ -88,10 +88,30 @@ func (sd *SessionData) IsPlacementOnly() bool {
 	return sd != nil && sd.Scope == sessionScopePlacement
 }
 
-// SessionStore manages HTTP sessions with SQLite persistence
+// SessionStore manages HTTP sessions with SQLite persistence.
+//
+// Lookups are cached in memory for up to sessionCacheTTL; see there for
+// what that does and does not delay. Every write through the store drops
+// the cached copy, so a session this server ends is gone at once.
 type SessionStore struct {
-	db  *sql.DB       // Database connection (shared with OAuth2Storage)
-	ttl time.Duration // Session time-to-live
+	db    *sql.DB       // Database connection (shared with OAuth2Storage)
+	ttl   time.Duration // Session time-to-live
+	cache sessionCache
+	// now is the clock, time.Now when nil. A test sets it to move time
+	// without waiting.
+	now func() time.Time
+	// afterRead, when set, runs between a lookup's database read and its
+	// cache store. Tests only: it is where a concurrent sign-out has to
+	// land to show the store does not undo it.
+	afterRead func()
+}
+
+// clock is the time a lookup is judged at.
+func (s *SessionStore) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // NewSessionStore creates a new session store with database persistence
@@ -221,6 +241,7 @@ func (s *SessionStore) Rotate(oldID string, data SessionData) (string, *SessionD
 		return "", nil, fmt.Errorf("rotating the session: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	defer s.cache.invalidate(sessionKey(oldID))
 	res, err := tx.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ? AND scope = ? AND expires_at > ?`,
 		sessionKey(oldID), sessionScopePlacement, time.Now())
 	if err != nil {
@@ -311,8 +332,25 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 
 // Get retrieves a session by ID
 // Returns nil if session doesn't exist or has expired
+//
+// A session read in the last sessionCacheTTL is answered from memory,
+// still checked against its expiry. GetFresh always reads the database.
 func (s *SessionStore) Get(sessionID string) *SessionData {
+	now := s.clock()
+	if sd, ok := s.cache.get(sessionKey(sessionID), now); ok {
+		return sd
+	}
+	return s.GetFresh(sessionID)
+}
+
+// GetFresh is Get reading the database whatever the cache holds, and
+// caching what it reads. For a check that decides whether work already
+// under way may go on, which runs rarely enough that exactness is free.
+func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 	ctx := context.Background()
+	key := sessionKey(sessionID)
+	gen := s.cache.generation()
+	now := s.clock()
 
 	var session SessionData
 	var groupsJSON sql.NullString
@@ -323,12 +361,14 @@ func (s *SessionStore) Get(sessionID string) *SessionData {
 		        placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email
 		 FROM http_sessions
 		 WHERE session_id = ? AND expires_at > ?`,
-		sessionKey(sessionID), time.Now()).Scan(&session.Username, &session.CreatedAt, &session.ExpiresAt, &groupsJSON,
+		key, now).Scan(&session.Username, &session.CreatedAt, &session.ExpiresAt, &groupsJSON,
 		&session.PlacementIdentity, &session.DisplayName, &session.Scope, &session.IdentitySource, &placementJSON,
 		&session.IDPSubject, &session.Email)
 
 	if err != nil {
-		// Session not found or expired
+		// Session not found or expired. Whatever the cache remembers of
+		// it is out of date too.
+		s.cache.forget(key)
 		return nil
 	}
 
@@ -340,11 +380,16 @@ func (s *SessionStore) Get(sessionID string) *SessionData {
 		if err != nil || info == nil || info.Account != session.Username {
 			// A placementd session whose account cannot be read back is
 			// no session: minting for it would have no bound.
+			s.cache.forget(key)
 			return nil
 		}
 		session.Placement = info
 	}
 
+	if s.afterRead != nil {
+		s.afterRead()
+	}
+	s.cache.put(key, &session, gen, now)
 	return &session
 }
 
@@ -355,6 +400,7 @@ func (s *SessionStore) UpdatePlacement(sessionID string, info *PlacementAccountI
 	if err != nil {
 		return err
 	}
+	defer s.cache.invalidate(sessionKey(sessionID))
 	_, err = s.db.ExecContext(context.Background(),
 		`UPDATE http_sessions SET placement_json = ?, expires_at = ?
 		 WHERE session_id = ? AND identity_source = ?`,
@@ -365,6 +411,7 @@ func (s *SessionStore) UpdatePlacement(sessionID string, info *PlacementAccountI
 // Delete removes a session
 func (s *SessionStore) Delete(sessionID string) {
 	ctx := context.Background()
+	defer s.cache.invalidate(sessionKey(sessionID))
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ?`, sessionKey(sessionID))
 }
 
