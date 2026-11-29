@@ -1417,8 +1417,17 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		// schedd will see, without needing the operator to flip on
 		// debug logging first. The "trust domain mismatch" class of
 		// errors is otherwise opaque from the server log alone.
-		s.logger.Info(logging.DestinationSecurity, "Minted JWT for session user",
-			"subject", username, "issuer", issuer, "kid", kid)
+		//
+		// Once per issuer and kid: a mint happens on every request a
+		// browser makes, and the line says nothing new after the
+		// first. Later mints are at Debug.
+		if _, seen := s.sessionMintLogged.LoadOrStore(issuer+"\x00"+kid, struct{}{}); !seen {
+			s.logger.Info(logging.DestinationSecurity, "Minted JWT for session user",
+				"subject", username, "issuer", issuer, "kid", kid)
+		} else {
+			s.logger.Debug(logging.DestinationSecurity, "Minted JWT for session user",
+				"subject", username, "issuer", issuer, "kid", kid)
+		}
 	} else {
 		s.logger.Debug(logging.DestinationSecurity, "Generating token for user", "username", username,
 			"source", source, "issuer", issuer, "key", kid)

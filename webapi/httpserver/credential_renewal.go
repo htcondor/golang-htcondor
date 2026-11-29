@@ -182,10 +182,11 @@ func (s *Handler) grantReminter(bearer, username string, scopes []string, notAft
 // minted (subject empty).
 //
 // A session-cookie token renews while its http_sessions row is still there
-// and unexpired, so logging out ends it. A user-header identity has nothing
-// behind it to re-check -- the proxy asserted it for one request -- so it
-// renews only while that request is still in progress: a stream the caller
-// holds open, not work the request left behind.
+// and unexpired, so logging out ends it. Each renewal reads the row afresh,
+// not from SessionStore's cache. A user-header identity has nothing behind
+// it to re-check -- the proxy asserted it for one request -- so it renews
+// only while that request is still in progress: a stream the caller holds
+// open, not work the request left behind.
 func (s *Handler) requestReminter(r *http.Request, subject string) reminter {
 	if subject == "" {
 		return nil
@@ -196,7 +197,7 @@ func (s *Handler) requestReminter(r *http.Request, subject string) reminter {
 			// Renewed as it was minted: bounded by the placementd account,
 			// which is re-read on the way.
 			return func(ctx context.Context) (string, error) {
-				now := s.sessionStore.Get(sid)
+				now := s.sessionStore.GetFresh(sid)
 				if now == nil || now.Username != sd.Username || !now.IsPlacementd() {
 					return "", errSessionEnded
 				}
@@ -206,7 +207,7 @@ func (s *Handler) requestReminter(r *http.Request, subject string) reminter {
 		} else if sd != nil {
 			user := sd.Username
 			live = func() error {
-				if now := s.sessionStore.Get(sid); now == nil || now.Username != user {
+				if now := s.sessionStore.GetFresh(sid); now == nil || now.Username != user {
 					return errSessionEnded
 				}
 				return nil

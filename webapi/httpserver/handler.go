@@ -338,6 +338,9 @@ type Handler struct {
 	cookieSessionCaches *TokenCache   // One private session cache per session-cookie user (see sessionCacheFor)
 	sessionStore        *SessionStore // HTTP session store for browser-based authentication
 	apiKeyStore         *apiKeyStore  // API-key store: admin-mintable bearer tokens for non-interactive callers
+	// sessionMintLogged holds the issuer/kid pairs a session-cookie mint
+	// has been logged at Info for; see mintRequestToken.
+	sessionMintLogged sync.Map
 	// apiKeyEntitlementTTL is HTTP_API_API_KEY_ENTITLEMENT_TTL: how long
 	// an ordinary API key's entitlement stands with nothing able to
 	// confirm it. Zero means defaultEntitlementTTL.
