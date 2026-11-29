@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
@@ -127,31 +131,78 @@ func newUtilizationResult(resp *utilization.Response, timing utilizationTiming) 
 	res.size = len(encoded)
 	res.timing.summary = time.Since(start)
 	start = time.Now()
-	var buf bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	gz, err := compressWorkflows(resp.Workflows)
 	if err != nil {
 		return nil, err
 	}
 	for i := range resp.Workflows {
-		raw, err := json.Marshal(&resp.Workflows[i])
-		if err != nil {
-			return nil, err
-		}
-		buf.Reset()
-		zw.Reset(&buf)
-		if _, err := zw.Write(raw); err != nil {
-			return nil, err
-		}
-		if err := zw.Close(); err != nil {
-			return nil, err
-		}
-		gz := bytes.Clone(buf.Bytes())
-		res.details[resp.Workflows[i].Key] = gz
-		res.size += len(gz)
+		res.details[resp.Workflows[i].Key] = gz[i]
+		res.size += len(gz[i])
 	}
 	res.timing.compress = time.Since(start)
 	res.timing.done = time.Now()
 	return res, nil
+}
+
+// compressWorkflowsSerialBelow is the workflow count under which the
+// details are compressed on the calling goroutine: below it, starting
+// workers costs more than it saves.
+const compressWorkflowsSerialBelow = 64
+
+// compressWorkflows encodes each workflow's detail as JSON and gzips it,
+// returning them in the order given. It is most of what it costs to cache
+// a large analysis -- 0.6 to 1.4 s for 5,600 workflows on one core -- and
+// each workflow is independent of the others, so the work is spread over
+// every core. Each worker has its own encoder buffer and gzip writer, and
+// the output is the same bytes a serial loop produces.
+func compressWorkflows(ws []utilization.Workflow) ([][]byte, error) {
+	out := make([][]byte, len(ws))
+	workers := min(runtime.GOMAXPROCS(0), len(ws))
+	if len(ws) < compressWorkflowsSerialBelow {
+		workers = 1
+	}
+	var next atomic.Int64
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var buf bytes.Buffer
+			zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+			if err != nil {
+				errs[w] = err
+				return
+			}
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(ws) {
+					return
+				}
+				raw, err := json.Marshal(&ws[i])
+				if err != nil {
+					errs[w] = err
+					return
+				}
+				buf.Reset()
+				zw.Reset(&buf)
+				if _, err := zw.Write(raw); err != nil {
+					errs[w] = err
+					return
+				}
+				if err := zw.Close(); err != nil {
+					errs[w] = err
+					return
+				}
+				out[i] = bytes.Clone(buf.Bytes())
+			}
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // workflow is one workflow's full detail as JSON; ok is false for a key
