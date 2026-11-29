@@ -2,12 +2,15 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/issues"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
@@ -106,21 +109,42 @@ func (m mcpIssueSource) EpochAds(ctx context.Context, constraint string, project
 	return ads, "schedd", nil
 }
 
+// issueMirrorRows reads records the issues view evaluates: wire-form rows
+// where the mirror serves them, the text projection with references
+// otherwise, decoded as they arrive rather than after the whole reply has
+// been buffered -- the order of preference analyze_utilization uses. A
+// day of run attempts on ap2001 is 20,000 records; parsed one at a time
+// after a unary read, the parse alone took over half a second.
+//
+// Both reads carry the projection's closure, so an attribute stored as an
+// expression over a sibling (a JobBatchName built with strcat) evaluates.
 func (s *Server) issueMirrorRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
 	dbc, closer, _, err := s.dbClient(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer closer()
-	rows, err := dbc.QueryRawProject(ctx, table, constraint, projection, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*classad.ClassAd, 0, len(rows))
-	for _, raw := range rows {
-		if ad, perr := classad.ParseOld(raw); perr == nil {
+	var out []*classad.ClassAd
+	add := func(ad *classad.ClassAd, err error) bool {
+		if err == nil {
 			out = append(out, ad)
 		}
+		return true
+	}
+	yield := func(row string) bool { return add(classad.ParseOld(row)) }
+	err = dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
+		return add(dbmirror.DecodeWireRow(row))
+	})
+	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		out = nil
+		err = dbc.QueryRawProjectRefsStream(ctx, table, constraint, projection, limit, yield)
+	}
+	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
+		out = nil
+		err = dbc.QueryRawProjectStream(ctx, table, constraint, projection, limit, yield)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
