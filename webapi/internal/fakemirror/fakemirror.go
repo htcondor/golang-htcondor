@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,13 @@ type Mirror struct {
 
 	mu     sync.Mutex
 	traced []dbrpc.TracedRequest
+
+	// queueStale makes the status ad say the job queue last synced long
+	// ago; see SetJobQueueStale.
+	queueStale atomic.Bool
+	// onTraced, when set, is called with each traced request's opcode
+	// before the request is served; see OnTracedRequest.
+	onTraced atomic.Pointer[func(op string)]
 }
 
 // Start runs a fake htcondordb for the life of the test. It authenticates
@@ -110,6 +118,34 @@ func (m *Mirror) Put(t testing.TB, table, key, ad string) {
 	}
 }
 
+// CreateTable creates table, empty, if it is not there: a mirror whose
+// queue has been synced but holds none of the jobs a test reads.
+func (m *Mirror) CreateTable(t testing.TB, table string) {
+	t.Helper()
+	c := m.direct(t)
+	defer func() { _ = c.Close() }()
+	_ = c.CreateTable(context.Background(), table)
+}
+
+// SetJobQueueStale makes the status ad report the job queue as last
+// synced an hour ago, which no reader accepts as fresh, or puts it back
+// to caught up as of now. A client that caches discovery sees the change
+// only when it next asks.
+func (m *Mirror) SetJobQueueStale(stale bool) { m.queueStale.Store(stale) }
+
+// OnTracedRequest has f called with the opcode of every request that
+// arrives with a trace context, on the connection's goroutine and before
+// the request is served, so f can hold a request back: a test that needs
+// two reads in flight at once has each wait for the other. nil removes
+// it.
+func (m *Mirror) OnTracedRequest(f func(op string)) {
+	if f == nil {
+		m.onTraced.Store(nil)
+		return
+	}
+	m.onTraced.Store(&f)
+}
+
 // direct is a client of the same server over an in-process pipe, with no
 // CEDAR and no tracing, for seeding.
 func (m *Mirror) direct(t testing.TB) *dbrpc.Client {
@@ -125,13 +161,17 @@ func (m *Mirror) session(ctx context.Context, c *cedarserver.Conn) error {
 			m.mu.Lock()
 			m.traced = append(m.traced, req)
 			m.mu.Unlock()
+			if f := m.onTraced.Load(); f != nil {
+				(*f)(req.Op)
+			}
 			return nil
 		},
 	})
 }
 
 // status answers the status command with an ad saying every source is
-// caught up as of now.
+// caught up as of now, the job queue excepted when SetJobQueueStale says
+// otherwise.
 func (m *Mirror) status(ctx context.Context, c *cedarserver.Conn) error {
 	if _, err := message.NewMessageFromStream(c.Stream).GetClassAd(ctx); err != nil {
 		return err
@@ -146,9 +186,13 @@ func (m *Mirror) status(ctx context.Context, c *cedarserver.Conn) error {
 	ad.InsertAttrBool("HistoryCaughtUp", true)
 	ad.InsertAttr("HistoryLastSyncTime", now)
 	ad.InsertAttr("HistorySecondsSinceSync", int64(0))
+	queueSync, queueBehind := now, int64(0)
+	if m.queueStale.Load() {
+		queueSync, queueBehind = now-3600, 3600
+	}
 	ad.InsertAttrBool("JobQueueCaughtUp", true)
-	ad.InsertAttr("JobQueueLastSyncTime", now)
-	ad.InsertAttr("JobQueueSecondsSinceSync", int64(0))
+	ad.InsertAttr("JobQueueLastSyncTime", queueSync)
+	ad.InsertAttr("JobQueueSecondsSinceSync", queueBehind)
 	out := message.NewMessageForStream(c.Stream)
 	if err := out.PutClassAd(ctx, ad); err != nil {
 		return err

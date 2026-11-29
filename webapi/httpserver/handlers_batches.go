@@ -431,7 +431,7 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 	if err != nil {
 		return nil, err
 	}
-	ad, source, err := s.findBatchJob(ctx, r, scope, batches.Attrs)
+	ad, source, from, err := s.findBatchJob(ctx, r, scope, batches.Attrs)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +447,7 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 	if err != nil {
 		return nil, err
 	}
-	s.logger.Debug(logging.DestinationHTTP, "batch resolved", "id", id, "kind", ident.Kind, "batch", ident.ID, "from", source)
+	s.logger.Debug(logging.DestinationHTTP, "batch resolved", "id", id, "kind", ident.Kind, "batch", ident.ID, "in", source, "from", from)
 	return s.batchCache().get(ctx, batchScope, func(computeCtx context.Context) (*batchSnapshot, error) {
 		// Present only when the cache had no fresh answer.
 		computeCtx, span := startSpan(computeCtx, "batch.compute")
@@ -458,25 +458,46 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 	})
 }
 
-// findBatchJob reads one job matching scope: from the queue, else from
-// history (the mirror, else the schedd). nil when there is none.
-func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope string, projection []string) (*classad.ClassAd, string, error) {
+// findBatchJob reads one job matching scope. source says whether it was
+// in the queue or in history (sourceQueue, sourceHistory), from which
+// store answered (fromMirror, fromSchedd). nil when there is none.
+//
+// The mirror is asked first while its copy of the queue is caught up and
+// fresh, as lookupJob asks it: its queue, then its history. A job the
+// mirror does not hold -- submitted since its last sync, or the mirror
+// unreachable -- falls through to the schedd's queue and history, so a
+// miss costs the old round trips and never a wrong "not found". With the
+// mirror's queue not fresh, the schedd's queue is read first, and the
+// mirror's history before the schedd's. Every read is confined to scope,
+// the caller's.
+func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope string, projection []string) (ad *classad.ClassAd, source, from string, err error) {
+	mirrorOK := s.mirrorAllowed(ctx, r) == nil
+	mirrorProj := projection
+	if slices.Equal(projection, []string{"*"}) {
+		mirrorProj = nil
+	}
+	askedHistory := false
+	if mirrorOK && s.mirrorQueueFresh(ctx) {
+		if found, ok := s.mirrorJob(ctx, "jobs", scope, mirrorProj); ok {
+			return found, sourceQueue, fromMirror, nil
+		}
+		if found, ok := s.mirrorJob(ctx, "history", scope, mirrorProj); ok {
+			return found, sourceHistory, fromMirror, nil
+		}
+		askedHistory = true
+	}
 	qctx, span := startScheddSpan(ctx, "schedd.find_job", 1)
 	ads, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: projection, Limit: 1})
 	endCountSpan(span, len(ads), err)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if len(ads) > 0 {
-		return ads[0], sourceQueue, nil
+		return ads[0], sourceQueue, fromSchedd, nil
 	}
-	if s.mirrorAllowed(ctx, r) == nil {
-		mirrorProj := projection
-		if slices.Equal(projection, []string{"*"}) {
-			mirrorProj = nil
-		}
-		if ads, err := s.mirrorRows(ctx, "history", scope, mirrorProj, 1); err == nil && len(ads) > 0 {
-			return ads[0], sourceHistory, nil
+	if mirrorOK && !askedHistory {
+		if found, ok := s.mirrorJob(ctx, "history", scope, mirrorProj); ok {
+			return found, sourceHistory, fromMirror, nil
 		}
 	}
 	hctx, span := startScheddSpan(ctx, "schedd.find_history", 1)
@@ -486,69 +507,174 @@ func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope strin
 	})
 	endCountSpan(span, len(ads), err)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if len(ads) > 0 {
-		return ads[0], sourceHistory, nil
+		return ads[0], sourceHistory, fromSchedd, nil
 	}
-	return nil, "", nil
+	return nil, "", "", nil
+}
+
+// Which store answered a read, for the log.
+const (
+	fromMirror = "htcondordb mirror"
+	fromSchedd = "schedd"
+)
+
+// batchHistoryRead is computeBatch's history half: the records, and for
+// a DAG its root DAGMan job.
+type batchHistoryRead struct {
+	recs      []batchRecord
+	truncated bool
+	dag       *BatchDag
+	// rootOwner is the root DAGMan job's Owner, "" when it has none or
+	// there is no root.
+	rootOwner string
 }
 
 // computeBatch reads the batch: its queue, its root DAGMan job, its
 // history; and summarizes it.
+//
+// The queue read and the history read are independent, so they run at
+// once (readBoth): reading them in turn added the queue read's whole
+// time to every answer. A DAG's history read starts once its root is
+// found, since the root's QDate bounds it; that lookup runs on the
+// history side, alongside the queue read.
 func (s *Handler) computeBatch(ctx context.Context, r *http.Request, ident batches.Identity, scope string, qdate *int64) (*batchSnapshot, error) {
-	qctx, span := startScheddSpan(ctx, "schedd.query_live", batchLiveLimit+1)
-	live, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1})
-	endCountSpan(span, len(live), err)
+	live, hist, err := readBoth(ctx,
+		func(ctx context.Context) (batchLiveRead, error) { return s.readBatchLive(ctx, r, scope) },
+		func(ctx context.Context) (batchHistoryRead, error) {
+			return s.readBatchHistoryFor(ctx, r, ident, scope, qdate)
+		})
 	if err != nil {
 		return nil, err
 	}
-	liveTruncated := len(live) > batchLiveLimit
-	if liveTruncated {
-		live = live[:batchLiveLimit]
+	if hist.rootOwner != "" {
+		// The DAG is its root's, whoever its nodes run as.
+		ident.Owner = hist.rootOwner
 	}
 
-	var dag *BatchDag
+	// Building the answer from the rows read.
+	_, sumSpan := startSpan(ctx, "batch.summarize")
+	defer sumSpan.End()
+	recs := make([]batchRecord, 0, len(live.ads)+len(hist.recs))
+	var reader utilization.JobReader
+	for _, ad := range live.ads {
+		recs = append(recs, newBatchRecord(ad, true, &reader))
+	}
+	recs = append(recs, hist.recs...)
+	snap := summarizeBatch(ident, recs, hist.dag)
+	snap.summary.LiveTruncated = live.truncated
+	snap.summary.Finished.Truncated = hist.truncated
+	snap.summary.Progress = progressOf(recs, !live.truncated)
+	return snap, nil
+}
+
+// readBatchHistoryFor is computeBatch's history half: for a DAG, its root
+// DAGMan job, and then the batch's history records.
+func (s *Handler) readBatchHistoryFor(ctx context.Context, r *http.Request, ident batches.Identity, scope string, qdate *int64) (batchHistoryRead, error) {
+	var h batchHistoryRead
 	// Every job of a DAG or a cluster entered history after the DAG's
 	// root, or the cluster, was submitted, so the history read starts
 	// there and the mirror can skip everything older. A named batch's
 	// clusters may be older than the one it was found by: read it all.
 	var since int64
 	if ident.Kind == batches.KindDAG {
-		root, src, err := s.findBatchJob(ctx, r, rootScope(scope, ident.ID), []string{"*"})
+		root, src, _, err := s.findBatchJob(ctx, r, rootScope(scope, ident.ID), []string{"*"})
 		if err != nil {
-			return nil, err
+			return h, err
 		}
 		if root != nil {
-			dag = dagInfo(root, src)
+			h.dag = dagInfo(root, src)
 			since, _ = root.EvaluateAttrInt("QDate")
-			// The DAG is its root's, whoever its nodes run as.
-			if owner, ok := root.EvaluateAttrString("Owner"); ok && owner != "" {
-				ident.Owner = owner
-			}
+			h.rootOwner, _ = root.EvaluateAttrString("Owner")
 		}
 	} else if ident.Kind == batches.KindCluster && qdate != nil {
 		since = *qdate
 	}
-	history, historyTruncated, err := s.readBatchHistory(ctx, r, scope, max(since-1, 0))
-	if err != nil {
-		return nil, err
-	}
+	var err error
+	h.recs, h.truncated, err = s.readBatchHistory(ctx, r, scope, max(since-1, 0))
+	return h, err
+}
 
-	// Building the answer from the rows read.
-	_, sumSpan := startSpan(ctx, "batch.summarize")
-	defer sumSpan.End()
-	recs := make([]batchRecord, 0, len(live)+len(history))
-	var reader utilization.JobReader
-	for _, ad := range live {
-		recs = append(recs, newBatchRecord(ad, true, &reader))
+// batchLiveRead is the batch's jobs in the queue, up to batchLiveLimit;
+// truncated says the bound stopped it.
+type batchLiveRead struct {
+	ads       []*classad.ClassAd
+	truncated bool
+}
+
+// readBatchLive reads the batch's jobs in the queue: from the mirror while
+// its copy of the queue is caught up and fresh and the caller may be
+// answered from it, else from the schedd. The mirror's rows carry the
+// closure of the projection (mirrorEvaluatedRows), since they are
+// evaluated -- RequestMemory written over MemoryUsage, say -- not relayed.
+// A mirror read that fails falls back to the schedd whole; nothing it
+// read is kept.
+func (s *Handler) readBatchLive(ctx context.Context, r *http.Request, scope string) (batchLiveRead, error) {
+	ads, from, err := s.queryBatchLive(ctx, r, scope)
+	if err != nil {
+		return batchLiveRead{}, err
 	}
-	recs = append(recs, history...)
-	snap := summarizeBatch(ident, recs, dag)
-	snap.summary.LiveTruncated = liveTruncated
-	snap.summary.Finished.Truncated = historyTruncated
-	snap.summary.Progress = progressOf(recs, !liveTruncated)
-	return snap, nil
+	s.logger.Debug(logging.DestinationHTTP, "batch queue read", "jobs", len(ads), "from", from)
+	live := batchLiveRead{ads: ads, truncated: len(ads) > batchLiveLimit}
+	if live.truncated {
+		live.ads = ads[:batchLiveLimit]
+	}
+	return live, nil
+}
+
+// queryBatchLive is readBatchLive's read, one more than batchLiveLimit so
+// a batch at the bound is told from one past it.
+func (s *Handler) queryBatchLive(ctx context.Context, r *http.Request, scope string) ([]*classad.ClassAd, string, error) {
+	if s.mirrorAllowed(ctx, r) == nil && s.mirrorQueueFresh(ctx) {
+		ads, err := s.mirrorEvaluatedRows(ctx, "jobs", scope, batchProjection, batchLiveLimit+1)
+		if err == nil {
+			return ads, fromMirror, nil
+		}
+		s.logger.Debug(logging.DestinationHTTP, "batch queue: the mirror could not answer", "error", err)
+	}
+	qctx, span := startScheddSpan(ctx, "schedd.query_live", batchLiveLimit+1)
+	ads, _, err := s.getSchedd().QueryWithOptions(qctx, scope, &htcondor.QueryOptions{Projection: batchProjection, Limit: batchLiveLimit + 1})
+	endCountSpan(span, len(ads), err)
+	if err != nil {
+		return nil, "", err
+	}
+	return ads, fromSchedd, nil
+}
+
+// readBoth runs a and b at once and returns both answers, or the error
+// of whichever failed first. A failure cancels the other read, and
+// readBoth waits for it to return, so nothing is still reading on the
+// request's behalf once it has been answered.
+func readBoth[A, B any](ctx context.Context, a func(context.Context) (A, error), b func(context.Context) (B, error)) (A, B, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		once  sync.Once
+		first error
+	)
+	// The first error is the cause; the other read's is most likely the
+	// cancellation it caused.
+	fail := func(err error) {
+		once.Do(func() { first = err })
+		cancel()
+	}
+	var bv B
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var err error
+		if bv, err = b(ctx); err != nil {
+			fail(err)
+		}
+	}()
+	av, err := a(ctx)
+	if err != nil {
+		fail(err)
+	}
+	<-done
+	return av, bv, first
 }
 
 // rootScope narrows a batch's scope to its root DAGMan job.
