@@ -16,7 +16,6 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
-	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // AuthMeResponse describes the currently-authenticated browser session.
@@ -658,11 +657,13 @@ func (s *Handler) walkQueueForDashboard(ctx context.Context, opts *htcondor.Quer
 		BufferSize:   s.streamBufferSize,
 		WriteTimeout: s.streamWriteTimeout,
 	}
-	// FetchMyJobs asks the schedd for the caller's own jobs. A placementd
-	// account is held to its User by the constraint as well, as every
-	// other read of its jobs is.
+	// A my-jobs view is confined by the constraint: Owner == owner, or
+	// User == owner for a placementd account. FetchMyJobs is also sent,
+	// but the schedd drops it for a connection it authenticates as a
+	// queue superuser, so on its own it would put every user's jobs in
+	// the counts and the activity lists.
 	constraint := "true"
-	if ownedByMe && ownerscope.UserScoped(ctx) {
+	if ownedByMe {
 		constraint = ownerKeyClause(ctx, owner)
 	}
 	resultCh, err := s.getSchedd().QueryStreamWithOptions(ctx, constraint, opts, streamOpts)
