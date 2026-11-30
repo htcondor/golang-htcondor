@@ -8,64 +8,378 @@ order: 13
 
 A workflow is a graph of jobs: some wait for others, some retry, some
 run a script before or after the work. HTCondor calls this a DAG, and
-DAGMan is the manager job that runs it for you. You submit the whole
-graph once and the access point runs it to completion.
+DAGMan is the manager job that runs it for you. You submit the graph
+once and the access point runs it to completion.
 
-This page is about what is different here from running `condor_submit_dag`
-yourself on a submit machine. The DAG language itself is HTCondor's and
-is documented in the HTCondor manual; what follows is the part this
-access point decides.
+This page takes one workflow from a directory of files to a finished
+result: writing it, checking it, submitting it, watching it, collecting
+the output, and restarting it after a node fails. It assumes
+[Submitting and watching a job](jobs.md), because a workflow is built
+out of ordinary jobs and most of what is true of them is true here.
 
-## One request, not two
+The DAG language is HTCondor's own and the HTCondor manual documents
+it. What belongs to this access point is a single endpoint,
+`POST /api/v1/jobs/dag`, which takes the whole workflow in one request.
 
-Submitting an ordinary job is two steps: `POST /api/v1/jobs` returns a
-job held for input, and you fill its sandbox afterwards. **A workflow is
-not submitted that way.** Everything the workflow will ever need — the
-DAG, every node submit description, every script, every input file —
-goes in a single request to `POST /api/v1/jobs/dag`.
+```bash
+AP=https://ap.example.edu
+AUTH="Authorization: Bearer $TOKEN"
+```
 
-That is not a convenience. A workflow's sandbox is spooled exactly once,
-and the transfer finishing is what releases the job; the schedd refuses a
-second spool for the same job. So a sandbox that is not complete at
-submit time is a sandbox that never will be.
+`jq` does the quoting in the examples below. A DAG and a submit
+description are multi-line files, and writing them into JSON by hand is
+where the mistakes come from.
 
-The failure is quiet, which is why it is worth knowing before you hit
-it. The manager job's `transfer_input_files` is computed from the DAG at
-submit time, and a file that is not in that list is **skipped** at spool
-time rather than rejected. Upload it in a second request and the request
-succeeds, the file is dropped, and the first node that needs it fails
-far from the cause.
+## The workflow
 
-So: name everything in the DAG, and send it all in the one call.
+Eight nodes: one preparation step, four alignments that can run at the
+same time, two independent steps that both need all four, and a report
+that needs both of those.
 
-## Two ways to send it
+```
+# assembly.dag
+JOB prepare  prepare.sub
+JOB align0   align.sub
+JOB align1   align.sub
+JOB align2   align.sub
+JOB align3   align.sub
+JOB qc       qc.sub
+JOB assemble assemble.sub
+JOB report   report.sub
 
-**`application/json`** is the whole workflow as text, in the same shape
-`POST /api/v1/jobs` uses, which is what a shell script with a heredoc and
-a `curl` wants:
+VARS align0 shard="0"
+VARS align1 shard="1"
+VARS align2 shard="2"
+VARS align3 shard="3"
+
+PARENT prepare CHILD align0 align1 align2 align3
+PARENT align0 align1 align2 align3 CHILD qc assemble
+PARENT qc assemble CHILD report
+
+RETRY align0 2
+RETRY align1 2
+RETRY align2 2
+RETRY align3 2
+```
+
+The four `align` nodes share one submit description and differ only in
+the variable `VARS` gives each of them:
+
+```
+# align.sub
+executable            = align.sh
+arguments             = --shard $(shard) --index index.bin
+transfer_input_files  = index.bin, https://data.example.org/reads.$(shard).fq
+transfer_output_files = aligned.$(shard).bam
+output                = align.$(shard).out
+error                 = align.$(shard).err
+queue
+```
+
+Three kinds of input appear in that submit file, and each reaches the
+node a different way:
+
+- **`index.bin` is produced by an earlier node.** `prepare.sub` declares
+  it in `transfer_output_files`, so it comes back to the workflow's
+  directory and the `align` nodes pick it up from there by name. Declare
+  what a node produces even when HTCondor would return it anyway: that
+  declaration is what lets the check below see who makes the file.
+- **The reads are fetched by the machine that runs the job**, from a URL
+  in `transfer_input_files`. Nothing about them passes through the
+  access point.
+- **The executable and the submit descriptions come from you**, in the
+  submit request.
+
+The other submit files follow the same shape. `prepare.sub` takes the
+reference by URL and declares `index.bin` as its output;
+`report.sub` takes `qc.txt` and `assembly.fa` and writes
+`report.html`.
+
+> **Every name is a bare file name.** The workflow's directory on the
+> access point is flat, so a node that writes `out/result.txt` is
+> writing somewhere that does not exist, and two files whose basenames
+> collide are one file.
+
+## Check it before you submit it
+
+`dry_run` parses the DAG, resolves every file reference and submits
+nothing:
+
+```bash
+cd assembly/
+
+# files: {"name": "contents", ...} for everything in the directory
+files=$(for f in *.sub *.sh; do
+          jq -n --arg name "$f" --rawfile body "$f" '{($name): $body}'
+        done | jq -s add)
+
+curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "$(jq -n --rawfile dag assembly.dag --argjson files "$files" \
+        '{dry_run: true, dag_name: "assembly.dag", dag: $dag, files: $files}')" \
+  "$AP/api/v1/jobs/dag"
+```
 
 ```json
 {
-  "dag": "JOB A a.sub\nJOB B b.sub\nPARENT A CHILD B\n",
-  "files": {"a.sub": "executable = ...\n", "b.sub": "executable = ...\n"}
+  "dry_run": true,
+  "dag_name": "assembly.dag",
+  "fatal": false,
+  "input_files": ["align.sh", "align.sub", "assemble.sh", "assemble.sub",
+                  "assembly.dag", "prepare.sh", "prepare.sub", "qc.sh",
+                  "qc.sub", "report.sh", "report.sub"],
+  "notes": [],
+  "submit_file": "executable = /usr/bin/condor_dagman\n..."
 }
 ```
 
-**`multipart/form-data`** is for a workflow that needs real data with it.
-It is the only shape in which a large shared input can reach a workflow
-at all — and that is a property worth reaching for deliberately, not a
-fallback. A workflow's spool directory is the one place a reference
-database, a genome or an instrument calibration can be uploaded **once**
-and then named by basename from every node job, instead of once per job.
+`input_files` is the whole sandbox: the DAG, and every file sent with
+it. `fatal` is the verdict, and a dry run reports every error it finds
+rather than stopping at the first, since the first one hides the rest.
 
-Send a part named `executable` for any file that must be runnable and
-that the DAG does not already name as a script or a node's executable.
-Files the parse can attribute — a `SCRIPT PRE` target, a node's
-`executable` — are staged runnable on their own; this is for the helper
-one of those calls by name, which would otherwise arrive unreadable and
-fail with `EACCES` in the middle of the run.
+`notes` is what the check noticed but will not refuse over, and the
+useful one is about files. A node that reads a file no ancestor
+declares in `transfer_output_files` is reported here — the usual cause
+is a missing `PARENT` line, which otherwise shows up as a node failing
+on a file that exists perfectly well somewhere else in the graph.
+`deferred` lists names the DAG mentions that are expected to appear
+later, such as a sub-DAG an earlier node writes.
 
-### Sizes
+A workflow that could not start at all is refused outright rather than
+accepted and left to die: a cycle, a `PARENT` naming a node that was
+never declared, a `SPLICE` or `INCLUDE` whose file was not sent. The
+refusal carries `findings`, each with the line of your DAG it is about.
+
+## Submit it
+
+The same request without `dry_run`:
+
+```bash
+curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "$(jq -n --rawfile dag assembly.dag --argjson files "$files" \
+        '{dag_name: "assembly.dag", batch_name: "assembly-run7",
+          dag: $dag, files: $files}')" \
+  "$AP/api/v1/jobs/dag"
+```
+
+```json
+{
+  "cluster_id": 412,
+  "job_id": "412.0",
+  "dag_name": "assembly.dag",
+  "input_files": ["align.sh", "align.sub", "..."],
+  "node_constraint": "DAGManJobId == 412",
+  "dagman_log": "assembly.dagman.out",
+  "dot_file": "assembly.dot",
+  "status_file": "assembly.status",
+  "links": {
+    "job":    "/api/v1/jobs/412.0",
+    "watch":  "/api/v1/jobs/412.0/watch",
+    "dag":    "/api/v1/jobs/412.0/dag",
+    "nodes":  "/api/v1/jobs?constraint=DAGManJobId+%3D%3D+412",
+    "output": "/api/v1/jobs/412.0/output"
+  }
+}
+```
+
+`412.0` is the DAGMan manager job. It is an ordinary job and every tool
+that reads a job reads it. The node jobs are separate jobs in their own
+clusters and are **not** found by the manager's id, which is what
+`node_constraint` is for; `links` has the same thing already assembled.
+
+### Why it all goes in one request
+
+Submitting an ordinary job is two steps, and a workflow is one. The
+reason is that the manager job's `transfer_input_files` is computed from
+the DAG when you submit — it is exactly the `input_files` the response
+reported — and the schedd transfers that list and nothing else. A later
+upload is not refused; the names that are not on the list are dropped.
+So the file would simply be absent when a node asked for it, and the
+first thing to go wrong would be a node failure some minutes away from
+the cause.
+
+Name everything in the DAG and send it in the one call. Anything that
+cannot be there at submit time has to arrive the other way, as the reads
+do: a URL in the node's own `transfer_input_files`, fetched by the
+machine that runs it.
+
+### Files that are not text
+
+JSON carries text. Suppose `align` were a compiled binary rather than a
+script, and the reference had to come from your machine rather than
+from a URL — neither can be a JSON string. Send the workflow as
+`multipart/form-data` instead, with the same field names:
+
+```bash
+curl -s -X POST -H "$AUTH" \
+  -F "dag=<assembly.dag" \
+  -F "dag_name=assembly.dag" \
+  -F "align.sub=@align.sub" \
+  -F "executable=@align" \
+  -F "reference.fasta=@/data/reference.fasta" \
+  "$AP/api/v1/jobs/dag"
+```
+
+A part is staged under its **filename**, not its field name, and parts
+small enough to be text are read and checked exactly as the `files` map
+is. Everything else is streamed straight to the schedd without being
+held in memory, which is why a 100 MiB input and a 20 KiB DAG fit in the
+same request.
+
+The field name `executable` is the one that means something: it forces
+mode 0755. Files the parse can attribute — a node's `executable`, a
+`SCRIPT PRE` target — are made runnable on their own whatever field they
+arrived under. Use `executable` for the helper that one of those calls
+by name, which would otherwise arrive unreadable and fail with `EACCES`
+in the middle of the run.
+
+This is also the only way a large shared input reaches a workflow at
+all, and it is worth reaching for deliberately. The workflow's directory
+is the one place a file can be uploaded **once** and then named by
+basename from every node, instead of once per node.
+
+Bulk data that exists somewhere else should still not go through this
+call. Give the nodes HTTP, HTTPS or OSDF URLs and let the execute
+machines fetch the bytes directly.
+
+## Watch it
+
+### How far along is it
+
+DAGMan publishes its node counts onto the manager job's own ad, so the
+first answer is an ordinary job query:
+
+```bash
+curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0" |
+  jq '{JobStatus, DAG_NodesTotal, DAG_NodesDone, DAG_NodesQueued,
+       DAG_NodesFailed, DAG_NodesFutile}'
+```
+
+`DAG_NodesFutile` counts nodes that can never run because an ancestor
+failed. There is also `DAG_NodesReady`, `DAG_NodesUnready`,
+`DAG_NodesPrerun` and `DAG_NodesPostrun` if you want the whole picture.
+
+### Which node is where
+
+The node jobs each carry `DAGManJobId` pointing at the manager, which is
+the constraint the submit response handed you:
+
+```bash
+curl -s -H "$AUTH" --get \
+  --data-urlencode 'constraint=DAGManJobId == 412' \
+  --data-urlencode 'projection=ClusterId,ProcId,DAGNodeName,JobStatus,HoldReason' \
+  "$AP/api/v1/jobs"
+```
+
+That finds the nodes still in the queue. The same constraint against
+`/api/v1/jobs/archive` finds the ones that have finished, with their
+exit codes. `DAGNodeName` is what tells you *which* step broke without
+reading the whole graph.
+
+### The graph itself
+
+```bash
+curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/dag"
+```
+
+returns the workflow's structure and a per-node state overlay in one
+document: every node and edge, each node's state, and `groups`, which
+are the nodes that run the same thing collapsed together with a count.
+
+Both halves come out of what DAGMan writes into the workflow's
+directory as it runs — a DOT description of the graph and a node status
+file — and this access point adds both commands to your DAG for you.
+Reading them costs a sandbox transfer, so the result is cached and
+`?refresh=1` is what re-fetches it; `fetched_at` says how old the answer
+is.
+
+If a workflow must run where its directory cannot be written, turn the
+instrumentation off with `"instrument": false` — DAGMan **aborts** a DAG
+whose node status file it cannot write, so on a full or read-only spool
+the instrumentation turns a degraded run into a dead one. With it off
+there is no graph and no per-node state for that workflow, and this
+endpoint says so.
+
+### In the console
+
+The web console draws that same document on the workflow's batch page,
+at `/batches/412` — the id is the manager job's cluster:
+
+![A workflow graph drawn as five boxes. "prepare", 1 done, points down
+to "align", marked ×4, with 2 running and 2 done. Arrows from "align"
+fan out to "qc", 1 idle, and "assemble", 1 unready, and arrows from
+both of those converge on "report", 1 unready. Each box carries a bar
+underneath it divided by node state.](../images/workflow-graph.svg)
+
+The four `align` nodes are one box marked ×4, which is what keeps a
+thousand-way parameter sweep to one box rather than a thousand. A box
+takes the colour of the most urgent state inside it, so one failure
+among a hundred finished nodes is a red box and not a grey one.
+
+## Collect the results
+
+**Node output comes back to the workflow's directory, not to the node
+jobs' own sandboxes.** This is the one place people do not think to
+look: by the time a workflow finishes, the node jobs' sandboxes are long
+gone and everything they produced came back here.
+
+So the results are the manager job's output:
+
+```bash
+curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/output" | tar xf -
+```
+
+That is the whole directory — every node's output and stdout and
+stderr, and DAGMan's own `assembly.dagman.out`, which is where to look
+when the question is what DAGMan decided rather than what a node did.
+One file at a time, without downloading the rest:
+
+```bash
+curl -s -H "$AUTH" -O "$AP/api/v1/jobs/412.0/files/report.html"
+```
+
+There is no hurry. A workflow submitted this way stays in the queue,
+holding its directory, for ten days after it finishes, so the manager
+job is still there to ask.
+
+## When a node fails
+
+DAGMan runs everything it still can, then stops. The manager job
+finishes with `DAG_NodesFailed` above zero, and the reason is in the
+node's own job rather than in DAGMan's:
+
+```bash
+curl -s -H "$AUTH" --get \
+  --data-urlencode 'constraint=DAGManJobId == 412' \
+  --data-urlencode 'projection=DAGNodeName,ExitCode,HoldReason' \
+  "$AP/api/v1/jobs/archive"
+```
+
+It also writes a **rescue DAG** into the workflow's directory, named
+after the DAG file — `assembly.dag.rescue001` — recording the nodes that
+already succeeded. DAGMan finds that file by name, so resuming is a new
+submission with the same `dag_name` and the rescue file sent along with
+everything else:
+
+```bash
+curl -s -H "$AUTH" -O "$AP/api/v1/jobs/412.0/files/assembly.dag.rescue001"
+
+curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "$(jq -n --rawfile dag assembly.dag \
+              --rawfile rescue assembly.dag.rescue001 \
+              --argjson files "$files" \
+        '{dag_name: "assembly.dag", dag: $dag,
+          files: ($files + {"assembly.dag.rescue001": $rescue})}')" \
+  "$AP/api/v1/jobs/dag"
+```
+
+The new workflow is a new manager job with a new cluster id, and it
+skips the nodes the rescue file marks as done.
+
+Fix the cause first, and rebuild `$files` afterwards so the edit is
+actually sent — a rescue DAG resubmitted unchanged fails in the same
+place.
+
+## Limits
 
 | limit | what it covers |
 | --- | --- |
@@ -75,87 +389,11 @@ fail with `EACCES` in the middle of the run.
 
 The 1 MiB ceiling is on what the access point has to hold and parse. It
 does **not** count an uploaded file that is binary or over 1 MiB: those
-are streamed straight through to the schedd and never read here, so a
-100 MiB input and a 20 KiB DAG fit comfortably in the same request.
+are streamed through and never read here.
 
-Bulk data should not go through this call at all. Give the node jobs
-HTTP, HTTPS or OSDF URLs in their own `transfer_input_files` and let the
-execute machines fetch the bytes directly. Uploading is for what must
-come from here.
+## Where to go next
 
-### File names are flat
-
-The spool directory has no subdirectories, so every name you send must
-be a bare file name. A node that writes `out/result.txt` is writing
-somewhere that does not exist.
-
-## Before it runs
-
-The DAG is parsed before anything is submitted, and a workflow that
-cannot start is refused rather than accepted and left to die: a cycle, a
-`PARENT` naming a node that was never declared, a `SPLICE` or `INCLUDE`
-whose file was not sent. Anything more doubtful comes back as a note
-alongside a successful submission rather than stopping it.
-
-Send `"dry_run": true` to run that check and submit nothing. It reports
-what would be submitted, which is the cheap way to find a typo in a graph
-you have just written.
-
-## Watching it
-
-The response carries the manager job's id. That job is an ordinary job
-and every tool that reads a job reads it, so the first answer to "how is
-my workflow doing" is to look at it: DAGMan publishes its node counts
-onto the manager's own ad as it goes.
-
-The node jobs are separate jobs, and they are not found by the manager's
-id. Each carries `DAGManJobId` pointing at the manager, so:
-
-```
-DAGManJobId == <cluster>
-```
-
-finds the ones still in the queue, and the same constraint against the
-history finds the ones that have finished. A node that failed carries
-`DAGNodeName` along with its exit code or hold reason, which is how you
-tell *which* step broke without reading the whole graph.
-
-By default the access point adds two things to your workflow so that
-this works: a DOT description of the graph and a node status file. If
-your workflow must run even where its spool cannot be written, turn that
-off with `"instrument": false` — DAGMan **aborts** a DAG whose node
-status file it cannot write, so on a full or read-only spool the
-instrumentation turns a degraded run into a dead one. With it off there
-is no graph and no per-node state for that workflow.
-
-Those two files are what the batch page's **Workflow graph** panel
-draws:
-
-![A workflow graph drawn as five boxes. "prepare", 1 done, points down
-to "align", marked ×4, with 2 running and 2 done. Arrows from "align"
-fan out to "qc", 1 idle, and "assemble", 1 unready, and arrows from
-both of those converge on "report", 1 unready. Each box carries a bar
-underneath it divided by node state.](../images/workflow-graph.svg)
-
-Nodes that run the same thing collapse into one box with a count, so a
-thousand-way parameter sweep is one box rather than a thousand. A box
-takes the colour of the most urgent state inside it: one failure among
-a hundred finished nodes is a red box, not a grey one.
-
-## Getting the results
-
-**Node output comes back to the workflow's spool, not to the node jobs'
-own sandboxes.** This is the one place people do not think to look: by
-the time a workflow finishes, the node jobs' sandboxes are long gone and
-everything they produced came back here.
-
-Retrieve the manager job's output and you get the whole spool directory,
-including DAGMan's own `.dagman.out` log — which is where to look when
-the question is what DAGMan decided rather than what a node did.
-
-Nodes hand work to each other the same way. A node's output lands in the
-workflow's directory, and a downstream node picks it up by name in its
-`transfer_input_files`. Declare it in the producing node's
-`transfer_output_files` as well: that is what lets the pre-submit check
-see who produces the file, and tell you at submit time rather than at run
-time if nobody does.
+- [Submitting and watching a job](jobs.md) — the node jobs, individually
+- [Working with an AI assistant](assistant.md) — the same work by asking
+- [Files and jobs over SFTP](files.md) — moving the inputs and outputs
+- [API surface](../developer/api.md) — the rest of the endpoints
