@@ -11,15 +11,15 @@ jobs on it. The web console and the chat assistant do these same things
 through the same endpoints, so what is written here is also what they
 are doing on your behalf.
 
-Every example uses a bearer token. How you get one depends on how your
-site signs people in; the console's own pages will mint an API key for
-scripts, and your administrator can tell you which method this access
-point uses.
+Every example uses a bearer token:
 
 ```bash
 AP=https://ap.example.edu
 AUTH="Authorization: Bearer $TOKEN"
 ```
+
+`$AP` is this access point's base URL, and [Getting a token](tokens.md)
+is how to fill in `$TOKEN`.
 
 ## Submitting takes two steps
 

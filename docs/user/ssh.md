@@ -54,6 +54,9 @@ waiting for and how long it has been waiting. Ctrl-C stops waiting; it does
 
 ## Certificates, for scripts and for not approving every connection
 
+These examples need a bearer token in `$TOKEN`; see
+[Getting a token](tokens.md).
+
 `BatchMode=yes` refuses keyboard-interactive outright, so a script cannot use
 the device flow at all — and nobody wants a browser prompt per connection
 either. A certificate is obtained once and then works until it expires, or

@@ -15,20 +15,25 @@ This page takes one workflow from a directory of files to a finished
 result: writing it, checking it, submitting it, watching it, collecting
 the output, and restarting it after a node fails. It assumes
 [Submitting and watching a job](jobs.md), because a workflow is built
-out of ordinary jobs and most of what is true of them is true here.
+out of ordinary jobs.
 
-The DAG language is HTCondor's own and the HTCondor manual documents
-it. What belongs to this access point is a single endpoint,
+The DAG language is HTCondor's own and the
+[HTCondor manual](https://htcondor.readthedocs.io/en/latest/automated-workflows/)
+documents it. What belongs to this access point is a single endpoint,
 `POST /api/v1/jobs/dag`, which takes the whole workflow in one request.
+
+Every command below is a step of the same worked example, and they all
+use these two variables:
 
 ```bash
 AP=https://ap.example.edu
 AUTH="Authorization: Bearer $TOKEN"
 ```
 
-`jq` does the quoting in the examples below. A DAG and a submit
-description are multi-line files, and writing them into JSON by hand is
-where the mistakes come from.
+`$AP` is this access point's base URL. `$TOKEN` is a bearer token for
+it; [Getting a token](tokens.md) is how you get one. `jq` does the
+quoting — a DAG and a submit description are multi-line files, and
+writing them into JSON by hand is where the mistakes come from.
 
 ## The workflow
 
@@ -63,7 +68,8 @@ RETRY align3 2
 ```
 
 The four `align` nodes share one submit description and differ only in
-the variable `VARS` gives each of them:
+the variable [`VARS`](https://htcondor.readthedocs.io/en/latest/automated-workflows/dagman-advance-functionality.html#dagman-vars)
+gives each of them:
 
 ```
 # align.sub
@@ -286,8 +292,13 @@ document: every node and edge, each node's state, and `groups`, which
 are the nodes that run the same thing collapsed together with a count.
 
 Both halves come out of what DAGMan writes into the workflow's
-directory as it runs — a DOT description of the graph and a node status
-file — and this access point adds both commands to your DAG for you.
+directory as it runs. [`DOT`](https://htcondor.readthedocs.io/en/latest/automated-workflows/dagman-advance-functionality.html#visualizing-dags-with-dot)
+writes the structure once at startup, as a
+[Graphviz DOT](https://graphviz.org/doc/info/lang.html) file, and
+[`NODE_STATUS_FILE`](https://htcondor.readthedocs.io/en/latest/automated-workflows/dagman-information-files.html#node-status-file)
+rewrites the per-node state every thirty seconds. This access point adds
+both commands to your DAG for you.
+
 Reading them costs a sandbox transfer, so the result is cached and
 `?refresh=1` is what re-fetches it; `fetched_at` says how old the answer
 is.
@@ -301,8 +312,16 @@ endpoint says so.
 
 ### In the console
 
-The web console draws that same document on the workflow's batch page,
-at `/batches/412` — the id is the manager job's cluster:
+The three requests above are three separate answers. The console's
+batch page is all of them at once — the counters, every job in the
+workflow with its state, the hold reason behind any that are stuck, and
+a drawing of the same `/dag` document. It is at `/batches/412`, and the
+id is any cluster in the workflow, so a node job's id finds it too.
+
+The drawing answers the question the other two cannot: **where** in the
+workflow the problem is. A list of node jobs tells you four are idle. It
+does not tell you they are all in the layer under a node that has not
+finished, which is the fact that decides whether you wait or intervene.
 
 ![A workflow graph drawn as five boxes. "prepare", 1 done, points down
 to "align", marked ×4, with 2 running and 2 done. Arrows from "align"
@@ -310,17 +329,23 @@ fan out to "qc", 1 idle, and "assemble", 1 unready, and arrows from
 both of those converge on "report", 1 unready. Each box carries a bar
 underneath it divided by node state.](../images/workflow-graph.svg)
 
-The four `align` nodes are one box marked ×4, which is what keeps a
-thousand-way parameter sweep to one box rather than a thousand. A box
-takes the colour of the most urgent state inside it, so one failure
-among a hundred finished nodes is a red box and not a grey one.
+Two things about the drawing are worth knowing before you read one.
+Nodes that run the same thing are collapsed into a single box with a
+count — the four `align` nodes are the box marked ×4 — which is what
+keeps a thousand-way parameter sweep to one box rather than a thousand.
+And a box takes the colour of the most urgent state inside it, so one
+failure among a hundred finished nodes is a red box, not a grey one.
+
+Selecting a box lists the nodes inside it with their states and job
+ids, which is the step from "this part of the graph is wrong" to the
+node job to go and read.
 
 ## Collect the results
 
 **Node output comes back to the workflow's directory, not to the node
-jobs' own sandboxes.** This is the one place people do not think to
-look: by the time a workflow finishes, the node jobs' sandboxes are long
-gone and everything they produced came back here.
+jobs' own sandboxes.** By the time a workflow finishes the node jobs
+have left the queue and their sandboxes are gone; everything they
+produced came back here.
 
 So the results are the manager job's output:
 
@@ -354,9 +379,9 @@ curl -s -H "$AUTH" --get \
   "$AP/api/v1/jobs/archive"
 ```
 
-It also writes a **rescue DAG** into the workflow's directory, named
-after the DAG file — `assembly.dag.rescue001` — recording the nodes that
-already succeeded. DAGMan finds that file by name, so resuming is a new
+It also writes a [rescue DAG](https://htcondor.readthedocs.io/en/latest/automated-workflows/dagman-completion.html#the-rescue-dag)
+into the workflow's directory, named after the DAG file —
+`assembly.dag.rescue001` — recording the nodes that already succeeded. DAGMan finds that file by name, so resuming is a new
 submission with the same `dag_name` and the rescue file sent along with
 everything else:
 
