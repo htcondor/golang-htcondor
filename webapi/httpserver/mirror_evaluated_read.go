@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/PelicanPlatform/classad/dbrpc"
+
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
 // streamEvaluatedRows streams a projected read whose rows the caller is going
@@ -33,6 +35,21 @@ import (
 func streamEvaluatedRows(ctx context.Context, dbc *dbrpc.Client, table, constraint string,
 	attrs []string, limit int, reset func(), yield func(string) bool) error {
 
+	// rows counts what the caller was handed, for the empty-stream check
+	// below; a reset discards the attempt's rows, so it restarts the count.
+	var rows int64
+	counted := yield
+	yield = func(row string) bool {
+		rows++
+		return counted(row)
+	}
+	if reset != nil {
+		callerReset := reset
+		reset = func() {
+			rows = 0
+			callerReset()
+		}
+	}
 	chase := func() error {
 		return tracedRead(ctx, "QueryRawProjectRefs", table, attrs, yield, func(ctx context.Context, yield func(string) bool) error {
 			return dbc.QueryRawProjectRefsStream(ctx, table, constraint, attrs, limit, yield)
@@ -43,7 +60,8 @@ func streamEvaluatedRows(ctx context.Context, dbc *dbrpc.Client, table, constrai
 			return dbc.QueryRawProjectStream(ctx, table, constraint, attrs, limit, yield)
 		})
 	}
-	return dispatchEvaluatedRead(dbc.Supports(dbrpc.FeatProjectRefs), chase, plain, reset)
+	err := dispatchEvaluatedRead(dbc.Supports(dbrpc.FeatProjectRefs), chase, plain, reset)
+	return dbmirror.ConfirmEmptyStream(ctx, dbc, rows, err)
 }
 
 // dispatchEvaluatedRead is streamEvaluatedRows' decision, separated from the

@@ -744,10 +744,15 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 				dec.row(row)
 				return true
 			})
-		if err == nil || n > 0 {
+		if err == nil {
 			recs := finishDecode(ctx, dec)
-			return recs, truncated, err
+			return recs, truncated, nil
 		}
+		// Nothing has left this function yet -- the records are still in
+		// the decoder -- so a read that failed part way is discarded and
+		// asked of the schedd, rather than shown as the batch's history
+		// with an error beside it.
+		reset()
 		s.logger.Debug(logging.DestinationHTTP, "batch history: the mirror could not answer", "error", err)
 	}
 	hctx, span := startScheddSpan(ctx, "schedd.query_history", batchHistoryLimit+1)
