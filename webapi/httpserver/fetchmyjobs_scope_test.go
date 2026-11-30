@@ -11,6 +11,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
+	"github.com/htcondor/golang-htcondor/webapi/vscode"
 )
 
 // The fake schedd ignores FetchMyJobs, as a real one does for a
@@ -115,5 +116,34 @@ func TestSSHGatewayDiagnoseIsConfinedToTheCaller(t *testing.T) {
 	}
 	if other == nil || !strings.Contains(other.Error(), "no longer in the queue") {
 		t.Errorf("alice's connect to bob's job: explanation %v, want the not-in-queue answer a job she cannot see gets", other)
+	}
+}
+
+func TestAppLookupIsConfinedToTheCaller(t *testing.T) {
+	f := twoOwnerScheddServer(t)
+	app := func(cluster int, owner, id string) {
+		ad := fakeschedd.JobAd(cluster, 0, owner, 2)
+		ad.InsertAttrString(vscode.AppAttr, vscode.AppAttrValue)
+		ad.InsertAttrString("JobBatchName", vscode.BatchName(id))
+		f.schedd.AddJobs(ad)
+	}
+	app(300, "alice", "a1")
+	app(302, "bob", "b1")
+	alice := f.bearer(t, "alice")
+
+	if w := f.do(t, http.MethodGet, "/api/v1/apps/a1", "", alice); w.Code != http.StatusOK {
+		t.Errorf("alice GET her own app: status %d: %s", w.Code, w.Body.String())
+	}
+	if _, constraint := f.schedd.JobQueries(); !strings.Contains(constraint, `Owner == "alice"`) {
+		t.Errorf("app lookup sent constraint %q, want it confined to Owner == \"alice\"", constraint)
+	}
+	if w := f.do(t, http.MethodGet, "/api/v1/apps/b1", "", alice); w.Code != http.StatusNotFound {
+		t.Errorf("alice GET bob's app: status %d, want 404: %s", w.Code, w.Body.String())
+	}
+	if w := f.do(t, http.MethodDelete, "/api/v1/apps/b1", "", alice); w.Code != http.StatusNotFound {
+		t.Errorf("alice DELETE bob's app: status %d, want 404: %s", w.Code, w.Body.String())
+	}
+	if acted := f.schedd.ActedOn(); len(acted) != 0 {
+		t.Errorf("alice's delete of bob's app acted on %v", acted)
 	}
 }

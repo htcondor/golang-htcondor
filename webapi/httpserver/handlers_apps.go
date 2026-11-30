@@ -414,10 +414,22 @@ func appBatchConstraint(id string) string {
 // errNoSuchApp is a lookup that found no app of the caller's by that id.
 var errNoSuchApp = errors.New("no such app")
 
-// queryAppAdsWithConstraint asks the schedd ctx goes to: the one schedd,
-// or in multi-AP mode the AP ctx was routed to.
+// queryAppAdsWithConstraint reads owner's app jobs that constraint
+// selects, from the schedd ctx goes to: the one schedd, or in multi-AP
+// mode the AP ctx was routed to.
+//
+// The read is confined to owner by the constraint: actorClause (Owner, or
+// User for a placementd account), or User on the routed AP in multi-AP
+// mode. FetchMyJobs is also sent, but the schedd drops it for a
+// connection it authenticates as a queue superuser, and an app id is
+// what the caller typed, so it alone would let a lookup find, and a
+// delete then remove, another user's app.
 func (s *Handler) queryAppAdsWithConstraint(ctx context.Context, owner, constraint string) ([]*classad.ClassAd, error) {
-	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
+	scoped, err := s.appOwnerScope(ctx, owner, constraint)
+	if err != nil {
+		return nil, err
+	}
+	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, scoped, &htcondor.QueryOptions{
 		Limit:      appListLimit,
 		Projection: appAdAttrs,
 		FetchOpts:  htcondor.FetchMyJobs,
@@ -428,6 +440,18 @@ func (s *Handler) queryAppAdsWithConstraint(ctx context.Context, owner, constrai
 		return nil, err
 	}
 	return ads, nil
+}
+
+// appOwnerScope confines constraint to owner's jobs for an app lookup.
+func (s *Handler) appOwnerScope(ctx context.Context, owner, constraint string) (string, error) {
+	if s.multi != nil {
+		user, err := s.multi.svc.UserFor(owner)
+		if err != nil {
+			return "", err
+		}
+		return andScope(fmt.Sprintf("User == %s", classadStringLit(user)), constraint)
+	}
+	return scopeToActor(ctx, owner, constraint)
 }
 
 func (s *Handler) handleAppGet(w http.ResponseWriter, r *http.Request, id string) {
