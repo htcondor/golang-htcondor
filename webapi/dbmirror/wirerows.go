@@ -2,6 +2,7 @@ package dbmirror
 
 import (
 	"context"
+	"errors"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/collections/wire"
@@ -62,6 +63,7 @@ func StreamEvaluatedWire(ctx context.Context, dbc *dbrpc.Client, table, constrai
 		rowBytes += int64(len(row))
 		return yield(row)
 	})
+	err = ConfirmEmptyStream(ctx, dbc, rows, err)
 	if span.IsRecording() {
 		// The same attribute vocabulary the dbrpc client puts on the
 		// calls it traces itself, so a reader does not have to know
@@ -86,6 +88,33 @@ func StreamEvaluatedWire(ctx context.Context, dbc *dbrpc.Client, table, constrai
 		tracing.SetError(span, err)
 	}
 	return err
+}
+
+// ConfirmEmptyStream checks a stream read that ended with no rows and no
+// error. classad dbrpc through v0.46.1 can report a stream whose connection
+// was dropped as soon as the server read the request -- a refusal, a
+// mirror shutting down -- as a stream that matched nothing: the client's
+// read loop reaps the request before the reader looks it up, and the
+// reader then takes the closed channel for the terminator. The page shows
+// an empty list instead of an error or a schedd fallback.
+//
+// When that happened the client has already recorded the dead connection,
+// so any further call on it fails at once with dbrpc.ErrConnClosed, without
+// touching the network. A live connection answers the probe in one small
+// round trip, paid only by reads that came back empty. Any other probe
+// failure (an older server, a refused op) says nothing about the stream and
+// is ignored.
+//
+// Remove once go.mod requires a classad dbrpc with the callStream fix
+// (PelicanPlatform/classad#755 or later).
+func ConfirmEmptyStream(ctx context.Context, dbc *dbrpc.Client, rows int64, err error) error {
+	if err != nil || rows > 0 {
+		return err
+	}
+	if _, perr := dbc.Tables(ctx); errors.Is(perr, dbrpc.ErrConnClosed) {
+		return perr
+	}
+	return nil
 }
 
 // DecodeWireRow turns one wire-form row from StreamEvaluatedWire into an
