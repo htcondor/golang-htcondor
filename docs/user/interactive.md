@@ -19,6 +19,10 @@ share of a machine somebody else may also be waiting for.
 That has three consequences worth knowing up front, and the rest of
 this page is mostly those three.
 
+The API examples below use `$AP` for this access point's base URL and
+`$AUTH` for an `Authorization: Bearer` header; see
+[Getting a token](tokens.md).
+
 ## It waits, and then it is still not ready
 
 A session goes through two waits, not one.

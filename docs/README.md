@@ -17,6 +17,20 @@ unambiguous, that every relative link and anchor resolves, and that
 
 Regenerate the manifest with `make docs-nav`.
 
+## Naming the access point in an example
+
+An example that needs a URL writes `https://ap.example.edu`, and a page
+that needs the host on its own derives it in the shell
+(`"${AP#https://}"`) rather than writing the hostname again.
+
+The URL form is a placeholder on disk, on GitHub and in the installed
+copy, and is **not** a placeholder in the web console: `DocsCode`
+replaces it with the origin that served the page, so a reader can copy
+a command and run it. That is why the spelling matters. A bare
+`ap.example.edu` is left alone on purpose — it is the SSH and SFTP
+gateway's host, which a site may run somewhere else entirely, and
+naming the console's hostname there would be a confident wrong answer.
+
 ## Pictures
 
 `images/` holds the pictures the pages reference, as **SVG**, and they
