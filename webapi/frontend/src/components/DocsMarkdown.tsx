@@ -2,6 +2,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { HeadingIds, rewriteHref } from '@/lib/docs';
+import { DocsCode } from './DocsCode';
 
 // The Markdown renderer for a documentation page.
 //
@@ -27,6 +28,11 @@ import { HeadingIds, rewriteHref } from '@/lib/docs';
 //     gives that page. rewriteHref throws on one that resolves to a file
 //     the manifest does not list, which fails the build rather than
 //     shipping a link to the dashboard.
+//
+//   - The access point's own name. `code` is DocsCode, which replaces
+//     the documentation's placeholder access point with the origin that
+//     served the page, so a command can be copied and run. It is the one
+//     client component here, for the reason its own comment gives.
 
 /** A hast node, as react-markdown hands one to a component. */
 interface HastNode {
@@ -81,6 +87,7 @@ export function DocsMarkdown({ body, from, urls }: DocsMarkdownProps) {
   };
 
   const components: Components = {
+    code: DocsCode,
     h1: heading('h1'),
     h2: heading('h2'),
     h3: heading('h3'),

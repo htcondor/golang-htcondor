@@ -37,7 +37,7 @@ The token is written to your HTCondor token directory, which is
 `~/.condor/tokens.d` otherwise, in a file named after the access point:
 
 ```bash
-TOKEN=$(cat ~/.condor/tokens.d/ap.example.edu)
+TOKEN=$(cat ~/.condor/tokens.d/"${AP#https://}")
 ```
 
 **Run the same command again whenever you need a token.** It is not a

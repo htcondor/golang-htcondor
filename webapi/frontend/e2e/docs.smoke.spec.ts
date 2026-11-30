@@ -89,3 +89,38 @@ test('a picture in a documentation page loads', async ({ page }) => {
   const alt = await img.getAttribute('alt');
   expect(alt?.length ?? 0).toBeGreaterThan(40);
 });
+
+// The documentation is written against a placeholder access point
+// because the Markdown is read in four places and only this one knows
+// an access point's name. In the console it becomes the origin that
+// served the page, so a reader can copy a command and run it.
+//
+// Only an end-to-end run can show this: the page is prerendered with
+// the placeholder in it, and the swap happens in the browser after
+// hydration. A build that rendered the docs without DocsCode, or a
+// hydration failure that left the prerendered HTML in place, both look
+// exactly like a page that is fine.
+test('a shell example names the access point serving the page', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.goto('/docs/user/workflows');
+
+  const origin = new URL(page.url()).origin;
+  const block = page.getByTestId('docs-article').locator('pre', { hasText: 'AP=' }).first();
+  await expect(block).toContainText(`AP=${origin}`);
+  await expect(block).not.toContainText('ap.example.edu');
+});
+
+// ...and the bare hostname is left alone, because the SSH and SFTP
+// gateway is a host a site may run somewhere else entirely. Naming the
+// console's hostname there would be a confident wrong answer, which is
+// worse than an obvious placeholder.
+test('an ssh example keeps the placeholder hostname', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.goto('/docs/user/files');
+
+  const block = page
+    .getByTestId('docs-article')
+    .locator('pre', { hasText: 'sftp -P 2222' })
+    .first();
+  await expect(block).toContainText('+jobs@ap.example.edu');
+});
