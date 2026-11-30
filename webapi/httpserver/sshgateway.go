@@ -828,7 +828,15 @@ func (h *Handler) sshGatewayAwaitRunning(ctx context.Context, mgr *interactive.M
 // really is running (the transport itself failed, and that error is the
 // one worth showing) and a query that could not be answered.
 func (h *Handler) sshGatewayDiagnose(ctx context.Context, key jobssh.Key, _ error) error {
-	constraint := fmt.Sprintf("ClusterId == %d && ProcId == %d", key.Cluster, key.Proc)
+	// sshGatewayResolve does not check ownership, so the job may be
+	// someone else's; the constraint keeps their job's status and hold
+	// reason out of the explanation.
+	constraint, err := h.sshGatewayDiagnoseScope(ctx, key)
+	if err != nil {
+		h.logger.Debug(logging.DestinationHTTP, "not re-reading a job after a transport failure: no owner to scope to",
+			"job", key.String(), "error", err)
+		return nil
+	}
 	// The schedd the transport was opened through: the one schedd, or
 	// the AP the key names.
 	schedd := h.scheddForTransport(key)
@@ -838,10 +846,9 @@ func (h *Handler) sshGatewayDiagnose(ctx context.Context, key jobssh.Key, _ erro
 	ads, _, err := schedd.QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
 		Limit:      1,
 		Projection: []string{"ClusterId", "ProcId", "JobStatus", "HoldReason", "HoldReasonCode"},
-		// Confined to the caller the same way every other query on this
-		// path is. The context carries their credential, so the schedd
-		// confines it too; this only makes the query ask the same
-		// question the connect asked.
+		// Also sent, but the schedd drops it for a connection it
+		// authenticates as a queue superuser; the constraint is what
+		// confines the read.
 		FetchOpts: htcondor.FetchMyJobs,
 		Owner:     key.Owner,
 	})
@@ -853,6 +860,22 @@ func (h *Handler) sshGatewayDiagnose(ctx context.Context, key jobssh.Key, _ erro
 		return nil
 	}
 	return diagnoseFromAds(key, ads)
+}
+
+// sshGatewayDiagnoseScope is the constraint sshGatewayDiagnose reads key's
+// job with, confined to key.Owner's jobs: User on the AP the key names in
+// multi-AP mode, as every other multi-AP read is, and actorClause
+// (Owner, or User for a placementd account) otherwise.
+func (h *Handler) sshGatewayDiagnoseScope(ctx context.Context, key jobssh.Key) (string, error) {
+	job := fmt.Sprintf("ClusterId == %d && ProcId == %d", key.Cluster, key.Proc)
+	if h.multi != nil {
+		user, err := h.multi.svc.UserFor(key.Owner)
+		if err != nil {
+			return "", err
+		}
+		return andScope(fmt.Sprintf("User == %s", classadStringLit(user)), job)
+	}
+	return scopeToActor(ctx, key.Owner, job)
 }
 
 // diagnoseFromAds turns what the queue says about a job into what to
