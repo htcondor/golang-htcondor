@@ -46,6 +46,8 @@ type Mirror struct {
 	// queueStale makes the status ad say the job queue last synced long
 	// ago; see SetJobQueueStale.
 	queueStale atomic.Bool
+	// historyStale makes the status ad say history last synced long ago.
+	historyStale atomic.Bool
 	// onTraced, when set, is called with each traced request's opcode
 	// before the request is served; see OnTracedRequest.
 	onTraced atomic.Pointer[func(op string)]
@@ -60,6 +62,9 @@ type Options struct {
 	// QueueStale starts the mirror with its job queue stale, as
 	// SetJobQueueStale(true) does, before any client has discovered it.
 	QueueStale bool
+	// HistoryStale starts the mirror with its history an hour behind,
+	// outside every history tolerance.
+	HistoryStale bool
 	// WrapConn, when set, wraps the server side of every dbrpc session:
 	// a test can watch or hold the requests it reads.
 	WrapConn func(dbrpc.MsgConn) dbrpc.MsgConn
@@ -83,6 +88,7 @@ func StartWith(t testing.TB, keyFile, trustDomain string, opts Options) *Mirror 
 	}
 	m := &Mirror{rpc: dbrpc.NewServerCatalog(cat), opts: opts}
 	m.queueStale.Store(opts.QueueStale)
+	m.historyStale.Store(opts.HistoryStale)
 	t.Cleanup(func() { m.rpc.Close(); _ = cat.Close() })
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
@@ -248,9 +254,13 @@ func (m *Mirror) status(ctx context.Context, c *cedarserver.Conn) error {
 	ad.InsertAttrString("MyAddress", m.addr)
 	ad.InsertAttrBool("Ok", true)
 	ad.InsertAttrBool("Syncing", true)
+	histSync, histBehind := now, int64(0)
+	if m.historyStale.Load() {
+		histSync, histBehind = now-3600, 3600
+	}
 	ad.InsertAttrBool("HistoryCaughtUp", true)
-	ad.InsertAttr("HistoryLastSyncTime", now)
-	ad.InsertAttr("HistorySecondsSinceSync", int64(0))
+	ad.InsertAttr("HistoryLastSyncTime", histSync)
+	ad.InsertAttr("HistorySecondsSinceSync", histBehind)
 	queueSync, queueBehind := now, int64(0)
 	if m.queueStale.Load() {
 		queueSync, queueBehind = now-3600, 3600

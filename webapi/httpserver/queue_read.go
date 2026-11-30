@@ -40,6 +40,9 @@ import (
 //     needs to see a write it has just made. Those call the schedd
 //     themselves.
 //
+// The schedd asked is scheddFor(ctx): the one schedd, or in multi-AP mode
+// the AP the request was routed to.
+//
 // The mirror's reads are traced by the dbrpc client; the schedd's read
 // is traced as span, so a trace shows which store answered.
 func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, opts htcondor.QueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
@@ -57,7 +60,7 @@ func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, 
 			"read", span, "error", err)
 	}
 	qctx, sp := startScheddSpan(ctx, span, limit)
-	ads, _, err = s.getSchedd().QueryWithOptions(qctx, scope, &opts)
+	ads, _, err = s.scheddFor(ctx).QueryWithOptions(qctx, scope, &opts)
 	endCountSpan(sp, len(ads), err)
 	if err != nil {
 		return nil, "", err

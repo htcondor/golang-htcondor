@@ -9,6 +9,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/dbrpc"
 
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
 )
 
@@ -41,12 +42,12 @@ func TestMirrorHistoryReadsRestateTheWindow(t *testing.T) {
 	want := []int64{11, 12}
 	dbc := windowMirror(t, q)
 
-	records, _, d := readMirrorHistory(context.Background(), dbc, window, []string{"ClusterId"}, 10)
+	records, _, d := dbmirror.ReadNewestHistory(context.Background(), dbc, window, []string{"ClusterId"}, 10)
 	if !d.Use {
-		t.Fatalf("readMirrorHistory declined: %+v", d)
+		t.Fatalf("ReadNewestHistory declined: %+v", d)
 	}
 	if got := sortedClusters(t, records); !slices.Equal(got, want) {
-		t.Errorf("readMirrorHistory: clusters %v, want %v", got, want)
+		t.Errorf("ReadNewestHistory: clusters %v, want %v", got, want)
 	}
 
 	rows, _, err := queryHistoryArchive(context.Background(), dbc, window, []string{"ClusterId"}, 10)

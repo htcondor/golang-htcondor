@@ -1739,8 +1739,11 @@ func (s *Handler) dagQueueStates(ctx context.Context, r *http.Request, cluster i
 	if err != nil {
 		return 0, err
 	}
-	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint,
-		&htcondor.QueryOptions{Projection: dagNodeProjection})
+	// Display only, so the mirror's copy of the queue answers when it may
+	// (readQueue). No Limit: ApplyDefaults' 50 applies on both stores, as
+	// it always has here.
+	ads, _, err := s.readQueue(ctx, r, constraint,
+		htcondor.QueryOptions{Projection: dagNodeProjection}, "schedd.query_dag_nodes")
 	if err != nil {
 		return 0, err
 	}
@@ -1778,7 +1781,11 @@ func (s *Handler) dagArchiveStates(ctx context.Context, r *http.Request, cluster
 		return 0, 0, err
 	}
 	limit, scanLimit := dagArchiveBounds(nodeCount)
-	ads, err := s.scheddFor(ctx).QueryHistoryWithOptions(ctx, constraint, &htcondor.HistoryQueryOptions{
+	// The mirror's history archive answers when it may (readHistory);
+	// it returns the newest limit matches, as the schedd's backwards
+	// scan does, which is what the first-record-per-node rule below
+	// relies on.
+	ads, _, err := s.readHistory(ctx, r, constraint, htcondor.HistoryQueryOptions{
 		Source:     htcondor.HistorySourceJobHistory,
 		Projection: append(append([]string{}, dagNodeProjection...), "ExitCode", "ExitBySignal"),
 		// A workflow's nodes are contiguous and recent in the history
@@ -1787,7 +1794,7 @@ func (s *Handler) dagArchiveStates(ctx context.Context, r *http.Request, cluster
 		Limit:     limit,
 		ScanLimit: scanLimit,
 		Backwards: true,
-	})
+	}, "schedd.query_dag_history")
 	if err != nil {
 		return 0, 0, err
 	}
