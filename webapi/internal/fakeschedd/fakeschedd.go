@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/commands"
@@ -98,6 +99,21 @@ func (f *Schedd) ServerTraces() []ServerTrace {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]ServerTrace(nil), f.traces...)
+}
+
+// WaitServerTraces returns the dispatched commands once there are at least
+// n of them, or whatever has arrived after a few seconds. The server runs its
+// TraceCommand hook on its own goroutine, so a client that has already closed
+// can get here before the hook has recorded its command.
+func (f *Schedd) WaitServerTraces(n int) []ServerTrace {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := f.ServerTraces()
+		if len(got) >= n || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // JobAd builds a minimal job ad.

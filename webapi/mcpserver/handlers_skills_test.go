@@ -515,7 +515,10 @@ func TestPollSurvivesTheDirectoryVanishing(t *testing.T) {
 		t.Fatal("precondition: the library should have loaded")
 	}
 
-	if err := os.RemoveAll(root); err != nil {
+	// Rename rather than RemoveAll: RemoveAll deletes the file before the
+	// directory, and a poll in between sees an empty directory that still
+	// exists, which correctly loads no skills.
+	if err := os.Rename(root, filepath.Join(parent, "gone")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)

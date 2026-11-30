@@ -165,7 +165,7 @@ func TestCEDARCommandIsTracedAndItsContextReachesTheDaemon(t *testing.T) {
 
 	// The daemon saw the command span's context, and trusted it: the
 	// session authenticated and is encrypted.
-	got := f.ServerTraces()
+	got := f.WaitServerTraces(1)
 	if len(got) != 1 {
 		t.Fatalf("the daemon traced %d commands, want 1", len(got))
 	}
@@ -219,7 +219,7 @@ func TestCEDARCommandWithoutParentIsNotTraced(t *testing.T) {
 	if n := len(rec.Started()); n != 0 {
 		t.Errorf("%d spans started with no parent, want 0", n)
 	}
-	if got := f.ServerTraces(); len(got) != 1 || got[0].Trace.IsValid() {
+	if got := f.WaitServerTraces(1); len(got) != 1 || got[0].Trace.IsValid() {
 		t.Errorf("the daemon saw %+v, want one command with no trace context", got)
 	}
 }
