@@ -61,6 +61,10 @@ type Schedd struct {
 	// constraint of the latest one.
 	jobQueries     int
 	lastConstraint string
+	// historyQueries counts QUERY_SCHEDD_HISTORY requests and
+	// lastHistoryConstraint is the constraint of the latest one.
+	historyQueries        int
+	lastHistoryConstraint string
 	// transfers is every sandbox download request.
 	transfers []Transfer
 
@@ -235,6 +239,14 @@ func (f *Schedd) JobQueries() (int, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.jobQueries, f.lastConstraint
+}
+
+// HistoryQueries reports how many history queries (job history or
+// epochs) the schedd has answered and the constraint of the latest.
+func (f *Schedd) HistoryQueries() (int, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.historyQueries, f.lastHistoryConstraint
 }
 
 // ActedOn returns the "cluster.proc" ids ACT_ON_JOBS has acted on so far.
@@ -413,6 +425,10 @@ func (f *Schedd) queryHistory(ctx context.Context, c *cedarserver.Conn) error {
 	constraint, _ := req.Lookup("Requirements")
 	source, _ := req.EvaluateAttrString("HistoryRecordSource")
 	f.mu.Lock()
+	f.historyQueries++
+	if constraint != nil {
+		f.lastHistoryConstraint = constraint.String()
+	}
 	set := f.history
 	if source == "JOB_EPOCH" {
 		set = f.epochs

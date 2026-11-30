@@ -106,7 +106,7 @@ func TestMirrorHistoryServesNewestWhenOversized(t *testing.T) {
 	entered := shuffledEntered(30)
 	dbc := mirrorHistory(t, entered)
 
-	records, more, d := readMirrorHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId", "ProcId"}, 5)
+	records, more, d := dbmirror.ReadNewestHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId", "ProcId"}, 5)
 	if !d.Use {
 		t.Fatalf("declined (%s): %s", d.Reason, d.Note)
 	}
@@ -135,7 +135,7 @@ func TestMirrorHistoryServesNewestWholeAdsWhenOversized(t *testing.T) {
 	entered = append(entered, 1017, 1017, 1017)
 	dbc := mirrorHistory(t, entered)
 
-	records, more, d := readMirrorHistory(context.Background(), dbc, "CompletionDate >= 5000", nil, 5)
+	records, more, d := dbmirror.ReadNewestHistory(context.Background(), dbc, "CompletionDate >= 5000", nil, 5)
 	if !d.Use {
 		t.Fatalf("declined (%s): %s", d.Reason, d.Note)
 	}
@@ -168,7 +168,7 @@ func TestMirrorHistoryWithinLimitUnchanged(t *testing.T) {
 	entered := []int64{1002, 1001, 1003}
 	dbc := mirrorHistory(t, entered)
 
-	records, more, d := readMirrorHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId"}, 5)
+	records, more, d := dbmirror.ReadNewestHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId"}, 5)
 	if !d.Use || more {
 		t.Fatalf("Use=%v more=%v (%s: %s); want served, no more", d.Use, more, d.Reason, d.Note)
 	}
@@ -192,14 +192,14 @@ func (topKUnsupported) TopK(context.Context, string, string, []string, string, b
 func TestMirrorHistoryOversizedFallsBackWithoutTopK(t *testing.T) {
 	dbc := topKUnsupported{mirrorHistory(t, shuffledEntered(30))}
 	for _, projection := range [][]string{{"ClusterId"}, nil} {
-		_, _, d := readMirrorHistory(context.Background(), dbc, "CompletionDate >= 5000", projection, 5)
+		_, _, d := dbmirror.ReadNewestHistory(context.Background(), dbc, "CompletionDate >= 5000", projection, 5)
 		if d.Use || d.Reason != dbmirror.ReasonOversized {
 			t.Errorf("projection %v: Use=%v Reason=%q, want a %q decline", projection, d.Use, d.Reason, dbmirror.ReasonOversized)
 		}
 	}
 	// Within the limit TopK is never asked, so an old mirror still serves.
 	small := topKUnsupported{mirrorHistory(t, shuffledEntered(3))}
-	if _, _, d := readMirrorHistory(context.Background(), small, "CompletionDate >= 5000", []string{"ClusterId"}, 5); !d.Use {
+	if _, _, d := dbmirror.ReadNewestHistory(context.Background(), small, "CompletionDate >= 5000", []string{"ClusterId"}, 5); !d.Use {
 		t.Errorf("a complete answer must not need TopK: declined %s", d.Note)
 	}
 }
@@ -210,7 +210,7 @@ func TestMirrorHistoryOversizedFallsBackWithoutTopK(t *testing.T) {
 func TestMirrorHistoryOversizedFallsBackWhenRecordsLackOrderKey(t *testing.T) {
 	entered := []int64{1001, 1002, 1003, -1, -1, -1, -1}
 	dbc := mirrorHistory(t, entered)
-	_, _, d := readMirrorHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId"}, 5)
+	_, _, d := dbmirror.ReadNewestHistory(context.Background(), dbc, "CompletionDate >= 5000", []string{"ClusterId"}, 5)
 	if d.Use || d.Reason != dbmirror.ReasonOversized {
 		t.Errorf("Use=%v Reason=%q, want a %q decline", d.Use, d.Reason, dbmirror.ReasonOversized)
 	}

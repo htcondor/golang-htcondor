@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -855,8 +856,16 @@ func (s *Handler) toolQueryJobsArchive() chat.Tool {
 					historyCursorPredicate(args.BeforeCluster, args.BeforeProc))
 			}
 
-			schedd := s.getSchedd()
-			ads, err := schedd.QueryHistoryWithOptions(ctx, constraint, &htcondor.HistoryQueryOptions{
+			// The mirror's history archive answers when it may, as it
+			// does for MCP's query_job_archive and the archive page. A
+			// scan_limit the model asked for is a request about the
+			// schedd's walk of its history file, so that call stays on
+			// the schedd (nil request).
+			var r *http.Request
+			if args.ScanLimit <= 0 {
+				r = chatRequestFrom(ctx)
+			}
+			ads, from, err := s.readHistory(ctx, r, constraint, htcondor.HistoryQueryOptions{
 				Source:    htcondor.HistorySourceJobHistory,
 				Limit:     limit,
 				ScanLimit: scanLimit,
@@ -866,7 +875,7 @@ func (s *Handler) toolQueryJobsArchive() chat.Tool {
 					"CompletionDate", "RemoteWallClockTime", "JobStatus",
 					"ExitCode", "ExitBySignal", "Cmd", "Args", "JobBatchName",
 				},
-			})
+			}, "schedd.chat_query_history")
 			if err != nil {
 				return "", fmt.Errorf("schedd history query: %w", err)
 			}
@@ -898,7 +907,8 @@ func (s *Handler) toolQueryJobsArchive() chat.Tool {
 				"next_cursor": nextCursor,
 				"end_of_history": nextCursor == nil &&
 					len(ads) < limit,
-				"scope": chatScopeLabel(ctx, jobScopeRead),
+				"scope":  chatScopeLabel(ctx, jobScopeRead),
+				"source": from,
 			})
 			return string(out), nil
 		},
