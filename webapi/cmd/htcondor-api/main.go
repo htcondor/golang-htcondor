@@ -120,13 +120,11 @@ func main() {
 	if len(args) > 0 {
 		switch args[0] {
 		case "token":
-			if len(args) > 1 && args[1] == "fetch" {
-				if err := runTokenFetch(args[2:]); err != nil {
-					log.Fatalf("Token fetch failed: %v", err)
-				}
-				return
+			if err := runTokenCommand(args[1:]); err != nil {
+				fmt.Fprintf(os.Stderr, "htcondor-api token: %v\n", err)
+				os.Exit(1)
 			}
-			log.Fatalf("Unknown token subcommand. Usage: htcondor-api token fetch <issuer-url>")
+			return
 		default:
 			log.Fatalf("Unknown command: %s", args[0])
 		}

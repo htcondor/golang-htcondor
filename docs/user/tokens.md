@@ -44,7 +44,50 @@ TOKEN=$(cat ~/.condor/tokens.d/"${AP#https://}")
 sign-in you have to repeat: if the token on disk is still good for at
 least five more minutes it says so and stops, and if it has expired but
 the refresh token has not, it refreshes without a browser. The device
-flow only happens when neither is true.
+flow only happens when neither is true. Nothing refreshes in the
+background; a token is only renewed when you run `token fetch`.
+
+### Where the refresh token is kept
+
+The refresh token outlives the access token by weeks, so it is not kept
+beside it. It goes, with the client registration `token fetch` made, to
+`~/.condor/htcondor-api/tokens.json`, encrypted:
+
+- **macOS:** with a random key kept in your login Keychain. You are not
+  asked for anything.
+- **Linux and elsewhere:** with a passphrase you choose the first time.
+  On Linux, once you have entered it, the kernel keyring holds the key
+  for about a day of that login session, so you are not asked every
+  time.
+
+`--protect` changes this. `--protect none` stores it unencrypted, which
+is what a cron job or any other script that runs unattended needs,
+since nothing is there to type a passphrase:
+
+```bash
+htcondor-api token fetch "$AP" --protect none
+```
+
+`--protect passphrase` (and, on macOS, `--protect keychain`) switches
+back. Earlier versions kept this file unencrypted in the token
+directory as `token_info`; the next `token fetch` moves it into the
+encrypted store and removes the old file.
+
+### Seeing and removing what is stored
+
+```bash
+htcondor-api token list
+htcondor-api token delete ap.example.edu
+```
+
+`list` shows each access point you hold tokens for, when its access
+token expires and whether a refresh token is held. It never needs the
+passphrase. `delete` removes an access point's refresh token and its
+access token file, so the next `token fetch` for it signs in through a
+browser again. It does not revoke anything on the server; the refresh
+token stays valid there until it expires.
+`token delete --all` removes every token, the store and its key, and is
+also the way out if you forget the passphrase.
 
 By default the token asks for everything a user does — read and write
 against HTCondor, and the MCP scopes an assistant uses. `--scopes`
@@ -128,6 +171,9 @@ submit jobs as you, read your output and remove your work.
 
 - The token directory is created mode 0700 and the files in it are
   yours; leave them that way.
+- A refresh token stored with `--protect none` renews your access for
+  weeks to anyone who copies the file. Use it only where something
+  unattended needs it, and narrow its `--scopes`.
 - Pass it through the environment or read it from the file at the point
   of use. A token on a command line is in your shell history and in
   every process listing on the machine.
