@@ -35,22 +35,22 @@ func servePprofForTest(t *testing.T) (*Server, string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if srv.pprofServer != nil {
-			_ = srv.pprofServer.Shutdown(ctx)
+		if pprofSrv := srv.pprofServer.Load(); pprofSrv != nil {
+			_ = pprofSrv.Shutdown(ctx)
 		}
 		if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			t.Errorf("ServePprofListener: %v", err)
 		}
 	})
 
-	// Wait for the goroutine to install pprofServer before any test
+	// Wait for the goroutine to publish pprofServer before any test
 	// reads it. Serve() is already accepting by then -- the listener is
 	// bound above -- so this is only about the field.
-	for i := 0; i < 100 && srv.pprofServer == nil; i++ {
+	for i := 0; i < 1000 && srv.pprofServer.Load() == nil; i++ {
 		time.Sleep(time.Millisecond)
 	}
-	if srv.pprofServer == nil {
-		t.Fatal("ServePprofListener did not install pprofServer")
+	if srv.pprofServer.Load() == nil {
+		t.Fatal("ServePprofListener did not publish pprofServer")
 	}
 	return srv, "http://" + ln.Addr().String()
 }
@@ -165,11 +165,12 @@ func TestPprofListenerServesNothingElse(t *testing.T) {
 func TestPprofServerHasNoWriteTimeout(t *testing.T) {
 	srv, _ := servePprofForTest(t)
 
-	if got := srv.pprofServer.WriteTimeout; got != 0 {
+	pprofSrv := srv.pprofServer.Load()
+	if got := pprofSrv.WriteTimeout; got != 0 {
 		t.Errorf("WriteTimeout is %v; a CPU profile longer than that comes back truncated", got)
 	}
-	if srv.pprofServer.ReadHeaderTimeout == 0 {
-		t.Error("ReadHeaderTimeout is unset; an idle connection would hold a slot indefinitely")
+	if pprofSrv.ReadHeaderTimeout == 0 {
+		t.Error("ReadHeaderTimeout is unset; a stalled client would hold a connection open indefinitely")
 	}
 }
 
@@ -195,29 +196,54 @@ func TestPprofCPUProfileOutlastsAShortDeadline(t *testing.T) {
 	}
 }
 
-// A non-loopback bind is allowed but is the case the warning exists for;
-// a loopback one must not warn. Both answers come from the bound
-// listener, because that is the only thing that knows what the
-// configured string resolved to.
-func TestListenerIsLoopback(t *testing.T) {
-	loopback, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+// The warning exists for a profiler anyone can reach, so what counts as
+// loopback has to match htcondordb's capi/pprof.go rule: a host that
+// does not parse as an IP is not loopback, because "probably fine" is
+// not the answer this question wants.
+func TestIsLoopbackAddr(t *testing.T) {
+	cases := []struct {
+		addr string
+		want bool
+		why  string
+	}{
+		{"127.0.0.1:6060", true, "the address the documentation tells operators to use"},
+		{"[::1]:6060", true, "IPv6 loopback"},
+		{":6060", false, "every interface, which is the spelling reached for by habit"},
+		{"0.0.0.0:6060", false, "every interface, spelled out"},
+		{"192.0.2.10:6060", false, "a routable address"},
+		{"localhost:6060", false, "a name, not an IP: resolution is not this function's job"},
+		{"6060", false, "no host and port at all"},
+		{"", false, "nothing configured"},
+	}
+	for _, c := range cases {
+		if got := isLoopbackAddr(c.addr); got != c.want {
+			t.Errorf("isLoopbackAddr(%q) = %v, want %v -- %s", c.addr, got, c.want, c.why)
+		}
+	}
+}
+
+// ...and the address it is asked about is the bound one, so an operator
+// who wrote "localhost:6060" is not warned about a profiler that is in
+// fact on loopback.
+func TestLoopbackIsJudgedOnTheBoundAddress(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "localhost:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer func() { _ = loopback.Close() }()
-	if !listenerIsLoopback(loopback) {
-		t.Error("127.0.0.1 is not reported as loopback")
+	defer func() { _ = ln.Close() }()
+
+	if !isLoopbackAddr(safeListenerAddr(ln)) {
+		t.Errorf("%q bound from \"localhost:0\" is not reported as loopback", safeListenerAddr(ln))
 	}
 
-	// ":0" binds every interface, which is the spelling an operator
-	// reaches for by habit and the one that must warn.
 	//nolint:gosec // G102: binding every interface is exactly the case under test
 	wildcard, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", ":0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	defer func() { _ = wildcard.Close() }()
-	if listenerIsLoopback(wildcard) {
-		t.Error(`":0" binds every interface but is reported as loopback`)
+
+	if isLoopbackAddr(safeListenerAddr(wildcard)) {
+		t.Errorf("%q bound from \":0\" is reported as loopback", safeListenerAddr(wildcard))
 	}
 }

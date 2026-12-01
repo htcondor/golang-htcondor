@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -47,7 +48,10 @@ type Server struct {
 	// pprofServer serves Go's profiling endpoints on a listener of its
 	// own when the operator named an address for them. Nil otherwise,
 	// which is the default: the endpoints exist only when asked for.
-	pprofServer *http.Server
+	//
+	// Atomic because ServePprofListener is called in a goroutine and so
+	// stores this from one, while Shutdown reads it from another.
+	pprofServer atomic.Pointer[http.Server]
 }
 
 // Config holds server configuration
@@ -1194,13 +1198,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			s.logger.Error(logging.DestinationHTTP, "Failed to shut down the MCP listener", "error", err)
 		}
 	}
-	if s.pprofServer != nil {
+	if pprofSrv := s.pprofServer.Load(); pprofSrv != nil {
 		// Shutdown waits for in-flight responses, and a CPU profile or
 		// a trace is an in-flight response that runs for its whole
 		// sampling window. ctx carries the caller's deadline, so a
 		// profile still running when it expires is abandoned rather
 		// than holding the daemon open.
-		if err := s.pprofServer.Shutdown(ctx); err != nil {
+		if err := pprofSrv.Shutdown(ctx); err != nil {
 			s.logger.Error(logging.DestinationHTTP, "Failed to shut down the pprof listener", "error", err)
 		}
 	}
