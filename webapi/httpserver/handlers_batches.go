@@ -448,7 +448,15 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 		return nil, err
 	}
 	s.logger.Debug(logging.DestinationHTTP, "batch resolved", "id", id, "kind", ident.Kind, "batch", ident.ID, "in", source, "from", from)
-	return s.batchCache().get(ctx, batchScope, func(computeCtx context.Context) (*batchSnapshot, error) {
+	// Whether the mirror may answer this caller is part of the key: the
+	// computation reads the mirror only for a caller the schedd accepts
+	// at READ, so a snapshot computed for one is not handed to a caller
+	// who fails that check, nor the reverse.
+	key := batchScope + "|schedd-only"
+	if s.mirrorAllowed(ctx, r) == nil {
+		key = batchScope + "|mirror"
+	}
+	return s.batchCache().get(ctx, key, func(computeCtx context.Context) (*batchSnapshot, error) {
 		// Present only when the cache had no fresh answer.
 		computeCtx, span := startSpan(computeCtx, "batch.compute")
 		defer span.End()

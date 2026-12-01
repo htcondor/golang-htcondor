@@ -529,6 +529,13 @@ func (s *Handler) handleUtilizationForJob(w http.ResponseWriter, r *http.Request
 	key, name, program := utilization.WorkflowOf(&j)
 	resp := UtilizationForJob{JobID: jobID, Key: key, Name: name, Executable: program, Owner: j.Owner}
 	cacheKey := htcondor.GetAuthenticatedUserFromContext(ctx) + "|" + j.Owner + "|" + key
+	// Whether the mirror may answer is part of the key, as for the batch
+	// cache: the read below consults it only for a verified caller.
+	if s.mirrorAllowed(ctx, r) == nil {
+		cacheKey += "|mirror"
+	} else {
+		cacheKey += "|schedd-only"
+	}
 	has, err := s.workflowHistory().get(ctx, cacheKey, func(computeCtx context.Context) (*bool, error) {
 		return s.workflowHasHistory(computeCtx, r, j.Owner, key)
 	})
