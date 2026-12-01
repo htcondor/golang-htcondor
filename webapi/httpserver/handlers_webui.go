@@ -15,6 +15,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
 
@@ -474,6 +475,7 @@ func (s *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	// The tiles are one aggregate against a mirror, so they do not wait
 	// on the panels. See countsFromMirror. Only for a caller the schedd
 	// accepts at READ; see mirrorReadVerified.
+	ctx = dbmirror.WithFallbackScope(ctx)
 	allowed := s.mirrorAllowed(ctx, r)
 	{
 		snap, merr := s.countsFromMirror(ctx, checkedCaller(allowed == nil), owner, ownedByMe)
@@ -618,6 +620,7 @@ func (s *Handler) handleDashboardActivity(w http.ResponseWriter, r *http.Request
 		ownedByMe = true
 	}
 
+	ctx = dbmirror.WithFallbackScope(ctx)
 	allowed := s.mirrorAllowed(ctx, r)
 	{
 		snap, merr := s.activityFromMirror(ctx, checkedCaller(allowed == nil), owner, ownedByMe)

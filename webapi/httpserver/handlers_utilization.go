@@ -434,6 +434,7 @@ const scheddEnteredHistory = `ifThenElse(isUndefined(EnteredHistoryTime), ` +
 // segments outside the window while an ifThenElse would scan the entire
 // archive. The schedd has no such index, and needs the fallback.
 func (s *Handler) utilizationJobs(ctx context.Context, scope string, since int64, limit int, mirror bool) (*utilization.Grouped, bool, utilizationTiming, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	mirrorConstraint, scheddConstraint := utilizationWindow(scope, since)
 	jobs, truncated, t, err := s.utilizationFromMirror(ctx, checkedCaller(mirror), mirrorConstraint, limit)
 	if err == nil {

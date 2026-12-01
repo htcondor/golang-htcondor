@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -46,9 +45,10 @@ import (
 //
 // The mirror's reads are traced by the dbrpc client; the schedd's read
 // is traced as span, so a trace shows which store answered.
-func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, opts htcondor.QueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
+func (s *Handler) readQueue(ctx context.Context, caller mirrorCaller, scope string, opts htcondor.QueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	limit := opts.ApplyDefaults().Limit
-	if ads, err := s.mirrorQueue(ctx, r, scope, opts.Projection, limit, span); err == nil {
+	if ads, err := s.mirrorQueue(ctx, caller, scope, opts.Projection, limit, span); err == nil {
 		return ads, fromMirror, nil
 	} else if s.dbMirror.Enabled() {
 		s.logger.Debug(logging.DestinationHTTP, "queue read: the mirror could not answer; asking the schedd",
@@ -65,11 +65,13 @@ func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, 
 
 // mirrorQueue is readQueue's mirror read, named for its schedd span. A
 // non-nil error says why the mirror did not answer.
-func (s *Handler) mirrorQueue(ctx context.Context, r *http.Request, scope string, projection []string, limit int, span string) ([]*classad.ClassAd, error) {
-	rd := mirrorRead{Name: readName(span), Table: "jobs", Fresh: freshQueue, Caller: requestCaller(r), Fallback: true}
+func (s *Handler) mirrorQueue(ctx context.Context, caller mirrorCaller, scope string, projection []string, limit int, span string) ([]*classad.ClassAd, error) {
+	rd := mirrorRead{Name: readName(span), Table: "jobs", Fresh: freshQueue, Caller: caller, Fallback: true}
+	if !caller.consults() {
+		return nil, errors.New("this read stays on the schedd")
+	}
 	if limit <= 0 {
-		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
-			"an unlimited read stays on the schedd").Note)
+		return nil, errors.New(s.skipMirror(ctx, rd, "an unlimited read stays on the schedd").Note)
 	}
 	if slices.Equal(projection, []string{"*"}) {
 		projection = nil

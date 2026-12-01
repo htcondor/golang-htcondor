@@ -47,21 +47,22 @@ func (s *Server) dbClient(ctx context.Context) (*dbrpc.Client, func(), *dbmirror
 // served from the mirror, on the same metrics and spans as the HTTP API
 // server's own (dbmirror.Locator.Record). read names the read and is a
 // constant per call site; d is a decline or the outcome of the read, not
-// a permission to try.
-func (s *Server) recordMirror(ctx context.Context, read, table string, d dbmirror.Decision) {
+// a permission to try. fallback says a decline sends the read to the
+// schedd, under ctx's fallback scope.
+func (s *Server) recordMirror(ctx context.Context, read, table string, d dbmirror.Decision, fallback bool) {
 	if s.dbMirror != nil {
-		s.dbMirror.Record(ctx, read, table, d)
+		s.dbMirror.Record(ctx, read, table, d, fallback)
 	}
 }
 
-// recordMirrorResult records the outcome of an explicit htcondordb tool's
-// read, which has no schedd to fall back to: served, or query_failed.
-func (s *Server) recordMirrorResult(ctx context.Context, read, table string, err error) {
+// recordMirrorResult records the outcome of a read made once the mirror
+// was dialed: served, or query_failed.
+func (s *Server) recordMirrorResult(ctx context.Context, read, table string, err error, fallback bool) {
 	d := dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed}
 	if err != nil {
 		d = decline(dbmirror.ReasonQueryFailed, err.Error())
 	}
-	s.recordMirror(ctx, read, table, d)
+	s.recordMirror(ctx, read, table, d, fallback)
 }
 
 // mirrorTableLabel is table as a metric label: the caller names it, so
@@ -121,7 +122,7 @@ func (s *Server) toolQueryHistoryDB(ctx context.Context, args map[string]interfa
 		return nil, err
 	}
 	defer closer()
-	defer func() { s.recordMirrorResult(ctx, "mcp.query_history_db", historyArchiveTable, err) }()
+	defer func() { s.recordMirrorResult(ctx, "mcp.query_history_db", historyArchiveTable, err, false) }()
 
 	rows, hasMore, err := queryHistoryArchive(ctx, dbc, constraint, projection, limit)
 	if err != nil {
@@ -154,7 +155,7 @@ func (s *Server) toolQueryJobsAsOf(ctx context.Context, args map[string]interfac
 		return nil, err
 	}
 	defer closer()
-	defer func() { s.recordMirrorResult(ctx, "mcp.query_jobs_as_of", "jobs", err) }()
+	defer func() { s.recordMirrorResult(ctx, "mcp.query_jobs_as_of", "jobs", err, false) }()
 	if !info.TimeTravelEnabled {
 		return nil, fmt.Errorf("this htcondordb database does not have time-travel enabled; cannot query historical state")
 	}
@@ -201,6 +202,7 @@ func (s *Server) toolAggregateJobs(ctx context.Context, args map[string]interfac
 		return nil, fmt.Errorf("group_by names %d attributes; at most %d are allowed", len(groupBy), maxAggregateGroupCols)
 	}
 
+	ctx = dbmirror.WithFallbackScope(ctx)
 	dbc, closer, info, err := s.dbClient(ctx)
 	if err != nil {
 		// No mirror. The schedd can group live jobs itself, which is
@@ -217,12 +219,12 @@ func (s *Server) toolAggregateJobs(ctx context.Context, args map[string]interfac
 			return nil, fmt.Errorf("aggregating %q needs an htcondordb mirror, which is not available: %w", table, err)
 		}
 		if s.htcondordbEnabled() {
-			s.recordMirror(ctx, "mcp.aggregate_jobs", table, decline(dbmirror.ReasonDialFailed, err.Error()))
+			s.recordMirror(ctx, "mcp.aggregate_jobs", table, decline(dbmirror.ReasonDialFailed, err.Error()), true)
 		}
 		return s.aggregateJobsFromSchedd(ctx, constraint, groupBy, scope)
 	}
 	defer closer()
-	defer func() { s.recordMirrorResult(ctx, "mcp.aggregate_jobs", mirrorTableLabel(table), err) }()
+	defer func() { s.recordMirrorResult(ctx, "mcp.aggregate_jobs", mirrorTableLabel(table), err, false) }()
 
 	aggRows, err := aggregateMirrorTable(ctx, dbc, table, constraint, groupBy, []dbrpc.AggSpec{{Func: dbrpc.AggCount, Arg: "*"}})
 	if err != nil {

@@ -66,6 +66,7 @@ func (h handlerIssueSource) mirrorRows(ctx context.Context, read, table string, 
 }
 
 func (h handlerIssueSource) JobAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	if ads, err := h.mirrorRows(ctx, "issues.queue", "jobs", freshQueue, constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	} else if h.s.dbMirror.Enabled() {
@@ -82,6 +83,7 @@ func (h handlerIssueSource) JobAds(ctx context.Context, constraint string, proje
 }
 
 func (h handlerIssueSource) EpochAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	if ads, err := h.mirrorRows(ctx, "issues.epochs", "epoch_history", freshEpochs, constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	} else if h.s.dbMirror.Enabled() {

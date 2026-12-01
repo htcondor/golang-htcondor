@@ -2107,9 +2107,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// and the MCP server's mirror reads, made through the same Locator,
 	// on the same metrics as this server's (read_stats.go).
 	observeScheddReads()
-	h.dbMirror.SetRecorder(func(ctx context.Context, read, table string, d dbmirror.Decision) {
-		h.countMirrorOutcome(ctx, read, table, d, true)
-	})
+	h.dbMirror.SetRecorder(h.countMirrorOutcome)
 	h.toolStats = usagestats.New(usagestats.MCPSpec())
 	// REST counting is on unless an operator turns it off. Left nil,
 	// every path that touches it is a no-op -- the middleware records
@@ -3500,7 +3498,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	h.setupRoutes()
 
 	// Background work counts its reads as such (read_stats.go).
-	ctx = withReadState(ctx, &readState{metrics: h.httpMetricsState, route: routeBackground, background: true})
+	ctx = withReadState(ctx, &readState{metrics: h.httpMetricsState, route: routeBackground})
 	h.ctx, h.cancelFunc = context.WithCancel(ctx) //nolint:gosec // G118: cancelFunc is stored and called during shutdown
 
 	// Rescan the site-app bundle directory until shutdown, so dropping

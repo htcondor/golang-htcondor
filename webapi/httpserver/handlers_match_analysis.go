@@ -9,6 +9,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/matchanalyzer"
 )
 
@@ -133,6 +134,7 @@ func (s *Handler) handleJobMatchAnalysis(w http.ResponseWriter, r *http.Request,
 	source := r.URL.Query().Get("source")
 	projection := []string{"ClusterId", "ProcId", "Requirements", "Owner"}
 	var jobAds []*classad.ClassAd
+	ctx = dbmirror.WithFallbackScope(ctx)
 	switch source {
 	case "", "live":
 		jobAds, _, err = s.scheddFor(ctx).QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{

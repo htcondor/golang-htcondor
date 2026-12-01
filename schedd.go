@@ -2,6 +2,7 @@ package htcondor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -122,6 +123,9 @@ func (s *Schedd) Address() string {
 //
 // Deprecated: Use QueryWithOptions for pagination and default limits/projections
 func (s *Schedd) Query(ctx context.Context, constraint string, projection []string) ([]*classad.ClassAd, error) {
+	if s == nil {
+		return nil, ErrNoSchedd
+	}
 	// Build opts with projection
 	opts := &QueryOptions{
 		Projection: projection,
@@ -129,10 +133,18 @@ func (s *Schedd) Query(ctx context.Context, constraint string, projection []stri
 	return s.queryWithAuth(ctx, constraint, false, opts)
 }
 
+// ErrNoSchedd is returned by a read made through a nil *Schedd: a caller
+// holding no schedd -- one not yet located, or a server whose schedd is
+// reached some other way -- gets an error rather than a panic.
+var ErrNoSchedd = errors.New("no schedd to query")
+
 // QueryWithOptions queries the schedd for job advertisements with pagination and limits
 // opts specifies query options including limit, projection, and pagination
 // Returns the matching job ads and pagination info
 func (s *Schedd) QueryWithOptions(ctx context.Context, constraint string, opts *QueryOptions) ([]*classad.ClassAd, *PageInfo, error) {
+	if s == nil {
+		return nil, nil, ErrNoSchedd
+	}
 	// Apply defaults if opts is nil
 	if opts == nil {
 		opts = &QueryOptions{}
@@ -201,6 +213,9 @@ func (s *Schedd) QueryStream(ctx context.Context, constraint string, projection 
 // before the request was sent (e.g., invalid parameters, rate limit exceeded).
 // This method supports server-side limits for better performance
 func (s *Schedd) QueryStreamWithOptions(ctx context.Context, constraint string, opts *QueryOptions, streamOpts *StreamOptions) (<-chan JobAdResult, error) {
+	if s == nil {
+		return nil, ErrNoSchedd
+	}
 	// Apply stream defaults
 	streamOptsApplied := streamOpts.ApplyStreamDefaults()
 

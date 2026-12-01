@@ -478,7 +478,7 @@ func (s *Handler) queryInteractiveTerminalAds(ctx context.Context, r *http.Reque
 	if err != nil {
 		return nil, err
 	}
-	ads, from, err := s.readQueue(ctx, r, scope, htcondor.QueryOptions{
+	ads, from, err := s.readQueue(ctx, requestCaller(r), scope, htcondor.QueryOptions{
 		Limit:      interactiveListLimit,
 		Projection: interactiveTerminalAttrs,
 		FetchOpts:  htcondor.FetchMyJobs,

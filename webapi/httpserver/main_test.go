@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
 // TestMain runs the unit suite with unclassified contexts refused at the
@@ -20,5 +21,8 @@ import (
 func TestMain(m *testing.M) {
 	htcondor.SetUnmarkedOriginPolicy(testOriginPolicy)
 	installTestSetupSeams()
+	// A mirror read that falls back to the schedd outside a fallback
+	// scope fails the test that reaches it (dbmirror.WithFallbackScope).
+	dbmirror.RequireFallbackScopes(true)
 	os.Exit(m.Run())
 }

@@ -41,6 +41,11 @@ type watchSource struct {
 	// table: the feed answers sooner and without an archive, the archive
 	// answers for anything the feed missed or evicted.
 	feed *jobwatch.Feed
+	// queueRule is the queue read's freshness rule; zero is freshQueue,
+	// which production uses. A test whose mirror is seeded by hand rather
+	// than synced from a schedd -- so it advertises no queue sync -- sets
+	// freshUnchecked to exercise what comes after the gate.
+	queueRule mirrorFreshness
 }
 
 // Queue returns one owner's jobs.
@@ -56,6 +61,7 @@ type watchSource struct {
 // truncated read would report a running cluster as done.
 func (s watchSource) Queue(ctx context.Context, owner string, attrs []string, limit int,
 	yield func(*classad.ClassAd)) (bool, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	constraint := fmt.Sprintf("Owner == %s", classadStringLit(owner))
 
 	// One past the limit, so "there were more" is detected rather than
@@ -73,6 +79,9 @@ func (s watchSource) Queue(ctx context.Context, owner string, attrs []string, li
 	// schedd -- missing a job submitted since its last sync -- would
 	// report that job finished.
 	queueRead := mirrorRead{Name: "jobwatch.queue", Table: "jobs", Fresh: freshQueue, Caller: serviceCaller(), Fallback: true}
+	if s.queueRule != 0 {
+		queueRead.Fresh = s.queueRule
+	}
 	if err := s.streamMirror(ctx, queueRead, constraint, attrs, limit+1, count); err == nil {
 		return seen > limit, nil
 	} else if s.h.dbMirror.Enabled() {

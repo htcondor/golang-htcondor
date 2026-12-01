@@ -36,6 +36,9 @@ func (s *Schedd) QueryHistory(ctx context.Context, constraint string, projection
 // opts specifies query options including source type, limit, and projection
 // Returns the matching history ads
 func (s *Schedd) QueryHistoryWithOptions(ctx context.Context, constraint string, opts *HistoryQueryOptions) ([]*classad.ClassAd, error) {
+	if s == nil {
+		return nil, ErrNoSchedd
+	}
 	return s.historyEndpoint().queryWithOptions(ctx, constraint, opts)
 }
 
@@ -50,5 +53,8 @@ type HistoryAdResult struct {
 // before the request was sent (e.g., invalid parameters, connection failure).
 // The channel will be closed when all ads have been sent or an error occurs during streaming.
 func (s *Schedd) QueryHistoryStream(ctx context.Context, constraint string, opts *HistoryQueryOptions, streamOpts *StreamOptions) (<-chan HistoryAdResult, error) {
+	if s == nil {
+		return nil, ErrNoSchedd
+	}
 	return s.historyEndpoint().queryStream(ctx, constraint, opts, streamOpts)
 }
