@@ -311,6 +311,19 @@ func (s *Handler) handleHistoryQuery(w http.ResponseWriter, r *http.Request, bas
 			return
 		}
 	}
+	// Run instances and transfer records likewise, from the mirror's
+	// epoch_history: the schedd's answer is a backwards scan of its epoch
+	// file, which is most of a job page's wait.
+	if baseOpts.Source == htcondor.HistorySourceJobEpoch || baseOpts.Source == htcondor.HistorySourceTransfer {
+		served, decision := s.epochsFromMirror(ctx, w, r, constraint, opts, scanLimitExplicit,
+			htcondor.GetAuthenticatedUserFromContext(ctx))
+		if served {
+			return
+		}
+		if s.mirrorRequiredError(w, decision) {
+			return
+		}
+	}
 
 	// Decide whether to use streaming based on stream_results parameter
 	useStreaming := streamResults

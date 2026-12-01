@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/PelicanPlatform/classad/dbrpc"
 
@@ -162,6 +163,94 @@ func (s *Handler) historyFromMirror(ctx context.Context, w http.ResponseWriter, 
 	// constraint. A window on QDate or another job time is restated on
 	// EnteredHistoryTime, which the archive can prune on.
 	return s.streamMirrorRows(w, m, dbmirror.WithHistoryFloor(constraint), opts.Projection, opts.Limit,
+		"ads", dbmirror.Provenance(m.Info, d.Note), nil)
+}
+
+// epochTable is the mirror's per-run-instance archive: every record of
+// the schedd's JOB_EPOCH_HISTORY file, of every kind, in the order the
+// schedd wrote them.
+const epochTable = "epoch_history"
+
+// epochRecordTypes is the EpochAdType values a read of source selects,
+// as the schedd selects them from its epoch file: run instances (EPOCH)
+// for the epoch source, whatever the condor_history helper defaults to
+// with no -type; the transfer records for the transfer source, all three
+// unless transferTypes names some. The schedd selects by the record's
+// banner; it also writes the banner's name into the record as
+// EpochAdType, which is what the mirror can select on.
+func epochRecordTypes(source htcondor.HistoryRecordSource, transferTypes []htcondor.TransferType) []string {
+	if source != htcondor.HistorySourceTransfer {
+		return []string{"EPOCH"}
+	}
+	if len(transferTypes) == 0 {
+		return []string{"INPUT", "OUTPUT", "CHECKPOINT"}
+	}
+	out := make([]string, 0, len(transferTypes))
+	for _, t := range transferTypes {
+		out = append(out, string(t))
+	}
+	return out
+}
+
+// epochTypeClause is the constraint selecting records of types.
+func epochTypeClause(types []string) string {
+	terms := make([]string, 0, len(types))
+	for _, t := range types {
+		terms = append(terms, "EpochAdType == "+classadStringLit(t))
+	}
+	return strings.Join(terms, " || ")
+}
+
+// epochsFromMirror tries to serve a run-instance or transfer listing
+// (GET /api/v1/jobs/epochs, /jobs/transfers) from the mirror's
+// epoch_history archive, writing the response itself. constraint arrives
+// confined if the request was confined; actor is the identity the schedd
+// attributes to the caller, and the request must pass the gate's
+// read-verification, as for historyFromMirror.
+//
+// The archive streams newest first, the order of the schedd's backwards
+// scan of its epoch file, with the limit pushed down; the
+// before_cluster/before_proc cursor rides in the constraint. Anything the
+// archive cannot reproduce stays on the schedd, as a query-shape decline:
+// a 'since' stop-scan, an explicit scan_limit, a forward scan, and a
+// limit the mirror would cap -- unlimited, or above its ceiling.
+func (s *Handler) epochsFromMirror(ctx context.Context, w http.ResponseWriter, r *http.Request, constraint string,
+	opts *htcondor.HistoryQueryOptions, scanLimitExplicit bool, actor string) (bool, dbmirror.Decision) {
+	rd := mirrorRead{Name: "jobs.epochs", Table: epochTable, Fresh: freshEpochs, Caller: requestCaller(r), Fallback: true}
+	if opts.Source == htcondor.HistorySourceTransfer {
+		rd.Name = "jobs.transfers"
+	}
+	if actor == "" {
+		// The schedd attributes this request to no one.
+		rd.Caller = checkedCaller(false)
+	}
+	effLimit := dbmirror.ClampLimit(opts.Limit, dbmirror.Projected(normalizeMirrorProjection(opts.Projection)))
+	shape := ""
+	switch {
+	case opts.Since != "":
+		shape = "query uses a 'since' stop-scan the mirror cannot reproduce"
+	case scanLimitExplicit && opts.ScanLimit > 0:
+		shape = "query sets scan_limit (a schedd scan budget)"
+	case !opts.Backwards:
+		shape = "query requests a forward scan; the mirror serves newest first only"
+	case opts.Limit <= 0 || opts.Limit > effLimit:
+		shape = fmt.Sprintf("the mirror answers at most %d records; a larger or unlimited read stays on the schedd", effLimit)
+	}
+	if shape != "" {
+		return false, s.skipMirror(ctx, rd, shape)
+	}
+	// Balanced, so the caller's constraint cannot escape the type clause
+	// ANDed beside it.
+	typed, err := andScope(epochTypeClause(epochRecordTypes(opts.Source, opts.TransferTypes)), constraint)
+	if err != nil {
+		return false, s.skipMirror(ctx, rd, fmt.Sprintf("constraint cannot be read by the mirror: %v", err))
+	}
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
+		return false, d
+	}
+	defer m.release()
+	return s.streamMirrorRows(w, m, typed, opts.Projection, opts.Limit,
 		"ads", dbmirror.Provenance(m.Info, d.Note), nil)
 }
 

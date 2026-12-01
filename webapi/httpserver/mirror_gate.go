@@ -222,9 +222,10 @@ func (h *Handler) mirrorCallerVerified(ctx context.Context, c mirrorCaller) bool
 }
 
 // skipMirror records a decline decided before openMirror is asked: a
-// query shape the mirror cannot serve, found by the caller.
-func (h *Handler) skipMirror(ctx context.Context, rd mirrorRead, reason dbmirror.Reason, note string) dbmirror.Decision {
-	return h.recordMirrorRead(ctx, rd, dbmirror.Decision{Reason: reason, Note: note})
+// query shape the mirror cannot serve (unsupported_query), found by the
+// caller.
+func (h *Handler) skipMirror(ctx context.Context, rd mirrorRead, note string) dbmirror.Decision {
+	return h.recordMirrorRead(ctx, rd, dbmirror.Decision{Reason: dbmirror.ReasonUnsupportedQuery, Note: note})
 }
 
 // Ctx is the context to read under, which places the read's spans under

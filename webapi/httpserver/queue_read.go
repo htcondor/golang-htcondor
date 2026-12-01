@@ -10,7 +10,6 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
-	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
 // readQueue reads the jobs in the queue that scope selects, for a page
@@ -68,8 +67,7 @@ func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, 
 func (s *Handler) mirrorQueue(ctx context.Context, r *http.Request, scope string, projection []string, limit int, span string) ([]*classad.ClassAd, error) {
 	rd := mirrorRead{Name: readName(span), Table: "jobs", Fresh: freshQueue, Caller: requestCaller(r), Fallback: true}
 	if limit <= 0 {
-		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
-			"an unlimited read stays on the schedd").Note)
+		return nil, errors.New(s.skipMirror(ctx, rd, "an unlimited read stays on the schedd").Note)
 	}
 	if slices.Equal(projection, []string{"*"}) {
 		projection = nil

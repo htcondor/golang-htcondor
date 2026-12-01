@@ -718,6 +718,14 @@
             },
             "description": "Array of history ClassAds (only present in non-streaming mode)"
           },
+          "source": {
+            "type": "string",
+            "description": "Which backend answered: \"htcondordb\" for the mirror, \"schedd\" (or absent) for the schedd."
+          },
+          "source_note": {
+            "type": "string",
+            "description": "Present when the mirror answered: which mirror, and how far behind it was."
+          },
           "total_returned": {
             "type": "integer",
             "description": "Number of records in this response; present when an htcondordb mirror answered."
@@ -4795,7 +4803,7 @@
     "/jobs/epochs": {
       "get": {
         "summary": "Query job epoch history",
-        "description": "Query the HTCondor schedd for job epoch records. Each job epoch represents a restart or execution attempt.",
+        "description": "Query job epoch records: one per execution attempt (EpochAdType EPOCH). Served from the schedd's epoch history file, or from a synchronized htcondordb mirror's epoch_history when its epoch sync is current and the schedd has accepted the caller at READ \u2014 the response's source field names which answered. A read with since, an explicit scan_limit, a forward scan, or an unlimited limit stays on the schedd.",
         "operationId": "queryJobEpochs",
         "parameters": [
           {
@@ -4922,7 +4930,7 @@
     "/jobs/transfers": {
       "get": {
         "summary": "Query transfer history",
-        "description": "Query the HTCondor schedd for file transfer history records.",
+        "description": "Query file transfer history records (EpochAdType INPUT, OUTPUT, CHECKPOINT). Served from the schedd's epoch history file, or from a synchronized htcondordb mirror's epoch_history under the same conditions as /jobs/epochs; the response's source field names which answered.",
         "operationId": "queryTransferHistory",
         "parameters": [
           {

@@ -79,12 +79,10 @@ func (s *Handler) mirrorHistory(ctx context.Context, r *http.Request, scope stri
 	rd := mirrorRead{Name: readName(span), Table: "history", Fresh: freshHistory, History: &gate,
 		Caller: requestCaller(r), Fallback: true}
 	if opts.Source != htcondor.HistorySourceJobHistory {
-		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
-			"only job history is read from the mirror").Note)
+		return nil, errors.New(s.skipMirror(ctx, rd, "only job history is read from the mirror").Note)
 	}
 	if opts.Limit <= 0 || opts.Limit > dbmirror.MaxLimit {
-		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
-			"an unlimited read, or one above the mirror's ceiling, stays on the schedd").Note)
+		return nil, errors.New(s.skipMirror(ctx, rd, "an unlimited read, or one above the mirror's ceiling, stays on the schedd").Note)
 	}
 	m, d := s.openMirror(ctx, rd)
 	if m == nil {

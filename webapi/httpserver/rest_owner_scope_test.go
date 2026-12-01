@@ -172,7 +172,7 @@ func TestRESTBearerReadIsOwnerScoped(t *testing.T) {
 	for _, tc := range []struct{ path, key string }{
 		{"/api/v1/jobs?owned_by_me=false&limit=*", "jobs"},
 		{"/api/v1/jobs/archive?owned_by_me=false", "ads"},
-		{"/api/v1/jobs/epochs?owned_by_me=false", "ads"},
+		{"/api/v1/jobs/epochs?owned_by_me=false&projection=ClusterId,ProcId,Owner", "ads"},
 	} {
 		if got := f.owners(t, tc.path, tc.key, bob); !slices.Equal(got, []string{"bob"}) {
 			t.Errorf("bob's bearer GET %s read owners %v, want [bob]", tc.path, got)
@@ -192,7 +192,7 @@ func TestRESTAdminBearerReadsEveryone(t *testing.T) {
 	for _, tc := range []struct{ path, key string }{
 		{"/api/v1/jobs?owned_by_me=false&limit=*", "jobs"},
 		{"/api/v1/jobs/archive", "ads"},
-		{"/api/v1/jobs/epochs", "ads"},
+		{"/api/v1/jobs/epochs?projection=ClusterId,ProcId,Owner", "ads"},
 	} {
 		if got := f.owners(t, tc.path, tc.key, root); !slices.Equal(got, []string{"alice", "bob"}) {
 			t.Errorf("admin bearer GET %s read owners %v, want both", tc.path, got)

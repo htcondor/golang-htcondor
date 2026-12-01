@@ -562,6 +562,11 @@ Freshness rules (shared with the MCP tools, in `webapi/dbmirror`):
 - **Archived jobs** tolerate 300s of lag, because history is append-only. A
   request using schedd-specific scan semantics (`since`, `scan_limit`, or a
   forward scan) stays on the schedd, the only backend that reproduces them.
+- **Run instances and transfers** (`/api/v1/jobs/epochs`, `/jobs/transfers`)
+  read the mirror's `epoch_history` when its epoch sync is caught up and within
+  300s, selecting records by `EpochAdType` as the schedd does (`EPOCH`, or the
+  transfer types). The same scan semantics stay on the schedd, and so does an
+  unlimited read or one above the mirror's ceiling.
 - Only **owner-scoped** reads are routed. The mirror connection authenticates as
   this daemon rather than as the caller, so the schedd's per-caller ACL is not
   behind it; confining the query to the caller's own records is what keeps
