@@ -22,6 +22,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -406,6 +407,9 @@ type Locator struct {
 	conns connPool
 	// dialHook replaces dialSession in tests.
 	dialHook func(ctx, connCtx context.Context, address, token string) (dbrpc.MsgConn, map[string]string, error)
+
+	// recorder is where Record reports; see SetRecorder.
+	recorder atomic.Pointer[Recorder]
 }
 
 // NewLocator returns a Locator with default options.

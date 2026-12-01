@@ -471,17 +471,20 @@ func (s *Handler) readBatch(ctx context.Context, r *http.Request, id int64) (*ba
 // mirror's history before the schedd's. Every read is confined to scope,
 // the caller's.
 func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope string, projection []string) (ad *classad.ClassAd, source, from string, err error) {
-	mirrorOK := s.mirrorAllowed(ctx, r) == nil
+	caller := s.mirrorCallerFor(ctx, r)
+	queueRead := mirrorRead{Name: "batch.find_job", Table: "jobs", Fresh: freshQueue, Caller: caller, Fallback: true}
+	historyRead := mirrorRead{Name: "batch.find_job", Table: "history", Fresh: freshHistory, Caller: caller, Fallback: true}
 	mirrorProj := projection
 	if slices.Equal(projection, []string{"*"}) {
 		mirrorProj = nil
 	}
 	askedHistory := false
-	if mirrorOK && s.mirrorQueueFresh(ctx) {
-		if found, ok := s.mirrorJob(ctx, "jobs", scope, mirrorProj); ok {
-			return found, sourceQueue, fromMirror, nil
-		}
-		if found, ok := s.mirrorJob(ctx, "history", scope, mirrorProj); ok {
+	found, ok, answered := s.mirrorJob(ctx, queueRead, scope, mirrorProj)
+	if ok {
+		return found, sourceQueue, fromMirror, nil
+	}
+	if answered {
+		if found, ok, _ := s.mirrorJob(ctx, historyRead, scope, mirrorProj); ok {
 			return found, sourceHistory, fromMirror, nil
 		}
 		askedHistory = true
@@ -495,8 +498,8 @@ func (s *Handler) findBatchJob(ctx context.Context, r *http.Request, scope strin
 	if len(ads) > 0 {
 		return ads[0], sourceQueue, fromSchedd, nil
 	}
-	if mirrorOK && !askedHistory {
-		if found, ok := s.mirrorJob(ctx, "history", scope, mirrorProj); ok {
+	if !askedHistory {
+		if found, ok, _ := s.mirrorJob(ctx, historyRead, scope, mirrorProj); ok {
 			return found, sourceHistory, fromMirror, nil
 		}
 	}
@@ -728,8 +731,8 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 		dec = newBatchDecoder()
 		n, truncated = 0, false
 	}
-	if s.mirrorAllowed(ctx, r) == nil {
-		err := s.batchMirrorHistory(ctx, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), reset,
+	{
+		err := s.batchMirrorHistory(ctx, requestCaller(r), fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), reset,
 			func(row []byte) bool {
 				if !take() {
 					return false
@@ -753,7 +756,9 @@ func (s *Handler) readBatchHistory(ctx context.Context, r *http.Request, scope s
 		// asked of the schedd, rather than shown as the batch's history
 		// with an error beside it.
 		reset()
-		s.logger.Debug(logging.DestinationHTTP, "batch history: the mirror could not answer", "error", err)
+		if s.dbMirror.Enabled() {
+			s.logger.Debug(logging.DestinationHTTP, "batch history: the mirror could not answer", "error", err)
+		}
 	}
 	hctx, span := startScheddSpan(ctx, "schedd.query_history", batchHistoryLimit+1)
 	results, err := s.getSchedd().QueryHistoryStream(hctx, fmt.Sprintf("(%s) && %s >= %d", scope, scheddEnteredHistory, since),
@@ -805,20 +810,20 @@ func finishDecode(ctx context.Context, dec *batchDecoder) []batchRecord {
 // constraint, newest first, if the mirror may answer: to wireRow as
 // wire-form rows where the mirror serves them, otherwise to textRow as
 // old-ClassAd text.
-func (s *Handler) batchMirrorHistory(ctx context.Context, constraint string, reset func(),
+func (s *Handler) batchMirrorHistory(ctx context.Context, caller mirrorCaller, constraint string, reset func(),
 	wireRow func([]byte) bool, textRow func(string) bool) error {
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		return err
-	}
-	if d := dbmirror.HistoryDecision(info, &htcondor.HistoryQueryOptions{Backwards: true}); !d.Use {
+	m, d := s.openMirror(ctx, mirrorRead{Name: "batch.history", Table: "history", Fresh: freshHistory,
+		Caller: caller, Fallback: true})
+	if m == nil {
 		return errors.New(d.Note)
 	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return err
-	}
-	defer closer()
+	defer m.release()
+	return m.result(batchMirrorHistoryRows(m.Ctx(), m.DB, constraint, reset, wireRow, textRow))
+}
+
+// batchMirrorHistoryRows is batchMirrorHistory's read.
+func batchMirrorHistoryRows(ctx context.Context, dbc *dbrpc.Client, constraint string, reset func(),
+	wireRow func([]byte) bool, textRow func(string) bool) error {
 	// batchProjection carries utilization.Projection(), and the records go to
 	// utilization.JobReader -- the same evaluator the Utilization page feeds,
 	// which has always read these with the closure. Both reads below return
@@ -827,7 +832,7 @@ func (s *Handler) batchMirrorHistory(ctx context.Context, constraint string, res
 	// Wire rows first: the text read renders every record to text on the
 	// mirror and parses it back here. A mirror that cannot serve them says
 	// so before any row, so there is nothing to reset.
-	err = dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, batchProjection, batchHistoryLimit+1, wireRow)
+	err := dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, batchProjection, batchHistoryLimit+1, wireRow)
 	if !errors.Is(err, dbrpc.ErrRawWireUnsupported) {
 		return err
 	}

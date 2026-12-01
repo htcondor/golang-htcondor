@@ -40,7 +40,7 @@ const htcondorScope = "github.com/htcondor/golang-htcondor/tracehook"
 // check.
 func HTCondorHooks() *tracehook.Hooks {
 	return &tracehook.Hooks{
-		Command:      traceCEDARCommand,
+		Command:      traceAndObserveCommand,
 		TraceContext: CEDARTraceContext,
 		QueueOp:      traceQueueOp,
 		Transfer:     traceTransfer,

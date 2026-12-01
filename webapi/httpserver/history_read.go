@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
 
@@ -18,7 +19,7 @@ import (
 // schedd. from says which answered (fromMirror, fromSchedd).
 //
 // It is readQueue for completed jobs. The mirror answers when the caller
-// may be answered from it (mirrorAllowed; r is the request, and a nil r
+// may be answered from it (the gate's caller check; r is the request, and a nil r
 // keeps the read on the schedd) and HistoryDecision finds its history
 // gap-free and inside the staleness tolerance. The read is
 // dbmirror.ReadNewestHistory, the same one MCP's query_job_archive makes:
@@ -51,8 +52,8 @@ import (
 // query_job_archive, so a caller that evaluates a projected expression
 // over an attribute it did not project wants mirrorJob instead.
 func (s *Handler) readHistory(ctx context.Context, r *http.Request, scope string, opts htcondor.HistoryQueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
-	if r != nil && s.multi == nil && s.mirrorAllowed(ctx, r) == nil {
-		ads, err := s.mirrorHistory(ctx, scope, opts)
+	if r != nil {
+		ads, err := s.mirrorHistory(ctx, r, scope, opts, span)
 		if err == nil {
 			return ads, fromMirror, nil
 		}
@@ -68,37 +69,39 @@ func (s *Handler) readHistory(ctx context.Context, r *http.Request, scope string
 	return ads, fromSchedd, nil
 }
 
-// mirrorHistory is readHistory's mirror read. A non-nil error says why
-// the mirror did not answer.
-func (s *Handler) mirrorHistory(ctx context.Context, scope string, opts htcondor.HistoryQueryOptions) ([]*classad.ClassAd, error) {
-	if opts.Source != htcondor.HistorySourceJobHistory {
-		return nil, errors.New("only job history is read from the mirror")
-	}
-	if opts.Limit <= 0 || opts.Limit > dbmirror.MaxLimit {
-		return nil, errors.New("an unlimited read, or one above the mirror's ceiling, stays on the schedd")
-	}
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		return nil, err
-	}
+// mirrorHistory is readHistory's mirror read, named for its schedd span.
+// A non-nil error says why the mirror did not answer.
+func (s *Handler) mirrorHistory(ctx context.Context, r *http.Request, scope string, opts htcondor.HistoryQueryOptions, span string) ([]*classad.ClassAd, error) {
 	// The scan budget is the schedd's; the rest of opts is what the mirror
 	// must be able to reproduce.
 	gate := opts
 	gate.ScanLimit = 0
-	if d := dbmirror.HistoryDecision(info, &gate); !d.Use {
-		s.recordMirror("history", d)
+	rd := mirrorRead{Name: readName(span), Table: "history", Fresh: freshHistory, History: &gate,
+		Caller: requestCaller(r), Fallback: true}
+	if opts.Source != htcondor.HistorySourceJobHistory {
+		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
+			"only job history is read from the mirror").Note)
+	}
+	if opts.Limit <= 0 || opts.Limit > dbmirror.MaxLimit {
+		return nil, errors.New(s.skipMirror(ctx, rd, dbmirror.ReasonUnsupportedQuery,
+			"an unlimited read, or one above the mirror's ceiling, stays on the schedd").Note)
+	}
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
 		return nil, errors.New(d.Note)
 	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonDialFailed, Note: err.Error()})
-		return nil, err
-	}
-	defer closer()
-	ads, _, d := dbmirror.ReadNewestHistory(ctx, dbc, scope, normalizeMirrorProjection(opts.Projection), opts.Limit)
-	s.recordMirror("history", d)
+	defer m.release()
+	ads, _, d := dbmirror.ReadNewestHistory(m.Ctx(), m.DB, scope, normalizeMirrorProjection(opts.Projection), opts.Limit)
+	m.finish(d)
 	if !d.Use {
 		return nil, errors.New(d.Note)
 	}
 	return ads, nil
+}
+
+// readName is the read name for a read whose schedd span is span:
+// "schedd.query_apps" is "query_apps". The span names are constants at
+// their call sites, so the read names are too.
+func readName(span string) string {
+	return strings.TrimPrefix(span, "schedd.")
 }

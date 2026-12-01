@@ -517,12 +517,30 @@ export interface DBMirrorTest {
   total_millis: number;
 }
 
+// DBMirrorStoreReads is one route and read's job and history reads, by
+// the store that answered them, counted where each store is called. A
+// schedd read whose `read` is "unrouted" came from a path that does not
+// consult the mirror.
+export interface DBMirrorStoreReads {
+  route: string;
+  read: string;
+  mirror: number;
+  schedd: number;
+}
+
+// served_total and declined_total count routing decisions. A decline is
+// not a schedd read: it may fall back to the schedd, fail, or go
+// without, and most schedd reads never consult routing. `reads` is what
+// each store answered.
 export interface DBMirrorStatus {
   enabled: boolean;
   health?: DBMirrorHealth;
   routing?: DBMirrorRoutingCount[];
   served_total: number;
   declined_total: number;
+  reads?: DBMirrorStoreReads[];
+  mirror_reads_total?: number;
+  schedd_reads_total?: number;
 }
 
 // --- Placement (condor_placementd) ---

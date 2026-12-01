@@ -190,11 +190,11 @@ func seedHistory(ctx context.Context, t *testing.T, dbc *dbrpc.Client, owner str
 // arrives, not about what they contain, so the assertions below stay
 // whole-page.
 func (s *Handler) dashboardFromMirror(ctx context.Context, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
-	counts, err := s.countsFromMirror(ctx, owner, ownedByMe)
+	counts, err := s.countsFromMirror(ctx, checkedCaller(true), owner, ownedByMe)
 	if err != nil {
 		return nil, err
 	}
-	act, err := s.activityFromMirror(ctx, owner, ownedByMe)
+	act, err := s.activityFromMirror(ctx, checkedCaller(true), owner, ownedByMe)
 	if err != nil {
 		return nil, err
 	}

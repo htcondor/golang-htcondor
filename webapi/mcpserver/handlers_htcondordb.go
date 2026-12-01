@@ -43,6 +43,37 @@ func (s *Server) dbClient(ctx context.Context) (*dbrpc.Client, func(), *dbmirror
 	return s.dbMirror.Client(ctx)
 }
 
+// recordMirror records the outcome of one read this server could have
+// served from the mirror, on the same metrics and spans as the HTTP API
+// server's own (dbmirror.Locator.Record). read names the read and is a
+// constant per call site; d is a decline or the outcome of the read, not
+// a permission to try.
+func (s *Server) recordMirror(ctx context.Context, read, table string, d dbmirror.Decision) {
+	if s.dbMirror != nil {
+		s.dbMirror.Record(ctx, read, table, d)
+	}
+}
+
+// recordMirrorResult records the outcome of an explicit htcondordb tool's
+// read, which has no schedd to fall back to: served, or query_failed.
+func (s *Server) recordMirrorResult(ctx context.Context, read, table string, err error) {
+	d := dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed}
+	if err != nil {
+		d = decline(dbmirror.ReasonQueryFailed, err.Error())
+	}
+	s.recordMirror(ctx, read, table, d)
+}
+
+// mirrorTableLabel is table as a metric label: the caller names it, so
+// anything but the tables this server reads is "other".
+func mirrorTableLabel(table string) string {
+	switch table {
+	case "jobs", historyArchiveTable, "epoch_history", "job_metrics":
+		return table
+	}
+	return "other"
+}
+
 // historyArchiveTable is htcondordb's completed-job table. It is an
 // ARCHIVE (append-only, newest-first), not a plain table, and the two are
 // reached by different ops: opQuery -- dbrpc.Client.QueryTable and
@@ -72,7 +103,7 @@ func queryHistoryArchive(ctx context.Context, dbc *dbrpc.Client, constraint stri
 
 // toolQueryHistoryDB queries completed jobs from the htcondordb "history" archive. Owner-scoped:
 // a non-admin caller only ever sees their own completed jobs.
-func (s *Server) toolQueryHistoryDB(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+func (s *Server) toolQueryHistoryDB(ctx context.Context, args map[string]interface{}) (_ interface{}, err error) {
 	scope, _ := s.ownerScope(ctx, tierRead)
 	constraint, err := s.scopeToOwner(ctx, stringArg(args, "constraint"), tierRead)
 	if err != nil {
@@ -90,6 +121,7 @@ func (s *Server) toolQueryHistoryDB(ctx context.Context, args map[string]interfa
 		return nil, err
 	}
 	defer closer()
+	defer func() { s.recordMirrorResult(ctx, "mcp.query_history_db", historyArchiveTable, err) }()
 
 	rows, hasMore, err := queryHistoryArchive(ctx, dbc, constraint, projection, limit)
 	if err != nil {
@@ -102,7 +134,7 @@ func (s *Server) toolQueryHistoryDB(ctx context.Context, args map[string]interfa
 // toolQueryJobsAsOf queries the live-jobs table as it was at a past instant (time-travel). Gated
 // on the database having time-travel enabled. as_of accepts RFC3339 or a negative Go duration
 // ("-1h") relative to now.
-func (s *Server) toolQueryJobsAsOf(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+func (s *Server) toolQueryJobsAsOf(ctx context.Context, args map[string]interface{}) (_ interface{}, err error) {
 	scope, _ := s.ownerScope(ctx, tierRead)
 	constraint, err := s.scopeToOwner(ctx, stringArg(args, "constraint"), tierRead)
 	if err != nil {
@@ -122,6 +154,7 @@ func (s *Server) toolQueryJobsAsOf(ctx context.Context, args map[string]interfac
 		return nil, err
 	}
 	defer closer()
+	defer func() { s.recordMirrorResult(ctx, "mcp.query_jobs_as_of", "jobs", err) }()
 	if !info.TimeTravelEnabled {
 		return nil, fmt.Errorf("this htcondordb database does not have time-travel enabled; cannot query historical state")
 	}
@@ -143,7 +176,7 @@ func (s *Server) toolQueryJobsAsOf(ctx context.Context, args map[string]interfac
 // toolAggregateJobs runs a server-side GROUP BY over a table (default "jobs"), returning counts
 // per group -- the right tool for "how many jobs are idle/held/running", cheap because only the
 // grouped result crosses the wire.
-func (s *Server) toolAggregateJobs(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+func (s *Server) toolAggregateJobs(ctx context.Context, args map[string]interface{}) (_ interface{}, err error) {
 	scope, _ := s.ownerScope(ctx, tierRead)
 	constraint, err := s.scopeToOwner(ctx, stringArg(args, "constraint"), tierRead)
 	if err != nil {
@@ -183,9 +216,13 @@ func (s *Server) toolAggregateJobs(ctx context.Context, args map[string]interfac
 		if table != "jobs" {
 			return nil, fmt.Errorf("aggregating %q needs an htcondordb mirror, which is not available: %w", table, err)
 		}
+		if s.htcondordbEnabled() {
+			s.recordMirror(ctx, "mcp.aggregate_jobs", table, decline(dbmirror.ReasonDialFailed, err.Error()))
+		}
 		return s.aggregateJobsFromSchedd(ctx, constraint, groupBy, scope)
 	}
 	defer closer()
+	defer func() { s.recordMirrorResult(ctx, "mcp.aggregate_jobs", mirrorTableLabel(table), err) }()
 
 	aggRows, err := aggregateMirrorTable(ctx, dbc, table, constraint, groupBy, []dbrpc.AggSpec{{Func: dbrpc.AggCount, Arg: "*"}})
 	if err != nil {

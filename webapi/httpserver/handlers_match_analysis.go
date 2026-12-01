@@ -144,11 +144,10 @@ func (s *Handler) handleJobMatchAnalysis(w http.ResponseWriter, r *http.Request,
 		// answers when it may; a miss there (not synced yet, mirror
 		// unreachable) is asked of the schedd. mirrorJob carries the
 		// closure, which Requirements' references need.
-		if s.multi == nil && s.mirrorAllowed(ctx, r) == nil {
-			if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
-				jobAds = []*classad.ClassAd{ad}
-				break
-			}
+		if ad, ok, _ := s.mirrorJob(ctx, mirrorRead{Name: "match_analysis.archive", Table: "history",
+			Fresh: freshHistory, Caller: requestCaller(r), Fallback: true}, constraint, projection); ok {
+			jobAds = []*classad.ClassAd{ad}
+			break
 		}
 		jobAds, err = s.scheddFor(ctx).QueryHistoryWithOptions(ctx, constraint, &htcondor.HistoryQueryOptions{
 			Source:     htcondor.HistorySourceJobHistory,

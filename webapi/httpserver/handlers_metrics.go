@@ -35,6 +35,7 @@ import (
 	"github.com/PelicanPlatform/classad/dbrpc"
 
 	"github.com/htcondor/golang-htcondor/webapi/aggregate"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
 )
@@ -170,23 +171,25 @@ func (s *Handler) handleMetricsQuery(w http.ResponseWriter, r *http.Request) {
 
 	// The mirror is read with this daemon's credential, so it answers
 	// only a caller the schedd accepts at READ. There is no schedd to
-	// fall back to here.
-	if !s.mirrorReadVerified(ctx, r) {
-		s.writeError(w, http.StatusForbidden, errMirrorNotVerified.Error())
+	// fall back to here, and no freshness rule: the samples exist only in
+	// the mirror, so there is nothing fresher to prefer.
+	m, d := s.openMirror(ctx, mirrorRead{Name: "job_metrics", Table: table, Fresh: freshUnchecked,
+		Caller: requestCaller(r)})
+	if m == nil {
+		if d.Reason == dbmirror.ReasonNoOwnerScope {
+			s.writeError(w, http.StatusForbidden, errMirrorNotVerified.Error())
+			return
+		}
+		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("mirror unavailable: %s", d.Note))
 		return
 	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("mirror unavailable: %v", err))
-		return
-	}
-	defer closer()
+	defer m.release()
 
-	qctx, cancel := context.WithTimeout(ctx, multiap.MetricsTimeout)
+	qctx, cancel := context.WithTimeout(m.Ctx(), multiap.MetricsTimeout)
 	defer cancel()
 
-	rows, err := dbc.ArchiveAggregateBucketed(qctx, table, constraint, groupCols, aggs)
-	if err != nil {
+	rows, err := m.DB.ArchiveAggregateBucketed(qctx, table, constraint, groupCols, aggs)
+	if m.result(err) != nil {
 		// The sampler being off looks like a missing archive; an older
 		// server looks like unsupported. Either way the feature is simply
 		// unavailable here -- report it off, do not 500 a page over it.

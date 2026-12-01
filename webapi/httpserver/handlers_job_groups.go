@@ -69,15 +69,14 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 // caller (jobReadScope), for a handler that answers a scope it cannot
 // build differently from a failed read.
 func (s *Handler) lookupScopedJob(ctx context.Context, r *http.Request, constraint string, projection []string) (*classad.ClassAd, bool, error) {
-	if s.mirrorAllowed(ctx, r) == nil {
-		if s.mirrorQueueFresh(ctx) {
-			if ad, ok := s.mirrorJob(ctx, "jobs", constraint, projection); ok {
-				return ad, true, nil
-			}
-		}
-		if ad, ok := s.mirrorJob(ctx, "history", constraint, projection); ok {
-			return ad, true, nil
-		}
+	caller := s.mirrorCallerFor(ctx, r)
+	if ad, ok, _ := s.mirrorJob(ctx, mirrorRead{Name: "job.lookup", Table: "jobs", Fresh: freshQueue, Caller: caller, Fallback: true},
+		constraint, projection); ok {
+		return ad, true, nil
+	}
+	if ad, ok, _ := s.mirrorJob(ctx, mirrorRead{Name: "job.lookup", Table: "history", Fresh: freshHistory, Caller: caller, Fallback: true},
+		constraint, projection); ok {
+		return ad, true, nil
 	}
 	ads, _, err := s.getSchedd().QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{Projection: projection, Limit: 1})
 	if err != nil {
@@ -89,27 +88,33 @@ func (s *Handler) lookupScopedJob(ctx context.Context, r *http.Request, constrai
 	return s.scheddFinishedJob(ctx, constraint, projection)
 }
 
-// mirrorQueueFresh reports whether the mirror's copy of the queue may
-// answer for it now (see dbmirror.JobsDecision).
-func (s *Handler) mirrorQueueFresh(ctx context.Context) bool {
-	info, err := s.dbMirror.Discover(ctx)
-	return err == nil && dbmirror.JobsDecision(info, "").Use
-}
-
-// mirrorJob reads the one row of a mirror table that constraint selects.
-// ok is false when the mirror does not hold it or could not be read.
+// mirrorJob reads the one row of a mirror table that constraint selects,
+// through the gate as rd. found is false when the mirror may not answer,
+// does not hold the job, or could not be read; answered is whether it
+// answered at all.
 //
 // Every caller evaluates the row -- runtimeest's features and query,
 // utilization.FromAd -- so it is read with the projection's closure, as
 // wire rows where the mirror serves them (see mirrorEvaluatedRows): a
 // projected expression over an attribute nobody asked for evaluates to
 // undefined without it.
-func (s *Handler) mirrorJob(ctx context.Context, table, constraint string, projection []string) (*classad.ClassAd, bool) {
-	ads, err := s.mirrorEvaluatedRows(ctx, table, constraint, projection, 1)
-	if err != nil || len(ads) == 0 {
-		return nil, false
+func (s *Handler) mirrorJob(ctx context.Context, rd mirrorRead, constraint string, projection []string) (ad *classad.ClassAd, found, answered bool) {
+	m, _ := s.openMirror(ctx, rd)
+	if m == nil {
+		return nil, false, false
 	}
-	return ads[0], true
+	defer m.release()
+	ads, err := mirrorEvaluatedRows(m.Ctx(), m.DB, rd.Table, constraint, projection, 1)
+	if m.result(err) != nil {
+		return nil, false, false
+	}
+	if len(ads) == 0 {
+		// Answered, and not there: the caller asks the schedd next, for
+		// this read's sake.
+		readStateFrom(ctx).noteMiss(rd.Name)
+		return nil, false, true
+	}
+	return ads[0], true, true
 }
 
 // scheddFinishedJob reads the job from the schedd's history.
@@ -132,8 +137,8 @@ func (s *Handler) scheddFinishedJob(ctx context.Context, constraint string, proj
 // top-level conjunct it prunes on); else the schedd, with the window
 // written for a history file that may not record EnteredHistoryTime
 // (see scheddEnteredHistory).
-func (s *Handler) streamHistory(ctx context.Context, r *http.Request, scope string, since int64, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
-	if s.mirrorAllowed(ctx, r) == nil {
+func (s *Handler) streamHistory(ctx context.Context, r *http.Request, read, scope string, since int64, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
+	if r != nil {
 		yielded := 0
 		stopped := false
 		// Undo a partial mirror read, for both the caller's accumulator and
@@ -146,7 +151,8 @@ func (s *Handler) streamHistory(ctx context.Context, r *http.Request, scope stri
 				reset()
 			}
 		}
-		err := s.streamMirrorHistory(ctx, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), projection, limit, mirrorReset,
+		err := s.streamMirrorHistory(ctx, mirrorRead{Name: read, Table: "history", Fresh: freshHistory,
+			Caller: requestCaller(r), Fallback: true}, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), projection, limit, mirrorReset,
 			func(ad *classad.ClassAd) bool {
 				yielded++
 				if !yield(ad) {
@@ -186,25 +192,23 @@ func (s *Handler) streamHistory(ctx context.Context, r *http.Request, scope stri
 }
 
 // streamMirrorHistory reads the mirror's history archive, newest first.
-func (s *Handler) streamMirrorHistory(ctx context.Context, constraint string, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		return err
-	}
-	if d := dbmirror.HistoryDecision(info, &htcondor.HistoryQueryOptions{Backwards: true}); !d.Use {
+func (s *Handler) streamMirrorHistory(ctx context.Context, rd mirrorRead, constraint string, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
 		return errors.New(d.Note)
 	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return err
-	}
-	defer closer()
+	defer m.release()
+	return m.result(streamMirrorHistoryRows(m.Ctx(), m.DB, constraint, projection, limit, reset, yield))
+}
+
+// streamMirrorHistoryRows is streamMirrorHistory's read.
+func streamMirrorHistoryRows(ctx context.Context, dbc *dbrpc.Client, constraint string, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
 	// Callers evaluate what comes back -- runtimeest.HistoryRecord and
 	// utilization.FromAd -- so the projection needs its closure, which both
 	// reads below carry. Wire rows first: the text projection renders each
 	// record to old-ClassAd text on the mirror for this side to parse
 	// straight back, which made it most of a similar-jobs page's wait.
-	err = dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, projection, limit, func(row []byte) bool {
+	err := dbmirror.StreamEvaluatedWire(ctx, dbc, "history", constraint, projection, limit, func(row []byte) bool {
 		ad, derr := dbmirror.DecodeWireRow(row)
 		if derr != nil {
 			return true
@@ -436,7 +440,7 @@ func (s *Handler) similarMembers(ctx context.Context, r *http.Request, ad *class
 		return nil, err
 	}
 	var members []SimilarJob
-	err = s.streamHistory(ctx, r, scope, since, runtimeest.HistoryAttrs, similarScanLimit,
+	err = s.streamHistory(ctx, r, "job.similar", scope, since, runtimeest.HistoryAttrs, similarScanLimit,
 		func() { members = nil },
 		func(h *classad.ClassAd) bool {
 			runtime, completed, ok := runtimeest.HistoryRecord(h)
@@ -547,7 +551,7 @@ func (s *Handler) workflowHasHistory(ctx context.Context, r *http.Request, owner
 	}
 	since := time.Now().Add(-workflowHistoryDays * 24 * time.Hour).Unix()
 	found, read := false, 0
-	err = s.streamHistory(ctx, r, scope, since, workflowIdentityAttrs, workflowScanLimit,
+	err = s.streamHistory(ctx, r, "job.workflow", scope, since, workflowIdentityAttrs, workflowScanLimit,
 		func() { found, read = false, 0 },
 		func(ad *classad.ClassAd) bool {
 			read++

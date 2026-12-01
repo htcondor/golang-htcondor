@@ -319,11 +319,12 @@ func TestRuntimeEstimatesDisabled(t *testing.T) {
 func TestMirrorRuntimeHistoryHonoursTheGate(t *testing.T) {
 	cfg := config.NewEmpty()
 	loc := dbmirror.NewLocatorWithOptions(nil, cfg, dbmirror.Options{})
-	err := mirrorRuntimeHistory{locator: loc, gate: runtimeHistoryGate}.History(context.Background(), 0, 10, nil, func(*classad.ClassAd) {})
+	h := &Handler{logger: testLogger(t), dbMirror: loc}
+	err := mirrorRuntimeHistory{h: h, fresh: freshHistory}.History(context.Background(), 0, 10, nil, func(*classad.ClassAd) {})
 	if err == nil {
 		t.Error("an unconfigured mirror was read")
 	}
-	if d := runtimeHistoryGate(&dbmirror.Info{Address: "<x>"}); d.Use {
+	if d := mirrorFreshnessDecision(&dbmirror.Info{Address: "<x>"}, mirrorRead{Fresh: freshHistory}); d.Use {
 		t.Errorf("a never-synced mirror passed the gate: %+v", d)
 	}
 }

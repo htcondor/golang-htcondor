@@ -64,26 +64,20 @@ func (l mirrorJobLister) ReadableJobs(ctx context.Context) ([]sftpjobs.JobRef, e
 	// caller only once the schedd has accepted them at READ -- the level
 	// of the query it is standing in for. Cached per account, so this
 	// costs one handshake per caller per interval and not one per `ls`.
-	if !h.mirrorReadVerifiedAsUser(ctx) {
-		return nil, errMirrorNotVerified
-	}
-	info, err := h.dbMirror.Discover(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("finding the htcondordb mirror: %w", err)
-	}
-	if d := dbmirror.JobsDecision(info, ""); !d.Use {
+	// No schedd fallback: this surface is built on the mirror.
+	m, d := h.openMirror(ctx, mirrorRead{Name: "sftp.jobs.list", Table: "jobs", Fresh: freshQueue, Caller: sshCaller()})
+	if m == nil {
+		if d.Reason == dbmirror.ReasonNoOwnerScope {
+			return nil, errMirrorNotVerified
+		}
 		return nil, fmt.Errorf("the htcondordb mirror cannot answer this listing: %s", d.Note)
 	}
-
-	dbc, closer, scope, err := h.mirrorScope(ctx, l.account, true)
-	if err != nil {
-		return nil, err
-	}
-	defer closer()
+	defer m.release()
+	ctx, dbc, scope := m.Ctx(), m.DB, mirrorOwnerScope(ctx, l.account, true)
 
 	rows, err := dbc.QueryRawProject(ctx, "jobs", sftpJobsConstraint(scope),
 		sftpJobsProjection, sftpJobsListLimit)
-	if err != nil {
+	if err := m.result(err); err != nil {
 		return nil, fmt.Errorf("listing jobs from the htcondordb mirror: %w", err)
 	}
 	return sftpJobsFromRows(rows), nil
@@ -143,7 +137,7 @@ func sftpJobsFromRows(rows []string) []sftpjobs.JobRef {
 // the listing showed came from the mirror, so asking the schedd could
 // report it missing while the directory still shows it.
 //
-// Scoped the same way too, through mirrorScope, so the ad comes back
+// Scoped the same way too, through mirrorOwnerScope, so the ad comes back
 // only for a job the account may read. No projection, which this
 // client reads as every attribute -- the point of the file is the whole
 // ad, which is what `condor_q -l` would have shown.
@@ -160,29 +154,22 @@ func (l mirrorJobLister) JobAd(ctx context.Context, cluster, proc int) (*classad
 	if !h.dbMirror.Enabled() {
 		return nil, errors.New("no htcondordb mirror is configured, so there is no ad to read")
 	}
-	if !h.mirrorReadVerifiedAsUser(ctx) {
-		return nil, errMirrorNotVerified
-	}
-	info, err := h.dbMirror.Discover(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("finding the htcondordb mirror: %w", err)
-	}
-	if d := dbmirror.JobsDecision(info, ""); !d.Use {
+	m, d := h.openMirror(ctx, mirrorRead{Name: "sftp.jobs.ad", Table: "jobs", Fresh: freshQueue, Caller: sshCaller()})
+	if m == nil {
+		if d.Reason == dbmirror.ReasonNoOwnerScope {
+			return nil, errMirrorNotVerified
+		}
 		return nil, fmt.Errorf("the htcondordb mirror cannot answer for this job: %s", d.Note)
 	}
-
-	dbc, closer, scope, err := h.mirrorScope(ctx, l.account, true)
-	if err != nil {
-		return nil, err
-	}
-	defer closer()
+	defer m.release()
+	ctx, dbc, scope := m.Ctx(), m.DB, mirrorOwnerScope(ctx, l.account, true)
 
 	// The job's own id ANDed inside the caller's scope, which is the
 	// same shape the listing uses: a scope that could break out of the
 	// AND would answer for somebody else's job.
 	constraint := fmt.Sprintf("(%s) && ClusterId == %d && ProcId == %d", scope, cluster, proc)
 	rows, err := dbc.QueryRawProject(ctx, "jobs", constraint, nil, 1)
-	if err != nil {
+	if err := m.result(err); err != nil {
 		return nil, fmt.Errorf("reading job %d.%d from the htcondordb mirror: %w", cluster, proc, err)
 	}
 	if len(rows) == 0 {

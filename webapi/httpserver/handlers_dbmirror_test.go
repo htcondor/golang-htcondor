@@ -100,9 +100,9 @@ func TestDBMirrorStatusReportsDisabled(t *testing.T) {
 func TestDBMirrorStatusCountsRoutingDecisions(t *testing.T) {
 	server, req := newDBMirrorStatusServer(t)
 
-	server.recordMirror("jobs", dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
-	server.recordMirror("jobs", dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
-	server.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonStale})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "jobs"}, dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "jobs"}, dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "history"}, dbmirror.Decision{Reason: dbmirror.ReasonStale})
 
 	rec := httptest.NewRecorder()
 	server.handleDBMirrorStatus(rec, req("root", []string{"condor-admins"}))
@@ -144,10 +144,10 @@ func TestDBMirrorStatusCountsRoutingDecisions(t *testing.T) {
 func TestDBMirrorRoutingCountsAreOrdered(t *testing.T) {
 	server, _ := newDBMirrorStatusServer(t)
 
-	server.recordMirror("jobs", dbmirror.Decision{Reason: dbmirror.ReasonStale})
-	server.recordMirror("history", dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
-	server.recordMirror("jobs", dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
-	server.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonNoMirror})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "jobs"}, dbmirror.Decision{Reason: dbmirror.ReasonStale})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "history"}, dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "jobs"}, dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed})
+	server.recordMirrorRead(context.Background(), mirrorRead{Name: "test.read", Table: "history"}, dbmirror.Decision{Reason: dbmirror.ReasonNoMirror})
 
 	first := server.httpMetricsState.mirrorRoutingCounts()
 	if len(first) != 4 {

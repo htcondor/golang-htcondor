@@ -435,18 +435,18 @@ const scheddEnteredHistory = `ifThenElse(isUndefined(EnteredHistoryTime), ` +
 // archive. The schedd has no such index, and needs the fallback.
 func (s *Handler) utilizationJobs(ctx context.Context, scope string, since int64, limit int, mirror bool) (*utilization.Grouped, bool, utilizationTiming, error) {
 	mirrorConstraint, scheddConstraint := utilizationWindow(scope, since)
+	jobs, truncated, t, err := s.utilizationFromMirror(ctx, checkedCaller(mirror), mirrorConstraint, limit)
+	if err == nil {
+		t.source = "htcondordb"
+		return jobs, truncated, t, nil
+	}
 	if mirror {
-		jobs, truncated, t, err := s.utilizationFromMirror(ctx, mirrorConstraint, limit)
-		if err == nil {
-			t.source = "htcondordb"
-			return jobs, truncated, t, nil
-		}
 		s.logger.Debug(logging.DestinationHTTP, "utilization: the mirror could not answer", "error", err)
 	}
 	if s.dbMirror.Required() {
 		return nil, false, utilizationTiming{}, errMirrorRequiredUtilization
 	}
-	jobs, truncated, t, err := s.utilizationFromSchedd(ctx, scheddConstraint, since, limit)
+	jobs, truncated, t, err = s.utilizationFromSchedd(ctx, scheddConstraint, since, limit)
 	t.source = "schedd"
 	return jobs, truncated, t, err
 }
@@ -462,26 +462,17 @@ func utilizationWindow(scope string, since int64) (mirror, schedd string) {
 // which returns matches newest first with the limit pushed down. One past
 // the cap is asked for, so that hitting the cap and having exactly the
 // cap are told apart.
-func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, limit int) (*utilization.Grouped, bool, utilizationTiming, error) {
+func (s *Handler) utilizationFromMirror(ctx context.Context, caller mirrorCaller, constraint string, limit int) (*utilization.Grouped, bool, utilizationTiming, error) {
 	var t utilizationTiming
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonNoMirror, Note: err.Error()})
-		return nil, false, t, err
-	}
 	// The same freshness rule as any other history read. A Since-free,
 	// newest-first read is exactly what the archive serves.
-	d := dbmirror.HistoryDecision(info, &htcondor.HistoryQueryOptions{Backwards: true})
-	if !d.Use {
-		s.recordMirror("history", d)
+	m, d := s.openMirror(ctx, mirrorRead{Name: "utilization.history", Table: "history", Fresh: freshHistory,
+		Caller: caller, Fallback: !s.dbMirror.Required()})
+	if m == nil {
 		return nil, false, t, errors.New(d.Note)
 	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonDialFailed, Note: err.Error()})
-		return nil, false, t, err
-	}
-	defer closer()
+	defer m.release()
+	dbc := m.DB
 
 	// Rows are parsed and decoded on every core while the stream is
 	// still arriving (see utilization.Decoder); this goroutine only
@@ -540,11 +531,9 @@ func (s *Handler) utilizationFromMirror(ctx context.Context, constraint string, 
 	if errors.Is(err, dbrpc.ErrProjectRefsUnsupported) {
 		jobs, truncated, err = read(text("QueryRawProjectStream", dbc.QueryRawProjectStream))
 	}
-	if err != nil {
-		s.recordMirror("history", dbmirror.Decision{Reason: dbmirror.ReasonQueryFailed, Note: err.Error()})
+	if err := m.result(err); err != nil {
 		return nil, false, t, err
 	}
-	s.recordMirror("history", d)
 	return jobs, truncated, t, nil
 }
 

@@ -41,10 +41,20 @@ type dbMirrorStatusResponse struct {
 	// my queries" -- a discovered, fresh mirror that never gets used
 	// still shows zero served here.
 	Routing []mirrorRoutingCount `json:"routing,omitempty"`
-	// ServedTotal and DeclinedTotal summarize Routing so the UI can lead
-	// with the answer instead of a table.
+	// ServedTotal and DeclinedTotal summarize Routing. A decline is a
+	// routing decision, not a schedd read: a declined read may fall back
+	// to the schedd, fail, or go without, and most schedd reads never
+	// consult routing at all. Reads below is what each store answered.
 	ServedTotal   int64 `json:"served_total"`
 	DeclinedTotal int64 `json:"declined_total"`
+	// Reads counts job and history reads by the store that answered them,
+	// per route template and read name, measured where each store is
+	// called. A schedd read whose read is "unrouted" was made by a path
+	// that never consults the mirror.
+	Reads []storeReadCount `json:"reads,omitempty"`
+	// MirrorReadsTotal and ScheddReadsTotal sum Reads by store.
+	MirrorReadsTotal int64 `json:"mirror_reads_total"`
+	ScheddReadsTotal int64 `json:"schedd_reads_total"`
 }
 
 // handleDBMirrorStatus serves the admin view of htcondordb routing.
@@ -85,6 +95,8 @@ func (s *Handler) handleDBMirrorStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.DeclinedTotal += row.Count
 	}
+
+	resp.Reads, resp.MirrorReadsTotal, resp.ScheddReadsTotal = s.httpMetricsState.storeReadCounts()
 
 	s.writeJSON(w, http.StatusOK, resp)
 }

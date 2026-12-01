@@ -11,11 +11,16 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/drainest"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
+	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
 // GET /api/v1/pool/drain-estimates: for every execute node, when it
@@ -78,7 +83,7 @@ func (s collectorDrainSlots) Slots(ctx context.Context, yield func(*classad.Clas
 }
 
 // handlerDrainJobs reads the running jobs from the htcondordb mirror
-// when there is one, and from the schedd otherwise -- the same order
+// when it may answer, and from the schedd otherwise -- the same order
 // the job-watch evaluator's queue reads use.
 type handlerDrainJobs struct{ h *Handler }
 
@@ -91,16 +96,17 @@ func (s handlerDrainJobs) RunningJobs(ctx context.Context, attrs []string, limit
 			yield(ad)
 		}
 	}
+	// Restarting is harmless: the caller keys jobs by GlobalJobId.
+	restart := func() { seen = 0 }
+	err := s.mirrorRunningJobs(ctx, constraint, attrs, limit+1, restart, count)
+	if err == nil {
+		return seen > limit, nil
+	}
 	if s.h.dbMirror.Enabled() {
-		err := watchSource{h: s.h}.streamMirror(ctx, "jobs", constraint, attrs, limit+1, count)
-		if err == nil {
-			return seen > limit, nil
-		}
 		s.h.logger.Debug(logging.DestinationHTTP,
 			"pool drain estimates: mirror unavailable for the queue, using the schedd", "error", err)
 	}
-	// Restarting is harmless: the caller keys jobs by GlobalJobId.
-	seen = 0
+	restart()
 	ads, _, err := s.h.getSchedd().QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
 		Limit:      limit + 1,
 		Projection: attrs,
@@ -113,6 +119,50 @@ func (s handlerDrainJobs) RunningJobs(ctx context.Context, attrs []string, limit
 		count(ad)
 	}
 	return seen > limit, nil
+}
+
+// mirrorRunningJobs reads the mirror's running jobs, a live-queue read
+// made on this server's behalf for every user's jobs: as wire-form rows
+// with the projection's closure where the mirror serves them, which the
+// estimator evaluates, and as text otherwise. A row that will not decode
+// fails the read, as on the schedd, rather than dropping a running job
+// from the answer. restart discards what yield was handed before a retry
+// on the text read.
+func (s handlerDrainJobs) mirrorRunningJobs(ctx context.Context, constraint string, attrs []string, limit int,
+	restart func(), yield func(*classad.ClassAd)) error {
+	m, d := s.h.openMirror(ctx, mirrorRead{Name: "pool_drain.running", Table: "jobs", Fresh: freshQueue,
+		Caller: serviceCaller(), Fallback: true})
+	if m == nil {
+		return errors.New(d.Note)
+	}
+	defer m.release()
+	attrs = normalizeMirrorProjection(attrs)
+	var badRow error
+	err := dbmirror.StreamEvaluatedWire(m.Ctx(), m.DB, "jobs", constraint, attrs, limit, func(row []byte) bool {
+		ad, derr := dbmirror.DecodeWireRow(row)
+		if derr != nil {
+			badRow = fmt.Errorf("decoding a row from the mirror's jobs table: %w: %w", errMirrorBadRow, derr)
+			return false
+		}
+		yield(ad)
+		return true
+	})
+	if errors.Is(err, dbrpc.ErrRawWireUnsupported) {
+		restart()
+		err = streamEvaluatedRows(m.Ctx(), m.DB, "jobs", constraint, attrs, limit, restart, func(row string) bool {
+			ad, perr := classad.ParseOld(row)
+			if perr != nil {
+				badRow = fmt.Errorf("parsing a row from the mirror's jobs table: %w: %w", errMirrorBadRow, perr)
+				return false
+			}
+			yield(ad)
+			return true
+		})
+	}
+	if err == nil {
+		err = badRow
+	}
+	return m.result(err)
 }
 
 // poolDrain computes and caches the answer.
@@ -135,6 +185,9 @@ type poolDrain struct {
 	mu        sync.Mutex
 	lastErr   error
 	lastErrAt time.Time
+	// computeSpan is the span of the latest computation, which a request
+	// served by it links to.
+	computeSpan trace.SpanContext
 }
 
 func newPoolDrain(slots drainSlotSource, jobs drainJobSource, est *runtimeest.Estimator, accessPoint string, logger *logging.Logger) *poolDrain {
@@ -155,17 +208,40 @@ func newPoolDrain(slots drainSlotSource, jobs drainJobSource, est *runtimeest.Es
 
 // get returns the cached answer, computing it when it is older than the
 // TTL. ctx bounds only the wait.
+//
+// The request's trace shows which of the three happened -- a cache hit, a
+// wait on a computation another request started, or a computation of its
+// own -- as pool_drain.cache on a pool_drain.get span. A computation is a
+// pool_drain.compute span under the request that started it, with the
+// collector's and the mirror's reads under it; a request that did not
+// start it links to it.
 func (p *poolDrain) get(ctx context.Context) (*drainest.Response, error) {
-	return p.cache.get(ctx, "pool", func(computeCtx context.Context) (*drainest.Response, error) {
-		// Only the deadline is taken from computeCtx: its values are
-		// whichever request happened to trigger the refresh.
+	ctx, span := startSpan(ctx, "pool_drain.get")
+	defer span.End()
+	outcome := "waited"
+	if _, ok := p.cache.peek("pool"); ok {
+		outcome = "hit"
+	}
+	resp, err := p.cache.get(ctx, "pool", func(computeCtx context.Context) (*drainest.Response, error) {
+		outcome = "computed"
+		// Only the deadline and the trace parent are taken from
+		// computeCtx: its values are whichever request happened to
+		// trigger the refresh, credential included, and the reads below
+		// are this daemon's, shared by every caller.
 		ctx := htcondor.WithDaemonCredential(p.base(), "pool drain estimates (shared by every caller)")
+		ctx = trace.ContextWithSpanContext(ctx, trace.SpanContextFromContext(computeCtx))
 		if dl, ok := computeCtx.Deadline(); ok {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, dl)
 			defer cancel()
 		}
+		ctx, cspan := startSpan(ctx, "pool_drain.compute")
+		defer cspan.End()
+		p.mu.Lock()
+		p.computeSpan = cspan.SpanContext()
+		p.mu.Unlock()
 		resp, err := p.compute(ctx)
+		tracing.SetError(cspan, err)
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if err != nil {
@@ -178,6 +254,19 @@ func (p *poolDrain) get(ctx context.Context) (*drainest.Response, error) {
 		p.lastErr = nil
 		return resp, nil
 	})
+	if span.IsRecording() {
+		span.SetAttributes(attribute.String("pool_drain.cache", outcome))
+		if outcome != "computed" {
+			p.mu.Lock()
+			sc := p.computeSpan
+			p.mu.Unlock()
+			if sc.IsValid() {
+				span.AddLink(trace.Link{SpanContext: sc})
+			}
+		}
+	}
+	tracing.SetError(span, err)
+	return resp, err
 }
 
 // lastFailure is the most recent computation's error, if it failed.

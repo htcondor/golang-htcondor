@@ -1086,7 +1086,7 @@
         "type": "object",
         "description": "One routing tally since process start.",
         "properties": {
-          "table": {"type": "string", "description": "Which read was being routed: jobs or history."},
+          "table": {"type": "string", "description": "The mirror table the read was of: jobs, history, epoch_history or job_metrics."},
           "decision": {"type": "string", "enum": ["served", "declined"]},
           "reason": {"type": "string", "description": "Why. \"served\" for a mirror read; otherwise the decline reason (stale, no_mirror, history_gap, unsupported_query, ...)."},
           "count": {"type": "integer", "format": "int64"}
@@ -1145,8 +1145,21 @@
           "enabled": {"type": "boolean", "description": "Whether routing can run at all. It needs both a collector to discover through and the HTCondor config whose SEC_* knobs authenticate the connection."},
           "health": {"$ref": "#/components/schemas/DBMirrorHealth"},
           "routing": {"type": "array", "items": {"$ref": "#/components/schemas/DBMirrorRoutingCount"}},
-          "served_total": {"type": "integer", "format": "int64"},
-          "declined_total": {"type": "integer", "format": "int64"}
+          "served_total": {"type": "integer", "format": "int64", "description": "Routing decisions the mirror served."},
+          "declined_total": {"type": "integer", "format": "int64", "description": "Routing decisions the mirror declined. Not a count of schedd reads: a declined read may fall back to the schedd, fail, or go without, and most schedd reads never consult routing. See reads."},
+          "reads": {"type": "array", "items": {"$ref": "#/components/schemas/DBMirrorStoreReads"}, "description": "Job and history reads by the store that answered them, counted where each store is called, since process start."},
+          "mirror_reads_total": {"type": "integer", "format": "int64"},
+          "schedd_reads_total": {"type": "integer", "format": "int64"}
+        }
+      },
+      "DBMirrorStoreReads": {
+        "type": "object",
+        "description": "Reads for one route and read name, by store.",
+        "properties": {
+          "route": {"type": "string", "description": "The route template the reads were made for; \"(background)\" for this server's own background work, \"(no request)\" for neither."},
+          "read": {"type": "string", "description": "The read's name, a constant per call site (jobs.list, dashboard.counts, ...). \"unrouted\" for a schedd read made by a path that does not consult the mirror."},
+          "mirror": {"type": "integer", "format": "int64", "description": "Reads the mirror answered."},
+          "schedd": {"type": "integer", "format": "int64", "description": "Job queue and history queries sent to the schedd (QUERY_JOB_ADS, QUERY_SCHEDD_HISTORY)."}
         }
       },
       "PlacementStatus": {

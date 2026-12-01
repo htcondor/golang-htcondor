@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -45,22 +44,29 @@ const issueCollectTimeout = 2 * time.Minute
 // handlerIssueSource reads through the mirror when it can and the schedd
 // otherwise, which is the same preference every other listing has.
 // mirror says whether this caller may be answered from the mirror at
-// all (mirrorAllowed).
+// all (mirrorAllowed), which the request asked before the collection
+// began: the collection runs under a context of its own, shared by every
+// caller with the same answer.
 type handlerIssueSource struct {
 	s      *Handler
 	mirror bool
 }
 
-// mirrorRows is Handler.mirrorRows for a caller allowed the mirror.
-func (h handlerIssueSource) mirrorRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
-	if !h.mirror {
-		return nil, errMirrorNotVerified
+// mirrorRows reads table through the gate, as read, with fresh as its
+// freshness rule.
+func (h handlerIssueSource) mirrorRows(ctx context.Context, read, table string, fresh mirrorFreshness, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
+	m, d := h.s.openMirror(ctx, mirrorRead{Name: read, Table: table, Fresh: fresh,
+		Caller: checkedCaller(h.mirror), Fallback: true})
+	if m == nil {
+		return nil, errors.New(d.Note)
 	}
-	return h.s.mirrorEvaluatedRows(ctx, table, constraint, projection, limit)
+	defer m.release()
+	ads, err := mirrorEvaluatedRows(m.Ctx(), m.DB, table, constraint, projection, limit)
+	return ads, m.result(err)
 }
 
 func (h handlerIssueSource) JobAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
-	if ads, err := h.mirrorRows(ctx, "jobs", constraint, projection, limit); err == nil {
+	if ads, err := h.mirrorRows(ctx, "issues.queue", "jobs", freshQueue, constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	} else if h.s.dbMirror.Enabled() {
 		h.s.logger.Debug(logging.DestinationHTTP, "issues: mirror declined the queue read", "error", err)
@@ -76,7 +82,7 @@ func (h handlerIssueSource) JobAds(ctx context.Context, constraint string, proje
 }
 
 func (h handlerIssueSource) EpochAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
-	if ads, err := h.mirrorRows(ctx, "epoch_history", constraint, projection, limit); err == nil {
+	if ads, err := h.mirrorRows(ctx, "issues.epochs", "epoch_history", freshEpochs, constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	} else if h.s.dbMirror.Enabled() {
 		h.s.logger.Debug(logging.DestinationHTTP, "issues: mirror declined the epoch read", "error", err)
@@ -107,18 +113,9 @@ func (h handlerIssueSource) EpochAds(ctx context.Context, constraint string, pro
 // The closure (the attributes the projected expressions refer to) comes with
 // both reads, which is what an evaluator needs: a projected JobBatchName
 // written as strcat over a sibling evaluates to undefined without it.
-func (s *Handler) mirrorEvaluatedRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
-	if !s.dbMirror.Enabled() {
-		return nil, fmt.Errorf("no htcondordb mirror is configured")
-	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer closer()
-
+func mirrorEvaluatedRows(ctx context.Context, dbc *dbrpc.Client, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
 	var out []*classad.ClassAd
-	err = dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
+	err := dbmirror.StreamEvaluatedWire(ctx, dbc, table, constraint, projection, limit, func(row []byte) bool {
 		if ad, derr := dbmirror.DecodeWireRow(row); derr == nil {
 			out = append(out, ad)
 		}

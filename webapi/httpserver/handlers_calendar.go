@@ -73,7 +73,7 @@ func (s *Handler) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	// Same rule as every other listing: a caller that is not an
 	// administrator is confined to its own jobs whatever it asked for.
 	// The scope is built server-side from the authenticated identity
-	// (mirrorScope -> ownerKeyClause); the query parameter only ever
+	// (mirrorOwnerScope -> ownerKeyClause); the query parameter only ever
 	// narrows, and cannot widen.
 	ownedByMe := true
 	if v := r.URL.Query().Get("owned_by_me"); v != "" {

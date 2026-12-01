@@ -600,7 +600,9 @@ either becomes visible next to the empty result it produced.
 
 | Metric | Meaning |
 | --- | --- |
-| `htcondor_api_dbmirror_decisions_total{table,decision,reason}` | Every routing decision. The `served` / `declined` ratio is how much load actually moved off the access point; `reason` says what to fix when it is not moving. |
+| `htcondor_api_dbmirror_decisions_total{table,decision,reason}` | Every routing decision, by table (`jobs`, `history`, `epoch_history`, `job_metrics`). `reason` says what to fix when reads are not moving. |
+| `htcondor_api_dbmirror_read_decisions_total{read,decision,reason}` | The same decisions by read name (`jobs.list`, `dashboard.counts`, ...): which call site is declined, and why. |
+| `htcondor_api_reads_total{route,read,store}` | Job and history reads by the store that answered (`mirror`, `schedd`), counted where each is called. A schedd read with `read="unrouted"` came from a path that does not consult the mirror; one named for a read followed that read's decline. `route` is the route template, `(background)` for this server's own work. |
 | `htcondor_api_dbmirror_up` | 1 when a mirror was discovered. |
 | `htcondor_api_dbmirror_job_queue_caught_up` | 1 when the mirror had drained `job_queue.log` at its last poll. |
 | `htcondor_api_dbmirror_job_queue_staleness_seconds` | Compare against `jobs_tolerance_seconds` (60): above it, live job reads silently go back to the schedd. |

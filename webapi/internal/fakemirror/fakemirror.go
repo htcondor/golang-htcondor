@@ -261,6 +261,11 @@ func (m *Mirror) status(ctx context.Context, c *cedarserver.Conn) error {
 	ad.InsertAttrBool("HistoryCaughtUp", true)
 	ad.InsertAttr("HistoryLastSyncTime", histSync)
 	ad.InsertAttr("HistorySecondsSinceSync", histBehind)
+	// It tails JOB_EPOCH_HISTORY too, caught up, as htcondordb advertises
+	// a source it follows.
+	ad.InsertAttrBool("EpochCaughtUp", true)
+	ad.InsertAttr("EpochLastSyncTime", now)
+	ad.InsertAttr("EpochSecondsSinceSync", int64(0))
 	queueSync, queueBehind := now, int64(0)
 	if m.queueStale.Load() {
 		queueSync, queueBehind = now-3600, 3600

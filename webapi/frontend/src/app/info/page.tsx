@@ -2,7 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type DBMirrorHealth, type DBMirrorTest } from "@/lib/api";
+import {
+  api,
+  type DBMirrorHealth,
+  type DBMirrorStoreReads,
+  type DBMirrorTest,
+} from "@/lib/api";
 
 export default function InfoPage() {
   const {
@@ -181,20 +186,29 @@ function DBMirrorSection() {
         <div className="space-y-4">
           <DefList>
             <Row
-              label="Reads served"
+              label="Reads since startup"
               value={
-                data.served_total + data.declined_total === 0 ? (
+                (data.mirror_reads_total ?? 0) + (data.schedd_reads_total ?? 0) === 0 ? (
                   <span className="text-gray-500">
-                    No routable read yet since this server started.
+                    No job or history read yet since this server started.
                   </span>
                 ) : (
                   <span>
-                    <strong>{data.served_total.toLocaleString()}</strong> from
+                    <strong>{(data.mirror_reads_total ?? 0).toLocaleString()}</strong> from
                     the mirror,{" "}
-                    <strong>{data.declined_total.toLocaleString()}</strong> from
+                    <strong>{(data.schedd_reads_total ?? 0).toLocaleString()}</strong> from
                     the schedd
                   </span>
                 )
+              }
+            />
+            <Row
+              label="Routing decisions"
+              value={
+                <span>
+                  <strong>{data.served_total.toLocaleString()}</strong> served,{" "}
+                  <strong>{data.declined_total.toLocaleString()}</strong> declined
+                </span>
               }
             />
             {data.health && <MirrorHealthRows health={data.health} />}
@@ -211,7 +225,7 @@ function DBMirrorSection() {
                 <table className="min-w-full text-sm">
                   <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
                     <tr>
-                      <th className="px-3 py-1.5">Read</th>
+                      <th className="px-3 py-1.5">Table</th>
                       <th className="px-3 py-1.5">Outcome</th>
                       <th className="px-3 py-1.5">Reason</th>
                       <th className="px-3 py-1.5 text-right">Count</th>
@@ -232,7 +246,7 @@ function DBMirrorSection() {
                                 : "bg-gray-100 text-gray-700"
                             }`}
                           >
-                            {row.decision === "served" ? "mirror" : "schedd"}
+                            {row.decision === "served" ? "served" : "declined"}
                           </span>
                         </td>
                         <td className="px-3 py-1.5 font-mono text-xs text-gray-600">
@@ -247,13 +261,65 @@ function DBMirrorSection() {
                 </table>
               </div>
               <p className="mt-1 text-xs text-gray-400">
-                Cumulative since this server started, not a current rate.
+                Cumulative since this server started, not a current rate. A
+                declined read may fall back to the schedd, fail, or go without.
               </p>
             </div>
           )}
+
+          {data.reads && data.reads.length > 0 && <StoreReadsTable rows={data.reads} />}
         </div>
       )}
     </Section>
+  );
+}
+
+// StoreReadsTable is reads by the store that answered them, per route and
+// read, as counted where each store is called. A schedd read that did not
+// consult the mirror has the read "unrouted".
+function StoreReadsTable({ rows }: { rows: DBMirrorStoreReads[] }) {
+  return (
+    <div>
+      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+        Reads by store since startup
+      </h3>
+      <div className="overflow-x-auto rounded-sm border border-gray-200">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+            <tr>
+              <th className="px-3 py-1.5">Route</th>
+              <th className="px-3 py-1.5">Read</th>
+              <th className="px-3 py-1.5 text-right">Mirror</th>
+              <th className="px-3 py-1.5 text-right">Schedd</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {rows.map((row) => (
+              <tr key={`${row.route}-${row.read}`} className="hover:bg-gray-50">
+                <td className="px-3 py-1.5 font-mono text-xs">{row.route}</td>
+                <td className="px-3 py-1.5 font-mono text-xs text-gray-600">
+                  {row.read === "unrouted" ? (
+                    <span className="text-gray-400">not routed</span>
+                  ) : (
+                    row.read
+                  )}
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums">
+                  {row.mirror.toLocaleString()}
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums">
+                  {row.schedd.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-xs text-gray-400">
+        Job queue and history reads, counted where each store is called. &quot;Not
+        routed&quot; is a schedd read made without asking the mirror.
+      </p>
+    </div>
   );
 }
 

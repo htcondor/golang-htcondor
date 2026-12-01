@@ -60,19 +60,14 @@ type runtimeHistorySource interface {
 	History(ctx context.Context, since int64, limit int, reset func(), yield func(*classad.ClassAd)) error
 }
 
-// mirrorRuntimeHistory reads the mirror's history archive.
+// mirrorRuntimeHistory reads the mirror's history archive, on this
+// server's behalf: the refresher builds every user's estimates.
 type mirrorRuntimeHistory struct {
-	locator *dbmirror.Locator
-	// gate decides whether the mirror's history is fit to read. In
-	// production it is the same freshness rule as any other history read
-	// (runtimeHistoryGate).
-	gate func(*dbmirror.Info) dbmirror.Decision
-}
-
-// runtimeHistoryGate is dbmirror.HistoryDecision for a newest-first read
-// with no schedd scan semantics -- which is exactly what this is.
-func runtimeHistoryGate(info *dbmirror.Info) dbmirror.Decision {
-	return dbmirror.HistoryDecision(info, &htcondor.HistoryQueryOptions{Backwards: true})
+	h *Handler
+	// fresh is the freshness rule. In production it is the one any other
+	// history read takes (freshHistory), so estimates are not built from
+	// stale or gapped history.
+	fresh mirrorFreshness
 }
 
 // History reads the window with a plain "EnteredHistoryTime >= since"
@@ -85,22 +80,13 @@ func runtimeHistoryGate(info *dbmirror.Info) dbmirror.Decision {
 // missing row reads as a finished job, a missing completion here only
 // costs the estimator one sample.
 func (m mirrorRuntimeHistory) History(ctx context.Context, since int64, limit int, reset func(), yield func(*classad.ClassAd)) error {
-	if !m.locator.Enabled() {
-		return errors.New("no htcondordb mirror is configured")
-	}
-	info, err := m.locator.Discover(ctx)
-	if err != nil {
-		return err
-	}
-	if d := m.gate(info); !d.Use {
+	lease, d := m.h.openMirror(ctx, mirrorRead{Name: "runtime_estimate.history", Table: "history", Fresh: m.fresh,
+		Caller: serviceCaller()})
+	if lease == nil {
 		return fmt.Errorf("the mirror cannot serve history (%s): %s", d.Reason, d.Note)
 	}
-	dbc, closer, _, err := m.locator.Client(ctx)
-	if err != nil {
-		return err
-	}
-	defer closer()
-	return readRuntimeHistory(ctx, dbc, since, limit, reset, yield)
+	defer lease.release()
+	return lease.result(readRuntimeHistory(lease.Ctx(), lease.DB, since, limit, reset, yield))
 }
 
 // readRuntimeHistory is History's read, given a connection.
@@ -360,7 +346,7 @@ func (h *Handler) initRuntimeEstimates(cfg HandlerConfig) {
 	}
 	h.runtimeEst = runtimeest.New(runtimeest.Config{})
 	h.runtimeRefresher = newRuntimeRefresher(h.runtimeEst,
-		mirrorRuntimeHistory{locator: h.dbMirror, gate: runtimeHistoryGate},
+		mirrorRuntimeHistory{h: h, fresh: freshHistory},
 		cfg.RuntimeEstimateInterval, cfg.RuntimeEstimateBackfill, h.logger)
 	h.logger.Info(logging.DestinationHTTP, "Runtime estimates enabled",
 		"interval", cfg.RuntimeEstimateInterval, "backfill", h.runtimeRefresher.backfill)

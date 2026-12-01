@@ -2103,6 +2103,13 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// disabled (no Collector configured). The metricsdAdapter is
 	// registered later, after metricsRegistry is built.
 	h.httpMetricsState = newHTTPMetrics()
+	// Reads by store: schedd reads are counted as CEDAR commands go out,
+	// and the MCP server's mirror reads, made through the same Locator,
+	// on the same metrics as this server's (read_stats.go).
+	observeScheddReads()
+	h.dbMirror.SetRecorder(func(ctx context.Context, read, table string, d dbmirror.Decision) {
+		h.countMirrorOutcome(ctx, read, table, d, true)
+	})
 	h.toolStats = usagestats.New(usagestats.MCPSpec())
 	// REST counting is on unless an operator turns it off. Left nil,
 	// every path that touches it is a no-op -- the middleware records
@@ -3492,6 +3499,8 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// Set up all HTTP routes
 	h.setupRoutes()
 
+	// Background work counts its reads as such (read_stats.go).
+	ctx = withReadState(ctx, &readState{metrics: h.httpMetricsState, route: routeBackground, background: true})
 	h.ctx, h.cancelFunc = context.WithCancel(ctx) //nolint:gosec // G118: cancelFunc is stored and called during shutdown
 
 	// Rescan the site-app bundle directory until shutdown, so dropping
@@ -3713,24 +3722,31 @@ func (h *Handler) startJobWatchNudge(ctx context.Context) {
 // re-runs discovery and authentication and picks up a mirror that has
 // moved or restarted. The returned stop closes the session as well as
 // ending the stream.
+//
+// Its policy at the gate is a follow's: it is made on this server's
+// behalf (the feed serves each subscriber only what its scope allows; see
+// jobwatch.Feed), and takes no freshness rule, because it is not a
+// snapshot that can be behind -- it carries each change as the mirror
+// applies it, and says whether it has caught up (Feed.Warm).
 func (h *Handler) watchJobsTable(ctx context.Context) (<-chan jobwatch.WatchEvent, func(), error) {
-	dbc, closer, info, err := h.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, nil, err
+	m, d := h.openMirror(ctx, mirrorRead{Name: "jobwatch.feed", Table: "jobs", Fresh: freshUnchecked, Caller: serviceCaller()})
+	if m == nil {
+		return nil, nil, errors.New(d.Note)
 	}
+	defer m.release()
+	dbc, info := m.DB, m.Info
 	// From the head: a cursor would replay deletes for jobs whose
 	// upserts this process never saw, which is a terminal record with no
 	// outcome in it.
 	cursor, err := dbc.WatchHead(ctx, "jobs")
 	if err != nil {
-		closer()
-		return nil, nil, fmt.Errorf("reading the jobs watch head: %w", err)
+		return nil, nil, m.result(fmt.Errorf("reading the jobs watch head: %w", err))
 	}
 	raw, stop, err := dbc.WatchTable(ctx, "jobs", cursor)
 	if err != nil {
-		closer()
-		return nil, nil, fmt.Errorf("opening the jobs watch: %w", err)
+		return nil, nil, m.result(fmt.Errorf("opening the jobs watch: %w", err))
 	}
+	closer := m.servedFollow()
 
 	// Now that there is a connection, say which mirror it is to. Answering
 	// "which htcondordb is this pod following?" meant cross-referencing

@@ -78,12 +78,7 @@ func TestRuntimeEstimatesFromRealMirror(t *testing.T) {
 	}
 	closer()
 
-	src := mirrorRuntimeHistory{
-		locator: locator,
-		gate: func(*dbmirror.Info) dbmirror.Decision {
-			return dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed}
-		},
-	}
+	src := mirrorRuntimeHistory{h: &Handler{logger: testLogger(t), dbMirror: locator}, fresh: freshUnchecked}
 	r := newRuntimeRefresher(runtimeest.New(runtimeest.Config{}), src, time.Minute, 7*24*time.Hour, testLogger(t))
 	if err := r.Refresh(ctx); err != nil {
 		t.Fatalf("refresh: %v", err)

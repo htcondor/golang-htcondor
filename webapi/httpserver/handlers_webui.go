@@ -475,10 +475,9 @@ func (s *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	// on the panels. See countsFromMirror. Only for a caller the schedd
 	// accepts at READ; see mirrorReadVerified.
 	allowed := s.mirrorAllowed(ctx, r)
-	merr := allowed
-	if merr == nil {
-		var snap *dashboardSnapshot
-		if snap, merr = s.countsFromMirror(ctx, owner, ownedByMe); merr == nil {
+	{
+		snap, merr := s.countsFromMirror(ctx, checkedCaller(allowed == nil), owner, ownedByMe)
+		if merr == nil {
 			s.writeJSON(w, http.StatusOK, DashboardResponse{
 				Username:     actor,
 				JobsByStatus: snap.Counts,
@@ -486,10 +485,10 @@ func (s *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-	}
-	if s.dbMirror.Enabled() {
-		s.logger.Debug(logging.DestinationHTTP,
-			"dashboard: mirror unavailable, falling back to the cached queue walk", "error", merr)
+		if s.dbMirror.Enabled() {
+			s.logger.Debug(logging.DestinationHTTP,
+				"dashboard: mirror unavailable, falling back to the cached queue walk", "error", merr)
+		}
 	}
 
 	// Without a mirror both halves come from one walk, and both
@@ -620,20 +619,19 @@ func (s *Handler) handleDashboardActivity(w http.ResponseWriter, r *http.Request
 	}
 
 	allowed := s.mirrorAllowed(ctx, r)
-	merr := allowed
-	if merr == nil {
-		var snap *dashboardSnapshot
-		if snap, merr = s.activityFromMirror(ctx, owner, ownedByMe); merr == nil {
+	{
+		snap, merr := s.activityFromMirror(ctx, checkedCaller(allowed == nil), owner, ownedByMe)
+		if merr == nil {
 			s.writeJSON(w, http.StatusOK, DashboardActivityResponse{
 				Activity: snap.Activity,
 				Goodput:  snap.Goodput,
 			})
 			return
 		}
-	}
-	if s.dbMirror.Enabled() {
-		s.logger.Debug(logging.DestinationHTTP,
-			"dashboard activity: mirror unavailable, falling back to the cached queue walk", "error", merr)
+		if s.dbMirror.Enabled() {
+			s.logger.Debug(logging.DestinationHTTP,
+				"dashboard activity: mirror unavailable, falling back to the cached queue walk", "error", merr)
+		}
 	}
 
 	snap, err := s.dashboardSnapshotFor(ctx, owner, ownedByMe, allowed == nil, dashboardWalkOptions(owner, ownedByMe))
@@ -705,10 +703,7 @@ func (s *Handler) walkQueueForDashboard(ctx context.Context, opts *htcondor.Quer
 	// has not got to. Ask the archive for the rest, when there is one:
 	// this is the mirror doing what it is for, and a failure here leaves
 	// the queue's shorter answer in place rather than emptying it.
-	archived, aerr := []RecentJob(nil), errors.New("the htcondordb mirror may not answer for this caller")
-	if mirror {
-		archived, aerr = s.recentlyCompletedFromArchive(ctx, owner, ownedByMe)
-	}
+	archived, aerr := s.recentlyCompletedFromArchive(ctx, checkedCaller(mirror), owner, ownedByMe)
 	if aerr != nil {
 		s.logger.Debug(logging.DestinationHTTP,
 			"dashboard: no archive for recently-completed; showing what the queue still holds", "error", aerr)
@@ -726,26 +721,24 @@ func (s *Handler) walkQueueForDashboard(ctx context.Context, opts *htcondor.Quer
 // Errors rather than returning empty when there is no mirror, so the
 // caller can tell "nothing finished" from "nothing could answer" -- the
 // distinction the dashboard shows the viewer.
-func (s *Handler) recentlyCompletedFromArchive(ctx context.Context, owner string, ownedByMe bool) ([]RecentJob, error) {
-	if !s.dbMirror.Enabled() {
-		return nil, fmt.Errorf("no htcondordb mirror is configured")
+//
+// Its own freshness rule is the archive's: a history read. A decline
+// costs the list its archived half, not the page -- the queue's shorter
+// answer stays -- so there is no schedd read to fall back to.
+func (s *Handler) recentlyCompletedFromArchive(ctx context.Context, caller mirrorCaller, owner string, ownedByMe bool) ([]RecentJob, error) {
+	m, d := s.openMirror(ctx, mirrorRead{Name: "dashboard.archive", Table: "history", Fresh: freshHistory, Caller: caller})
+	if m == nil {
+		return nil, errors.New(d.Note)
 	}
-	constraint := "true"
-	if ownedByMe {
-		constraint = ownerKeyClause(ctx, owner)
-	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer closer()
+	defer m.release()
+	constraint := mirrorOwnerScope(ctx, owner, ownedByMe)
 
 	// The archive returns newest first with the limit pushed down, which
 	// is exactly this question -- no sort and no over-fetch.
-	rows, err := dbc.QueryRawProject(ctx, "history", constraint,
+	rows, err := m.DB.QueryRawProject(m.Ctx(), "history", constraint,
 		[]string{"ClusterId", "ProcId", "Owner", "CompletionDate", "EnteredCurrentStatus", "ExitCode", "ExitBySignal"},
 		recentPerList)
-	if err != nil {
+	if err := m.result(err); err != nil {
 		return nil, err
 	}
 	out := make([]RecentJob, 0, len(rows))
