@@ -2213,6 +2213,23 @@ knobs:
       Remove the API-key gate on /metrics. Off by default, so Prometheus
       must present an API key carrying the metrics scope.
 
+  - name: HTTP_API_PPROF_LISTEN_ADDR
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Collecting a profile
+        url: profiling.md
+    doc: >
+      An address to serve Go's pprof profiling endpoints on, for
+      diagnosing a CPU or memory problem in this daemon. Unset, which is
+      the default, nothing is bound and the endpoints do not exist.
+      Whoever reaches this address can read profiles and make the daemon
+      spend CPU producing them, and there is no authentication in front
+      of it, so bind it to loopback -- 127.0.0.1:6060 -- and reach it
+      through an SSH tunnel. A non-loopback address is bound as asked
+      and logged as a warning at startup.
+
   - name: HTTP_API_REST_STATS
     type: bool
     default: "true"

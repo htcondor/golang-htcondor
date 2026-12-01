@@ -1580,6 +1580,21 @@ fixed in minutes; quietly publishing identities is not noticed at all.
 See [Pool queries and other users'
 identities](agents.md#pool-queries-and-other-users-identities).
 
+### `HTTP_API_PPROF_LISTEN_ADDR`
+
+**String.** Unset by default. Changing it needs a restart.
+
+An address to serve Go's pprof profiling endpoints on, for diagnosing
+a CPU or memory problem in this daemon. Unset, which is the default,
+nothing is bound and the endpoints do not exist. Whoever reaches this
+address can read profiles and make the daemon spend CPU producing
+them, and there is no authentication in front of it, so bind it to
+loopback -- 127.0.0.1:6060 -- and reach it through an SSH tunnel. A
+non-loopback address is bound as asked and logged as a warning at
+startup.
+
+See [Collecting a profile](profiling.md).
+
 ### `HTTP_API_PROJECT_LEADS_FILE`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.

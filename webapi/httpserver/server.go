@@ -44,6 +44,10 @@ type Server struct {
 	// mcpSplit records that MCP has its own listener, which is also what
 	// removes the protocol endpoint from the main one.
 	mcpSplit bool
+	// pprofServer serves Go's profiling endpoints on a listener of its
+	// own when the operator named an address for them. Nil otherwise,
+	// which is the default: the endpoints exist only when asked for.
+	pprofServer *http.Server
 }
 
 // Config holds server configuration
@@ -1188,6 +1192,16 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.mcpServer != nil {
 		if err := s.mcpServer.Shutdown(ctx); err != nil {
 			s.logger.Error(logging.DestinationHTTP, "Failed to shut down the MCP listener", "error", err)
+		}
+	}
+	if s.pprofServer != nil {
+		// Shutdown waits for in-flight responses, and a CPU profile or
+		// a trace is an in-flight response that runs for its whole
+		// sampling window. ctx carries the caller's deadline, so a
+		// profile still running when it expires is abandoned rather
+		// than holding the daemon open.
+		if err := s.pprofServer.Shutdown(ctx); err != nil {
+			s.logger.Error(logging.DestinationHTTP, "Failed to shut down the pprof listener", "error", err)
 		}
 	}
 	return s.httpServer.Shutdown(ctx)

@@ -433,6 +433,11 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.ListenAddr.Knob),
 	// The separate MCP listener, bound at the same time.
 	fromKnob(knobs.MCPListenAddr.Knob),
+	// The profiling listener, bound at the same time. Turning profiling
+	// on therefore needs a restart, which is worth knowing before you
+	// reconfigure a daemon whose memory you were about to measure: the
+	// restart is what throws away the state you wanted to look at.
+	fromKnob(knobs.PprofListenAddr.Knob),
 	// The older spelling of the same thing, listed so a change to it is
 	// reported as needing a restart rather than silently ignored. An
 	// operator still using the alias is the one most likely to be

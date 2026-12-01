@@ -2519,6 +2519,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Get HTTP API configuration
 	listenAddrFromConfig, mcpListenAddrFromConfig, tlsCertFile, tlsKeyFile, tlsCACertFile := getHTTPConfig(cfg, logger)
 
+	// Go's profiling endpoints, on an address of their own. Empty is the
+	// default and binds nothing, so the endpoints do not exist unless an
+	// operator went looking for them.
+	pprofListenAddrFromConfig := strings.TrimSpace(knobs.PprofListenAddr.Get(cfg))
+
 	// Get timeout configuration
 	readTimeout, writeTimeout, idleTimeout := getTimeoutConfig(cfg)
 
@@ -3065,6 +3070,29 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 					!errors.Is(err, http.ErrServerClosed) {
 					logger.Error(logging.DestinationHTTP,
 						"the MCP listener stopped serving", "address", addr, "error", err)
+				}
+			}()
+		}
+
+		// Go's profiling endpoints on their own port, when asked for.
+		// Bound here, with the other listeners, so a bad address is a
+		// startup failure rather than a surprise much later when
+		// somebody finally goes looking for a profile.
+		//
+		// No TLS and no authentication: this is meant to be a loopback
+		// address reached through an SSH tunnel, and ServePprofListener
+		// warns when it is not one.
+		if addr := strings.TrimSpace(pprofListenAddrFromConfig); addr != "" {
+			pprofLn, lerr := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+			if lerr != nil {
+				return fmt.Errorf("binding HTTP_API_PPROF_LISTEN_ADDR %s: %w", addr, lerr)
+			}
+			defer func() { _ = pprofLn.Close() }()
+			go func() {
+				if err := server.ServePprofListener(pprofLn); err != nil &&
+					!errors.Is(err, http.ErrServerClosed) {
+					logger.Error(logging.DestinationHTTP,
+						"the pprof listener stopped serving", "address", addr, "error", err)
 				}
 			}()
 		}

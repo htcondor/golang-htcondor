@@ -34,6 +34,7 @@ configured server. Each larger feature has a page of its own:
 | [Interactive sessions and apps](interactive.md) | JupyterLab and VS Code sessions |
 | [Agents: MCP, site skills, chat](agents.md) | Enabling MCP, publishing site documentation to agents, the chat assistant |
 | [Metrics and usage statistics](metrics.md) | `/metrics`, what is counted, the admin Usage page, tracing |
+| [Collecting a profile](profiling.md) | Turning on pprof and capturing heap, goroutine and CPU snapshots to send to a developer |
 | [Runtime and drain estimates](estimates.md) | How long a job will run; when a node would be empty |
 | [Web UI branding](branding.md) | Making the pages say who runs this access point |
 | [Connected accounts](connectors.md) | Letting users grant this access point files from their Drive, Box or OneDrive |
