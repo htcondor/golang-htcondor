@@ -3075,26 +3075,17 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		}
 
 		// Go's profiling endpoints on their own port, when asked for.
-		// Bound here, with the other listeners, so a bad address is a
+		// Started here, with the other listeners, so a bad address is a
 		// startup failure rather than a surprise much later when
-		// somebody finally goes looking for a profile.
+		// somebody finally goes looking for a profile. A reconfigure
+		// can start and stop it after this, and reports a bad address
+		// in the log instead -- see SetPprofListenAddr.
 		//
 		// No TLS and no authentication: this is meant to be a loopback
-		// address reached through an SSH tunnel, and ServePprofListener
-		// warns when it is not one.
-		if addr := strings.TrimSpace(pprofListenAddrFromConfig); addr != "" {
-			pprofLn, lerr := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-			if lerr != nil {
-				return fmt.Errorf("binding HTTP_API_PPROF_LISTEN_ADDR %s: %w", addr, lerr)
-			}
-			defer func() { _ = pprofLn.Close() }()
-			go func() {
-				if err := server.ServePprofListener(pprofLn); err != nil &&
-					!errors.Is(err, http.ErrServerClosed) {
-					logger.Error(logging.DestinationHTTP,
-						"the pprof listener stopped serving", "address", addr, "error", err)
-				}
-			}()
+		// address reached through an SSH tunnel, and StartPprof warns
+		// when it is not one.
+		if err := server.StartPprof(pprofListenAddrFromConfig); err != nil {
+			return fmt.Errorf("HTTP_API_PPROF_LISTEN_ADDR: %w", err)
 		}
 
 		// Behind shared port the listener above is a CEDAR socket: the

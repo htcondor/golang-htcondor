@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,46 +12,46 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
-// servePprofForTest starts the profiling listener on a loopback port and
-// returns the Server and its base URL. The server is shut down when the
-// test ends.
-func servePprofForTest(t *testing.T) (*Server, string) {
+// newPprofTestServer is a Server with just enough in it to start and
+// stop a profiler.
+func newPprofTestServer(t *testing.T) *Server {
 	t.Helper()
-
 	logger, err := logging.New(&logging.Config{OutputPath: "stderr"})
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
 	srv := &Server{logger: logger}
+	t.Cleanup(srv.StopPprof)
+	return srv
+}
 
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+// startPprofForTest starts the profiler on a free loopback port and
+// returns the Server and its base URL.
+func startPprofForTest(t *testing.T) (*Server, string) {
+	t.Helper()
+	srv := newPprofTestServer(t)
+	if err := srv.StartPprof("127.0.0.1:0"); err != nil {
+		t.Fatalf("StartPprof: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- srv.ServePprofListener(ln) }()
+	return srv, "http://" + pprofAddr(t, srv)
+}
 
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if pprofSrv := srv.pprofServer.Load(); pprofSrv != nil {
-			_ = pprofSrv.Shutdown(ctx)
-		}
-		if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			t.Errorf("ServePprofListener: %v", err)
-		}
-	})
+// pprofAddr is the address the profiler actually bound.
+func pprofAddr(t *testing.T, s *Server) string {
+	t.Helper()
+	s.pprofMu.Lock()
+	defer s.pprofMu.Unlock()
+	if s.pprofListener == nil {
+		t.Fatal("no pprof listener is running")
+	}
+	return s.pprofListener.Addr().String()
+}
 
-	// Wait for the goroutine to publish pprofServer before any test
-	// reads it. Serve() is already accepting by then -- the listener is
-	// bound above -- so this is only about the field.
-	for i := 0; i < 1000 && srv.pprofServer.Load() == nil; i++ {
-		time.Sleep(time.Millisecond)
-	}
-	if srv.pprofServer.Load() == nil {
-		t.Fatal("ServePprofListener did not publish pprofServer")
-	}
-	return srv, "http://" + ln.Addr().String()
+// pprofRunning reports whether a profiler is up.
+func pprofRunning(s *Server) bool {
+	s.pprofMu.Lock()
+	defer s.pprofMu.Unlock()
+	return s.pprofServer != nil
 }
 
 func getPprof(t *testing.T, url string) (int, []byte) {
@@ -69,11 +68,23 @@ func getPprof(t *testing.T, url string) (int, []byte) {
 	return resp.StatusCode, body
 }
 
+// assertRefused fails unless addr has stopped answering.
+func assertRefused(t *testing.T, addr, msg string) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	//nolint:noctx // test-local loopback URL
+	resp, err := client.Get("http://" + addr + "/debug/pprof/heap?debug=1")
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Errorf("%s (status %d)", msg, resp.StatusCode)
+	}
+}
+
 // The endpoints the profiling documentation tells an operator to curl
 // have to be the endpoints this listener serves. Each name below is one
 // a reader is told to type.
 func TestPprofListenerServesTheDocumentedProfiles(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	for _, name := range []string{"heap", "allocs", "goroutine", "threadcreate", "block", "mutex"} {
 		status, body := getPprof(t, base+"/debug/pprof/"+name+"?debug=1")
@@ -89,10 +100,9 @@ func TestPprofListenerServesTheDocumentedProfiles(t *testing.T) {
 
 // debug=1 is the whole reason this is usable without Go installed: it
 // returns the profile as text a person can read, rather than the binary
-// protobuf the Go tool wants. A reader told to run `curl ... ?debug=1`
-// and read the answer has to actually get text back.
+// protobuf the Go tool wants.
 func TestPprofDebugOneIsReadableText(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	status, body := getPprof(t, base+"/debug/pprof/heap?debug=1")
 	if status != http.StatusOK {
@@ -112,12 +122,12 @@ func TestPprofDebugOneIsReadableText(t *testing.T) {
 	}
 }
 
-// Without debug=1 the body is the gzipped protobuf that `go tool pprof`
+// Without debug=1 the body is the gzipped protobuf `go tool pprof`
 // reads -- the file an operator is told to send to a developer. The
 // magic bytes are the cheapest check that a saved file is that, and not
 // an error page saved under a .pb.gz name.
 func TestPprofDefaultIsGzippedProtobuf(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	status, body := getPprof(t, base+"/debug/pprof/heap")
 	if status != http.StatusOK {
@@ -131,7 +141,7 @@ func TestPprofDefaultIsGzippedProtobuf(t *testing.T) {
 // The index is what an operator lands on, and the documentation says it
 // lists what is available.
 func TestPprofIndexListsProfiles(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	status, body := getPprof(t, base+"/debug/pprof/")
 	if status != http.StatusOK {
@@ -148,7 +158,7 @@ func TestPprofIndexListsProfiles(t *testing.T) {
 // an API route reachable on it would be an authentication bypass rather
 // than a convenience.
 func TestPprofListenerServesNothingElse(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	for _, path := range []string{"/", "/api/v1/jobs", "/metrics", "/healthz", "/debug"} {
 		status, _ := getPprof(t, base+path)
@@ -163,13 +173,14 @@ func TestPprofListenerServesNothingElse(t *testing.T) {
 // pprof reports as a corrupt gzip stream rather than as a timeout --
 // a failure that looks like a bug in the daemon being profiled.
 func TestPprofServerHasNoWriteTimeout(t *testing.T) {
-	srv, _ := servePprofForTest(t)
+	srv, _ := startPprofForTest(t)
 
-	pprofSrv := srv.pprofServer.Load()
-	if got := pprofSrv.WriteTimeout; got != 0 {
+	srv.pprofMu.Lock()
+	defer srv.pprofMu.Unlock()
+	if got := srv.pprofServer.WriteTimeout; got != 0 {
 		t.Errorf("WriteTimeout is %v; a CPU profile longer than that comes back truncated", got)
 	}
-	if pprofSrv.ReadHeaderTimeout == 0 {
+	if srv.pprofServer.ReadHeaderTimeout == 0 {
 		t.Error("ReadHeaderTimeout is unset; a stalled client would hold a connection open indefinitely")
 	}
 }
@@ -179,7 +190,7 @@ func TestPprofServerHasNoWriteTimeout(t *testing.T) {
 // A short CPU profile stands in for a 30-second one: the point is that
 // the response is produced over time and is not truncated.
 func TestPprofCPUProfileOutlastsAShortDeadline(t *testing.T) {
-	_, base := servePprofForTest(t)
+	_, base := startPprofForTest(t)
 
 	start := time.Now()
 	status, body := getPprof(t, base+"/debug/pprof/profile?seconds=2")
@@ -194,6 +205,95 @@ func TestPprofCPUProfileOutlastsAShortDeadline(t *testing.T) {
 	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
 		t.Errorf("the CPU profile is not a gzip stream; got % x", body[:min(8, len(body))])
 	}
+}
+
+// A reconfigure turns the profiler on, moves it, and turns it off, on a
+// daemon that keeps running throughout. This is the sequence the
+// documentation describes, and the reason the setting is dynamic.
+func TestPprofStartsMovesAndStopsOnReconfigure(t *testing.T) {
+	srv := newPprofTestServer(t)
+
+	srv.SetPprofListenAddr("127.0.0.1:0")
+	first := pprofAddr(t, srv)
+	if status, _ := getPprof(t, "http://"+first+"/debug/pprof/heap?debug=1"); status != http.StatusOK {
+		t.Fatalf("after enabling, /debug/pprof/heap = %d, want 200", status)
+	}
+
+	// Moved to a different port: the old one must stop answering, or an
+	// operator who narrowed the exposure has not actually narrowed it.
+	srv.SetPprofListenAddr("127.0.0.1:0")
+	second := pprofAddr(t, srv)
+	if second == first {
+		t.Fatal("the profiler was rebound to the same port; this test proves nothing")
+	}
+	if status, _ := getPprof(t, "http://"+second+"/debug/pprof/heap?debug=1"); status != http.StatusOK {
+		t.Errorf("after moving, the new address = %d, want 200", status)
+	}
+	assertRefused(t, first, "the old address still answers after the profiler moved")
+
+	// An empty address turns it off.
+	srv.SetPprofListenAddr("")
+	assertRefused(t, second, "the profiler still answers after being turned off")
+	if pprofRunning(srv) {
+		t.Error("an empty address left a profiler running")
+	}
+}
+
+// Whitespace is what a config file picks up around an "=", and a line
+// with nothing after it means off rather than an address of " ".
+func TestPprofBlankAddressIsOff(t *testing.T) {
+	srv := newPprofTestServer(t)
+
+	if err := srv.StartPprof("   "); err != nil {
+		t.Fatalf("StartPprof on a blank address: %v", err)
+	}
+	if pprofRunning(srv) {
+		t.Error("a blank address started a profiler")
+	}
+}
+
+// An address that cannot be bound leaves the profiler off and returns
+// the failure, which is what lets startup refuse and a reconfigure log.
+func TestStartPprofReportsABadAddress(t *testing.T) {
+	srv := newPprofTestServer(t)
+
+	if err := srv.StartPprof("this is not an address"); err == nil {
+		t.Fatal("StartPprof accepted a malformed address")
+	}
+	if pprofRunning(srv) {
+		t.Error("a failed bind left a profiler running")
+	}
+}
+
+// A reconfigure to a port that cannot be bound leaves no profiler
+// running, and the old address stops answering. The operator finds out
+// from the log; what must not happen is the daemon dying over it.
+func TestAFailedReconfigureLeavesNoProfilerRunning(t *testing.T) {
+	srv := newPprofTestServer(t)
+	srv.SetPprofListenAddr("127.0.0.1:0")
+	addr := pprofAddr(t, srv)
+
+	// Hold a port so the rebind onto it cannot succeed.
+	blocker, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = blocker.Close() }()
+
+	srv.SetPprofListenAddr(blocker.Addr().String())
+
+	assertRefused(t, addr, "the old address still answers after a failed rebind")
+	if pprofRunning(srv) {
+		t.Error("a failed rebind left a profiler running")
+	}
+}
+
+// Stopping is safe when nothing is running, which is the usual case:
+// Shutdown calls it on every daemon and almost none have a profiler.
+func TestStopPprofIsSafeWhenNothingIsRunning(t *testing.T) {
+	srv := newPprofTestServer(t)
+	srv.StopPprof()
+	srv.StopPprof()
 }
 
 // The warning exists for a profiler anyone can reach, so what counts as
@@ -226,14 +326,12 @@ func TestIsLoopbackAddr(t *testing.T) {
 // who wrote "localhost:6060" is not warned about a profiler that is in
 // fact on loopback.
 func TestLoopbackIsJudgedOnTheBoundAddress(t *testing.T) {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "localhost:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+	srv := newPprofTestServer(t)
+	if err := srv.StartPprof("localhost:0"); err != nil {
+		t.Fatalf("StartPprof: %v", err)
 	}
-	defer func() { _ = ln.Close() }()
-
-	if !isLoopbackAddr(safeListenerAddr(ln)) {
-		t.Errorf("%q bound from \"localhost:0\" is not reported as loopback", safeListenerAddr(ln))
+	if bound := pprofAddr(t, srv); !isLoopbackAddr(bound) {
+		t.Errorf("%q bound from \"localhost:0\" is not reported as loopback", bound)
 	}
 
 	//nolint:gosec // G102: binding every interface is exactly the case under test
@@ -242,8 +340,7 @@ func TestLoopbackIsJudgedOnTheBoundAddress(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer func() { _ = wildcard.Close() }()
-
-	if isLoopbackAddr(safeListenerAddr(wildcard)) {
-		t.Errorf("%q bound from \":0\" is reported as loopback", safeListenerAddr(wildcard))
+	if bound := wildcard.Addr().String(); isLoopbackAddr(bound) {
+		t.Errorf("%q bound from \":0\" is reported as loopback", bound)
 	}
 }

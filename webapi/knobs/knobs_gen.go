@@ -1424,16 +1424,19 @@ var PoolQueryIdentity = config.DefineString("HTTP_API_POOL_QUERY_IDENTITY", "", 
 // PprofListenAddr is HTTP_API_PPROF_LISTEN_ADDR.
 //
 // An address to serve Go's pprof profiling endpoints on, for
-// diagnosing a CPU or memory problem in this daemon. Unset, which is
-// the default, nothing is bound and the endpoints do not exist.
-// Whoever reaches this address can read profiles and make the daemon
-// spend CPU producing them, and there is no authentication in front of
-// it, so bind it to loopback -- 127.0.0.1:6060 -- and reach it through
-// an SSH tunnel. A non-loopback address is bound as asked and logged
-// as a warning at startup. See "Collecting a profile" in the operator
+// diagnosing a CPU or memory problem in this daemon. Unset, the
+// default, binds nothing. A reconfigure starts and stops the profiler,
+// so it can be turned on without restarting the process whose memory
+// is in question. There is no authentication in front of these
+// endpoints: whoever reaches this address can read profiles and make
+// the daemon spend CPU producing them. Bind it to loopback --
+// 127.0.0.1:6060 -- and reach it through an SSH tunnel. A non-loopback
+// address is bound as asked and logged as a warning. An address that
+// cannot be bound stops the daemon at startup, and is logged as an
+// error on a reconfigure. See "Collecting a profile" in the operator
 // guide.
-var PprofListenAddr = config.DefineString("HTTP_API_PPROF_LISTEN_ADDR", "", config.Startup,
-	"An address to serve Go's pprof profiling endpoints on, for diagnosing a CPU or memory problem in this daemon. Unset, which is the default, nothing is bound and the endpoints do not exist. Whoever reaches this address can read profiles and make the daemon spend CPU producing them, and there is no authentication in front of it, so bind it to loopback -- 127.0.0.1:6060 -- and reach it through an SSH tunnel. A non-loopback address is bound as asked and logged as a warning at startup. See \"Collecting a profile\" in the operator guide.")
+var PprofListenAddr = config.DefineString("HTTP_API_PPROF_LISTEN_ADDR", "", config.Reconfig,
+	"An address to serve Go's pprof profiling endpoints on, for diagnosing a CPU or memory problem in this daemon. Unset, the default, binds nothing. A reconfigure starts and stops the profiler, so it can be turned on without restarting the process whose memory is in question. There is no authentication in front of these endpoints: whoever reaches this address can read profiles and make the daemon spend CPU producing them. Bind it to loopback -- 127.0.0.1:6060 -- and reach it through an SSH tunnel. A non-loopback address is bound as asked and logged as a warning. An address that cannot be bound stops the daemon at startup, and is logged as an error on a reconfigure. See \"Collecting a profile\" in the operator guide.")
 
 // ProjectLeadsFile is HTTP_API_PROJECT_LEADS_FILE.
 //
