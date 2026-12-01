@@ -29,10 +29,16 @@ import (
 //
 // The answer covers every user's jobs, and any signed-in caller may
 // read it, so neither read is the caller's: both run as this daemon, in
-// one computation shared by everyone and cached for a minute. The
-// request path never reaches the collector or the schedd itself -- it
-// waits for the shared answer -- so there is no request whose own
-// missing credential could fall back to the daemon's.
+// one computation shared by everyone. The request path never reaches the
+// collector or the schedd itself -- it is served the shared answer, or
+// waits for one -- so there is no request whose own missing credential
+// could fall back to the daemon's.
+//
+// The answer is refreshed ahead of need: a request finds the last answer
+// and is served it at once, and one older than poolDrainSoftAge also
+// starts a refresh in the background for the requests after it. Only a
+// request with no answer to serve waits for a computation: the first, and
+// any after the answer has passed poolDrainMaxAge (see get).
 //
 // Two reads per computation: the claimed slots from the collector (one
 // per running job in the pool), and this access point's running jobs,
@@ -42,9 +48,18 @@ import (
 // any number of narrower ones.
 
 const (
-	// poolDrainTTL is how long one answer is served. The page refreshes
-	// every 30 seconds; jobs' expected ends move slower than that.
-	poolDrainTTL = time.Minute
+	// poolDrainSoftAge is the age past which a request starts a
+	// background refresh. The page refreshes every 30 seconds, so a
+	// viewer is served answers no older than about a minute -- this plus
+	// one poll, the TTL this replaced -- without ever waiting, and an
+	// open page costs at most one computation per 30 seconds. Nothing is
+	// refreshed while nobody asks.
+	poolDrainSoftAge = 30 * time.Second
+	// poolDrainMaxAge bounds what is served as current. Past it a request
+	// waits for a computation, as the first one does; one that fails
+	// leaves the old answer, which the endpoint marks stale with the
+	// failure (lastFailure).
+	poolDrainMaxAge = 5 * time.Minute
 	// poolDrainTimeout bounds one computation.
 	poolDrainTimeout = 2 * time.Minute
 	// poolDrainJobLimit caps the running-job read. Past it the jobs
@@ -176,19 +191,27 @@ type poolDrain struct {
 	// accessPoint is the configured schedd name. When empty it is
 	// learned from the running jobs' GlobalJobIds.
 	accessPoint string
-	// base is the context the computation runs under: the handler's
-	// lifetime, never a request's.
-	base   func() context.Context
+	// base is the context every computation runs under: the handler's
+	// lifetime, never a request's. A background refresh ends with it.
+	base func() context.Context
+	// spawn runs a background refresh; the handler's tracks it, so
+	// shutdown waits for it.
+	spawn  func(func())
 	now    func() time.Time
 	logger *logging.Logger
-	cache  *sharedCache[*drainest.Response]
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// resp is the last answer computed, at at; nil before the first.
+	resp *drainest.Response
+	at   time.Time
+	// inflight is closed when the computation running now ends; nil when
+	// none is. There is never more than one.
+	inflight  chan struct{}
 	lastErr   error
 	lastErrAt time.Time
-	// computeSpan is the span of the latest computation, which a request
-	// served by it links to.
-	computeSpan trace.SpanContext
+	// respSpan is the span of the computation that produced resp, which
+	// a request served resp without running it links to.
+	respSpan trace.SpanContext
 }
 
 func newPoolDrain(slots drainSlotSource, jobs drainJobSource, est *runtimeest.Estimator, accessPoint string, logger *logging.Logger) *poolDrain {
@@ -201,73 +224,140 @@ func newPoolDrain(slots drainSlotSource, jobs drainJobSource, est *runtimeest.Es
 		est:         est,
 		accessPoint: accessPoint,
 		base:        context.Background,
+		spawn:       func(f func()) { go f() },
 		now:         time.Now,
 		logger:      logger,
-		cache:       newSharedCache[*drainest.Response](poolDrainTTL, poolDrainTimeout),
 	}
 }
 
-// get returns the cached answer, computing it when it is older than the
-// TTL. ctx bounds only the wait.
+// Values of pool_drain.cache on a request's pool_drain.get span.
+const (
+	// drainHit is an answer served as it was.
+	drainHit = "hit"
+	// drainRefreshing is an answer served as it was that also started a
+	// background refresh.
+	drainRefreshing = "refreshing"
+	// drainWaited is a wait on a computation another request started.
+	drainWaited = "waited"
+	// drainComputed is a computation this request ran, and waited for.
+	drainComputed = "computed"
+)
+
+// get returns the answer: the last one at once while it is younger than
+// poolDrainMaxAge -- starting a background refresh when it is older than
+// poolDrainSoftAge and none is running -- and otherwise the outcome of a
+// computation, this request's own or the one already running. A
+// computation that fails leaves the last answer in place, so a request
+// that waited for one is served that, which the endpoint marks stale;
+// only with no answer at all is the error returned. ctx bounds only the
+// wait.
 //
-// The request's trace shows which of the three happened -- a cache hit, a
-// wait on a computation another request started, or a computation of its
-// own -- as pool_drain.cache on a pool_drain.get span. A computation is a
-// pool_drain.compute span under the request that started it, with the
-// collector's and the mirror's reads under it; a request that did not
-// start it links to it.
+// The request's trace says which it was, as pool_drain.cache on a
+// pool_drain.get span (drainHit, drainRefreshing, drainWaited,
+// drainComputed). A computation this request waits for is a
+// pool_drain.compute span under it, with the collector's and the mirror's
+// reads under that; a background refresh is a pool_drain.compute span of
+// its own trace, since the request that started it has been answered by
+// then, and each links to the other. A request served an answer it did
+// not compute links to the computation that produced it.
 func (p *poolDrain) get(ctx context.Context) (*drainest.Response, error) {
 	ctx, span := startSpan(ctx, "pool_drain.get")
 	defer span.End()
-	outcome := "waited"
-	if _, ok := p.cache.peek("pool"); ok {
-		outcome = "hit"
-	}
-	resp, err := p.cache.get(ctx, "pool", func(computeCtx context.Context) (*drainest.Response, error) {
-		outcome = "computed"
-		// Only the deadline and the trace parent are taken from
-		// computeCtx: its values are whichever request happened to
-		// trigger the refresh, credential included, and the reads below
-		// are this daemon's, shared by every caller.
-		ctx := htcondor.WithDaemonCredential(p.base(), "pool drain estimates (shared by every caller)")
-		ctx = trace.ContextWithSpanContext(ctx, trace.SpanContextFromContext(computeCtx))
-		if dl, ok := computeCtx.Deadline(); ok {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, dl)
-			defer cancel()
+	outcome, resp, link, err := p.answer(ctx)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.String("pool_drain.cache", outcome))
+		if link.IsValid() {
+			span.AddLink(trace.Link{SpanContext: link})
 		}
-		ctx, cspan := startSpan(ctx, "pool_drain.compute")
-		defer cspan.End()
-		p.mu.Lock()
-		p.computeSpan = cspan.SpanContext()
+	}
+	tracing.SetError(span, err)
+	return resp, err
+}
+
+// answer is get without its span: the outcome, the answer, and the
+// computation to link to.
+func (p *poolDrain) answer(ctx context.Context) (string, *drainest.Response, trace.SpanContext, error) {
+	p.mu.Lock()
+	if p.resp != nil && p.now().Sub(p.at) < poolDrainMaxAge {
+		resp, link := p.resp, p.respSpan
+		if p.inflight != nil || p.now().Sub(p.at) < poolDrainSoftAge || p.base().Err() != nil {
+			p.mu.Unlock()
+			return drainHit, resp, link, nil
+		}
+		run, started := p.beginLocked(ctx, true)
 		p.mu.Unlock()
-		resp, err := p.compute(ctx)
-		tracing.SetError(cspan, err)
+		p.spawn(run)
+		return drainRefreshing, resp, started, nil
+	}
+	if ch := p.inflight; ch != nil {
+		p.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return drainWaited, nil, trace.SpanContext{}, ctx.Err()
+		}
+		resp, link, err := p.result()
+		return drainWaited, resp, link, err
+	}
+	run, _ := p.beginLocked(ctx, false)
+	p.mu.Unlock()
+	run()
+	resp, _, err := p.result()
+	return drainComputed, resp, trace.SpanContext{}, err
+}
+
+// result is the answer after a computation, and the span of the one that
+// produced it: the last good answer, else the error that left none.
+func (p *poolDrain) result() (*drainest.Response, trace.SpanContext, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.resp != nil {
+		return p.resp, p.respSpan, nil
+	}
+	if p.lastErr != nil {
+		return nil, trace.SpanContext{}, p.lastErr
+	}
+	return nil, trace.SpanContext{}, errors.New("the pool drain computation ended without an answer")
+}
+
+// beginLocked marks a computation in flight and returns the function that
+// runs it, and its span. p.mu is held, and no computation is in flight.
+//
+// The computation runs as this daemon, under the handler's lifetime and
+// poolDrainTimeout, and takes nothing from trigger but its span: a request
+// that waits for it is its parent; a background refresh is a new trace
+// linked to the request that started it.
+func (p *poolDrain) beginLocked(trigger context.Context, background bool) (func(), trace.SpanContext) {
+	done := make(chan struct{})
+	p.inflight = done
+	base := htcondor.WithDaemonCredential(p.base(), "pool drain estimates (shared by every caller)")
+	cctx, cancel := context.WithTimeout(base, poolDrainTimeout)
+	var span trace.Span
+	if background {
+		cctx, span = startLinkedRootSpan(cctx, "pool_drain.compute", trace.SpanContextFromContext(trigger))
+	} else {
+		cctx = trace.ContextWithSpanContext(cctx, trace.SpanContextFromContext(trigger))
+		cctx, span = startSpan(cctx, "pool_drain.compute")
+	}
+	sc := span.SpanContext()
+	return func() {
+		defer close(done)
+		defer cancel()
+		defer span.End()
+		resp, err := p.compute(cctx)
+		tracing.SetError(span, err)
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		p.inflight = nil
 		if err != nil {
 			p.lastErr, p.lastErrAt = err, p.now()
 			if p.logger != nil {
 				p.logger.Warn(logging.DestinationHTTP, "Pool drain estimates could not be computed", "error", err)
 			}
-			return nil, err
+			return
 		}
-		p.lastErr = nil
-		return resp, nil
-	})
-	if span.IsRecording() {
-		span.SetAttributes(attribute.String("pool_drain.cache", outcome))
-		if outcome != "computed" {
-			p.mu.Lock()
-			sc := p.computeSpan
-			p.mu.Unlock()
-			if sc.IsValid() {
-				span.AddLink(trace.Link{SpanContext: sc})
-			}
-		}
-	}
-	tracing.SetError(span, err)
-	return resp, err
+		p.resp, p.at, p.respSpan, p.lastErr = resp, p.now(), sc, nil
+	}, sc
 }
 
 // lastFailure is the most recent computation's error, if it failed.
@@ -353,6 +443,13 @@ func (h *Handler) poolDrainService() *poolDrain {
 				return h.ctx
 			}
 			return context.Background()
+		}
+		h.poolDrainVal.spawn = func(f func()) {
+			h.wg.Add(1)
+			go func() {
+				defer h.wg.Done()
+				f()
+			}()
 		}
 	})
 	return h.poolDrainVal

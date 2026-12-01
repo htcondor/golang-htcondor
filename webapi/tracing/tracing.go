@@ -214,6 +214,15 @@ func Start(ctx context.Context, scope, name string, kind trace.SpanKind) (contex
 	return otel.GetTracerProvider().Tracer(scope).Start(ctx, name, trace.WithSpanKind(kind))
 }
 
+// StartWith is Start with the span's start options given: a link, a new
+// root.
+func StartWith(ctx context.Context, scope, name string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	if !Enabled() {
+		return ctx, noSpan
+	}
+	return otel.GetTracerProvider().Tracer(scope).Start(ctx, name, opts...)
+}
+
 // SetError marks span as failed by err without exporting err's text: an
 // error from a query can echo its constraint, and one from a connection
 // its credential's subject. The status carries no description, and

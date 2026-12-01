@@ -142,7 +142,6 @@ func testPoolDrain(t *testing.T, slots *fakeDrainSlots, jobs *fakeDrainJobs, est
 		return clock
 	}
 	p.now = now
-	p.cache.now = now
 	return p, func(d time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -237,11 +236,33 @@ func TestPoolDrainSingleFlightAndCache(t *testing.T) {
 	}
 
 	if _, err := p.get(context.Background()); err != nil || slots.calls.Load() != 1 {
-		t.Errorf("within the TTL: err %v, reads %d", err, slots.calls.Load())
+		t.Errorf("within the soft age: err %v, reads %d", err, slots.calls.Load())
 	}
-	advance(poolDrainTTL + time.Second)
-	if _, err := p.get(context.Background()); err != nil || slots.calls.Load() != 2 {
-		t.Errorf("past the TTL: err %v, reads %d", err, slots.calls.Load())
+	advance(poolDrainSoftAge + time.Second)
+	if _, err := p.get(context.Background()); err != nil {
+		t.Error(err)
+	}
+	waitDrainIdle(t, p)
+	if n := slots.calls.Load(); n != 2 {
+		t.Errorf("past the soft age: %d reads, want a refresh", n)
+	}
+}
+
+// waitDrainIdle waits until no computation is in flight.
+func waitDrainIdle(t *testing.T, p *poolDrain) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		p.mu.Lock()
+		busy := p.inflight != nil
+		p.mu.Unlock()
+		if !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the pool drain computation did not finish")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -257,9 +278,14 @@ func TestPoolDrainLastGoodOnError(t *testing.T) {
 		t.Errorf("no failure yet: %v %v", at, lastErr)
 	}
 
-	advance(poolDrainTTL + time.Second)
+	advance(poolDrainSoftAge + time.Second)
 	slots.setErr(errors.New("collector unreachable"))
 	again, err := p.get(context.Background())
+	if err != nil || again != first {
+		t.Fatalf("starting a refresh: %v, same answer %v", err, again == first)
+	}
+	waitDrainIdle(t, p)
+	again, err = p.get(context.Background())
 	if err != nil || again != first {
 		t.Fatalf("after a failure: %v, same answer %v", err, again == first)
 	}
@@ -363,14 +389,21 @@ func TestPoolDrainEndpoint(t *testing.T) {
 		t.Errorf("other AP's slot: %+v", other)
 	}
 	if slots.calls.Load() != 1 {
-		t.Errorf("%d computations for two requests within the TTL", slots.calls.Load())
+		t.Errorf("%d computations for two requests within the soft age", slots.calls.Load())
 	}
 
-	// A failed refresh: the last answer, its age, and why.
-	advance(poolDrainTTL + 5*time.Second)
+	// A failed refresh: the request that starts it is served the last
+	// answer as it was; the next, the same answer with its age and why
+	// the refresh failed.
+	advance(poolDrainSoftAge + 5*time.Second)
 	slots.setErr(errors.New("collector unreachable"))
 	code, body = f.drain(t, "", f.bearer(t, "alice"))
-	if code != http.StatusOK || !body.Stale || body.Error == "" || body.AgeSeconds != (poolDrainTTL+5*time.Second).Seconds() {
+	if code != http.StatusOK || body.Stale {
+		t.Errorf("starting the refresh: %d %+v", code, body.Response)
+	}
+	waitDrainIdle(t, p)
+	code, body = f.drain(t, "", f.bearer(t, "alice"))
+	if code != http.StatusOK || !body.Stale || body.Error == "" || body.AgeSeconds != (poolDrainSoftAge+5*time.Second).Seconds() {
 		t.Errorf("stale: %d %+v", code, body.Response)
 	}
 
