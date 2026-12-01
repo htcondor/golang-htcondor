@@ -160,8 +160,10 @@ AUTH_SSL_CLIENT_CAFILE = %s
 	// Step 3: Run htcondor-api token fetch
 	t.Log("Step 3: Running htcondor-api token fetch...")
 	// Note: We removed --insecure and added the client config with CA file
-	fetchCmd := exec.Command(cliBinary, "token", "fetch", serverURL, "--trust-domain", "test.local")
-	fetchCmd.Env = append(os.Environ(), "CONDOR_CONFIG="+clientConfigPath)
+	// --protect none: no terminal to ask for a passphrase. HOME keeps the
+	// token store out of the real home directory.
+	fetchCmd := exec.Command(cliBinary, "token", "fetch", serverURL, "--trust-domain", "test.local", "--protect", "none")
+	fetchCmd.Env = append(os.Environ(), "CONDOR_CONFIG="+clientConfigPath, "HOME="+tempDir)
 
 	// Capture stdout to read device code information
 	fetchStdout, err := fetchCmd.StdoutPipe()
@@ -224,6 +226,20 @@ AUTH_SSL_CLIENT_CAFILE = %s
 	}
 	if len(tokenFiles) == 0 {
 		t.Fatal("No token files found in tokens directory")
+	}
+	// Only the access token belongs in the token directory; the refresh
+	// token lives in the token store.
+	for _, file := range tokenFiles {
+		if file.Name() != "test.local" {
+			t.Errorf("unexpected file in tokens directory: %s", file.Name())
+		}
+	}
+	storeData, err := os.ReadFile(filepath.Join(tempDir, ".condor", "htcondor-api", "tokens.json"))
+	if err != nil {
+		t.Fatalf("token store not written: %v", err)
+	}
+	if !strings.Contains(string(storeData), `"refresh_token"`) {
+		t.Error("token store does not hold a refresh token")
 	}
 	t.Logf("Found %d token file(s) in tokens directory", len(tokenFiles))
 

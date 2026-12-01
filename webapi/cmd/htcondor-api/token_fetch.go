@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,22 +22,19 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 )
 
-// TokenInfo stores OAuth2 token information for a trust domain
+// TokenInfo is what the token store holds for one trust domain. The access
+// token is carried in memory only: it is written to the HTCondor token
+// directory, not to the store.
 type TokenInfo struct {
 	TrustDomain  string    `json:"trust_domain"`
 	ClientID     string    `json:"client_id"`
 	ClientSecret string    `json:"client_secret"`
-	AccessToken  string    `json:"access_token"`
+	AccessToken  string    `json:"-"`
 	RefreshToken string    `json:"refresh_token"`
 	TokenType    string    `json:"token_type"`
 	ExpiresAt    time.Time `json:"expires_at"`
 	Scopes       []string  `json:"scopes"`
 	IssuerURL    string    `json:"issuer_url"`
-}
-
-// TokenInfoStore manages multiple token infos keyed by trust domain
-type TokenInfoStore struct {
-	Tokens map[string]*TokenInfo `json:"tokens"`
 }
 
 // TokenFetchConfig holds configuration for fetching tokens
@@ -58,17 +57,23 @@ DESCRIPTION:
     a verification URL to authenticate in your browser. After successful
     authentication, the token is stored locally for future use.
 
+    Run it again whenever you need a token. If the access token on disk is
+    good for at least five more minutes it stops there; if it has expired
+    but the refresh token has not, it refreshes without a browser. Nothing
+    refreshes tokens in the background.
+
 ARGUMENTS:
     <issuer-url>    OAuth2 issuer URL (e.g., https://localhost:8080)
 
 OPTIONS:
     --trust-domain DOMAIN
                     Trust domain for the token. If not specified, defaults
-                    to the hostname from the issuer URL.
+                    to the host (and port) of the issuer URL.
 
     --scopes SCOPES
-                    Comma-separated list of OAuth2 scopes to request.
-                    Scopes are automatically transformed to condor:/ format.
+                    Comma-separated list of OAuth2 scopes to request,
+                    replacing the defaults. A bare HTCondor authorization
+                    level such as READ becomes condor:/READ.
 
                     Default scopes:
                       - openid (OpenID Connect identity)
@@ -76,6 +81,14 @@ OPTIONS:
                       - mcp:write (MCP write access)
                       - condor:/READ (HTCondor read access)
                       - condor:/WRITE (HTCondor write access)
+
+    --protect MODE
+                    How to protect the token store: keychain (macOS only),
+                    passphrase, or none. A new store gets keychain on macOS
+                    and passphrase elsewhere; an existing one keeps what it
+                    has unless this is given, which re-encrypts it. Use none
+                    for tokens a cron job or other unattended script must
+                    refresh, since nothing can type a passphrase for it.
 
     --help, -h      Show this help message
 
@@ -87,14 +100,22 @@ EXAMPLES:
     htcondor-api token fetch https://localhost:8080 --trust-domain my-domain.com
 
     # Request specific scopes (automatically prefixed with condor:/)
-    htcondor-api token fetch https://localhost:8080 --scopes READ,WRITE,ADVERTISE
+    htcondor-api token fetch https://localhost:8080 --scopes openid,READ,WRITE
 
-    # Request custom MCP scopes
-    htcondor-api token fetch https://localhost:8080 --scopes anyuser:read,condor:/ADMINISTRATOR
+    # Keep the refresh token unencrypted, for a script run from cron
+    htcondor-api token fetch https://localhost:8080 --protect none
 
 TOKEN STORAGE:
-    Tokens are stored in ~/.condor/token_info.json and automatically refreshed
-    when they expire. Each token is associated with its trust domain.
+    The access token is written to your HTCondor token directory
+    (SEC_TOKEN_DIRECTORY, or ~/.condor/tokens.d) in a file named after the
+    trust domain, where HTCondor tools and scripts can read it.
+
+    The refresh token and OAuth2 client registration are kept in
+    ~/.condor/htcondor-api/tokens.json, encrypted by default:
+      macOS   with a random key held in your login Keychain
+      other   with a key derived from a passphrase you choose. On Linux,
+              the key is cached in the kernel session keyring for about a
+              day after you enter it, so you are not asked every time.
 
 AUTHENTICATION FLOW:
     1. Command initiates device authorization request
@@ -104,113 +125,131 @@ AUTHENTICATION FLOW:
     5. Token is automatically retrieved and stored
 
 SEE ALSO:
-    htcondor-api token list    List all stored tokens
-    htcondor-api token delete  Delete a stored token
+    htcondor-api token list    List stored tokens
+    htcondor-api token delete  Delete stored tokens
 `
 	fmt.Print(helpText)
+}
+
+var defaultFetchScopes = []string{"openid", "mcp:read", "mcp:write", "condor:/READ", "condor:/WRITE"}
+
+// parseTokenFetchArgs parses the arguments of "token fetch". It returns a
+// nil config when help was asked for.
+func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, error) {
+	fs := flag.NewFlagSet("token fetch", flag.ContinueOnError)
+	trustDomain := fs.String("trust-domain", "", "")
+	scopes := fs.String("scopes", "", "")
+	protect := fs.String("protect", "", "")
+	help := fs.Bool("help", false, "")
+	fs.BoolVar(help, "h", false, "")
+	positional, err := parseCommandFlags(fs, args)
+	if err != nil {
+		return nil, "", err
+	}
+	if *help {
+		return nil, "", nil
+	}
+	if len(positional) != 1 {
+		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--protect MODE]")
+	}
+
+	cfg := &TokenFetchConfig{IssuerURL: positional[0], TrustDomain: *trustDomain, Scopes: defaultFetchScopes}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["scopes"] {
+		cfg.Scopes = transformScopes(strings.Split(*scopes, ","))
+		if len(cfg.Scopes) == 0 {
+			return nil, "", errors.New("--scopes names no scopes")
+		}
+	}
+	if set["trust-domain"] && cfg.TrustDomain == "" {
+		return nil, "", errors.New("--trust-domain is empty")
+	}
+	if cfg.TrustDomain == "" {
+		u, err := url.Parse(cfg.IssuerURL)
+		if err != nil || u.Host == "" {
+			return nil, "", fmt.Errorf("invalid issuer URL %q", cfg.IssuerURL)
+		}
+		cfg.TrustDomain = u.Host
+	}
+
+	var protection tokenProtection
+	if set["protect"] {
+		protection, err = parseProtection(*protect)
+		if err != nil {
+			return nil, "", err
+		}
+		if protection == protectionKeychain && platformKeychain() == nil {
+			return nil, "", errors.New("--protect keychain is available only on macOS")
+		}
+	}
+	return cfg, protection, nil
 }
 
 // runTokenFetch implements the "token fetch" subcommand
 //
 //nolint:gocyclo // CLI command handlers are inherently complex
 func runTokenFetch(args []string) error {
-	// Check for help flag
-	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
-			printTokenFetchHelp()
-			return nil
-		}
-	}
-
-	// Parse flags for token fetch
-	if len(args) < 1 {
-		return fmt.Errorf("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES]")
-	}
-
-	issuerURL := args[0]
-	trustDomain := ""
-	scopes := []string{"openid", "mcp:read", "mcp:write", "condor:/READ", "condor:/WRITE"}
-
-	// Simple flag parsing
-	for i := 1; i < len(args); i++ {
-		switch args[i] {
-		case "--trust-domain":
-			if i+1 < len(args) {
-				trustDomain = args[i+1]
-				i++
-			}
-		case "--scopes":
-			if i+1 < len(args) {
-				userScopes := strings.Split(args[i+1], ",")
-				// Transform user scopes to condor:/ format
-				scopes = transformScopes(userScopes)
-				i++
-			}
-		}
-	}
-
-	// Default trust domain from issuer URL
-	if trustDomain == "" {
-		u, err := url.Parse(issuerURL)
-		if err != nil {
-			return fmt.Errorf("invalid issuer URL: %w", err)
-		}
-		trustDomain = u.Host
-	}
-
-	config := &TokenFetchConfig{
-		IssuerURL:   issuerURL,
-		TrustDomain: trustDomain,
-		Scopes:      scopes,
-	}
-
-	// Load existing token info
-	tokenInfoPath, err := getTokenInfoPath()
+	config, protection, err := parseTokenFetchArgs(args)
 	if err != nil {
-		return fmt.Errorf("failed to get token info path: %w", err)
+		return err
 	}
-	store, err := loadTokenInfoStore(tokenInfoPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to load token info: %w", err)
+	if config == nil {
+		printTokenFetchHelp()
+		return nil
 	}
-	if store == nil {
-		store = &TokenInfoStore{Tokens: make(map[string]*TokenInfo)}
-	}
+	trustDomain := config.TrustDomain
 
-	// Check if we have an existing valid token in tokens.d
+	store, err := openDefaultTokenStore()
+	if err != nil {
+		return err
+	}
+	store.requested = protection
+
+	// A still-valid access token needs neither the network nor the
+	// store's key, so this answer never asks for a passphrase.
 	existingToken, err := checkExistingToken(trustDomain)
-	if err == nil && existingToken != "" {
-		fmt.Println("Found existing valid token in tokens.d")
-		fmt.Printf("Token is valid for at least 5 more minutes\n")
+	hasValidToken := err == nil && existingToken != ""
+	if hasValidToken && !store.needsRewrite() {
 		tokenPath, err := getAccessTokenPath(trustDomain)
 		if err != nil {
 			return fmt.Errorf("failed to get token path: %w", err)
 		}
+		fmt.Println("Found existing valid token in tokens.d")
+		fmt.Printf("Token is valid for at least 5 more minutes\n")
+		fmt.Printf("Token location: %s\n", tokenPath)
+		return nil
+	}
+
+	// Unlock the store, or set up its key, before signing in: a sign-in
+	// whose refresh token could not then be saved would be wasted.
+	if err := store.prepare(); err != nil {
+		return err
+	}
+
+	if hasValidToken {
+		if err := store.save(); err != nil {
+			return err
+		}
+		tokenPath, err := getAccessTokenPath(trustDomain)
+		if err != nil {
+			return fmt.Errorf("failed to get token path: %w", err)
+		}
+		fmt.Printf("Token store: %s\n", describeStore(store))
+		fmt.Println("Found existing valid token in tokens.d")
 		fmt.Printf("Token location: %s\n", tokenPath)
 		return nil
 	}
 
 	// Check if we have a valid token for this trust domain
-	tokenInfo, exists := store.Tokens[trustDomain]
+	tokenInfo, exists := store.tokens[trustDomain]
 	if exists && tokenInfo.RefreshToken != "" {
 		// Try to refresh the token
 		fmt.Println("Found existing refresh token, attempting to refresh...")
 		newTokenInfo, err := refreshToken(tokenInfo)
 		if err == nil {
 			fmt.Println("Successfully refreshed access token!")
-			store.Tokens[trustDomain] = newTokenInfo
-			if err := saveTokenInfoStore(store, tokenInfoPath); err != nil {
-				return fmt.Errorf("failed to save token info: %w", err)
-			}
-			if err := saveAccessToken(newTokenInfo); err != nil {
-				return fmt.Errorf("failed to save access token: %w", err)
-			}
-			tokenPath, err := getAccessTokenPath(trustDomain)
-			if err != nil {
-				return fmt.Errorf("failed to get access token path: %w", err)
-			}
-			fmt.Printf("Access token saved to: %s\n", tokenPath)
-			return nil
+			return storeFetchedToken(store, newTokenInfo)
 		}
 		fmt.Printf("Refresh failed: %v, falling back to device code flow\n", err)
 	}
@@ -238,27 +277,28 @@ func runTokenFetch(args []string) error {
 	if err != nil {
 		return fmt.Errorf("device code flow failed: %w", err)
 	}
+	fmt.Println("Successfully obtained tokens!")
+	return storeFetchedToken(store, newTokenInfo)
+}
 
-	// Save token info
-	store.Tokens[trustDomain] = newTokenInfo
-	if err := saveTokenInfoStore(store, tokenInfoPath); err != nil {
-		return fmt.Errorf("failed to save token info: %w", err)
-	}
-
-	// Save access token to tokens.d
-	if err := saveAccessToken(newTokenInfo); err != nil {
+// storeFetchedToken writes a new access token to the token directory and
+// the rest to the token store. The access token goes first: if the store
+// cannot be written, the token in hand is still usable.
+func storeFetchedToken(store *tokenStore, info *TokenInfo) error {
+	if err := saveAccessToken(info); err != nil {
 		return fmt.Errorf("failed to save access token: %w", err)
 	}
-
-	tokenPath, err := getAccessTokenPath(trustDomain)
+	tokenPath, err := getAccessTokenPath(info.TrustDomain)
 	if err != nil {
 		return fmt.Errorf("failed to get access token path: %w", err)
 	}
-
-	fmt.Println("Successfully obtained tokens!")
-	fmt.Printf("Token info saved to: %s\n", tokenInfoPath)
 	fmt.Printf("Access token saved to: %s\n", tokenPath)
 
+	store.put(info)
+	if err := store.save(); err != nil {
+		return fmt.Errorf("failed to save the refresh token: %w", err)
+	}
+	fmt.Printf("Refresh token saved to: %s\n", describeStore(store))
 	return nil
 }
 
@@ -584,15 +624,6 @@ func refreshToken(tokenInfo *TokenInfo) (*TokenInfo, error) {
 	}, nil
 }
 
-// getTokenInfoPath returns the path to the token info file
-func getTokenInfoPath() (string, error) {
-	tokensDir, err := getTokenDirectory()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(tokensDir, "token_info"), nil
-}
-
 // getAccessTokenPath returns the path where access token should be saved
 func getAccessTokenPath(trustDomain string) (string, error) {
 	tokensDir, err := getTokenDirectory()
@@ -603,38 +634,6 @@ func getAccessTokenPath(trustDomain string) (string, error) {
 	safeDomain := strings.ReplaceAll(trustDomain, ":", "_")
 	safeDomain = strings.ReplaceAll(safeDomain, "/", "_")
 	return filepath.Join(tokensDir, safeDomain), nil
-}
-
-// loadTokenInfoStore loads token info from disk
-func loadTokenInfoStore(path string) (*TokenInfoStore, error) {
-	//nolint:gosec // Path is from user config directory
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	var store TokenInfoStore
-	if err := json.Unmarshal(data, &store); err != nil {
-		return nil, err
-	}
-
-	return &store, nil
-}
-
-// saveTokenInfoStore saves token info to disk
-func saveTokenInfoStore(store *TokenInfoStore, path string) error {
-	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-
-	data, err := json.MarshalIndent(store, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(path, data, 0600)
 }
 
 // saveAccessToken saves the access token to tokens.d directory
