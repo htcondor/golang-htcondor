@@ -1421,6 +1421,23 @@ var PoolQueryExtraAttrs = config.DefineList("HTTP_API_POOL_QUERY_EXTRA_ATTRS", n
 var PoolQueryIdentity = config.DefineString("HTTP_API_POOL_QUERY_IDENTITY", "", config.Startup,
 	"How much of the pool a caller may read: \"open\", \"restricted\" or \"admin\". Restricted confines callers WITHOUT the cross-user read privilege to attributes that describe machines rather than the people on them; admin requires that privilege for any pool query at all. A value this server does not understand restricts pool queries to administrators until it is corrected, rather than falling back to open: this setting exists to withhold data, so a typo that left the pool readable is the one failure that matters. Refusing is noticed and fixed in minutes; quietly publishing identities is not noticed at all. See \"Pool queries and other users' identities\" in the operator guide.")
 
+// PprofListenAddr is HTTP_API_PPROF_LISTEN_ADDR.
+//
+// An address to serve Go's pprof profiling endpoints on, for
+// diagnosing a CPU or memory problem in this daemon. Unset, the
+// default, binds nothing. A reconfigure starts and stops the profiler,
+// so it can be turned on without restarting the process whose memory
+// is in question. There is no authentication in front of these
+// endpoints: whoever reaches this address can read profiles and make
+// the daemon spend CPU producing them. Bind it to loopback --
+// 127.0.0.1:6060 -- and reach it through an SSH tunnel. A non-loopback
+// address is bound as asked and logged as a warning. An address that
+// cannot be bound stops the daemon at startup, and is logged as an
+// error on a reconfigure. See "Collecting a profile" in the operator
+// guide.
+var PprofListenAddr = config.DefineString("HTTP_API_PPROF_LISTEN_ADDR", "", config.Reconfig,
+	"An address to serve Go's pprof profiling endpoints on, for diagnosing a CPU or memory problem in this daemon. Unset, the default, binds nothing. A reconfigure starts and stops the profiler, so it can be turned on without restarting the process whose memory is in question. There is no authentication in front of these endpoints: whoever reaches this address can read profiles and make the daemon spend CPU producing them. Bind it to loopback -- 127.0.0.1:6060 -- and reach it through an SSH tunnel. A non-loopback address is bound as asked and logged as a warning. An address that cannot be bound stops the daemon at startup, and is logged as an error on a reconfigure. See \"Collecting a profile\" in the operator guide.")
+
 // ProjectLeadsFile is HTTP_API_PROJECT_LEADS_FILE.
 //
 // A file naming each project's leads. Re-read when it changes and on a
@@ -2595,6 +2612,7 @@ var All = []config.Knob{
 	PlacementScheddHost.Knob,
 	PoolQueryExtraAttrs.Knob,
 	PoolQueryIdentity.Knob,
+	PprofListenAddr.Knob,
 	ProjectLeadsFile.Knob,
 	ProjectLeadsGroup.Knob,
 	ReadTimeout.Knob,

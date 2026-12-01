@@ -200,6 +200,13 @@
           "order": 130
         },
         {
+          "path": "operator/profiling.md",
+          "url": "/docs/operator/profiling",
+          "title": "Collecting a profile",
+          "audience": "operator",
+          "order": 135
+        },
+        {
           "path": "operator/webhooks.md",
           "url": "/docs/operator/webhooks",
           "title": "Outbound webhooks",

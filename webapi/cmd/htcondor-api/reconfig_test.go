@@ -53,6 +53,7 @@ func (f *fakeTarget) SetWebUITermsFile(v string)     { f.record("webui_terms_fil
 func (f *fakeTarget) SetWebUITermsURL(v string)      { f.record("webui_terms_url", v) }
 func (f *fakeTarget) SetSuperuserGroups(v string)    { f.record("superuser", v) }
 func (f *fakeTarget) SetMCPSkillsDir(v string)       { f.record("skills_dir", v) }
+func (f *fakeTarget) SetPprofListenAddr(v string)    { f.record("pprof_listen_addr", v) }
 
 // SetSiteAppPolicy records that the whole policy was re-read, which is
 // what a reconfigure does with it; there is no single value to record.

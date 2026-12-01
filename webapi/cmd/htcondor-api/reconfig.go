@@ -94,6 +94,7 @@ type reconfigTarget interface {
 	SetProjectLeadsFile(string)
 	SetProjectLeadsGroup(string)
 	SetMCPSkillsDir(string)
+	SetPprofListenAddr(string)
 	// SetSiteAppPolicy takes the configuration itself rather than one
 	// value: an app's policy is several parameters, and which apps
 	// exist is not known until they are read.
@@ -179,6 +180,20 @@ var reconfigParams = []reconfigParam{
 		name: knobs.MCPConfirmRemoveOver.Name(),
 		apply: func(s reconfigTarget, v string) {
 			s.SetMCPConfirmRemoveOver(v)
+		},
+	},
+
+	// The profiling listener. Dynamic because a restart replaces the
+	// process whose memory was the question: a profiler that needed one
+	// could only ever look at a daemon that had just started.
+	//
+	// The only apply here that does I/O, and so the only one that can
+	// fail. SetPprofListenAddr logs a refused address and leaves the
+	// profiler off; at startup the same failure stops the daemon.
+	{
+		name: knobs.PprofListenAddr.Name(),
+		apply: func(s reconfigTarget, v string) {
+			s.SetPprofListenAddr(v)
 		},
 	},
 

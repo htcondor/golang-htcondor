@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -44,6 +45,16 @@ type Server struct {
 	// mcpSplit records that MCP has its own listener, which is also what
 	// removes the protocol endpoint from the main one.
 	mcpSplit bool
+	// pprofServer serves Go's profiling endpoints on a listener of its
+	// own when the operator named an address for them. Nil otherwise,
+	// which is the default: the endpoints exist only when asked for.
+	//
+	// pprofMu guards both of these. A reconfigure can start or stop the
+	// profiler at any moment, from a different goroutine than the one
+	// serving it and than the one shutting the daemon down.
+	pprofMu       sync.Mutex
+	pprofServer   *http.Server
+	pprofListener net.Listener
 }
 
 // Config holds server configuration
@@ -1190,6 +1201,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			s.logger.Error(logging.DestinationHTTP, "Failed to shut down the MCP listener", "error", err)
 		}
 	}
+	// Stops the profiler if one is running; see stopPprofLocked for why
+	// it waits, and for how long.
+	s.StopPprof()
 	return s.httpServer.Shutdown(ctx)
 }
 

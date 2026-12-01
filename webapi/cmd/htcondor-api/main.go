@@ -2519,6 +2519,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Get HTTP API configuration
 	listenAddrFromConfig, mcpListenAddrFromConfig, tlsCertFile, tlsKeyFile, tlsCACertFile := getHTTPConfig(cfg, logger)
 
+	// Go's profiling endpoints, on an address of their own. Empty is the
+	// default and binds nothing, so the endpoints do not exist unless an
+	// operator went looking for them.
+	pprofListenAddrFromConfig := strings.TrimSpace(knobs.PprofListenAddr.Get(cfg))
+
 	// Get timeout configuration
 	readTimeout, writeTimeout, idleTimeout := getTimeoutConfig(cfg)
 
@@ -3067,6 +3072,20 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 						"the MCP listener stopped serving", "address", addr, "error", err)
 				}
 			}()
+		}
+
+		// Go's profiling endpoints on their own port, when asked for.
+		// Started here, with the other listeners, so a bad address is a
+		// startup failure rather than a surprise much later when
+		// somebody finally goes looking for a profile. A reconfigure
+		// can start and stop it after this, and reports a bad address
+		// in the log instead -- see SetPprofListenAddr.
+		//
+		// No TLS and no authentication: this is meant to be a loopback
+		// address reached through an SSH tunnel, and StartPprof warns
+		// when it is not one.
+		if err := server.StartPprof(pprofListenAddrFromConfig); err != nil {
+			return fmt.Errorf("HTTP_API_PPROF_LISTEN_ADDR: %w", err)
 		}
 
 		// Behind shared port the listener above is a CEDAR socket: the
