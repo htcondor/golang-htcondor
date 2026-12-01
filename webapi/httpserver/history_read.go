@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -51,9 +50,10 @@ import (
 // The mirror's rows carry the projection and not its closure, as on
 // query_job_archive, so a caller that evaluates a projected expression
 // over an attribute it did not project wants mirrorJob instead.
-func (s *Handler) readHistory(ctx context.Context, r *http.Request, scope string, opts htcondor.HistoryQueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
-	if r != nil {
-		ads, err := s.mirrorHistory(ctx, r, scope, opts, span)
+func (s *Handler) readHistory(ctx context.Context, caller mirrorCaller, scope string, opts htcondor.HistoryQueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
+	if caller.consults() {
+		ads, err := s.mirrorHistory(ctx, caller, scope, opts, span)
 		if err == nil {
 			return ads, fromMirror, nil
 		}
@@ -71,13 +71,13 @@ func (s *Handler) readHistory(ctx context.Context, r *http.Request, scope string
 
 // mirrorHistory is readHistory's mirror read, named for its schedd span.
 // A non-nil error says why the mirror did not answer.
-func (s *Handler) mirrorHistory(ctx context.Context, r *http.Request, scope string, opts htcondor.HistoryQueryOptions, span string) ([]*classad.ClassAd, error) {
+func (s *Handler) mirrorHistory(ctx context.Context, caller mirrorCaller, scope string, opts htcondor.HistoryQueryOptions, span string) ([]*classad.ClassAd, error) {
 	// The scan budget is the schedd's; the rest of opts is what the mirror
 	// must be able to reproduce.
 	gate := opts
 	gate.ScanLimit = 0
 	rd := mirrorRead{Name: readName(span), Table: "history", Fresh: freshHistory, History: &gate,
-		Caller: requestCaller(r), Fallback: true}
+		Caller: caller, Fallback: true}
 	if opts.Source != htcondor.HistorySourceJobHistory {
 		return nil, errors.New(s.skipMirror(ctx, rd, "only job history is read from the mirror").Note)
 	}

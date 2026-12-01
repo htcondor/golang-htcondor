@@ -25,9 +25,9 @@ import (
 // QUERY_SCHEDD_HISTORY golang-htcondor sends -- including those of paths
 // that never consult routing, which is most of what an access point's
 // schedd answers. Both are labelled with the request's route template
-// and the read's name; a schedd read that followed a mirror decline in
-// the same request is named for that read, and one that did not is
-// readUnrouted.
+// and the read's name: a schedd read made under the fallback scope of a
+// declined mirror read (dbmirror.WithFallbackScope) is named for that
+// read, and one that was not is readUnrouted.
 
 const (
 	storeMirror = "mirror"
@@ -45,25 +45,10 @@ const (
 )
 
 // readState is what a context carries for counting its reads: the route
-// they are made for, and the mirror decline a schedd read that follows
-// would be the fallback for.
+// they are made for, and whose metrics count them.
 type readState struct {
 	metrics *httpMetrics
 	route   string
-	// background is set on the handler's lifetime context, whose
-	// goroutines are unrelated to each other: a decline in one is not the
-	// reason for a schedd read in another, so none is remembered.
-	background bool
-
-	mu      sync.Mutex
-	pending *pendingDecline
-}
-
-// pendingDecline is the last mirror decline in a request whose read
-// falls back to the schedd.
-type pendingDecline struct {
-	read   string
-	reason dbmirror.Reason
 }
 
 type readStateKey struct{}
@@ -85,42 +70,6 @@ func (st *readState) routeLabel() string {
 		return routeNone
 	}
 	return st.route
-}
-
-// noteDecline remembers that read was declined and is going to the
-// schedd.
-func (st *readState) noteDecline(read string, reason dbmirror.Reason) {
-	if st == nil || st.background {
-		return
-	}
-	st.mu.Lock()
-	st.pending = &pendingDecline{read: read, reason: reason}
-	st.mu.Unlock()
-}
-
-// missReason is the reason recorded on a schedd read that followed a
-// mirror read which answered without the record asked for -- a lookup of
-// a job submitted since the mirror's last sync. A span value only: the
-// mirror served that read, so it is no dbmirror.Reason.
-const missReason = "mirror_miss"
-
-// noteMiss remembers that read was answered by the mirror without what
-// it looked for, and is going to the schedd.
-func (st *readState) noteMiss(read string) { st.noteDecline(read, missReason) }
-
-// takeDecline returns and forgets the remembered decline.
-func (st *readState) takeDecline() (pendingDecline, bool) {
-	if st == nil {
-		return pendingDecline{}, false
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	p := st.pending
-	st.pending = nil
-	if p == nil {
-		return pendingDecline{}, false
-	}
-	return *p, true
 }
 
 // isScheddRead reports whether a CEDAR command reads a schedd's job queue
@@ -153,9 +102,9 @@ func observeScheddRead(ctx context.Context, cmd client.TracedCommand) {
 	}
 	st := readStateFrom(ctx)
 	read, consulted := readUnrouted, false
-	p, ok := st.takeDecline()
+	p, ok := dbmirror.FallbackFrom(ctx)
 	if ok {
-		read, consulted = p.read, true
+		read, consulted = p.Read, true
 	}
 	if span := trace.SpanFromContext(ctx); span.IsRecording() {
 		attrs := []attribute.KeyValue{
@@ -165,12 +114,12 @@ func observeScheddRead(ctx context.Context, cmd client.TracedCommand) {
 		}
 		if consulted {
 			decision := "declined"
-			if p.reason == missReason {
+			if p.Reason == dbmirror.MissReason {
 				decision = "served"
 			}
 			attrs = append(attrs,
 				attribute.String(dbmirror.AttrRouteDecision, decision),
-				attribute.String(dbmirror.AttrRouteReason, string(p.reason)))
+				attribute.String(dbmirror.AttrRouteReason, p.Reason))
 		}
 		span.SetAttributes(attrs...)
 	}

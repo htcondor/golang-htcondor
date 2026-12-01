@@ -40,6 +40,9 @@ type AggregateRow struct {
 // The counting happens on the schedd; the wire carries one row per
 // group rather than one ad per job.
 func (s *Schedd) AggregateJobs(ctx context.Context, constraint string, groupBy []string, opts *QueryOptions) ([]AggregateRow, error) {
+	if s == nil {
+		return nil, ErrNoSchedd
+	}
 	effectiveOpts := &QueryOptions{}
 	if opts != nil {
 		effectiveOpts = opts

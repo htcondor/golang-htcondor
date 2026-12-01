@@ -84,6 +84,10 @@ type mirrorCaller struct {
 	verified bool
 }
 
+// consults reports whether the read may consult the mirror at all. The
+// zero mirrorCaller does not: a read its caller keeps on the schedd.
+func (c mirrorCaller) consults() bool { return c.kind != 0 }
+
 // requestCaller is the caller behind r, verified when the read is made.
 // A nil r is never verified.
 func requestCaller(r *http.Request) mirrorCaller { return mirrorCaller{kind: callerRequest, r: r} }
@@ -102,6 +106,18 @@ func serviceCaller() mirrorCaller { return mirrorCaller{kind: callerService} }
 // more than one read for the same request.
 func (h *Handler) mirrorCallerFor(ctx context.Context, r *http.Request) mirrorCaller {
 	return checkedCaller(r != nil && h.mirrorAllowed(ctx, r) == nil)
+}
+
+// mirrorKeySuffix is the part of a shared cache's key that keeps a value
+// computed for a caller the mirror may answer apart from one computed for
+// a caller it may not: the two can differ, and handing either to the
+// other would serve a mirror-read answer to a caller who failed the
+// check, or the reverse.
+func mirrorKeySuffix(c mirrorCaller) string {
+	if c.kind == callerChecked && c.verified {
+		return "|mirror"
+	}
+	return "|schedd-only"
 }
 
 // mirrorRead describes one read that may be served from the mirror.
@@ -123,8 +139,10 @@ type mirrorRead struct {
 	PageToken string
 	// Caller is who the read is made for.
 	Caller mirrorCaller
-	// Fallback says a decline sends the read to the schedd. A schedd read
-	// made next in the same request is then attributed to this one.
+	// Fallback says a decline sends the read to the schedd. The schedd
+	// read is attributed to this one when it is made under the same
+	// fallback scope (dbmirror.WithFallbackScope), which the function
+	// doing both opens.
 	Fallback bool
 }
 
@@ -155,17 +173,15 @@ type mirrorLease struct {
 // openMirror decides whether rd may be served from the mirror. It returns
 // a lease to read with, or nil and the decline, which it has recorded.
 func (h *Handler) openMirror(ctx context.Context, rd mirrorRead) (*mirrorLease, dbmirror.Decision) {
+	if d, off := h.routingOff(); off {
+		return nil, h.countRoutingOff(ctx, rd, d)
+	}
 	ctx, span := startSpan(ctx, "htcondordb.route")
 	m := &mirrorLease{h: h, read: rd, ctx: ctx, span: span}
 	declined := func(r dbmirror.Reason, note string) (*mirrorLease, dbmirror.Decision) {
 		return nil, m.finish(dbmirror.Decision{Reason: r, Note: note})
 	}
-	switch {
-	case h.multi != nil:
-		return declined(dbmirror.ReasonNotConfigured, "multi-AP mode reads through the hub")
-	case h.dbMirror == nil || !h.dbMirror.Enabled():
-		return declined(dbmirror.ReasonNotConfigured, "no htcondordb mirror is configured")
-	case !h.mirrorCallerVerified(ctx, rd.Caller):
+	if !h.mirrorCallerVerified(ctx, rd.Caller) {
 		return declined(dbmirror.ReasonNoOwnerScope, errMirrorNotVerified.Error())
 	}
 	info, err := h.dbMirror.Discover(ctx)
@@ -182,6 +198,28 @@ func (h *Handler) openMirror(ctx context.Context, rd mirrorRead) (*mirrorLease, 
 	}
 	m.DB, m.Info, m.Note, m.closer = dbc, info, d.Note, closer
 	return m, d
+}
+
+// routingOff reports whether routing is not configured -- multi-AP mode,
+// whose reads go through the hub, or no mirror -- and the decline that is.
+func (h *Handler) routingOff() (dbmirror.Decision, bool) {
+	switch {
+	case h.multi != nil:
+		return dbmirror.Decision{Reason: dbmirror.ReasonNotConfigured, Note: "multi-AP mode reads through the hub"}, true
+	case h.dbMirror == nil || !h.dbMirror.Enabled():
+		return dbmirror.Decision{Reason: dbmirror.ReasonNotConfigured, Note: "no htcondordb mirror is configured"}, true
+	}
+	return dbmirror.Decision{}, false
+}
+
+// countRoutingOff records a read that routing was off for: counted as
+// not_configured, as the jobs and archive reads always were, so a decline
+// is never indistinguishable from a read nothing asked about. No span and
+// no fallback attribution: with routing off no read consults the mirror,
+// and its schedd reads are unrouted.
+func (h *Handler) countRoutingOff(ctx context.Context, rd mirrorRead, d dbmirror.Decision) dbmirror.Decision {
+	h.countMirrorOutcome(ctx, rd.Name, rd.Table, d)
+	return d
 }
 
 // mirrorFreshnessDecision is step 4 of openMirror.
@@ -223,8 +261,14 @@ func (h *Handler) mirrorCallerVerified(ctx context.Context, c mirrorCaller) bool
 
 // skipMirror records a decline decided before openMirror is asked: a
 // query shape the mirror cannot serve (unsupported_query), found by the
-// caller.
+// caller. With routing off it is that instead (countRoutingOff), whatever
+// the shape. It records on an "htcondordb.route" span of its own.
 func (h *Handler) skipMirror(ctx context.Context, rd mirrorRead, note string) dbmirror.Decision {
+	if d, off := h.routingOff(); off {
+		return h.countRoutingOff(ctx, rd, d)
+	}
+	ctx, span := startSpan(ctx, "htcondordb.route")
+	defer span.End()
 	return h.recordMirrorRead(ctx, rd, dbmirror.Decision{Reason: dbmirror.ReasonUnsupportedQuery, Note: note})
 }
 
@@ -298,29 +342,27 @@ var errMirrorBadRow = errors.New("unusable row from the htcondordb mirror")
 
 // recordMirrorRead records one outcome of rd: on the span ctx carries, on
 // htcondor_api_dbmirror_decisions_total (by table) and
-// htcondor_api_dbmirror_read_decisions_total (by read), and -- served --
-// as a read the mirror answered, or -- declined to the schedd -- as the
-// reason the request's next schedd read happened.
+// htcondor_api_dbmirror_read_decisions_total (by read), as a read the
+// mirror answered when served, and -- for a read that falls back to the
+// schedd -- in ctx's fallback scope (dbmirror.NoteOutcome).
 func (h *Handler) recordMirrorRead(ctx context.Context, rd mirrorRead, d dbmirror.Decision) dbmirror.Decision {
 	dbmirror.SetSpanDecision(trace.SpanFromContext(ctx), rd.Name, rd.Table, d)
-	h.countMirrorOutcome(ctx, rd.Name, rd.Table, d, rd.Fallback)
+	dbmirror.NoteOutcome(ctx, rd.Name, d, rd.Fallback)
+	h.countMirrorOutcome(ctx, rd.Name, rd.Table, d)
 	return d
 }
 
 // countMirrorOutcome is recordMirrorRead's counting, shared with the MCP
 // server's reads through the Locator (see NewHandler).
-func (h *Handler) countMirrorOutcome(ctx context.Context, read, table string, d dbmirror.Decision, fallback bool) {
-	st := readStateFrom(ctx)
-	if h != nil && h.httpMetricsState != nil {
-		m := h.httpMetricsState
-		m.recordMirrorDecision(table, d)
-		m.recordReadDecision(read, d)
-		if d.Use {
-			m.recordStoreRead(st.routeLabel(), read, storeMirror)
-		}
+func (h *Handler) countMirrorOutcome(ctx context.Context, read, table string, d dbmirror.Decision) {
+	if h == nil || h.httpMetricsState == nil {
+		return
 	}
-	if !d.Use && fallback {
-		st.noteDecline(read, d.Reason)
+	m := h.httpMetricsState
+	m.recordMirrorDecision(table, d)
+	m.recordReadDecision(read, d)
+	if d.Use {
+		m.recordStoreRead(readStateFrom(ctx).routeLabel(), read, storeMirror)
 	}
 }
 

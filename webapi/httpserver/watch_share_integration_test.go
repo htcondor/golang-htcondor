@@ -71,8 +71,10 @@ func TestWatchURLReportsARealFiring(t *testing.T) {
 	}
 
 	// Store and evaluator wired to the same mirror through watchSource,
-	// exactly as NewHandler does, and hung on the handler so the endpoint
-	// uses them.
+	// as NewHandler does, and hung on the handler so the endpoint uses
+	// them -- except that the queue read skips the gate's freshness rule:
+	// this mirror is seeded by hand, not synced from a schedd, so it
+	// advertises no queue sync, and there is no schedd behind it.
 	db, err := appdb.Open(filepath.Join(t.TempDir(), "watch.db"))
 	if err != nil {
 		t.Fatalf("appdb.Open: %v", err)
@@ -83,7 +85,7 @@ func TestWatchURLReportsARealFiring(t *testing.T) {
 	}
 	store := jobwatch.NewStore(db)
 	h.jobWatch = store
-	h.jobWatchEval = jobwatch.NewEvaluator(store, watchSource{h: h, feed: feed},
+	h.jobWatchEval = jobwatch.NewEvaluator(store, watchSource{h: h, feed: feed, queueRule: freshUnchecked},
 		func(msg string, args ...any) { t.Logf(msg+" %v", args...) })
 
 	w, err := jobwatch.New("tester", "done-9002", "ClusterId == 9002", jobwatch.EventDone, "", jobwatch.ModeAll)

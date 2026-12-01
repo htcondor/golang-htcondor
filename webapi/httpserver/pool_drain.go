@@ -88,6 +88,7 @@ func (s collectorDrainSlots) Slots(ctx context.Context, yield func(*classad.Clas
 type handlerDrainJobs struct{ h *Handler }
 
 func (s handlerDrainJobs) RunningJobs(ctx context.Context, attrs []string, limit int, yield func(*classad.ClassAd)) (bool, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	const constraint = "JobStatus == 2"
 	seen := 0
 	count := func(ad *classad.ClassAd) {

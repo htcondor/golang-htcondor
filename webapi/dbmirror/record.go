@@ -71,12 +71,14 @@ func (l *Locator) SetRecorder(r Recorder) {
 }
 
 // Record records the outcome of one read that could have been served from
-// the mirror: on the span ctx carries, and to the Recorder, if one is set.
-// d is the decline, or the outcome once the read ran -- a permission to
-// try is not an outcome. It returns d, so a call site can write
-// `return l.Record(ctx, ...)`.
-func (l *Locator) Record(ctx context.Context, read, table string, d Decision) Decision {
+// the mirror: on the span ctx carries, in its fallback scope when the read
+// falls back to the schedd (fallback; see NoteOutcome), and to the
+// Recorder, if one is set. d is the decline, or the outcome once the read
+// ran -- a permission to try is not an outcome. It returns d, so a call
+// site can write `return l.Record(ctx, ...)`.
+func (l *Locator) Record(ctx context.Context, read, table string, d Decision, fallback bool) Decision {
 	SetSpanDecision(trace.SpanFromContext(ctx), read, table, d)
+	NoteOutcome(ctx, read, d, fallback)
 	if l != nil {
 		if r := l.recorder.Load(); r != nil {
 			(*r)(ctx, read, table, d)

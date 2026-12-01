@@ -413,6 +413,7 @@ func (s *Handler) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	// issues a page token only it can read, and each declines the
 	// other's, so a resumed page is never silently restarted from the
 	// beginning of a different scan.
+	ctx = dbmirror.WithFallbackScope(ctx)
 	served, decision := s.jobsFromMirror(ctx, w, r, constraint, projection, limit, pageToken, actor, ownedByMe)
 	if served {
 		return

@@ -12,6 +12,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
 
@@ -282,6 +283,8 @@ func (s *Handler) handleHistoryQuery(w http.ResponseWriter, r *http.Request, bas
 		return
 	}
 	constraint = scopedConstraint
+
+	ctx = dbmirror.WithFallbackScope(ctx)
 
 	// Offload the history-file scan to a synchronized htcondordb mirror
 	// when one is current. Completed-job history is append-only, so a

@@ -69,6 +69,7 @@ func (s *Handler) lookupJob(ctx context.Context, r *http.Request, cluster, proc 
 // caller (jobReadScope), for a handler that answers a scope it cannot
 // build differently from a failed read.
 func (s *Handler) lookupScopedJob(ctx context.Context, r *http.Request, constraint string, projection []string) (*classad.ClassAd, bool, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	caller := s.mirrorCallerFor(ctx, r)
 	if ad, ok, _ := s.mirrorJob(ctx, mirrorRead{Name: "job.lookup", Table: "jobs", Fresh: freshQueue, Caller: caller, Fallback: true},
 		constraint, projection); ok {
@@ -111,7 +112,9 @@ func (s *Handler) mirrorJob(ctx context.Context, rd mirrorRead, constraint strin
 	if len(ads) == 0 {
 		// Answered, and not there: the caller asks the schedd next, for
 		// this read's sake.
-		readStateFrom(ctx).noteMiss(rd.Name)
+		if rd.Fallback {
+			dbmirror.NoteFallback(ctx, rd.Name, dbmirror.MissReason)
+		}
 		return nil, false, true
 	}
 	return ads[0], true, true
@@ -137,8 +140,9 @@ func (s *Handler) scheddFinishedJob(ctx context.Context, constraint string, proj
 // top-level conjunct it prunes on); else the schedd, with the window
 // written for a history file that may not record EnteredHistoryTime
 // (see scheddEnteredHistory).
-func (s *Handler) streamHistory(ctx context.Context, r *http.Request, read, scope string, since int64, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
-	if r != nil {
+func (s *Handler) streamHistory(ctx context.Context, caller mirrorCaller, read, scope string, since int64, projection []string, limit int, reset func(), yield func(*classad.ClassAd) bool) error {
+	ctx = dbmirror.WithFallbackScope(ctx)
+	if caller.consults() {
 		yielded := 0
 		stopped := false
 		// Undo a partial mirror read, for both the caller's accumulator and
@@ -152,7 +156,7 @@ func (s *Handler) streamHistory(ctx context.Context, r *http.Request, read, scop
 			}
 		}
 		err := s.streamMirrorHistory(ctx, mirrorRead{Name: read, Table: "history", Fresh: freshHistory,
-			Caller: requestCaller(r), Fallback: true}, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), projection, limit, mirrorReset,
+			Caller: caller, Fallback: true}, fmt.Sprintf("(%s) && EnteredHistoryTime >= %d", scope, since), projection, limit, mirrorReset,
 			func(ad *classad.ClassAd) bool {
 				yielded++
 				if !yield(ad) {
@@ -440,7 +444,7 @@ func (s *Handler) similarMembers(ctx context.Context, r *http.Request, ad *class
 		return nil, err
 	}
 	var members []SimilarJob
-	err = s.streamHistory(ctx, r, "job.similar", scope, since, runtimeest.HistoryAttrs, similarScanLimit,
+	err = s.streamHistory(ctx, requestCaller(r), "job.similar", scope, since, runtimeest.HistoryAttrs, similarScanLimit,
 		func() { members = nil },
 		func(h *classad.ClassAd) bool {
 			runtime, completed, ok := runtimeest.HistoryRecord(h)
@@ -528,9 +532,12 @@ func (s *Handler) handleUtilizationForJob(w http.ResponseWriter, r *http.Request
 	j := utilization.FromAd(ad, "")
 	key, name, program := utilization.WorkflowOf(&j)
 	resp := UtilizationForJob{JobID: jobID, Key: key, Name: name, Executable: program, Owner: j.Owner}
-	cacheKey := htcondor.GetAuthenticatedUserFromContext(ctx) + "|" + j.Owner + "|" + key
+	// Whether the mirror may answer is part of the key, as for every
+	// shared computation that reads it.
+	caller := s.mirrorCallerFor(ctx, r)
+	cacheKey := htcondor.GetAuthenticatedUserFromContext(ctx) + "|" + j.Owner + "|" + key + mirrorKeySuffix(caller)
 	has, err := s.workflowHistory().get(ctx, cacheKey, func(computeCtx context.Context) (*bool, error) {
-		return s.workflowHasHistory(computeCtx, r, j.Owner, key)
+		return s.workflowHasHistory(computeCtx, r, caller, j.Owner, key)
 	})
 	if err == nil {
 		resp.HasHistory = has
@@ -544,14 +551,14 @@ func (s *Handler) handleUtilizationForJob(w http.ResponseWriter, r *http.Request
 // link's window, newest first, stopping at the first. Nil when the read's
 // bound ran out first: the workflow may have history further back in a
 // busy owner's records, and "no" would hide a link that works.
-func (s *Handler) workflowHasHistory(ctx context.Context, r *http.Request, owner, key string) (*bool, error) {
+func (s *Handler) workflowHasHistory(ctx context.Context, r *http.Request, caller mirrorCaller, owner, key string) (*bool, error) {
 	scope, err := s.jobsReadScope(ctx, r, "Owner == "+classadStringLit(owner)+" && (JobStatus == 3 || JobStatus == 4)")
 	if err != nil {
 		return nil, err
 	}
 	since := time.Now().Add(-workflowHistoryDays * 24 * time.Hour).Unix()
 	found, read := false, 0
-	err = s.streamHistory(ctx, r, "job.workflow", scope, since, workflowIdentityAttrs, workflowScanLimit,
+	err = s.streamHistory(ctx, caller, "job.workflow", scope, since, workflowIdentityAttrs, workflowScanLimit,
 		func() { found, read = false, 0 },
 		func(ad *classad.ClassAd) bool {
 			read++
