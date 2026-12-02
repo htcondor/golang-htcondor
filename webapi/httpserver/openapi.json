@@ -1998,10 +1998,10 @@
       }
     },
     "/connect/{connector}/credd": {
-      "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
       "get": {
         "summary": "Whether your token for a direct connector is in the credd",
         "operationId": "connectorCreddStatus",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
         "security": [{"sessionCookie": []}],
         "responses": {
           "200": {"description": "Status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}},
@@ -2013,6 +2013,7 @@
         "summary": "Store a fresh access token in the credd",
         "description": "Refreshes your grant and stores the access token, as you, under the connector's credd service, in the credmon .use form with NeedRefresh false. Only the access token goes to the credd; the refresh token and the client secret stay in this server. While you keep using it the server replaces it past its half-life, until the credd drops it, HTTP_API_CONNECTOR_CREDD_KEEPALIVE passes, or you leave the connector's groups. The token is not in the response.",
         "operationId": "connectorCreddStore",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
         "security": [{"sessionCookie": []}],
         "responses": {
           "200": {"description": "Stored", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}},
@@ -2026,6 +2027,7 @@
       "delete": {
         "summary": "Remove your token from the credd",
         "operationId": "connectorCreddDelete",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
         "security": [{"sessionCookie": []}],
         "responses": {
           "200": {"description": "Removed, or there was none", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}}

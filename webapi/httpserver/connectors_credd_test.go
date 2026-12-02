@@ -425,17 +425,88 @@ func TestRefresherStopsAfterTheKeepalive(t *testing.T) {
 	}
 }
 
-func TestRefresherRefusesWhenGroupMembershipIsUnknown(t *testing.T) {
-	// A named group, and no system group source in this test: nothing
-	// can say whether alice is still a member, so nothing is refreshed.
+func TestRefresherProceedsWhenGroupMembershipIsUnknown(t *testing.T) {
+	// A named group, and no system group source: nothing can say whether
+	// alice is still a member, which on an access point with an identity
+	// provider is the ordinary case. The refresh goes ahead, as the
+	// output sweep does (connectorStillPermitted).
 	f := newCreddFixture(t, "direct", "condor-users")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	first := f.storeForAlice(t)
 
 	f.h.refreshCreddTokens(t.Context(), time.Now().Add(3*time.Hour))
-	if doc, _ := f.credd.stored("alice@test.htcondor.org"); doc.AccessToken != first.AccessToken {
-		t.Error("refreshed without being able to check group membership")
+	if doc, _ := f.credd.stored("alice@test.htcondor.org"); doc.AccessToken == first.AccessToken {
+		t.Error("not refreshed although membership could not be checked")
+	}
+}
+
+// The refresher's own writes are not use: the keepalive runs from the
+// last time the user stored a token, or it would never run out.
+func TestRefresherDoesNotRenewItsOwnKeepalive(t *testing.T) {
+	f := newCreddFixture(t, "direct", "*")
+	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
+	f.grant(t, "alice")
+	f.storeForAlice(t)
+
+	sixDaysAgo := time.Now().Add(-6 * 24 * time.Hour)
+	if _, err := f.h.db.ExecContext(t.Context(),
+		`UPDATE connector_credentials SET last_used_at = ? WHERE subject = 'alice'`, sixDaysAgo); err != nil {
+		t.Fatal(err)
+	}
+	f.h.refreshCreddTokens(t.Context(), time.Now().Add(3*time.Hour))
+	second, _ := f.credd.stored("alice@test.htcondor.org")
+
+	f.h.refreshCreddTokens(t.Context(), time.Now().Add(2*24*time.Hour))
+	third, _ := f.credd.stored("alice@test.htcondor.org")
+	if third.AccessToken != second.AccessToken {
+		t.Error("refreshed eight days after the user last stored a token (keepalive 7d)")
+	}
+}
+
+// A provider that stops answering mid-refresh must not hold a request
+// for the same grant past the request's own deadline.
+func TestAStalledRefreshDoesNotHoldOtherRequests(t *testing.T) {
+	f := newCreddFixture(t, "direct", "*")
+	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
+	f.grant(t, "alice")
+	f.storeForAlice(t)
+
+	f.tokens.mu.Lock() // the token endpoint now hangs
+	defer f.tokens.mu.Unlock()
+
+	go f.h.refreshCreddTokens(context.Background(), time.Now().Add(3*time.Hour))
+	time.Sleep(300 * time.Millisecond)
+
+	def, _ := f.h.connectorDefinition(f.id)
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() { _, err := f.h.connectorAccessToken(ctx, def, "alice"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a token was issued while the provider hangs")
+		}
+	case <-time.After(4 * time.Second):
+		t.Error("a request with a 1s deadline is still blocked on the grant after 4s")
+	}
+}
+
+func TestAnUnreadableClientSecretIs503(t *testing.T) {
+	f := newCreddFixture(t, "direct", "*")
+	alice := f.login(t, "alice", "condor-users")
+	f.grant(t, "alice")
+	if err := os.Remove(f.secretFP); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/connect/site:tacc/token"},
+		{http.MethodPost, "/api/v1/connect/site:tacc/credd"},
+	} {
+		if status, _, raw := f.do(t, alice, c.method, c.path); status != http.StatusServiceUnavailable {
+			t.Errorf("%s %s: %d %s; want 503", c.method, c.path, status, raw)
+		}
 	}
 }
 
@@ -447,7 +518,9 @@ func TestCreddTokenDue(t *testing.T) {
 		doc  creddToken
 		want bool
 	}{
-		{"no expiry", creddToken{}, true},
+		{"no expiry, no issue time", creddToken{}, true},
+		{"no expiry, stored recently", creddToken{IssuedAt: at(-10 * time.Minute)}, false},
+		{"no expiry, stored an hour ago", creddToken{IssuedAt: at(-time.Hour)}, true},
 		{"before half-life", creddToken{IssuedAt: at(-time.Hour), ExpiresAt: at(3 * time.Hour)}, false},
 		{"past half-life", creddToken{IssuedAt: at(-3 * time.Hour), ExpiresAt: at(time.Hour)}, true},
 		{"unknown issue, far", creddToken{ExpiresAt: at(2 * time.Hour)}, false},

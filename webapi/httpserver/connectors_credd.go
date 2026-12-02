@@ -55,17 +55,30 @@ type creddToken struct {
 	IssuedAt    float64 `json:"issued_at,omitempty"`
 }
 
-// connectorLocks serializes refreshes of one grant, so a request and
-// the refresher do not refresh the same grant at once and write the
-// credd out of order.
+// connectorLocks serializes work on one grant, so a request and the
+// refresher do not refresh it at once, write the credd out of order, or
+// overwrite a grant being replaced or forgotten.
+//
+// A one-slot channel rather than a mutex, so a waiter gives up when its
+// own context ends: a provider that stops answering must not hold every
+// request for that grant past its deadline.
 type connectorLocks struct{ m sync.Map }
 
-func (l *connectorLocks) lock(subject string, id connectors.ID) func() {
-	v, _ := l.m.LoadOrStore(subject+"\x00"+id.String(), &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+func (l *connectorLocks) lock(ctx context.Context, subject string, id connectors.ID) (func(), error) {
+	v, _ := l.m.LoadOrStore(subject+"\x00"+id.String(), make(chan struct{}, 1))
+	slot := v.(chan struct{})
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for another use of this credential: %w", ctx.Err())
+	}
 }
+
+// connectorRefreshTimeout bounds one refresh and credd write, so a
+// provider or credd that accepts a connection and never answers cannot
+// hold a grant's lock, or the refresher, indefinitely.
+const connectorRefreshTimeout = time.Minute
 
 // refreshConnectorGrant exchanges a user's stored grant for an access
 // token, and records the refresh -- including a refresh token the
@@ -86,8 +99,10 @@ func (s *Handler) refreshConnectorGrant(
 	}
 	secret, err := s.connectorSecret(ctx, def)
 	if err != nil {
-		return connectors.AccessToken{}, fmt.Errorf("connector %s is not usable: %w", def.ID, err)
+		return connectors.AccessToken{}, fmt.Errorf("%w: %w", errSecretUnreadable, err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, connectorRefreshTimeout)
+	defer cancel()
 	tok, err := s.connectorFlow().Refresh(ctx, def, secret, string(refresh))
 	if err != nil {
 		return connectors.AccessToken{}, err
@@ -105,12 +120,22 @@ func (s *Handler) refreshConnectorGrant(
 // errNotConnected is a user with no stored grant for the connector.
 var errNotConnected = errors.New("not connected")
 
+// errSecretUnreadable is a connector whose client secret could not be
+// read: the server's configuration, not the provider, and answered 503
+// as finishConnect answers it.
+var errSecretUnreadable = errors.New("its client secret could not be read")
+
 // exportToCredd refreshes user's grant and stores the access token in
 // the credd as user. ctx must already act as user (actAsOwner).
+//
+// byUser is whether the user asked. Only that counts as use: it is what
+// HTTP_API_CONNECTOR_CREDD_KEEPALIVE measures from, and a refresher that
+// recorded its own writes as use would never let the keepalive run out.
 func (s *Handler) exportToCredd(
 	ctx context.Context,
 	def connectors.Definition,
 	user string,
+	byUser bool,
 ) (creddToken, error) {
 	credd := s.getCredd()
 	if credd == nil || !s.creddAvailable.Load() {
@@ -137,12 +162,16 @@ func (s *Handler) exportToCredd(
 		return creddToken{}, err
 	}
 	noRefresh := false
-	if err := credd.PutServiceCred(ctx, htcondor.CredTypeOAuth, raw, def.Service, "", "", &noRefresh); err != nil {
+	putCtx, cancel := context.WithTimeout(ctx, connectorRefreshTimeout)
+	defer cancel()
+	if err := credd.PutServiceCred(putCtx, htcondor.CredTypeOAuth, raw, def.Service, "", "", &noRefresh); err != nil {
 		return creddToken{}, fmt.Errorf("storing the token in the credd: %w", err)
 	}
-	if err := s.connectorStore().MarkUsed(ctx, user, def.ID); err != nil {
-		s.logger.Warn(logging.DestinationHTTP, "could not record connector use",
-			"connector", def.ID.String(), "user", user, "error", err)
+	if byUser {
+		if err := s.connectorStore().MarkUsed(ctx, user, def.ID); err != nil {
+			s.logger.Warn(logging.DestinationHTTP, "could not record connector use",
+				"connector", def.ID.String(), "user", user, "error", err)
+		}
 	}
 	return doc, nil
 }
@@ -156,6 +185,8 @@ func (s *Handler) readCreddToken(ctx context.Context, def connectors.Definition)
 	if credd == nil || !s.creddAvailable.Load() {
 		return creddToken{}, false, errCreddUnavailable
 	}
+	ctx, cancel := context.WithTimeout(ctx, connectorRefreshTimeout)
+	defer cancel()
 	raw, err := credd.GetCredential(ctx, htcondor.CredTypeOAuth, def.Service, "", "")
 	if errors.Is(err, htcondor.ErrCredentialNotFound) {
 		return creddToken{}, false, nil
@@ -204,7 +235,11 @@ func (s *Handler) connectorCredd(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 
-	unlock := s.connectorGrantLocks.lock(session.Username, def.ID)
+	unlock, err := s.connectorGrantLocks.lock(r.Context(), session.Username, def.ID)
+	if err != nil {
+		s.writeError(w, http.StatusServiceUnavailable, "This credential is busy; try again")
+		return
+	}
 	defer unlock()
 
 	resp := map[string]any{"connector": def.ID.String(), "service": def.Service}
@@ -220,7 +255,7 @@ func (s *Handler) connectorCredd(w http.ResponseWriter, r *http.Request, session
 			resp["expires_at"] = time.Unix(int64(doc.ExpiresAt), 0).UTC()
 		}
 	case http.MethodPost:
-		doc, err := s.exportToCredd(ctx, def, session.Username)
+		doc, err := s.exportToCredd(ctx, def, session.Username, true)
 		if err != nil {
 			s.creddError(w, def, session.Username, err)
 			return
@@ -250,6 +285,8 @@ func (s *Handler) deleteCreddToken(ctx context.Context, def connectors.Definitio
 	if credd == nil || !s.creddAvailable.Load() {
 		return errCreddUnavailable
 	}
+	ctx, cancel := context.WithTimeout(ctx, connectorRefreshTimeout)
+	defer cancel()
 	err := credd.DeleteServiceCred(ctx, htcondor.CredTypeOAuth, def.Service, "", "")
 	if errors.Is(err, htcondor.ErrCredentialNotFound) {
 		return nil
@@ -276,6 +313,11 @@ func (s *Handler) creddError(w http.ResponseWriter, def connectors.Definition, u
 		})
 	case errors.Is(err, errCreddUnavailable):
 		s.writeError(w, http.StatusServiceUnavailable, "Credential service (credd) is not available")
+	case errors.Is(err, errSecretUnreadable):
+		s.logger.Error(logging.DestinationHTTP, "connector has no usable client secret",
+			"connector", def.ID.String(), "error", err)
+		s.writeError(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("Connector %q is not usable; its client secret could not be read", def.ID))
 	default:
 		s.logger.Warn(logging.DestinationHTTP, "a connector credd operation failed",
 			"connector", def.ID.String(), "user", user, "error", err)
@@ -363,13 +405,20 @@ func (s *Handler) refreshOneCreddToken(ctx context.Context, def connectors.Defin
 	if !s.permitsWithoutSession(ctx, def, user) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 3*connectorRefreshTimeout)
+	defer cancel()
 	actCtx, err := s.actAsOwner(ctx, user, creddAuthz, creddActLifetime)
 	if err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "connector credd refresh: could not act as the user",
 			"connector", def.ID.String(), "user", user, "error", err)
 		return
 	}
-	unlock := s.connectorGrantLocks.lock(user, def.ID)
+	unlock, err := s.connectorGrantLocks.lock(ctx, user, def.ID)
+	if err != nil {
+		s.logger.Warn(logging.DestinationHTTP, "connector credd refresh: the credential stayed busy",
+			"connector", def.ID.String(), "user", user)
+		return
+	}
 	defer unlock()
 
 	doc, found, err := s.readCreddToken(actCtx, def)
@@ -381,7 +430,7 @@ func (s *Handler) refreshOneCreddToken(ctx context.Context, def connectors.Defin
 	if !found || !creddTokenDue(doc, now) {
 		return
 	}
-	if _, err := s.exportToCredd(actCtx, def, user); err != nil {
+	if _, err := s.exportToCredd(actCtx, def, user, false); err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "connector credd refresh failed",
 			"connector", def.ID.String(), "user", user,
 			"needs_consent", errors.Is(err, connectors.ErrNeedsConsent), "error", err)
@@ -392,10 +441,14 @@ func (s *Handler) refreshOneCreddToken(ctx context.Context, def connectors.Defin
 }
 
 // creddTokenDue reports whether a stored token should be replaced: past
-// half its life, or within an hour of expiry when its life is unknown.
+// half its life, within an hour of expiry when its life is unknown, or
+// an hour after it was stored when its expiry is unknown too.
 func creddTokenDue(doc creddToken, now time.Time) bool {
 	if doc.ExpiresAt <= 0 {
-		return true
+		if doc.IssuedAt <= 0 {
+			return true
+		}
+		return now.Sub(time.Unix(int64(doc.IssuedAt), 0)) >= time.Hour
 	}
 	exp := time.Unix(int64(doc.ExpiresAt), 0)
 	if doc.IssuedAt > 0 {
@@ -408,19 +461,23 @@ func creddTokenDue(doc creddToken, now time.Time) bool {
 }
 
 // permitsWithoutSession is Definition.Permits for a user with no request
-// in hand: membership from the system, refused when nothing can say.
+// in hand, decided as the output sweep decides it (connectorStillPermitted):
+// a user whose membership can be read and who has left is refused; where
+// nothing can report membership, which is most access points with an
+// identity provider, the refresh proceeds and says so.
 func (s *Handler) permitsWithoutSession(ctx context.Context, def connectors.Definition, user string) bool {
-	for _, g := range def.Groups {
-		if g == "*" {
-			return true
-		}
+	if !connectorGroupCheckNeeded(def) {
+		return true
 	}
 	groups, answered := s.liveGroupsFor(ctx, user)
-	if !answered {
-		s.logger.Debug(logging.DestinationHTTP,
-			"connector credd refresh: group membership unknown; not refreshing",
+	allowed, note := connectorStillPermitted(def, groups, answered)
+	switch {
+	case !allowed:
+		s.logger.Warn(logging.DestinationHTTP, "connector credd refresh: "+note,
 			"connector", def.ID.String(), "user", user)
-		return false
+	case note != "":
+		s.logger.Debug(logging.DestinationHTTP, "connector credd refresh: "+note,
+			"connector", def.ID.String(), "user", user)
 	}
-	return def.Permits(groups)
+	return allowed
 }

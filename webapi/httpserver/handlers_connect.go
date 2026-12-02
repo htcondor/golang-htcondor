@@ -236,17 +236,26 @@ func (h *Handler) disconnect(w http.ResponseWriter, r *http.Request, session *Se
 		h.writeError(w, http.StatusServiceUnavailable, "Connectors are not available on this server")
 		return
 	}
+	// Held across both deletions, so a store to the credd cannot land
+	// between them with a token from the grant being forgotten.
+	unlock, err := h.connectorGrantLocks.lock(r.Context(), session.Username, def.ID)
+	if err != nil {
+		h.writeError(w, http.StatusServiceUnavailable, "This credential is busy; try again")
+		return
+	}
+	defer unlock()
+
 	// A direct connector's token in the credd goes too: it was issued
 	// from the grant being forgotten. Best effort -- the grant is what
 	// matters, and the stored token expires on its own.
 	if def.Transfer == connectors.TransferDirect && h.multi == nil {
-		if ctx, err := h.actAsOwner(r.Context(), session.Username, creddAuthz, creddActLifetime); err == nil {
-			unlock := h.connectorGrantLocks.lock(session.Username, def.ID)
-			if err := h.deleteCreddToken(ctx, def); err != nil {
-				h.logger.Warn(logging.DestinationHTTP, "could not remove a connector token from the credd",
-					"connector", def.ID.String(), "user", session.Username, "error", err)
-			}
-			unlock()
+		ctx, err := h.actAsOwner(r.Context(), session.Username, creddAuthz, creddActLifetime)
+		if err == nil {
+			err = h.deleteCreddToken(ctx, def)
+		}
+		if err != nil {
+			h.logger.Warn(logging.DestinationHTTP, "could not remove a connector token from the credd",
+				"connector", def.ID.String(), "user", session.Username, "error", err)
 		}
 	}
 	if err := store.DeleteCredential(r.Context(), session.Username, def.ID); err != nil {
@@ -403,7 +412,16 @@ func (h *Handler) finishConnect(w http.ResponseWriter, r *http.Request, id conne
 		ProviderSubject: grant.ProviderSubject,
 		GrantedScopes:   grant.GrantedScopes,
 	}
-	if err := h.connectorStore().PutCredential(r.Context(), cred, []byte(grant.RefreshToken)); err != nil {
+	// Under the grant's lock, so a refresh of the grant being replaced
+	// cannot write its rotated token over this one afterwards.
+	unlock, err := h.connectorGrantLocks.lock(r.Context(), session.Username, def.ID)
+	if err != nil {
+		h.writeError(w, http.StatusServiceUnavailable, "Could not store this credential; try again")
+		return
+	}
+	err = h.connectorStore().PutCredential(r.Context(), cred, []byte(grant.RefreshToken))
+	unlock()
+	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "could not store a connector credential",
 			"connector", def.ID.String(), "user", session.Username, "error", err)
 		h.writeError(w, http.StatusInternalServerError, "Could not store this credential")
@@ -511,9 +529,20 @@ func (h *Handler) connectorToken(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 
-	unlock := h.connectorGrantLocks.lock(session.Username, def.ID)
+	unlock, err := h.connectorGrantLocks.lock(r.Context(), session.Username, def.ID)
+	if err != nil {
+		h.writeError(w, http.StatusServiceUnavailable, "This credential is busy; try again")
+		return
+	}
 	tok, err := h.refreshConnectorGrant(r.Context(), def, session.Username)
 	unlock()
+	if errors.Is(err, errSecretUnreadable) {
+		h.logger.Error(logging.DestinationHTTP, "connector has no usable client secret",
+			"connector", def.ID.String(), "error", err)
+		h.writeError(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("Connector %q is not usable; its client secret could not be read", def.ID))
+		return
+	}
 	if errors.Is(err, errNotConnected) {
 		// Not connected is the ordinary case and gets an answer the
 		// page can act on, rather than an error it has to interpret.

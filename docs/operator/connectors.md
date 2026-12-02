@@ -167,8 +167,11 @@ While the token is in use the server replaces it past its half-life, as
 the user. It stops when the credd no longer holds the token (the credd
 drops a user's credentials once they have no jobs), when the user last
 stored one longer ago than `HTTP_API_CONNECTOR_CREDD_KEEPALIVE`
-(default 7 days), or when the user leaves the connector's groups. It
-checks every five minutes. Not available in multi-AP mode.
+(default 7 days; replacing it does not count, storing it does), or when
+the user has left the connector's groups where this server can read
+membership. Where it cannot, which is usual with an identity provider,
+it goes on. It checks every five minutes. Not available in multi-AP
+mode.
 
 The reference is recorded on the job ad as `ConnectorInputs`, so
 `condor_q -af ConnectorInputs` says what a job pulled. That is

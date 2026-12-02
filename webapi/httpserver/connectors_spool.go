@@ -179,12 +179,18 @@ func (s *Handler) connectorAccessToken(
 	def connectors.Definition,
 	user string,
 ) (string, error) {
-	unlock := s.connectorGrantLocks.lock(user, def.ID)
+	unlock, err := s.connectorGrantLocks.lock(ctx, user, def.ID)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", def.ID, err)
+	}
 	tok, err := s.refreshConnectorGrant(ctx, def, user)
 	unlock()
 	if errors.Is(err, errNotConnected) {
 		return "", fmt.Errorf("you have not connected %s; visit %s",
 			def.ID, connectURL(def.ID))
+	}
+	if errors.Is(err, errSecretUnreadable) {
+		return "", fmt.Errorf("connector %s is not usable: %w", def.ID, err)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", def.ID, err)
