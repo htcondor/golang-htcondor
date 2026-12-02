@@ -114,6 +114,16 @@ To see what a job pulled:
 condor_q -af ConnectorInputs
 ```
 
+### A token in the credd
+
+Some connectors keep your token in the access point's credential store
+(the credd), where a GAHP or a transfer plugin running as you can read
+it. The listing (`GET /api/v1/connect`) names such a connector's
+`credd_service`. Store a fresh token with
+`POST /api/v1/connect/<id>/credd` from the web page; jobs name the
+service to use it. While you keep using it, the access point replaces
+it before it expires.
+
 ### Results into a spreadsheet
 
 A submission can nominate a spreadsheet for its results. Each job's

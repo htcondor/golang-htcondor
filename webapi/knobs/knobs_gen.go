@@ -248,6 +248,18 @@ var CCBLearnedTTL = config.DefineDuration("HTTP_API_CCB_LEARNED_TTL", time.Durat
 var CCBStreaming = config.DefineBool("HTTP_API_CCB_STREAMING", false, config.Startup,
 	"Allow asking the broker to relay a CCB connection instead of being dialed back. Unset follows how the server was started -- on standalone, off under condor_master -- which is the right answer for both; set it only to work around a reachability problem the default gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK rather than the first choice. A non-boolean refuses to start. See \"Reaching jobs behind CCB\" in the operator guide.")
 
+// ConnectorCreddKeepalive is HTTP_API_CONNECTOR_CREDD_KEEPALIVE.
+//
+// How long after a user last stored a direct connector's token in the
+// credd this server keeps replacing it before it expires. A store
+// request restarts the clock. The server also stops once the credd no
+// longer holds the token, which is what the credd does for a user with
+// no jobs, so this bounds the work for a user who keeps a job queued
+// without storing again. Long, because an HPC pilot can wait in a
+// batch queue for days.
+var ConnectorCreddKeepalive = config.DefineDuration("HTTP_API_CONNECTOR_CREDD_KEEPALIVE", time.Duration(604800000000000) /* 168h */, config.Reconfig,
+	"How long after a user last stored a direct connector's token in the credd this server keeps replacing it before it expires. A store request restarts the clock. The server also stops once the credd no longer holds the token, which is what the credd does for a user with no jobs, so this bounds the work for a user who keeps a job queued without storing again. Long, because an HPC pilot can wait in a batch queue for days.")
+
 // ConnectorOutputSweepInterval is HTTP_API_CONNECTOR_OUTPUT_SWEEP_INTERVAL.
 //
 // How often finished jobs are swept for output to deliver to a
@@ -2317,11 +2329,26 @@ func (s ConnectorSettings) Groups() config.CommaListKnob {
 
 // Transfer is HTTP_API_CONNECTOR_<instance>_TRANSFER.
 //
-// How a job fetches from this account, where the connector supports
-// more than one way.
+// How a job uses this account. spool (the default): this server
+// fetches the files and spools them as job input, and no token leaves
+// it. direct: the user's access token is stored in the credd under
+// this connector's service name, for a transfer plugin or a GAHP to
+// read; a user stores it with POST /api/v1/connect/<id>/credd, and
+// while they keep using it this server replaces it before it expires.
 func (s ConnectorSettings) Transfer() config.StringKnob {
 	return config.DefineString("HTTP_API_CONNECTOR_"+s.id+"_TRANSFER", "", config.Reconfig,
-		"How a job fetches from this account, where the connector supports more than one way.")
+		"How a job uses this account. spool (the default): this server fetches the files and spools them as job input, and no token leaves it. direct: the user's access token is stored in the credd under this connector's service name, for a transfer plugin or a GAHP to read; a user stores it with POST /api/v1/connect/<id>/credd, and while they keep using it this server replaces it before it expires.")
+}
+
+// TokenFormat is HTTP_API_CONNECTOR_<instance>_TOKEN_FORMAT.
+//
+// How the provider's token endpoint shapes its answers. oauth2 (the
+// default) is RFC 6749. tapis is the Tapis v3 Authenticator, which
+// wraps its tokens in a result envelope; with it, the client
+// credentials go in a Basic Authorization header.
+func (s ConnectorSettings) TokenFormat() config.StringKnob {
+	return config.DefineString("HTTP_API_CONNECTOR_"+s.id+"_TOKEN_FORMAT", "", config.Reconfig,
+		"How the provider's token endpoint shapes its answers. oauth2 (the default) is RFC 6749. tapis is the Tapis v3 Authenticator, which wraps its tokens in a result envelope; with it, the client credentials go in a Basic Authorization header.")
 }
 
 // Enabled is HTTP_API_CONNECTOR_<instance>_ENABLED.
@@ -2497,6 +2524,7 @@ var All = []config.Knob{
 	BulkFreshSeconds.Knob,
 	CCBLearnedTTL.Knob,
 	CCBStreaming.Knob,
+	ConnectorCreddKeepalive.Knob,
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,
 	CreddAddress.Knob,

@@ -46,6 +46,12 @@ type Grant struct {
 type AccessToken struct {
 	Token  string
 	Expiry time.Time
+	// RefreshToken is set when the provider issued a new refresh token
+	// with this one, empty when it did not. A caller holding a stored
+	// grant saves it (Store.Refreshed): a provider that rotates refresh
+	// tokens may give the new one a later expiry than the old, and a
+	// grant that is never brought forward ends when the first one does.
+	RefreshToken string
 }
 
 // ErrNeedsConsent means the provider will not renew this grant and the
@@ -123,11 +129,22 @@ func (f *Flow) clock() time.Time {
 	return f.now()
 }
 
-func (f *Flow) ctxClient(ctx context.Context) context.Context {
-	if f.Client == nil {
-		return ctx
+// ctxClient puts the HTTP client token requests for d go through on
+// ctx: f.Client, with the token-format adapter in front of its
+// transport when d needs one.
+func (f *Flow) ctxClient(ctx context.Context, d Definition) context.Context {
+	if d.TokenFormat == TokenFormatOAuth2 {
+		if f.Client == nil {
+			return ctx
+		}
+		return context.WithValue(ctx, oauth2.HTTPClient, f.Client)
 	}
-	return context.WithValue(ctx, oauth2.HTTPClient, f.Client)
+	c := &http.Client{}
+	if f.Client != nil {
+		*c = *f.Client
+	}
+	c.Transport = d.transport(c.Transport)
+	return context.WithValue(ctx, oauth2.HTTPClient, c)
 }
 
 // config builds the x/oauth2 configuration for one connector.
@@ -161,6 +178,10 @@ func (f *Flow) Begin(d Definition, secret string, s Starter, redirectURI string)
 	}
 	if d.ClientID == "" {
 		return "", fmt.Errorf("connector %s has no %s", d.ID, d.ID.ConfigKey("CLIENT_ID"))
+	}
+	if !d.TokenFormat.Valid() {
+		return "", fmt.Errorf("connector %s: %s %q is not oauth2 or tapis",
+			d.ID, d.ID.ConfigKey("TOKEN_FORMAT"), d.TokenFormat)
 	}
 
 	state, err := randomToken()
@@ -227,7 +248,7 @@ func (f *Flow) Complete(ctx context.Context, d Definition, secret, state, code, 
 		return Starter{}, Grant{}, fmt.Errorf("this authorization was for %s, not %s", p.id, d.ID)
 	}
 
-	tok, err := d.config(secret, redirectURI).Exchange(f.ctxClient(ctx), code,
+	tok, err := d.config(secret, redirectURI).Exchange(f.ctxClient(ctx, d), code,
 		oauth2.SetAuthURLParam("code_verifier", p.verifier))
 	if err != nil {
 		return Starter{}, Grant{}, classifyTokenError(err)
@@ -237,9 +258,10 @@ func (f *Flow) Complete(ctx context.Context, d Definition, secret, state, code, 
 	}
 
 	g := Grant{
-		RefreshToken: tok.RefreshToken,
-		AccessToken:  tok.AccessToken,
-		Expiry:       tok.Expiry,
+		RefreshToken:    tok.RefreshToken,
+		AccessToken:     tok.AccessToken,
+		Expiry:          tok.Expiry,
+		ProviderSubject: d.providerSubject(tok.AccessToken),
 	}
 	// The scopes the provider actually granted, which are not always
 	// the ones asked for.
@@ -257,12 +279,18 @@ func (f *Flow) Refresh(ctx context.Context, d Definition, secret, refreshToken s
 		return AccessToken{}, ErrNeedsConsent
 	}
 	cfg := d.config(secret, "")
-	src := cfg.TokenSource(f.ctxClient(ctx), &oauth2.Token{RefreshToken: refreshToken})
+	src := cfg.TokenSource(f.ctxClient(ctx, d), &oauth2.Token{RefreshToken: refreshToken})
 	tok, err := src.Token()
 	if err != nil {
 		return AccessToken{}, classifyTokenError(err)
 	}
-	return AccessToken{Token: tok.AccessToken, Expiry: tok.Expiry}, nil
+	out := AccessToken{Token: tok.AccessToken, Expiry: tok.Expiry}
+	// x/oauth2 carries the old refresh token forward when the response
+	// has none, so "different" is the test for "issued a new one".
+	if tok.RefreshToken != "" && tok.RefreshToken != refreshToken {
+		out.RefreshToken = tok.RefreshToken
+	}
+	return out, nil
 }
 
 // Pending reports how many flows are in flight, for a test and for a

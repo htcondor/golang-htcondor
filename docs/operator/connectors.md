@@ -152,10 +152,53 @@ takes it from.
 Because the submitter writes the same URL either way, a submit file
 moves between modes without being rewritten.
 
+### Tokens in the credd
+
+With `_TRANSFER = direct`, a user stores their access token in the
+credd with `POST /api/v1/connect/<id>/credd`, from a browser session.
+The server refreshes the grant and writes the access token, as the user,
+under the connector's service name (`webapi-site-tacc` for `site:tacc`),
+in the credmon's `.use` form with `NeedRefresh` false. Only the access
+token goes there; the refresh token and the client secret stay in this
+server. `GET` on the same path says whether one is stored and until
+when, and `DELETE` removes it. Disconnecting removes it too.
+
+While the token is in use the server replaces it past its half-life, as
+the user. It stops when the credd no longer holds the token (the credd
+drops a user's credentials once they have no jobs), when the user last
+stored one longer ago than `HTTP_API_CONNECTOR_CREDD_KEEPALIVE`
+(default 7 days), or when the user leaves the connector's groups. It
+checks every five minutes. Not available in multi-AP mode.
+
 The reference is recorded on the job ad as `ConnectorInputs`, so
 `condor_q -af ConnectorInputs` says what a job pulled. That is
 deliberate: it is durable, it survives a restart of this server, and it
 is visible, where a private table here would be none of those.
+
+## Providers that are not RFC 6749
+
+`_TOKEN_FORMAT = tapis` reads the Tapis v3 Authenticator's token
+responses, which wrap the tokens in a `result` envelope, and sends the
+client credentials in a Basic Authorization header. A refresh token the
+provider issues on refresh replaces the stored one, for every format.
+
+A Tapis tenant as a connector, for a GAHP to use from the credd:
+
+```
+HTTP_API_CONNECTORS = $(HTTP_API_CONNECTORS) site:tacc
+HTTP_API_CONNECTOR_SITE_TACC_KIND = oauth2
+HTTP_API_CONNECTOR_SITE_TACC_CLIENT_ID = <client id>
+HTTP_API_CONNECTOR_SITE_TACC_CLIENT_SECRET_FILE = /etc/condor/connectors/tacc.secret
+HTTP_API_CONNECTOR_SITE_TACC_AUTHORIZATION_URL = https://tacc.tapis.io/v3/oauth2/authorize
+HTTP_API_CONNECTOR_SITE_TACC_TOKEN_URL = https://tacc.tapis.io/v3/oauth2/tokens
+HTTP_API_CONNECTOR_SITE_TACC_TOKEN_FORMAT = tapis
+HTTP_API_CONNECTOR_SITE_TACC_TRANSFER = direct
+HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
+```
+
+Register the Tapis client with the callback
+`<server>/api/v1/connect/site:tacc/callback`. Tapis does not implement
+PKCE; the server sends the parameters and Tapis ignores them.
 
 ## File choosers
 

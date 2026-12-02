@@ -47,6 +47,12 @@ type ConnectorStatus struct {
 	ConnectURL string `json:"connect_url"`
 	// Transfer is spool or direct.
 	Transfer string `json:"transfer"`
+	// CreddService is the credd service a direct connector's token is
+	// stored under, which is what a job names to use it.
+	CreddService string `json:"credd_service,omitempty"`
+	// ProviderSubject is who the provider says the account is, where it
+	// says, for display.
+	ProviderSubject string `json:"provider_subject,omitempty"`
 }
 
 // connectCaller is the authenticated browser session, or nothing.
@@ -121,8 +127,12 @@ func (h *Handler) handleConnectCollection(w http.ResponseWriter, r *http.Request
 			ConnectURL: connectURL(d.ID),
 			Transfer:   string(d.Transfer),
 		}
+		if d.Transfer == connectors.TransferDirect {
+			st.CreddService = d.Service
+		}
 		if cred, found, err := h.connectorStore().Credential(r.Context(), session.Username, d.ID); err == nil && found {
 			st.Connected = true
+			st.ProviderSubject = cred.ProviderSubject
 			if !cred.LastUsedAt.IsZero() {
 				used := cred.LastUsedAt
 				st.LastUsedAt = &used
@@ -138,14 +148,16 @@ func (h *Handler) handleConnectCollection(w http.ResponseWriter, r *http.Request
 //	GET    /api/v1/connect/{ns}:{name}           begin a flow
 //	GET    /api/v1/connect/{ns}:{name}/callback  finish one
 //	DELETE /api/v1/connect/{ns}:{name}           forget this user's grant
+//	GET|POST|DELETE /api/v1/connect/{ns}:{name}/credd  the token in the credd
 func (h *Handler) handleConnectItem(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodDelete {
+	rest := strings.TrimPrefix(r.URL.Path, connectPathPrefix+"/")
+	idPart, tail, _ := strings.Cut(rest, "/")
+
+	if r.Method != http.MethodGet && r.Method != http.MethodDelete &&
+		(r.Method != http.MethodPost || tail != "credd") {
 		h.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-
-	rest := strings.TrimPrefix(r.URL.Path, connectPathPrefix+"/")
-	idPart, tail, _ := strings.Cut(rest, "/")
 
 	// The connector id is in the path; the user NEVER is. The identity
 	// comes from the session, and the moment a parameter could name a
@@ -192,6 +204,8 @@ func (h *Handler) handleConnectItem(w http.ResponseWriter, r *http.Request) {
 		h.beginConnect(w, r, session, def)
 	case "token":
 		h.connectorToken(w, r, session, def)
+	case "credd":
+		h.connectorCredd(w, r, session, def)
 	default:
 		if fileID, isSheet := strings.CutPrefix(tail, "sheets/"); isSheet {
 			h.connectorSheet(w, r, session, def, fileID)
@@ -221,6 +235,19 @@ func (h *Handler) disconnect(w http.ResponseWriter, r *http.Request, session *Se
 	if store == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Connectors are not available on this server")
 		return
+	}
+	// A direct connector's token in the credd goes too: it was issued
+	// from the grant being forgotten. Best effort -- the grant is what
+	// matters, and the stored token expires on its own.
+	if def.Transfer == connectors.TransferDirect && h.multi == nil {
+		if ctx, err := h.actAsOwner(r.Context(), session.Username, creddAuthz, creddActLifetime); err == nil {
+			unlock := h.connectorGrantLocks.lock(session.Username, def.ID)
+			if err := h.deleteCreddToken(ctx, def); err != nil {
+				h.logger.Warn(logging.DestinationHTTP, "could not remove a connector token from the credd",
+					"connector", def.ID.String(), "user", session.Username, "error", err)
+			}
+			unlock()
+		}
 	}
 	if err := store.DeleteCredential(r.Context(), session.Username, def.ID); err != nil {
 		h.logger.Error(logging.DestinationHTTP, "could not forget a connector credential",
@@ -483,8 +510,11 @@ func (h *Handler) connectorToken(w http.ResponseWriter, r *http.Request, session
 		h.writeError(w, http.StatusServiceUnavailable, "No credential store is configured")
 		return
 	}
-	refresh, err := store.RefreshToken(r.Context(), session.Username, def.ID)
-	if err != nil {
+
+	unlock := h.connectorGrantLocks.lock(session.Username, def.ID)
+	tok, err := h.refreshConnectorGrant(r.Context(), def, session.Username)
+	unlock()
+	if errors.Is(err, errNotConnected) {
 		// Not connected is the ordinary case and gets an answer the
 		// page can act on, rather than an error it has to interpret.
 		h.writeJSON(w, http.StatusConflict, map[string]any{
@@ -494,15 +524,6 @@ func (h *Handler) connectorToken(w http.ResponseWriter, r *http.Request, session
 		})
 		return
 	}
-
-	secret, err := h.connectorSecret(r.Context(), def)
-	if err != nil {
-		h.writeError(w, http.StatusServiceUnavailable,
-			fmt.Sprintf("Connector %q is not usable; its client secret could not be read", def.ID))
-		return
-	}
-
-	tok, err := h.connectorFlow().Refresh(r.Context(), def, secret, string(refresh))
 	if err != nil {
 		if errors.Is(err, connectors.ErrNeedsConsent) {
 			// The grant is dead. Say so with somewhere to go, and

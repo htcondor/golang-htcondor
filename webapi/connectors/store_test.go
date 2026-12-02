@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -437,5 +438,48 @@ func TestNilStoreIsSafe(t *testing.T) {
 	}
 	if err := s.MarkUsed(ctx, "alice", MustParse("site:x")); err != nil {
 		t.Errorf("MarkUsed on a nil store: %v", err)
+	}
+}
+
+func TestRefreshedStoresARotatedTokenAndKeepsTheGrant(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sealed=%t", sealed), func(t *testing.T) {
+			s, _ := newTestStore(t, sealed)
+			ctx := context.Background()
+			id := MustParse("site:cryoem")
+			mustPut(t, s, sampleConnector(), nil)
+			obtained := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+			if err := s.PutCredential(ctx, Credential{Subject: "alice", Connector: id, ObtainedAt: obtained},
+				[]byte("first")); err != nil {
+				t.Fatal(err)
+			}
+			later := obtained.Add(time.Hour)
+			s.now = func() time.Time { return later }
+
+			// No rotation: the token stays, the refresh is recorded.
+			if err := s.Refreshed(ctx, "alice", id, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.RefreshToken(ctx, "alice", id); string(got) != "first" {
+				t.Errorf("token = %q after a refresh with no rotation", got)
+			}
+
+			if err := s.Refreshed(ctx, "alice", id, []byte("second")); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.RefreshToken(ctx, "alice", id); string(got) != "second" {
+				t.Errorf("token = %q, want the rotated one", got)
+			}
+			c, _, err := s.Credential(ctx, "alice", id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.ObtainedAt.Equal(obtained) {
+				t.Errorf("obtained_at moved to %v; a refresh is the same grant", c.ObtainedAt)
+			}
+			if !c.LastRefreshedAt.Equal(later) {
+				t.Errorf("last_refreshed_at = %v, want %v", c.LastRefreshedAt, later)
+			}
+		})
 	}
 }

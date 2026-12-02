@@ -68,6 +68,11 @@ type Definition struct {
 	// zero value means probe; see BuiltinDef.AuthStyle for why that is
 	// worth avoiding where the provider is known.
 	AuthStyle oauth2.AuthStyle
+
+	// TokenFormat is how the provider's token endpoint shapes its
+	// answers. A value this server does not implement is kept as it was
+	// written so the admin check can name it; Flow.Begin refuses it.
+	TokenFormat TokenFormat
 }
 
 // ClientSecret reads the secret from disk.
@@ -247,6 +252,20 @@ func (c *ConfigSource) Definition(id ID) (Definition, bool) {
 	}
 	if v, ok := set.Transfer().Lookup(c.params); ok {
 		d.Transfer = Transfer(strings.ToLower(strings.TrimSpace(v)))
+	}
+	if v, ok := set.TokenFormat().Lookup(c.params); ok {
+		f, err := ParseTokenFormat(v)
+		if err != nil {
+			f = TokenFormat(strings.TrimSpace(v))
+		}
+		d.TokenFormat = f
+	}
+	// The Tapis Authenticator reads client credentials from a Basic
+	// Authorization header when one is present and from the body when
+	// not (controllers.py, TokensResource). Saying which avoids the
+	// probe BuiltinDef.AuthStyle describes.
+	if d.TokenFormat == TokenFormatTapis && d.AuthStyle == oauth2.AuthStyleAutoDetect {
+		d.AuthStyle = oauth2.AuthStyleInHeader
 	}
 	d.Enabled = set.Enabled().Get(c.params)
 
