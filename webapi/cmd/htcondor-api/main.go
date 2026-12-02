@@ -751,6 +751,43 @@ func loadSpoolMaxUploadBytes(cfg *config.Config, logger *logging.Logger) int64 {
 	return n
 }
 
+// loadJobIDTokenScopes reads the authorization levels an IDTOKEN minted
+// into a job's input sandbox may carry. An entry that is not a level
+// this server will grant is reported and left out; an empty result
+// leaves the feature off.
+func loadJobIDTokenScopes(cfg *config.Config, logger *logging.Logger) []string {
+	levels, rejected := httpserver.ParseJobIDTokenScopes(knobs.JobIDTokenScopes.Get(cfg))
+	if len(rejected) > 0 && logger != nil {
+		logger.Warn(logging.DestinationHTTP,
+			"Ignoring authorization levels an IDTOKEN in a job's sandbox may not carry",
+			"parameter", knobs.JobIDTokenScopes.Name(),
+			"ignored", rejected, "granted", levels)
+	}
+	if len(levels) > 0 && logger != nil {
+		logger.Info(logging.DestinationHTTP, "IDTOKENs may be minted into job sandboxes",
+			"levels", levels)
+	}
+	return levels
+}
+
+// loadJobIDTokenMaxLifetime reads the longest an IDTOKEN minted into a
+// job's input sandbox may be valid. Zero, which the handler reads as
+// httpserver.DefaultJobIDTokenMaxLifetime, for a value that is unset or
+// not a positive number of seconds.
+func loadJobIDTokenMaxLifetime(cfg *config.Config, logger *logging.Logger) time.Duration {
+	n := knobs.JobIDTokenMaxLifetime.Get(cfg)
+	if n <= 0 {
+		if n < 0 && logger != nil {
+			logger.Warn(logging.DestinationHTTP,
+				"Using the default IDTOKEN lifetime limit",
+				"parameter", knobs.JobIDTokenMaxLifetime.Name(), "value", n,
+				"default_seconds", int64(httpserver.DefaultJobIDTokenMaxLifetime/time.Second))
+		}
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
 // loadSpoolBufferDir reads where an archive dropped in /submit/, or
 // posted to the upload endpoints, is buffered while it is unpacked.
 // Empty holds it in memory under a much smaller ceiling.
@@ -2979,6 +3016,9 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		RESTStatsEnabled:            restStatsEnabled,
 		UtilizationMaxJobs:          utilizationMaxJobs,
 		SpoolMaxUploadBytes:         loadSpoolMaxUploadBytes(cfg, logger),
+		JobIDTokenScopes:            loadJobIDTokenScopes(cfg, logger),
+		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
+		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
 		RuntimeEstimateBackfill:     runtimeEstimateBackfill,
@@ -3437,6 +3477,9 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		InteractiveExtraSubmit: loadInteractiveExtraSubmit(cfg),
 		TemplateGlobalPath:     loadTemplateGlobalPath(cfg),
 		SpoolMaxUploadBytes:    loadSpoolMaxUploadBytes(cfg, logger),
+		JobIDTokenScopes:       loadJobIDTokenScopes(cfg, logger),
+		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
+		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
 		SSHGatewayAddress:      demoGatewayAddr,
 		SSHGatewayPublicHost:   demoGatewayHost,
 		SSHHostKeyFile:         demoSSHHostKey,

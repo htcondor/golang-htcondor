@@ -718,6 +718,16 @@ type Handler struct {
 	// spoolMaxUploadBytes is HTTP_API_SPOOL_MAX_UPLOAD_BYTES; zero means
 	// the default. Read through spoolLimits, never directly.
 	spoolMaxUploadBytes int64
+	// jobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES: the authorization
+	// levels an IDTOKEN minted into a job's sandbox may carry. Empty
+	// disables the feature.
+	jobIDTokenScopes []string
+	// jobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS: who may have such
+	// a token minted. Empty is nobody; "*" is every signed-in user.
+	jobIDTokenGroups []string
+	// jobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME; zero
+	// means DefaultJobIDTokenMaxLifetime.
+	jobIDTokenMaxLifetime time.Duration
 	// jobSetCache holds one workflow's jobs at a time for paging.
 	jobSetCacheOnce sync.Once
 	jobSetCacheVal  *jobSetCache
@@ -1025,6 +1035,17 @@ type HandlerConfig struct {
 	// fan-out as the tar times the procs it serves. Zero means the
 	// default; see spool.LimitsFor.
 	SpoolMaxUploadBytes int64
+	// JobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES, as
+	// ParseJobIDTokenScopes reads it: the authorization levels an IDTOKEN
+	// minted into a job's input sandbox may carry. Empty disables it.
+	JobIDTokenScopes []string
+	// JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS, unparsed: the
+	// groups whose members may have such a token minted. Empty is nobody.
+	JobIDTokenGroups string
+	// JobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME: the
+	// longest such a token may be valid. Zero means
+	// DefaultJobIDTokenMaxLifetime.
+	JobIDTokenMaxLifetime time.Duration
 	// RuntimeEstimateInterval is how often the runtime estimator reads
 	// newly finished jobs from the htcondordb mirror
 	// (HTTP_API_RUNTIME_ESTIMATE_INTERVAL). Zero or negative disables
@@ -2124,6 +2145,9 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.usageStatsOmitUser = cfg.UsageStatsOmitUser
 	h.utilizationMaxJobs = cfg.UtilizationMaxJobs
 	h.spoolMaxUploadBytes = cfg.SpoolMaxUploadBytes
+	h.jobIDTokenScopes = append([]string(nil), cfg.JobIDTokenScopes...)
+	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
+	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
 	// The mirror's own state is exported at scrape time from whatever
 	// discovery last saw, so /metrics answers "is the htcondordb
 	// integration working?" without a request having to exercise it.

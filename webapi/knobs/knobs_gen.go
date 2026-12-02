@@ -619,6 +619,47 @@ var InteractiveTerminal = config.DefineBool("HTTP_API_INTERACTIVE_TERMINAL", tru
 var InteractiveVSCode = config.DefineBool("HTTP_API_INTERACTIVE_VSCODE", true, config.Reconfig,
 	"Offer VS Code sessions. On by default, and otherwise exactly as above.")
 
+// JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS.
+//
+// Group(s) whose members may have an IDTOKEN minted into their job's
+// input sandbox. Comma-separated, or a JSON array to spell a group
+// name containing a comma; "*" is every signed-in user. Unset means
+// nobody, as for a connector's or a site app's GROUPS: an empty value
+// is far more often a mistake than a deliberate "everyone". The groups
+// are read from the caller's sign-in session, or from this machine's
+// account database for a request made without one; a caller whose
+// membership neither can report is refused. See "An IDTOKEN in a job's
+// sandbox" in the operator guide.
+var JobIDTokenGroups = config.DefineString("HTTP_API_JOB_IDTOKEN_GROUPS", "", config.Startup,
+	"Group(s) whose members may have an IDTOKEN minted into their job's input sandbox. Comma-separated, or a JSON array to spell a group name containing a comma; \"*\" is every signed-in user. Unset means nobody, as for a connector's or a site app's GROUPS: an empty value is far more often a mistake than a deliberate \"everyone\". The groups are read from the caller's sign-in session, or from this machine's account database for a request made without one; a caller whose membership neither can report is refused. See \"An IDTOKEN in a job's sandbox\" in the operator guide.")
+
+// JobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME.
+//
+// The longest, in whole seconds, an IDTOKEN minted into a job's input
+// sandbox may be valid. A request for longer is refused rather than
+// shortened. A pilot can wait in a batch queue for days before it
+// starts, so this wants to cover that wait. A value that is not a
+// positive whole number is reported and the default applies. See "An
+// IDTOKEN in a job's sandbox" in the operator guide.
+var JobIDTokenMaxLifetime = config.DefineInt("HTTP_API_JOB_IDTOKEN_MAX_LIFETIME", 0, config.Startup,
+	"The longest, in whole seconds, an IDTOKEN minted into a job's input sandbox may be valid. A request for longer is refused rather than shortened. A pilot can wait in a batch queue for days before it starts, so this wants to cover that wait. A value that is not a positive whole number is reported and the default applies. See \"An IDTOKEN in a job's sandbox\" in the operator guide.")
+
+// JobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES.
+//
+// The HTCondor authorization levels an IDTOKEN minted into a job's
+// input sandbox may carry, separated by commas or whitespace, e.g.
+// "READ, ADVERTISE_STARTD, ADVERTISE_MASTER" for a pilot startd
+// reporting to this access point. A request names the levels it wants,
+// and each must be in this list and held by the credential the request
+// was made with. Only READ, WRITE, ADVERTISE_MASTER, ADVERTISE_STARTD
+// and ADVERTISE_SCHEDD may be listed; any other entry is reported and
+// ignored. The token is the user's own, readable by them in the job's
+// spool, so this is what they could get from condor_token_fetch,
+// bounded by this list. See "An IDTOKEN in a job's sandbox" in the
+// operator guide.
+var JobIDTokenScopes = config.DefineList("HTTP_API_JOB_IDTOKEN_SCOPES", nil, config.Startup,
+	"The HTCondor authorization levels an IDTOKEN minted into a job's input sandbox may carry, separated by commas or whitespace, e.g. \"READ, ADVERTISE_STARTD, ADVERTISE_MASTER\" for a pilot startd reporting to this access point. A request names the levels it wants, and each must be in this list and held by the credential the request was made with. Only READ, WRITE, ADVERTISE_MASTER, ADVERTISE_STARTD and ADVERTISE_SCHEDD may be listed; any other entry is reported and ignored. The token is the user's own, readable by them in the job's spool, so this is what they could get from condor_token_fetch, bounded by this list. See \"An IDTOKEN in a job's sandbox\" in the operator guide.")
+
 // JobIDCodec is HTTP_API_JOB_ID_CODEC.
 //
 // The text form of a job id in URLs and SSH gateway usernames. The one
@@ -2535,6 +2576,9 @@ var All = []config.Knob{
 	InteractiveRequirements.Knob,
 	InteractiveTerminal.Knob,
 	InteractiveVSCode.Knob,
+	JobIDTokenGroups.Knob,
+	JobIDTokenMaxLifetime.Knob,
+	JobIDTokenScopes.Knob,
 	JobIDCodec.Knob,
 	JobQueueLog.Knob,
 	JupyterKernelIdleSec.Knob,

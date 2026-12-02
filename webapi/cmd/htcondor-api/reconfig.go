@@ -684,6 +684,12 @@ var reconfigParams = []reconfigParam{
 	// into the MCP server it builds, both at startup.
 	fromKnob(knobs.SpoolMaxUploadBytes.Knob),
 
+	// IDTOKENs minted into a job's input sandbox: which levels, and for
+	// how long at most. Copied into the handler at startup.
+	fromKnob(knobs.JobIDTokenScopes.Knob),
+	fromKnob(knobs.JobIDTokenGroups.Knob),
+	fromKnob(knobs.JobIDTokenMaxLifetime.Knob),
+
 	// Reaching daemons behind CCB. Restart-required: the dialer is
 	// built once at startup. Listed so a change says so -- before
 	// these a change to either was neither applied nor reported.

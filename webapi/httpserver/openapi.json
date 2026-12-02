@@ -3512,7 +3512,7 @@
     "/jobs/{jobId}/input/multipart": {
       "post": {
         "summary": "Upload job input files via multipart form-data",
-        "description": "Upload input files using multipart/form-data. Files are converted to a tarball server-side and spooled to the job. Use 'executable' field name for executable files (0755 permissions), all other files get 0644 permissions. Streaming implementation ensures no memory buffering.",
+        "description": "Upload input files using multipart/form-data. Files are converted to a tarball server-side and spooled to the job. Use 'executable' field name for executable files (0755 permissions), all other files get 0644 permissions. Streaming implementation ensures no memory buffering. An optional 'htcondor_idtoken' field asks the server to mint an HTCondor IDTOKEN for the caller and spool it into the job as one more input file (mode 0600); the token is never returned. The access point must enable this with HTTP_API_JOB_IDTOKEN_SCOPES, and the requested levels must be ones that setting allows and the caller's own credential holds.",
         "operationId": "uploadJobInputMultipart",
         "parameters": [
           {
@@ -3541,6 +3541,10 @@
                     "type": "string",
                     "format": "binary",
                     "description": "Input file (will have 0644 permissions)"
+                  },
+                  "htcondor_idtoken": {
+                    "type": "string",
+                    "description": "JSON object {\"name\": string, \"scopes\": [string], \"lifetime\": integer}. Mints an IDTOKEN for the authenticated user (subject user@UID_DOMAIN, issuer TRUST_DOMAIN) limited to the given HTCondor authorization levels (e.g. READ, ADVERTISE_STARTD) and valid for lifetime seconds, and adds it to the job's input as the file 'name'. The name must be a plain file name in the job's transfer_input_files and must not match an uploaded file. Refused with 403 when HTTP_API_JOB_IDTOKEN_SCOPES is unset, when a level is outside it, or when a level exceeds the caller's own credential; with 400 when lifetime exceeds HTTP_API_JOB_IDTOKEN_MAX_LIFETIME; with 501 in multi-AP mode. With a bare cluster id, every proc receives the same token."
                   }
                 },
                 "description": "Multiple files can be uploaded. Use 'executable' as field name for executable files, any other field name for regular files."
@@ -3551,6 +3555,9 @@
                 },
                 "file": {
                   "contentType": "application/octet-stream"
+                },
+                "htcondor_idtoken": {
+                  "contentType": "application/json"
                 }
               }
             }
@@ -3569,6 +3576,25 @@
                     },
                     "job_id": {
                       "type": "string"
+                    },
+                    "htcondor_idtoken": {
+                      "type": "object",
+                      "description": "Present when an IDTOKEN was added. Describes it; never carries it.",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
                     }
                   }
                 }
@@ -3576,7 +3602,7 @@
             }
           },
           "400": {
-            "description": "Invalid job ID or multipart form",
+            "description": "Invalid job ID or multipart form, or an htcondor_idtoken request that is malformed, too long-lived, or names a file the job does not expect",
             "content": {
               "application/json": {
                 "schema": {
@@ -3595,6 +3621,16 @@
               }
             }
           },
+          "403": {
+            "description": "An htcondor_idtoken request this access point or the caller's credential does not permit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Job not found",
             "content": {
@@ -3605,8 +3641,28 @@
               }
             }
           },
+          "409": {
+            "description": "An htcondor_idtoken request for a cluster none of whose procs of yours awaits input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Failed to spool job files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "An htcondor_idtoken request this server cannot serve: multi-AP mode, or no signing key configured",
             "content": {
               "application/json": {
                 "schema": {

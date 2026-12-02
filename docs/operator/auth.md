@@ -1071,6 +1071,75 @@ HTTP_API_MCP_TOKEN_EXCHANGE_ISSUERS = [ \
 | `identity_domain` | Local identity is `<sub>@this`. Defaults to the issuer's host. |
 | `allowed_scopes` | Ceiling of scopes a token from this issuer may obtain. |
 
+## An IDTOKEN in a job's sandbox
+
+A pilot -- an annex started on an HPC system by a grid-universe job --
+has to authenticate back to this access point as the person who launched
+it. The multipart input upload, `POST /api/v1/jobs/{id}/input/multipart`,
+can mint that credential: a form field `htcondor_idtoken` carrying
+
+```json
+{"name": "idtoken", "scopes": ["READ", "ADVERTISE_STARTD", "ADVERTISE_MASTER"], "lifetime": 432000}
+```
+
+asks the server to sign an HTCondor IDTOKEN for the caller and spool it
+into the job as the file `idtoken`, mode 0600, beside the uploaded
+files. The token is not in the response, which says only its name,
+levels and expiry, and not in the log, which records one line per token
+with the user, job, file, levels, lifetime and the token's `jti`.
+
+It is off until an operator lists the levels it may carry and who may
+ask for one:
+
+```
+HTTP_API_JOB_IDTOKEN_SCOPES = READ, ADVERTISE_STARTD, ADVERTISE_MASTER
+HTTP_API_JOB_IDTOKEN_GROUPS = annex-testers
+HTTP_API_JOB_IDTOKEN_MAX_LIFETIME = 604800
+```
+
+With either of the first two unset, a request is refused with 403.
+`HTTP_API_JOB_IDTOKEN_GROUPS` takes group names, or `*` for every
+signed-in user. Membership is read from the caller's sign-in session, or
+from this machine's account database for a request made with an API key
+or token; a caller whose groups neither can report is refused. Only `READ`, `WRITE`,
+`ADVERTISE_MASTER`, `ADVERTISE_STARTD` and `ADVERTISE_SCHEDD` may be
+listed. `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` is in seconds and defaults to
+seven days, which allows for a pilot waiting days in a batch queue; a
+request for longer is refused, not shortened.
+
+What a request gets:
+
+- **Subject and issuer.** `user@UID_DOMAIN`, issued by `TRUST_DOMAIN`,
+  signed with `HTTP_API_SIGNING_KEY` -- the same identity the server
+  presents to the schedd for that user.
+- **Levels.** At least one, always: HTCondor reads an IDTOKEN with no
+  `scope` claim as carrying every level its subject holds, so a request
+  naming none is refused rather than minted. Each requested level must be in
+  `HTTP_API_JOB_IDTOKEN_SCOPES` and held by the credential the request
+  was made with. A browser session is the user and holds all of them. An
+  API key or an OAuth2 access token holds what its scopes map to
+  (`condor:/READ`, `condor:/WRITE`; `mcp:write` is READ and WRITE,
+  `mcp:read` is READ), so such a caller cannot obtain an `ADVERTISE_*`
+  level. A forwarded HTCondor IDTOKEN holds its own `scope` claim, or
+  everything when it has none.
+- **The file.** `name` must be a plain file name, must be in the job's
+  `transfer_input_files` -- the schedd discards anything else in the
+  upload -- and must not match an uploaded file. The job must be the
+  caller's own, even for an administrator who may otherwise upload into
+  other users' jobs. With a bare cluster id every proc awaiting input
+  receives the same token.
+
+The token is the user's, and they can read it back from their job's
+spool. Enabling this lets a user obtain what `condor_token_fetch` would
+give them, limited to the levels listed here and to the lifetime cap.
+The schedd still checks each level against its `ALLOW_*` lists, so a
+token for `ADVERTISE_STARTD` lets a startd join only where the pool's
+configuration admits that user to advertise one.
+
+Not available in multi-AP mode (501): the signing key is this server's,
+and a routed job may live on an access point that does not trust it. A
+sign-in assigned by condor_placementd is refused as well.
+
 ## Requests from other sites
 
 Every state-changing request -- anything that is not GET, HEAD, OPTIONS or

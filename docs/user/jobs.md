@@ -95,6 +95,28 @@ This is worth knowing in both directions. A job you expected to upload
 to may already be running, and a job you expected to run may be sitting
 held because its executable is yours rather than the system's.
 
+### An HTCondor token for the job
+
+A job that starts HTCondor somewhere else -- a pilot on an HPC system
+that joins this pool -- needs a token proving it is you. The form-data
+upload can add one, if the access point allows it:
+
+```bash
+curl -s -H "$AUTH" \
+  -F executable=@pilot.sh \
+  -F 'htcondor_idtoken={"name": "idtoken", "scopes": ["READ", "ADVERTISE_STARTD", "ADVERTISE_MASTER"], "lifetime": 432000}' \
+  "$AP/api/v1/jobs/412/input/multipart"
+```
+
+The server mints an IDTOKEN for you, valid for `lifetime` seconds and
+limited to `scopes`, and puts it in the sandbox as `idtoken`, readable
+by you alone. It never comes back in the response. `idtoken` has to be
+in the submit file's `transfer_input_files`, like any other input. The
+levels you may ask for, the longest lifetime and which groups may ask
+at all are the access point's to set; a token or API key with narrower scopes than your own
+cannot ask for more than it holds. See
+[An IDTOKEN in a job's sandbox](../operator/auth.md#an-idtoken-in-a-jobs-sandbox).
+
 ### Many jobs from a table
 
 Send the rows as rows rather than writing them into the submit file:

@@ -2071,6 +2071,13 @@ func fanOutResponse(res *spool.Result, cluster int, message, retry string, lim s
 	return body
 }
 
+// spoolTarEntry is a file written into an upload's tar from memory.
+type spoolTarEntry struct {
+	Name    string
+	Mode    int64
+	Content []byte
+}
+
 // writeMultipartTar streams a parsed multipart form into pw as a tar and
 // closes pw when it is done.
 //
@@ -2083,7 +2090,10 @@ func fanOutResponse(res *spool.Result, cluster int, message, retry string, lim s
 // the jobs, and the 500 the handler returns afterwards comes too late --
 // so one failed conversion released every proc of the cluster with a
 // partial sandbox.
-func writeMultipartTar(pw *io.PipeWriter, form *multipart.Form) (convErr error) {
+//
+// extra are files this server adds to the upload, written ahead of the
+// form's: an IDTOKEN minted into the sandbox (see job_idtoken.go).
+func writeMultipartTar(pw *io.PipeWriter, form *multipart.Form, extra ...spoolTarEntry) (convErr error) {
 	tw := tar.NewWriter(pw)
 	defer func() {
 		if convErr == nil {
@@ -2096,6 +2106,21 @@ func writeMultipartTar(pw *io.PipeWriter, form *multipart.Form) (convErr error) 
 		}
 		_ = pw.Close()
 	}()
+
+	for _, e := range extra {
+		header := &tar.Header{
+			Name:    e.Name,
+			Size:    int64(len(e.Content)),
+			Mode:    e.Mode,
+			ModTime: time.Now(),
+		}
+		if err := tw.WriteHeader(header); err != nil {
+			return fmt.Errorf("failed to write tar header for %s: %w", e.Name, err)
+		}
+		if _, err := tw.Write(e.Content); err != nil {
+			return fmt.Errorf("failed to write %s to tar: %w", e.Name, err)
+		}
+	}
 
 	for fieldName, fileHeaders := range form.File {
 		for _, fileHeader := range fileHeaders {
@@ -2231,13 +2256,39 @@ func (s *Handler) handleJobInputMultipart(w http.ResponseWriter, r *http.Request
 			"job_id", jobID, "file_count", len(inventory), "files", inventory)
 	}
 
+	// An IDTOKEN for the caller, when the form asks for one (see
+	// job_idtoken.go). Every check runs before the token is signed, so a
+	// refused request mints nothing.
+	var extra []spoolTarEntry
+	var idToken *jobIDToken
+	plan, refusal := s.planJobIDToken(ctx, r, r.MultipartForm)
+	if refusal == nil && plan != nil {
+		var ads []*classad.ClassAd
+		ads, refusal = s.ownJobAdsForIDToken(ctx, target)
+		if refusal == nil {
+			refusal = checkJobIDTokenAllowSet(plan.Name, ads)
+		}
+	}
+	if refusal != nil {
+		s.writeError(w, refusal.status, refusal.msg)
+		return
+	}
+	if plan != nil {
+		idToken, err = s.mintJobIDToken(plan, jobID)
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		extra = append(extra, idToken.tarEntry())
+	}
+
 	// Create a pipe for streaming tar conversion
 	pr, pw := io.Pipe()
 
 	// Convert the multipart form into the tar on a goroutine; the
 	// reader below consumes it as it is written.
 	errChan := make(chan error, 1)
-	go func() { errChan <- writeMultipartTar(pw, r.MultipartForm) }()
+	go func() { errChan <- writeMultipartTar(pw, r.MultipartForm, extra...) }()
 
 	// One proc: hand the schedd the stream, as before -- nothing is held
 	// in memory or on disk.
@@ -2274,17 +2325,25 @@ func (s *Handler) handleJobInputMultipart(w http.ResponseWriter, r *http.Request
 	}
 
 	if fanOut != nil {
-		s.writeJSON(w, http.StatusOK, fanOutResponse(fanOut, target.Cluster,
+		body := fanOutResponse(fanOut, target.Cluster,
 			"Cluster input files uploaded via multipart",
 			fmt.Sprintf("POST again to /api/v1/jobs/%s/input/multipart", s.clusterPathID(ctx, target.Cluster)),
-			s.spoolLimits()))
+			s.spoolLimits())
+		if idToken != nil {
+			body[jobIDTokenField] = idToken.info()
+		}
+		s.writeJSON(w, http.StatusOK, body)
 		return
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]string{
+	body := map[string]any{
 		"message": "Job input files uploaded successfully via multipart",
 		"job_id":  s.routedJobID(ctx, jobID),
-	})
+	}
+	if idToken != nil {
+		body[jobIDTokenField] = idToken.info()
+	}
+	s.writeJSON(w, http.StatusOK, body)
 }
 
 // handleJobOutput handles GET /api/v1/jobs/{id}/output
