@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
 // Every result any test in this package produces is validated against the
@@ -38,6 +39,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// See httpserver's TestMain.
+	dbmirror.RequireFallbackScopes(true)
 	checkStructuredAgainstSchema = recordSchemaViolation
 	code := m.Run()
 	checkStructuredAgainstSchema = nil

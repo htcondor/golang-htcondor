@@ -562,6 +562,11 @@ Freshness rules (shared with the MCP tools, in `webapi/dbmirror`):
 - **Archived jobs** tolerate 300s of lag, because history is append-only. A
   request using schedd-specific scan semantics (`since`, `scan_limit`, or a
   forward scan) stays on the schedd, the only backend that reproduces them.
+- **Run instances and transfers** (`/api/v1/jobs/epochs`, `/jobs/transfers`)
+  read the mirror's `epoch_history` when its epoch sync is caught up and within
+  300s, selecting records by `EpochAdType` as the schedd does (`EPOCH`, or the
+  transfer types). The same scan semantics stay on the schedd, and so does an
+  unlimited read or one above the mirror's ceiling.
 - Only **owner-scoped** reads are routed. The mirror connection authenticates as
   this daemon rather than as the caller, so the schedd's per-caller ACL is not
   behind it; confining the query to the caller's own records is what keeps
@@ -600,7 +605,9 @@ either becomes visible next to the empty result it produced.
 
 | Metric | Meaning |
 | --- | --- |
-| `htcondor_api_dbmirror_decisions_total{table,decision,reason}` | Every routing decision. The `served` / `declined` ratio is how much load actually moved off the access point; `reason` says what to fix when it is not moving. |
+| `htcondor_api_dbmirror_decisions_total{table,decision,reason}` | Every routing decision, by table (`jobs`, `history`, `epoch_history`, `job_metrics`). `reason` says what to fix when reads are not moving. |
+| `htcondor_api_dbmirror_read_decisions_total{read,decision,reason}` | The same decisions by read name (`jobs.list`, `dashboard.counts`, ...): which call site is declined, and why. |
+| `htcondor_api_reads_total{route,read,store}` | Job and history reads by the store that answered (`mirror`, `schedd`), counted where each is called. A schedd read with `read="unrouted"` came from a path that does not consult the mirror; one named for a read followed that read's decline. `route` is the route template, `(background)` for this server's own work. |
 | `htcondor_api_dbmirror_up` | 1 when a mirror was discovered. |
 | `htcondor_api_dbmirror_job_queue_caught_up` | 1 when the mirror had drained `job_queue.log` at its last poll. |
 | `htcondor_api_dbmirror_job_queue_staleness_seconds` | Compare against `jobs_tolerance_seconds` (60): above it, live job reads silently go back to the schedd. |

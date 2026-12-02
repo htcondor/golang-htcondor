@@ -2,10 +2,12 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -39,6 +41,11 @@ type watchSource struct {
 	// table: the feed answers sooner and without an archive, the archive
 	// answers for anything the feed missed or evicted.
 	feed *jobwatch.Feed
+	// queueRule is the queue read's freshness rule; zero is freshQueue,
+	// which production uses. A test whose mirror is seeded by hand rather
+	// than synced from a schedd -- so it advertises no queue sync -- sets
+	// freshUnchecked to exercise what comes after the gate.
+	queueRule mirrorFreshness
 }
 
 // Queue returns one owner's jobs.
@@ -54,6 +61,7 @@ type watchSource struct {
 // truncated read would report a running cluster as done.
 func (s watchSource) Queue(ctx context.Context, owner string, attrs []string, limit int,
 	yield func(*classad.ClassAd)) (bool, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	constraint := fmt.Sprintf("Owner == %s", classadStringLit(owner))
 
 	// One past the limit, so "there were more" is detected rather than
@@ -66,7 +74,15 @@ func (s watchSource) Queue(ctx context.Context, owner string, attrs []string, li
 		}
 	}
 
-	if err := s.streamMirror(ctx, "jobs", constraint, attrs, limit+1, count); err == nil {
+	// The live queue's freshness rule: the evaluator reads a tracked job's
+	// absence from a complete queue as its end, so a mirror behind the
+	// schedd -- missing a job submitted since its last sync -- would
+	// report that job finished.
+	queueRead := mirrorRead{Name: "jobwatch.queue", Table: "jobs", Fresh: freshQueue, Caller: serviceCaller(), Fallback: true}
+	if s.queueRule != 0 {
+		queueRead.Fresh = s.queueRule
+	}
+	if err := s.streamMirror(ctx, queueRead, constraint, attrs, limit+1, count); err == nil {
 		return seen > limit, nil
 	} else if s.h.dbMirror.Enabled() {
 		s.h.logger.Debug(logging.DestinationHTTP,
@@ -120,12 +136,12 @@ func (s watchSource) History(ctx context.Context, owner string, attrs []string, 
 
 	// The archive first, so its rows win the deduplication: it is the
 	// durable record, and the stream is an observation of it in flight.
-	var archiveErr error
-	if s.h.dbMirror.Enabled() {
-		archiveErr = s.streamMirror(ctx, "history", watchHistoryConstraint(owner, since.Unix()), attrs, limit, emit)
-	} else {
-		archiveErr = fmt.Errorf("no htcondordb mirror is configured")
-	}
+	//
+	// No freshness rule: a lagging archive still holds every outcome
+	// older than its lag, the change stream below covers the newer ones,
+	// and there is no schedd read to fall back to (see watchSource).
+	archiveErr := s.streamMirror(ctx, mirrorRead{Name: "jobwatch.history", Table: "history", Fresh: freshUnchecked,
+		Caller: serviceCaller()}, watchHistoryConstraint(owner, since.Unix()), attrs, limit, emit)
 
 	// Then whatever the change stream saw end, which covers jobs whose
 	// history row has not landed yet and everything during an archive
@@ -165,17 +181,23 @@ func keyOf(ad *classad.ClassAd) jobKey {
 // The projection is the difference between a few megabytes and a few
 // hundred: a whole job ad parses to about 12 KB of heap, the ten or so
 // attributes an evaluation reads to about 1.4 KB.
-func (s watchSource) streamMirror(ctx context.Context, table, constraint string, attrs []string, limit int,
+//
+// The read is made on this server's behalf, for every watch's owner: the
+// evaluator confines it to one owner itself, and serves only the owner of
+// the watch.
+func (s watchSource) streamMirror(ctx context.Context, rd mirrorRead, constraint string, attrs []string, limit int,
 	yield func(*classad.ClassAd)) error {
-	if !s.h.dbMirror.Enabled() {
-		return fmt.Errorf("htcondordb routing is not configured")
+	m, d := s.h.openMirror(ctx, rd)
+	if m == nil {
+		return errors.New(d.Note)
 	}
-	dbc, closer, _, err := s.h.dbMirror.Client(ctx)
-	if err != nil {
-		return err
-	}
-	defer closer()
+	defer m.release()
+	return m.result(streamMirrorRows(m.Ctx(), m.DB, rd.Table, constraint, attrs, limit, yield))
+}
 
+// streamMirrorRows is streamMirror's read.
+func streamMirrorRows(ctx context.Context, dbc *dbrpc.Client, table, constraint string, attrs []string, limit int,
+	yield func(*classad.ClassAd)) error {
 	// A "*" projection means "all attributes" to the schedd but a literal
 	// (absent) attribute name to the mirror; collapse it to the empty
 	// projection the mirror reads as "all". Watch callers pass named attrs
@@ -192,7 +214,7 @@ func (s watchSource) streamMirror(ctx context.Context, table, constraint string,
 	if err := dbc.QueryRawProjectStream(ctx, table, constraint, attrs, limit, func(row string) bool {
 		ad, perr := classad.ParseOld(row)
 		if perr != nil {
-			parseErr = fmt.Errorf("parsing a row from the mirror's %s table: %w", table, perr)
+			parseErr = fmt.Errorf("parsing a row from the mirror's %s table: %w: %w", table, errMirrorBadRow, perr)
 			return false
 		}
 		yield(ad)

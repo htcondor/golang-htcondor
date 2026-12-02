@@ -241,7 +241,9 @@ const scheddEnteredHistory = `ifThenElse(isUndefined(EnteredHistoryTime), ` +
 // it may answer and the schedd's history otherwise. truncated says the
 // window held more.
 func (s *Server) utilizationJobs(ctx context.Context, selection string, since int64, limit int) ([]utilization.Job, bool, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	jobs, truncated, d := s.utilizationFromMirror(ctx, selection, since, limit)
+	s.recordMirror(ctx, "mcp.analyze_utilization", "history", d, true)
 	if d.Use {
 		return jobs, truncated, nil
 	}

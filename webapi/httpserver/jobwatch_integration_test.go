@@ -362,7 +362,10 @@ func TestWatchDoneFiresForCompletedJobStillInQueue(t *testing.T) {
 		t.Fatalf("appdb.Migrate: %v", err)
 	}
 	store := jobwatch.NewStore(db)
-	src := watchSource{h: h, feed: feed}
+	// This mirror is seeded by hand, not synced from a schedd, so it
+	// advertises no queue sync, and there is no schedd behind it: the
+	// queue read skips the gate's freshness rule to reach the evaluator.
+	src := watchSource{h: h, feed: feed, queueRule: freshUnchecked}
 	eval := jobwatch.NewEvaluator(store, src, func(msg string, args ...any) { t.Logf(msg+" %v", args...) })
 
 	// An agent registers a "done" watch for the cluster.

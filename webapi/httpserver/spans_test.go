@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,34 @@ func (st spanTree) children(parent sdktrace.ReadOnlySpan) map[string][]sdktrace.
 			out[s.Name()] = append(out[s.Name()], s)
 		}
 	}
+	return out
+}
+
+// routed is children(parent) with the children of every
+// "htcondordb.route" span under parent beside them: a mirror read's
+// discovery, connection and calls are made under its routing decision's
+// span (openMirror).
+func (st spanTree) routed(parent sdktrace.ReadOnlySpan) map[string][]sdktrace.ReadOnlySpan {
+	out := st.children(parent)
+	for _, r := range out["htcondordb.route"] {
+		for name, ss := range st.children(r) {
+			out[name] = append(out[name], ss...)
+		}
+	}
+	return out
+}
+
+// routeDecisions is the read, table and decision of each routing span
+// directly under parent, as "read table decision reason".
+func (st spanTree) routeDecisions(parent sdktrace.ReadOnlySpan) []string {
+	var out []string
+	for _, r := range st.children(parent)["htcondordb.route"] {
+		out = append(out, strings.Join([]string{
+			attrOf(r, dbmirror.AttrRouteRead).AsString(), attrOf(r, dbmirror.AttrRouteTable).AsString(),
+			attrOf(r, dbmirror.AttrRouteDecision).AsString(), attrOf(r, dbmirror.AttrRouteReason).AsString(),
+		}, " "))
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -247,7 +276,7 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	byTable := func(parent sdktrace.ReadOnlySpan, name string) map[string]sdktrace.ReadOnlySpan {
 		t.Helper()
 		out := map[string]sdktrace.ReadOnlySpan{}
-		for _, s := range st.children(parent)[name] {
+		for _, s := range st.routed(parent)[name] {
 			out[attrOf(s, "db.collection.name").AsString()] = s
 		}
 		if len(out) != 2 || out["jobs"] == nil || out["history"] == nil {
@@ -259,7 +288,7 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	// took came from the pool (see mirrorBatchFixture).
 	assertConnections := func(parent sdktrace.ReadOnlySpan) {
 		t.Helper()
-		clients := st.children(parent)["dbmirror.client"]
+		clients := st.routed(parent)["dbmirror.client"]
 		if len(clients) != 2 {
 			t.Fatalf("%d dbmirror.client spans under %q, want 2", len(clients), parent.Name())
 		}
@@ -271,8 +300,17 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	// Finding the job: the mirror's queue, which does not hold it, and
 	// then its history, which does; from the request. Wire rows, as
 	// mirrorJob reads every job it finds: its callers evaluate it.
-	if !attrOf(st.one(t, root, "dbmirror.discover"), "dbmirror.discover.cached").AsBool() {
-		t.Error("the queue's freshness was not read from the cached discovery")
+	// Each read is a routing decision, on a span of its own, with the
+	// mirror's work under it.
+	if got, want := st.routeDecisions(root), []string{
+		"batch.find_job history served served", "batch.find_job jobs served served",
+	}; !slices.Equal(got, want) {
+		t.Errorf("routing decisions under the request = %q, want %q", got, want)
+	}
+	for _, d := range st.routed(root)["dbmirror.discover"] {
+		if !attrOf(d, "dbmirror.discover.cached").AsBool() {
+			t.Error("the queue's freshness was not read from the cached discovery")
+		}
 	}
 	assertConnections(root)
 	find := byTable(root, "dbrpc.client QueryRawWireRefs")
@@ -286,7 +324,12 @@ func TestBatchFromMirrorIsTraced(t *testing.T) {
 	// streams, so without that span the reads a batch page is mostly
 	// waiting on are the reads the trace does not show.
 	compute := st.one(t, root, "batch.compute")
-	for _, d := range st.children(compute)["dbmirror.discover"] {
+	if got, want := st.routeDecisions(compute), []string{
+		"batch.history history served served", "query_live jobs served served",
+	}; !slices.Equal(got, want) {
+		t.Errorf("routing decisions under batch.compute = %q, want %q", got, want)
+	}
+	for _, d := range st.routed(compute)["dbmirror.discover"] {
 		if !attrOf(d, "dbmirror.discover.cached").AsBool() {
 			t.Error("a discovery under batch.compute was not answered from the cache")
 		}

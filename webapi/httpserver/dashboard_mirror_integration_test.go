@@ -189,17 +189,29 @@ func seedHistory(ctx context.Context, t *testing.T, dbc *dbrpc.Client, owner str
 // the browser now fetches separately. The split is about when each
 // arrives, not about what they contain, so the assertions below stay
 // whole-page.
+//
+// It runs the halves' reads -- the queries under test -- on a connection
+// of its own rather than through the gate. This mirror is seeded by hand,
+// not synced from a schedd, so it truthfully advertises no job-queue sync
+// and the gate's live-queue rule declines it; that rule is tested against
+// fakemirror (TestDashboardCountsDeclineAStaleQueue).
 func (s *Handler) dashboardFromMirror(ctx context.Context, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
-	counts, err := s.countsFromMirror(ctx, owner, ownedByMe)
+	dbc, closer, _, err := s.dbMirror.Client(ctx)
 	if err != nil {
 		return nil, err
 	}
-	act, err := s.activityFromMirror(ctx, owner, ownedByMe)
+	defer closer()
+	scope := mirrorOwnerScope(ctx, owner, ownedByMe)
+	counts, total, err := mirrorStatusCounts(ctx, dbc, scope)
 	if err != nil {
 		return nil, err
 	}
-	counts.Activity, counts.Goodput = act.Activity, act.Goodput
-	return counts, nil
+	snap, err := s.activityRows(ctx, dbc, scope)
+	if err != nil {
+		return nil, err
+	}
+	snap.Counts, snap.Total = counts, total
+	return snap, nil
 }
 
 // TestDashboardFromMirrorCountsRealRows runs the dashboard's own query

@@ -133,11 +133,20 @@ func (l idemLookups) History(ctx context.Context, constraint string, attrs []str
 	if !l.HistoryConfigured() {
 		return nil, idempotency.ErrHistoryUnavailable
 	}
-	dbc, closer, _, err := l.h.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", idempotency.ErrHistoryUnavailable, err)
+	// The guard's own policy, kept at the gate: it reads whenever a mirror
+	// is there, takes no routing freshness rule, and has no schedd to fall
+	// back to. The live queue -- where a retry seconds later finds its job
+	// -- is read from the schedd (Queue); this read is for jobs that have
+	// left it, and the guard decides what an unanswered one means
+	// (idempotency.ErrHistoryUnavailable). It is made on this server's
+	// behalf, to refuse a submission, never to show anyone a row.
+	m, d := l.h.openMirror(ctx, mirrorRead{Name: "idempotency.history", Table: "history", Fresh: freshUnchecked,
+		Caller: serviceCaller()})
+	if m == nil {
+		return nil, fmt.Errorf("%w: %s", idempotency.ErrHistoryUnavailable, d.Note)
 	}
-	defer closer()
+	defer m.release()
+	ctx, dbc := m.Ctx(), m.DB
 
 	// QueryRawProject and not ArchiveQuery: the projection op resolves a
 	// mutable table, a view's backing and an append-only archive
@@ -149,7 +158,7 @@ func (l idemLookups) History(ctx context.Context, constraint string, attrs []str
 	// so a mismatch here would report every key as unused.
 	rows, err := dbc.QueryRawProject(ctx, multiap.TableHistory, constraint, attrs, limit)
 	if err != nil {
-		return nil, err
+		return nil, m.result(err)
 	}
 	ads := make([]*classad.ClassAd, 0, len(rows))
 	for _, row := range rows {
@@ -159,10 +168,11 @@ func (l idemLookups) History(ctx context.Context, constraint string, attrs []str
 			// A row came back, so the key IS used; dropping the row
 			// would report it unused and let a duplicate submission
 			// through. Fail the lookup and let ModeFull refuse.
-			return nil, fmt.Errorf("a matching history record could not be parsed: %w", perr)
+			return nil, m.result(fmt.Errorf("a matching history record could not be parsed: %w: %w", errMirrorBadRow, perr))
 		}
 		ads = append(ads, ad)
 	}
+	m.served()
 	return ads, nil
 }
 

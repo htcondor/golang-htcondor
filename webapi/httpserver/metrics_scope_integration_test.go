@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // Reads answered from the htcondordb mirror are made with this daemon's
@@ -32,7 +33,7 @@ import (
 // The mirror answers only callers the schedd accepts at READ, so the
 // server talks to a schedd that answers the READ-level identity ping:
 // the fake schedd, holding no jobs of its own, so every row these read
-// came from the mirror.
+// came from the mirror -- and a read the mirror declines finds nothing.
 
 // twoOwnerMirrorFixture is a server reading a two-owner mirror, the
 // schedd it asks about its callers, and the key that schedd trusts.
@@ -157,7 +158,6 @@ func TestMirrorReadsAreOwnerScopedAgainstARealMirror(t *testing.T) {
 	s := f.s
 
 	asAliceBearer := f.bearer(t, "alice")
-	asAliceSession := func(r *http.Request) { withSession(t, s, r, "alice") }
 	asAdmin := func(r *http.Request) { withSession(t, s, r, "root", "condor-admins") }
 
 	t.Run("metrics", func(t *testing.T) {
@@ -198,43 +198,36 @@ func TestMirrorReadsAreOwnerScopedAgainstARealMirror(t *testing.T) {
 		}
 	})
 
+	// The dashboard and issues pages read the live queue, which the gate
+	// serves only from a mirror whose queue is synced and fresh. This one
+	// is seeded by hand and advertises no queue sync, so both decline to
+	// the schedd -- which holds no jobs -- and nothing is read from the
+	// mirror. Their owner scoping on the mirror's path is tested against
+	// a mirror that advertises a synced queue (fakemirror):
+	// TestDashboardCountsDeclineAStaleQueue, TestIssuesFromTheMirrorAreConfined.
+	declined := func(t *testing.T, read string) {
+		t.Helper()
+		n := testutil.ToFloat64(s.httpMetricsState.mirror.readDecisions.WithLabelValues(
+			read, "declined", string(dbmirror.ReasonNeverSynced)))
+		if n == 0 {
+			t.Errorf("%s was not declined as never synced", read)
+		}
+	}
 	t.Run("dashboard", func(t *testing.T) {
-		total := func(t *testing.T, path string, auth func(*http.Request)) int {
-			t.Helper()
-			var resp DashboardResponse
-			getJSON(ctx, t, s, path, auth, &resp)
-			return resp.JobsTotal
+		var resp DashboardResponse
+		getJSON(ctx, t, s, "/api/v1/dashboard?owned_by_me=false", asAdmin, &resp)
+		if resp.JobsTotal != 0 {
+			t.Errorf("an unsynced mirror answered the dashboard: %d jobs", resp.JobsTotal)
 		}
-		if got := total(t, "/api/v1/dashboard", asAliceBearer); got != 10 {
-			t.Errorf("a bearer for alice counts %d jobs, want her 10", got)
-		}
-		if got := total(t, "/api/v1/dashboard?owned_by_me=false", asAliceBearer); got != 10 {
-			t.Errorf("a bearer for alice asking for everyone counts %d jobs, want her 10", got)
-		}
-		if got := total(t, "/api/v1/dashboard?owned_by_me=false", asAdmin); got != 11 {
-			t.Errorf("an administrator asking for everyone counts %d jobs, want 11", got)
-		}
+		declined(t, "dashboard.counts")
 	})
 
 	t.Run("issues", func(t *testing.T) {
-		holds := func(t *testing.T, path string, auth func(*http.Request)) int {
-			t.Helper()
-			var resp IssuesResponse
-			getJSON(ctx, t, s, path, auth, &resp)
-			if resp.Timings == nil {
-				t.Fatal("no timings in the issues response")
-			}
-			return resp.Timings.Holds
+		var resp IssuesResponse
+		getJSON(ctx, t, s, "/api/v1/issues?include_ended=false&owned_by_me=false", asAdmin, &resp)
+		if resp.Timings == nil || resp.Timings.Holds != 0 {
+			t.Errorf("an unsynced mirror answered the issues page: %+v", resp.Timings)
 		}
-		session := holds(t, "/api/v1/issues?include_ended=false", asAliceSession)
-		if session == 0 {
-			t.Fatal("alice's session read none of her held jobs; the fixture is not exercising the scope")
-		}
-		if got := holds(t, "/api/v1/issues?include_ended=false", asAliceBearer); got != session {
-			t.Errorf("a bearer for alice read %d holds, her session %d", got, session)
-		}
-		if got := holds(t, "/api/v1/issues?include_ended=false&owned_by_me=false", asAdmin); got != session+1 {
-			t.Errorf("an administrator read %d holds, want alice's %d plus bob's", got, session)
-		}
+		declined(t, "issues.queue")
 	})
 }

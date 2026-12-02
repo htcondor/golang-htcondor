@@ -26,6 +26,17 @@ func startSpan(ctx context.Context, name string) (context.Context, trace.Span) {
 	return tracing.Start(ctx, tracerScope, name, trace.SpanKindInternal)
 }
 
+// startLinkedRootSpan starts a span named name as the root of a trace of
+// its own, linked to link: work a request set off but did not wait for,
+// such as a background refresh, which outlives the request's trace.
+func startLinkedRootSpan(ctx context.Context, name string, link trace.SpanContext) (context.Context, trace.Span) {
+	opts := []trace.SpanStartOption{trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindInternal)}
+	if link.IsValid() {
+		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: link}))
+	}
+	return tracing.StartWith(ctx, tracerScope, name, opts...)
+}
+
 // startDBRPCSpan starts the client span for one dbrpc call: kind Client,
 // named "dbrpc.client <method>". The context it returns carries the
 // span, and is the one the call must be made with: dbrpc sends the trace

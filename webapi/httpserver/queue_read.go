@@ -2,13 +2,14 @@ package httpserver
 
 import (
 	"context"
-	"net/http"
+	"errors"
 	"slices"
 
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
 // readQueue reads the jobs in the queue that scope selects, for a page
@@ -16,10 +17,9 @@ import (
 // may answer, else from the schedd. from says which answered (fromMirror,
 // fromSchedd).
 //
-// The mirror answers under the same two conditions lookupJob and the
-// batch page apply: the caller may be answered from it (mirrorAllowed,
-// which means the schedd has accepted their credential at READ), and its
-// copy of the queue is caught up and fresh (mirrorQueueFresh). A read
+// The mirror answers when the gate (openMirror) lets a live-queue read
+// through: the schedd has accepted the caller's credential at READ, and
+// the mirror's copy of the queue is caught up and fresh. A read
 // that fails falls back to the schedd whole -- nothing it read is kept --
 // and the caller sees no error from it.
 //
@@ -45,17 +45,12 @@ import (
 //
 // The mirror's reads are traced by the dbrpc client; the schedd's read
 // is traced as span, so a trace shows which store answered.
-func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, opts htcondor.QueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
+func (s *Handler) readQueue(ctx context.Context, caller mirrorCaller, scope string, opts htcondor.QueryOptions, span string) (ads []*classad.ClassAd, from string, err error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	limit := opts.ApplyDefaults().Limit
-	if s.multi == nil && limit > 0 && s.mirrorAllowed(ctx, r) == nil && s.mirrorQueueFresh(ctx) {
-		projection := opts.Projection
-		if slices.Equal(projection, []string{"*"}) {
-			projection = nil
-		}
-		ads, err := s.mirrorEvaluatedRows(ctx, "jobs", scope, projection, limit)
-		if err == nil {
-			return ads, fromMirror, nil
-		}
+	if ads, err := s.mirrorQueue(ctx, caller, scope, opts.Projection, limit, span); err == nil {
+		return ads, fromMirror, nil
+	} else if s.dbMirror.Enabled() {
 		s.logger.Debug(logging.DestinationHTTP, "queue read: the mirror could not answer; asking the schedd",
 			"read", span, "error", err)
 	}
@@ -66,4 +61,26 @@ func (s *Handler) readQueue(ctx context.Context, r *http.Request, scope string, 
 		return nil, "", err
 	}
 	return ads, fromSchedd, nil
+}
+
+// mirrorQueue is readQueue's mirror read, named for its schedd span. A
+// non-nil error says why the mirror did not answer.
+func (s *Handler) mirrorQueue(ctx context.Context, caller mirrorCaller, scope string, projection []string, limit int, span string) ([]*classad.ClassAd, error) {
+	rd := mirrorRead{Name: readName(span), Table: "jobs", Fresh: freshQueue, Caller: caller, Fallback: true}
+	if !caller.consults() {
+		return nil, errors.New("this read stays on the schedd")
+	}
+	if limit <= 0 {
+		return nil, errors.New(s.skipMirror(ctx, rd, "an unlimited read stays on the schedd").Note)
+	}
+	if slices.Equal(projection, []string{"*"}) {
+		projection = nil
+	}
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
+		return nil, errors.New(d.Note)
+	}
+	defer m.release()
+	ads, err := mirrorEvaluatedRows(m.Ctx(), m.DB, "jobs", scope, projection, limit)
+	return ads, m.result(err)
 }

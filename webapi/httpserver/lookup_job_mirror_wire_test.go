@@ -17,6 +17,7 @@ import (
 	"github.com/PelicanPlatform/classad/dbrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakemirror"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 )
@@ -284,7 +285,7 @@ func lookupAs(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), cluste
 	if err != nil {
 		t.Fatalf("authenticating: %v", err)
 	}
-	ad, found, err := f.s.lookupJob(ctx, req, cluster, proc, jobLookupAttrs)
+	ad, found, err := f.s.lookupJob(dbmirror.WithFallbackScope(ctx), req, cluster, proc, jobLookupAttrs)
 	if err != nil {
 		t.Fatalf("lookupJob(%d.%d): %v", cluster, proc, err)
 	}

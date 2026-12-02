@@ -65,6 +65,9 @@ type Options struct {
 	// HistoryStale starts the mirror with its history an hour behind,
 	// outside every history tolerance.
 	HistoryStale bool
+	// EpochStale has it advertise its epoch history an hour behind,
+	// outside the epoch tolerance.
+	EpochStale bool
 	// WrapConn, when set, wraps the server side of every dbrpc session:
 	// a test can watch or hold the requests it reads.
 	WrapConn func(dbrpc.MsgConn) dbrpc.MsgConn
@@ -261,6 +264,15 @@ func (m *Mirror) status(ctx context.Context, c *cedarserver.Conn) error {
 	ad.InsertAttrBool("HistoryCaughtUp", true)
 	ad.InsertAttr("HistoryLastSyncTime", histSync)
 	ad.InsertAttr("HistorySecondsSinceSync", histBehind)
+	// It tails JOB_EPOCH_HISTORY too, caught up, as htcondordb advertises
+	// a source it follows.
+	epochSync, epochBehind := now, int64(0)
+	if m.opts.EpochStale {
+		epochSync, epochBehind = now-3600, 3600
+	}
+	ad.InsertAttrBool("EpochCaughtUp", true)
+	ad.InsertAttr("EpochLastSyncTime", epochSync)
+	ad.InsertAttr("EpochSecondsSinceSync", epochBehind)
 	queueSync, queueBehind := now, int64(0)
 	if m.queueStale.Load() {
 		queueSync, queueBehind = now-3600, 3600

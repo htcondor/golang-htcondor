@@ -39,6 +39,9 @@ type httpMetrics struct {
 	authFailuresTotal *prometheus.CounterVec
 	utilizationPhase  *prometheus.HistogramVec
 	mirror            *mirrorMetrics
+	// storeReads counts job and history reads by the store that answered
+	// them; see read_stats.go.
+	storeReads *prometheus.CounterVec
 }
 
 // newHTTPMetrics constructs a fresh metrics state. Each Handler owns
@@ -114,7 +117,8 @@ func newHTTPMetrics() *httpMetrics {
 			[]string{"phase"},
 		),
 
-		mirror: newMirrorMetrics(),
+		mirror:     newMirrorMetrics(),
+		storeReads: newStoreReadsCounter(),
 
 		authFailuresTotal: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
@@ -136,6 +140,8 @@ func newHTTPMetrics() *httpMetrics {
 		m.authFailuresTotal,
 		m.utilizationPhase,
 		m.mirror.decisions,
+		m.mirror.readDecisions,
+		m.storeReads,
 		// The standard Go runtime + process collectors give us GC,
 		// goroutines, FD count, RSS — table stakes for any Go service.
 		collectors.NewGoCollector(),
@@ -175,6 +181,9 @@ func (m *httpMetrics) middleware(next http.Handler) http.Handler {
 		// never call WriteHeader() are implicitly OK by Go's
 		// http.ResponseWriter contract.
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		// The reads the request makes are counted for its route; see
+		// read_stats.go.
+		r = r.WithContext(withReadState(r.Context(), &readState{metrics: m, route: route}))
 		next.ServeHTTP(rec, r)
 
 		dur := time.Since(start).Seconds()
@@ -481,6 +490,9 @@ func (a *metricsdAdapter) Collect(ch chan<- prometheus.Metric) {
 // (as zeros) rather than making dashboards handle missing metrics.
 type mirrorMetrics struct {
 	decisions *prometheus.CounterVec
+	// readDecisions is decisions by the read's name rather than its
+	// table: which call site is being declined, and why.
+	readDecisions *prometheus.CounterVec
 }
 
 func newMirrorMetrics() *mirrorMetrics {
@@ -491,9 +503,19 @@ func newMirrorMetrics() *mirrorMetrics {
 				Subsystem: "dbmirror",
 				Name:      "decisions_total",
 				Help: "Routing decisions for reads that may be served from the htcondordb mirror, " +
-					"by table (jobs/history), whether the mirror served it, and why.",
+					"by table (jobs, history, epoch_history, job_metrics), whether the mirror served it, and why.",
 			},
 			[]string{"table", "decision", "reason"},
+		),
+		readDecisions: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: metricsNamespace,
+				Subsystem: "dbmirror",
+				Name:      "read_decisions_total",
+				Help: "Routing decisions for reads that may be served from the htcondordb mirror, " +
+					"by the read's name, whether the mirror served it, and why.",
+			},
+			[]string{"read", "decision", "reason"},
 		),
 	}
 }
@@ -503,11 +525,15 @@ func (m *httpMetrics) recordMirrorDecision(table string, d dbmirror.Decision) {
 	if m == nil || m.mirror == nil {
 		return
 	}
-	decision := "declined"
-	if d.Use {
-		decision = "served"
+	m.mirror.decisions.WithLabelValues(table, dbmirror.DecisionLabel(d), string(d.Reason)).Inc()
+}
+
+// recordReadDecision counts one routing decision by the read's name.
+func (m *httpMetrics) recordReadDecision(read string, d dbmirror.Decision) {
+	if m == nil || m.mirror == nil || m.mirror.readDecisions == nil {
+		return
 	}
-	m.mirror.decisions.WithLabelValues(table, decision, string(d.Reason)).Inc()
+	m.mirror.readDecisions.WithLabelValues(read, dbmirror.DecisionLabel(d), string(d.Reason)).Inc()
 }
 
 // mirrorCollector exports the mirror's state at scrape time rather than

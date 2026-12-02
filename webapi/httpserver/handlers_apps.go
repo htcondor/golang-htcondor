@@ -376,7 +376,7 @@ func (s *Handler) queryAppAds(ctx context.Context, r *http.Request, owner string
 	if err != nil {
 		return nil, err
 	}
-	ads, from, err := s.readQueue(ctx, r, scope, htcondor.QueryOptions{
+	ads, from, err := s.readQueue(ctx, requestCaller(r), scope, htcondor.QueryOptions{
 		Limit:      appListLimit,
 		Projection: appAdAttrs,
 		FetchOpts:  htcondor.FetchMyJobs,

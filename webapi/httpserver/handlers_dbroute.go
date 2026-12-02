@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/PelicanPlatform/classad/dbrpc"
 
@@ -80,36 +81,21 @@ import (
 // accepted (JobsDecision); a schedd-issued one belongs to the schedd's
 // walk and is left to it.
 func (s *Handler) jobsFromMirror(ctx context.Context, w http.ResponseWriter, r *http.Request, constraint string, projection []string, limit int, pageToken, owner string, scoped bool) (bool, dbmirror.Decision) {
-	if !s.dbMirror.Enabled() {
-		return false, s.recordMirror("jobs", dbmirror.Decision{
-			Reason: dbmirror.ReasonNotConfigured,
-			Note:   "htcondordb routing is not configured",
-		})
+	rd := mirrorRead{Name: "jobs.list", Table: "jobs", Fresh: freshQueue, PageToken: pageToken,
+		Caller: requestCaller(r), Fallback: true}
+	if owner == "" {
+		// The schedd attributes this request to no one.
+		rd.Caller = checkedCaller(false)
 	}
-	if owner == "" || !s.mirrorReadVerified(ctx, r) {
-		return false, s.recordMirror("jobs", dbmirror.Decision{
-			Reason: dbmirror.ReasonNoOwnerScope,
-			Note:   "the schedd has not accepted this caller for reading, so the mirror must not answer on its behalf",
-		})
+	// The gate's approval is only a permission to try: the read below can
+	// still fail to query. Counting it as "served" at this point made a
+	// mirror that never once answered look like it was answering
+	// everything. streamMirrorRows records the outcome that happened.
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
+		return false, d
 	}
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		return false, s.recordMirror("jobs", dbmirror.Decision{
-			Reason: dbmirror.ReasonNoMirror,
-			Note:   err.Error(),
-		})
-	}
-	// Record a decline here and nothing else: this decision is only a
-	// permission to try, and the read below can still fail to dial or to
-	// query. Counting it as "served" at this point made a mirror that
-	// never once answered look like it was answering everything, with a
-	// matching dial_failed tally beside it that read as an occasional
-	// blip rather than the whole story. streamMirrorRows records the
-	// outcome that actually happened.
-	d := dbmirror.JobsDecision(info, pageToken)
-	if !d.Use {
-		return false, s.recordMirror("jobs", d)
-	}
+	defer m.release()
 
 	// Confine to the caller's own jobs when the request was confined.
 	// scopeToOwner re-serializes the caller's constraint so it cannot
@@ -120,10 +106,8 @@ func (s *Handler) jobsFromMirror(ctx context.Context, w http.ResponseWriter, r *
 	if scoped {
 		var err error
 		if mirrorConstraint, err = scopeToActor(ctx, owner, constraint); err != nil {
-			return false, s.recordMirror("jobs", dbmirror.Decision{
-				Reason: dbmirror.ReasonUnsupportedQuery,
-				Note:   fmt.Sprintf("constraint cannot be owner-scoped for the mirror: %v", err),
-			})
+			return false, m.decline(dbmirror.ReasonUnsupportedQuery,
+				fmt.Sprintf("constraint cannot be owner-scoped for the mirror: %v", err))
 		}
 	}
 
@@ -137,16 +121,14 @@ func (s *Handler) jobsFromMirror(ctx context.Context, w http.ResponseWriter, r *
 			// silently would repeat rows the caller already has, so let the
 			// schedd path report it as the bad request it is.
 			s.logger.Warn(logging.DestinationHTTP, "unreadable htcondordb page token", "error", err)
-			return false, s.recordMirror("jobs", dbmirror.Decision{
-				Reason: dbmirror.ReasonPageToken,
-				Note:   fmt.Sprintf("the mirror's page token is unreadable: %v", err),
-			})
+			return false, m.decline(dbmirror.ReasonPageToken,
+				fmt.Sprintf("the mirror's page token is unreadable: %v", err))
 		}
 		cursor = c
 	}
 
-	return s.streamMirrorRows(ctx, w, "jobs", mirrorConstraint, projection, limit,
-		"jobs", dbmirror.Provenance(info, d.Note), &cursor)
+	return s.streamMirrorRows(w, m, mirrorConstraint, projection, limit,
+		"jobs", dbmirror.Provenance(m.Info, d.Note), &cursor)
 }
 
 // historyFromMirror tries to serve a completed-job listing from the
@@ -163,37 +145,113 @@ func (s *Handler) jobsFromMirror(ctx context.Context, w http.ResponseWriter, r *
 // before_proc) rides in the constraint. A paginated archive request is
 // therefore one the mirror serves rather than declines.
 func (s *Handler) historyFromMirror(ctx context.Context, w http.ResponseWriter, r *http.Request, constraint string, opts *htcondor.HistoryQueryOptions, actor string) (bool, dbmirror.Decision) {
-	if !s.dbMirror.Enabled() {
-		return false, s.recordMirror("history", dbmirror.Decision{
-			Reason: dbmirror.ReasonNotConfigured,
-			Note:   "htcondordb routing is not configured",
-		})
-	}
-	if actor == "" || !s.mirrorReadVerified(ctx, r) {
-		return false, s.recordMirror("history", dbmirror.Decision{
-			Reason: dbmirror.ReasonNoOwnerScope,
-			Note:   "the schedd has not accepted this caller for reading, so the mirror must not answer on its behalf",
-		})
-	}
-	info, err := s.dbMirror.Discover(ctx)
-	if err != nil {
-		return false, s.recordMirror("history", dbmirror.Decision{
-			Reason: dbmirror.ReasonNoMirror,
-			Note:   err.Error(),
-		})
+	rd := mirrorRead{Name: "jobs.archive", Table: "history", Fresh: freshHistory, History: opts,
+		Caller: requestCaller(r), Fallback: true}
+	if actor == "" {
+		// The schedd attributes this request to no one.
+		rd.Caller = checkedCaller(false)
 	}
 	// A decline is final; an approval is not. See jobsFromMirror.
-	d := dbmirror.HistoryDecision(info, opts)
-	if !d.Use {
-		return false, s.recordMirror("history", d)
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
+		return false, d
 	}
+	defer m.release()
 
 	// No cursor: an archive answers "the newest K" in one shot, and the
 	// endpoint's own before_cluster/before_proc cursor rides in the
 	// constraint. A window on QDate or another job time is restated on
 	// EnteredHistoryTime, which the archive can prune on.
-	return s.streamMirrorRows(ctx, w, "history", dbmirror.WithHistoryFloor(constraint), opts.Projection, opts.Limit,
-		"ads", dbmirror.Provenance(info, d.Note), nil)
+	return s.streamMirrorRows(w, m, dbmirror.WithHistoryFloor(constraint), opts.Projection, opts.Limit,
+		"ads", dbmirror.Provenance(m.Info, d.Note), nil)
+}
+
+// epochTable is the mirror's per-run-instance archive: every record of
+// the schedd's JOB_EPOCH_HISTORY file, of every kind, in the order the
+// schedd wrote them.
+const epochTable = "epoch_history"
+
+// epochRecordTypes is the EpochAdType values a read of source selects,
+// as the schedd selects them from its epoch file: run instances (EPOCH)
+// for the epoch source, whatever the condor_history helper defaults to
+// with no -type; the transfer records for the transfer source, all three
+// unless transferTypes names some. The schedd selects by the record's
+// banner; it also writes the banner's name into the record as
+// EpochAdType, which is what the mirror can select on.
+func epochRecordTypes(source htcondor.HistoryRecordSource, transferTypes []htcondor.TransferType) []string {
+	if source != htcondor.HistorySourceTransfer {
+		return []string{"EPOCH"}
+	}
+	if len(transferTypes) == 0 {
+		return []string{"INPUT", "OUTPUT", "CHECKPOINT"}
+	}
+	out := make([]string, 0, len(transferTypes))
+	for _, t := range transferTypes {
+		out = append(out, string(t))
+	}
+	return out
+}
+
+// epochTypeClause is the constraint selecting records of types.
+func epochTypeClause(types []string) string {
+	terms := make([]string, 0, len(types))
+	for _, t := range types {
+		terms = append(terms, "EpochAdType == "+classadStringLit(t))
+	}
+	return strings.Join(terms, " || ")
+}
+
+// epochsFromMirror tries to serve a run-instance or transfer listing
+// (GET /api/v1/jobs/epochs, /jobs/transfers) from the mirror's
+// epoch_history archive, writing the response itself. constraint arrives
+// confined if the request was confined; actor is the identity the schedd
+// attributes to the caller, and the request must pass the gate's
+// read-verification, as for historyFromMirror.
+//
+// The archive streams newest first, the order of the schedd's backwards
+// scan of its epoch file, with the limit pushed down; the
+// before_cluster/before_proc cursor rides in the constraint. Anything the
+// archive cannot reproduce stays on the schedd, as a query-shape decline:
+// a 'since' stop-scan, an explicit scan_limit, a forward scan, and a
+// limit the mirror would cap -- unlimited, or above its ceiling.
+func (s *Handler) epochsFromMirror(ctx context.Context, w http.ResponseWriter, r *http.Request, constraint string,
+	opts *htcondor.HistoryQueryOptions, scanLimitExplicit bool, actor string) (bool, dbmirror.Decision) {
+	rd := mirrorRead{Name: "jobs.epochs", Table: epochTable, Fresh: freshEpochs, Caller: requestCaller(r), Fallback: true}
+	if opts.Source == htcondor.HistorySourceTransfer {
+		rd.Name = "jobs.transfers"
+	}
+	if actor == "" {
+		// The schedd attributes this request to no one.
+		rd.Caller = checkedCaller(false)
+	}
+	effLimit := dbmirror.ClampLimit(opts.Limit, dbmirror.Projected(normalizeMirrorProjection(opts.Projection)))
+	shape := ""
+	switch {
+	case opts.Since != "":
+		shape = "query uses a 'since' stop-scan the mirror cannot reproduce"
+	case scanLimitExplicit && opts.ScanLimit > 0:
+		shape = "query sets scan_limit (a schedd scan budget)"
+	case !opts.Backwards:
+		shape = "query requests a forward scan; the mirror serves newest first only"
+	case opts.Limit <= 0 || opts.Limit > effLimit:
+		shape = fmt.Sprintf("the mirror answers at most %d records; a larger or unlimited read stays on the schedd", effLimit)
+	}
+	if shape != "" {
+		return false, s.skipMirror(ctx, rd, shape)
+	}
+	// Balanced, so the caller's constraint cannot escape the type clause
+	// ANDed beside it.
+	typed, err := andScope(epochTypeClause(epochRecordTypes(opts.Source, opts.TransferTypes)), constraint)
+	if err != nil {
+		return false, s.skipMirror(ctx, rd, fmt.Sprintf("constraint cannot be read by the mirror: %v", err))
+	}
+	m, d := s.openMirror(ctx, rd)
+	if m == nil {
+		return false, d
+	}
+	defer m.release()
+	return s.streamMirrorRows(w, m, typed, opts.Projection, opts.Limit,
+		"ads", dbmirror.Provenance(m.Info, d.Note), nil)
 }
 
 // streamMirrorRows runs one bounded read against a mirror table and
@@ -204,7 +262,8 @@ func (s *Handler) historyFromMirror(ctx context.Context, w http.ResponseWriter, 
 // the caller's signal to use the schedd. After the first row it always
 // returns true: the response is committed, and any later failure is
 // reported inside it.
-func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, table, constraint string, projection []string, limit int, key, note string, cursor *dbrpc.SeqCursor) (bool, dbmirror.Decision) {
+func (s *Handler) streamMirrorRows(w http.ResponseWriter, m *mirrorLease, constraint string, projection []string, limit int, key, note string, cursor *dbrpc.SeqCursor) (bool, dbmirror.Decision) {
+	ctx, dbc, table := m.Ctx(), m.DB, m.read.Table
 	// The frontend's projection=* -- and the schedd's history protocol -- use "*"
 	// to mean "every attribute". The mirror's raw-projection layer signals that
 	// with an EMPTY projection and treats "*" as a literal attribute name, which
@@ -215,22 +274,13 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 	projection = normalizeMirrorProjection(projection)
 	effLimit := dbmirror.ClampLimit(limit, dbmirror.Projected(projection))
 
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		s.logger.Debug(logging.DestinationHTTP, "htcondordb mirror unavailable; using the schedd", "table", table, "error", err)
-		return false, s.recordMirror(table, dbmirror.Decision{
-			Reason: dbmirror.ReasonDialFailed,
-			Note:   err.Error(),
-		})
-	}
-	defer closer()
-
 	// The rows are encoded and written to the response as they arrive, so
 	// the dbrpc client span below covers that writing as well as the read.
 	rows := &mirrorRowStream{h: s, w: w, table: table, key: key, limit: effLimit, note: note,
 		// After normalizing, an empty projection is every attribute.
 		wholeAd: len(projection) == 0}
 
+	var err error
 	if cursor != nil {
 		// The paginated read: the server resumes its own ordered scan and
 		// hands back where to continue, so a page costs a resume rather
@@ -247,10 +297,7 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 			// yet on a first page, so the schedd can still answer.
 			s.logger.Debug(logging.DestinationHTTP, "htcondordb mirror does not support cursor pagination; using the schedd")
 			if !rows.streamed {
-				return false, s.recordMirror(table, dbmirror.Decision{
-					Reason: dbmirror.ReasonNoPagination,
-					Note:   "the htcondordb mirror is too old to resume a cursor",
-				})
+				return false, m.decline(dbmirror.ReasonNoPagination, "the htcondordb mirror is too old to resume a cursor")
 			}
 		case err == nil && page != nil:
 			rows.hasMore = page.More
@@ -267,12 +314,12 @@ func (s *Handler) streamMirrorRows(ctx context.Context, w http.ResponseWriter, t
 	}
 
 	if declined := rows.readFailed(err); declined != nil {
-		return false, s.recordMirror(table, *declined)
+		return false, m.finish(*declined)
 	}
 	rows.finish(err)
 	// The one place "served" is counted, because it is the only place it
 	// is true: rows are on the wire.
-	return true, s.recordMirror(table, dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed, Note: note})
+	return true, m.finish(dbmirror.Decision{Use: true, Reason: dbmirror.ReasonServed, Note: note})
 }
 
 // normalizeMirrorProjection converts a wildcard projection to the empty
@@ -288,18 +335,6 @@ func normalizeMirrorProjection(projection []string) []string {
 		}
 	}
 	return projection
-}
-
-// recordMirror counts a routing decision and returns it unchanged, so
-// call sites can write `return false, s.recordMirror(...)` and cannot
-// forget to record one. The Reason is the metric label — bounded by
-// construction (see dbmirror.Reason); the prose note is not exported to
-// Prometheus because it interpolates staleness numbers.
-func (s *Handler) recordMirror(table string, d dbmirror.Decision) dbmirror.Decision {
-	if s != nil && s.httpMetricsState != nil {
-		s.httpMetricsState.recordMirrorDecision(table, d)
-	}
-	return d
 }
 
 // mirrorRequiredError answers a request that the mirror declined while

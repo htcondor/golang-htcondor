@@ -12,6 +12,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
 
@@ -283,6 +284,8 @@ func (s *Handler) handleHistoryQuery(w http.ResponseWriter, r *http.Request, bas
 	}
 	constraint = scopedConstraint
 
+	ctx = dbmirror.WithFallbackScope(ctx)
+
 	// Offload the history-file scan to a synchronized htcondordb mirror
 	// when one is current. Completed-job history is append-only, so a
 	// mirror a few minutes behind still answers correctly, and only the
@@ -303,6 +306,19 @@ func (s *Handler) handleHistoryQuery(w http.ResponseWriter, r *http.Request, bas
 			mirrorOpts.ScanLimit = 0
 		}
 		served, decision := s.historyFromMirror(ctx, w, r, constraint, &mirrorOpts,
+			htcondor.GetAuthenticatedUserFromContext(ctx))
+		if served {
+			return
+		}
+		if s.mirrorRequiredError(w, decision) {
+			return
+		}
+	}
+	// Run instances and transfer records likewise, from the mirror's
+	// epoch_history: the schedd's answer is a backwards scan of its epoch
+	// file, which is most of a job page's wait.
+	if baseOpts.Source == htcondor.HistorySourceJobEpoch || baseOpts.Source == htcondor.HistorySourceTransfer {
+		served, decision := s.epochsFromMirror(ctx, w, r, constraint, opts, scanLimitExplicit,
 			htcondor.GetAuthenticatedUserFromContext(ctx))
 		if served {
 			return

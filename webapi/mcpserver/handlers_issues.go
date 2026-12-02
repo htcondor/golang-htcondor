@@ -79,6 +79,7 @@ func analyzeIssuesTool() Tool {
 type mcpIssueSource struct{ s *Server }
 
 func (m mcpIssueSource) JobAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	if ads, err := m.s.issueMirrorRows(ctx, "jobs", constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	}
@@ -93,6 +94,7 @@ func (m mcpIssueSource) JobAds(ctx context.Context, constraint string, projectio
 }
 
 func (m mcpIssueSource) EpochAds(ctx context.Context, constraint string, projection []string, limit int) ([]*classad.ClassAd, string, error) {
+	ctx = dbmirror.WithFallbackScope(ctx)
 	if ads, err := m.s.issueMirrorRows(ctx, "epoch_history", constraint, projection, limit); err == nil {
 		return ads, "htcondordb mirror", nil
 	}
@@ -118,12 +120,16 @@ func (m mcpIssueSource) EpochAds(ctx context.Context, constraint string, project
 //
 // Both reads carry the projection's closure, so an attribute stored as an
 // expression over a sibling (a JobBatchName built with strcat) evaluates.
-func (s *Server) issueMirrorRows(ctx context.Context, table, constraint string, projection []string, limit int) ([]*classad.ClassAd, error) {
+func (s *Server) issueMirrorRows(ctx context.Context, table, constraint string, projection []string, limit int) (_ []*classad.ClassAd, err error) {
 	dbc, closer, _, err := s.dbClient(ctx)
 	if err != nil {
+		if s.htcondordbEnabled() {
+			s.recordMirror(ctx, "mcp.analyze_issues", table, decline(dbmirror.ReasonDialFailed, err.Error()), true)
+		}
 		return nil, err
 	}
 	defer closer()
+	defer func() { s.recordMirrorResult(ctx, "mcp.analyze_issues", table, err, true) }()
 	var out []*classad.ClassAd
 	add := func(ad *classad.ClassAd, err error) bool {
 		if err == nil {

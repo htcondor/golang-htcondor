@@ -44,6 +44,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -265,7 +266,7 @@ func calendarCountStar() []dbrpc.AggSpec {
 // calendarQueries builds the day-series queries for one window.
 //
 // start and end are bucket-aligned unix seconds, end exclusive. scope is
-// the owner clause from mirrorScope; it is already a complete ClassAd
+// the owner clause from mirrorOwnerScope; it is already a complete ClassAd
 // expression, parenthesised here so a clause of its own cannot reach
 // past the AND.
 func calendarQueries(scope string, start, end int64) []calendarQuery {
@@ -373,12 +374,27 @@ func calendarWindow(now time.Time, days int) (start, end int64) {
 // these are scans, the database is the bottleneck, and asking it four
 // things at once over the one multiplexed connection adds contention
 // rather than saving anything worth having.
+//
+// The calendar has its own policy at the gate. Its caller verified the
+// request before asking (handleCalendar refuses a caller the schedd has
+// not accepted at READ, as there is no schedd to fall back to), and the
+// computation runs in a cache shared by callers with that answer. It
+// takes no freshness decision: it charts weeks of history in day
+// buckets, which a lag of minutes does not move, and declining it would
+// leave the panel empty rather than send it anywhere else.
 func (s *Handler) calendarFromMirror(ctx context.Context, owner string, ownedByMe bool, days int) (*CalendarResponse, error) {
-	dbc, closer, scope, err := s.mirrorScope(ctx, owner, ownedByMe)
-	if err != nil {
-		return nil, err
+	m, d := s.openMirror(ctx, mirrorRead{Name: "calendar", Table: "history", Fresh: freshUnchecked,
+		Caller: checkedCaller(true)})
+	if m == nil {
+		return nil, errors.New(d.Note)
 	}
-	defer closer()
+	defer m.release()
+	resp, err := s.calendarRows(m.Ctx(), m.DB, mirrorOwnerScope(ctx, owner, ownedByMe), days)
+	return resp, m.result(err)
+}
+
+// calendarRows is calendarFromMirror's reads.
+func (s *Handler) calendarRows(ctx context.Context, dbc *dbrpc.Client, scope string, days int) (*CalendarResponse, error) {
 
 	now := time.Now()
 	start, end := calendarWindow(now, days)

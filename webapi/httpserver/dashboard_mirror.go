@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -36,25 +37,9 @@ import (
 // the archive page is for.
 const dashboardRecentWindow = time.Hour
 
-// dashboardFromMirror builds the whole snapshot from the mirror.
-// It errors when there is no usable mirror, so the caller can fall back
-// to the cached queue walk.
-// mirrorScope opens a client and builds the owner constraint, which is
-// the preamble both halves of the page share.
-func (s *Handler) mirrorScope(ctx context.Context, owner string, ownedByMe bool) (*dbrpc.Client, func(), string, error) {
-	if !s.dbMirror.Enabled() {
-		return nil, nil, "", fmt.Errorf("no htcondordb mirror is configured")
-	}
-	dbc, closer, _, err := s.dbMirror.Client(ctx)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	scope := "true"
-	if ownedByMe {
-		scope = ownerKeyClause(ctx, owner)
-	}
-	return dbc, closer, scope, nil
-}
+// Both halves are reads of the live queue, and take its freshness rule:
+// a mirror behind the schedd would show counts and lists the queue no
+// longer has. Declined, the caller falls back to the cached queue walk.
 
 // countsFromMirror answers the status tiles and nothing else.
 //
@@ -63,15 +48,16 @@ func (s *Handler) mirrorScope(ctx context.Context, owner string, ownedByMe bool)
 // first and the cheapest part to produce, so making them wait on the
 // hold breakdown and four windowed lookups -- as one combined response
 // did -- meant the whole page arrived at the speed of its slowest query.
-func (s *Handler) countsFromMirror(ctx context.Context, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
-	dbc, closer, scope, err := s.mirrorScope(ctx, owner, ownedByMe)
-	if err != nil {
-		return nil, err
+func (s *Handler) countsFromMirror(ctx context.Context, caller mirrorCaller, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
+	m, d := s.openMirror(ctx, mirrorRead{Name: "dashboard.counts", Table: "jobs", Fresh: freshQueue,
+		Caller: caller, Fallback: true})
+	if m == nil {
+		return nil, errors.New(d.Note)
 	}
-	defer closer()
+	defer m.release()
 
-	counts, total, err := mirrorStatusCounts(ctx, dbc, scope)
-	if err != nil {
+	counts, total, err := mirrorStatusCounts(m.Ctx(), m.DB, mirrorOwnerScope(ctx, owner, ownedByMe))
+	if err := m.result(err); err != nil {
 		return nil, fmt.Errorf("counting jobs: %w", err)
 	}
 	return &dashboardSnapshot{Counts: counts, Total: total}, nil
@@ -88,12 +74,20 @@ func (s *Handler) countsFromMirror(ctx context.Context, owner string, ownedByMe 
 // fan-out saves are the cheap part when the mirror is on the same host
 // or the same LAN, which is where it normally is. Worth reconsidering
 // only for a deployment where the database is genuinely far away.
-func (s *Handler) activityFromMirror(ctx context.Context, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
-	dbc, closer, scope, err := s.mirrorScope(ctx, owner, ownedByMe)
-	if err != nil {
-		return nil, err
+func (s *Handler) activityFromMirror(ctx context.Context, caller mirrorCaller, owner string, ownedByMe bool) (*dashboardSnapshot, error) {
+	m, d := s.openMirror(ctx, mirrorRead{Name: "dashboard.activity", Table: "jobs", Fresh: freshQueue,
+		Caller: caller, Fallback: true})
+	if m == nil {
+		return nil, errors.New(d.Note)
 	}
-	defer closer()
+	defer m.release()
+	snap, err := s.activityRows(m.Ctx(), m.DB, mirrorOwnerScope(ctx, owner, ownedByMe))
+	return snap, m.result(err)
+}
+
+// activityRows is activityFromMirror's reads.
+func (s *Handler) activityRows(ctx context.Context, dbc *dbrpc.Client, scope string) (*dashboardSnapshot, error) {
+	var err error
 
 	since := time.Now().Add(-dashboardRecentWindow).Unix()
 	act := DashboardActivity{

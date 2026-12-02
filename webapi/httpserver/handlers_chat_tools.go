@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -860,12 +859,12 @@ func (s *Handler) toolQueryJobsArchive() chat.Tool {
 			// does for MCP's query_job_archive and the archive page. A
 			// scan_limit the model asked for is a request about the
 			// schedd's walk of its history file, so that call stays on
-			// the schedd (nil request).
-			var r *http.Request
-			if args.ScanLimit <= 0 {
-				r = chatRequestFrom(ctx)
+			// the schedd (a caller that does not consult the mirror).
+			var caller mirrorCaller
+			if req := chatRequestFrom(ctx); req != nil && args.ScanLimit <= 0 {
+				caller = requestCaller(req)
 			}
-			ads, from, err := s.readHistory(ctx, r, constraint, htcondor.HistoryQueryOptions{
+			ads, from, err := s.readHistory(ctx, caller, constraint, htcondor.HistoryQueryOptions{
 				Source:    htcondor.HistorySourceJobHistory,
 				Limit:     limit,
 				ScanLimit: scanLimit,

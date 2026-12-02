@@ -729,6 +729,14 @@
             },
             "description": "Array of history ClassAds (only present in non-streaming mode)"
           },
+          "source": {
+            "type": "string",
+            "description": "Which backend answered: \"htcondordb\" for the mirror, \"schedd\" (or absent) for the schedd."
+          },
+          "source_note": {
+            "type": "string",
+            "description": "Present when the mirror answered: which mirror, and how far behind it was."
+          },
           "total_returned": {
             "type": "integer",
             "description": "Number of records in this response; present when an htcondordb mirror answered."
@@ -1097,7 +1105,7 @@
         "type": "object",
         "description": "One routing tally since process start.",
         "properties": {
-          "table": {"type": "string", "description": "Which read was being routed: jobs or history."},
+          "table": {"type": "string", "description": "The mirror table the read was of: jobs, history, epoch_history or job_metrics."},
           "decision": {"type": "string", "enum": ["served", "declined"]},
           "reason": {"type": "string", "description": "Why. \"served\" for a mirror read; otherwise the decline reason (stale, no_mirror, history_gap, unsupported_query, ...)."},
           "count": {"type": "integer", "format": "int64"}
@@ -1156,8 +1164,21 @@
           "enabled": {"type": "boolean", "description": "Whether routing can run at all. It needs both a collector to discover through and the HTCondor config whose SEC_* knobs authenticate the connection."},
           "health": {"$ref": "#/components/schemas/DBMirrorHealth"},
           "routing": {"type": "array", "items": {"$ref": "#/components/schemas/DBMirrorRoutingCount"}},
-          "served_total": {"type": "integer", "format": "int64"},
-          "declined_total": {"type": "integer", "format": "int64"}
+          "served_total": {"type": "integer", "format": "int64", "description": "Routing decisions the mirror served."},
+          "declined_total": {"type": "integer", "format": "int64", "description": "Routing decisions the mirror declined. Not a count of schedd reads: a declined read may fall back to the schedd, fail, or go without, and most schedd reads never consult routing. See reads."},
+          "reads": {"type": "array", "items": {"$ref": "#/components/schemas/DBMirrorStoreReads"}, "description": "Job and history reads by the store that answered them, counted where each store is called, since process start."},
+          "mirror_reads_total": {"type": "integer", "format": "int64"},
+          "schedd_reads_total": {"type": "integer", "format": "int64"}
+        }
+      },
+      "DBMirrorStoreReads": {
+        "type": "object",
+        "description": "Reads for one route and read name, by store.",
+        "properties": {
+          "route": {"type": "string", "description": "The route template the reads were made for; \"(background)\" for this server's own background work, \"(no request)\" for neither."},
+          "read": {"type": "string", "description": "The read's name, a constant per call site (jobs.list, dashboard.counts, ...). \"unrouted\" for a schedd read made by a path that does not consult the mirror."},
+          "mirror": {"type": "integer", "format": "int64", "description": "Reads the mirror answered."},
+          "schedd": {"type": "integer", "format": "int64", "description": "Job queue and history queries sent to the schedd (QUERY_JOB_ADS, QUERY_SCHEDD_HISTORY)."}
         }
       },
       "PlacementStatus": {
@@ -4886,7 +4907,7 @@
     "/jobs/epochs": {
       "get": {
         "summary": "Query job epoch history",
-        "description": "Query the HTCondor schedd for job epoch records. Each job epoch represents a restart or execution attempt.",
+        "description": "Query job epoch records: one per execution attempt (EpochAdType EPOCH). Served from the schedd's epoch history file, or from a synchronized htcondordb mirror's epoch_history when its epoch sync is current and the schedd has accepted the caller at READ \u2014 the response's source field names which answered. A read with since, an explicit scan_limit, a forward scan, or an unlimited limit stays on the schedd.",
         "operationId": "queryJobEpochs",
         "parameters": [
           {
@@ -5013,7 +5034,7 @@
     "/jobs/transfers": {
       "get": {
         "summary": "Query transfer history",
-        "description": "Query the HTCondor schedd for file transfer history records.",
+        "description": "Query file transfer history records (EpochAdType INPUT, OUTPUT, CHECKPOINT). Served from the schedd's epoch history file, or from a synchronized htcondordb mirror's epoch_history under the same conditions as /jobs/epochs; the response's source field names which answered.",
         "operationId": "queryTransferHistory",
         "parameters": [
           {
@@ -5378,7 +5399,7 @@
     "/pool/drain-estimates": {
       "get": {
         "summary": "When each execute node would be empty if drained now",
-        "description": "For every execute node with running jobs (or that is draining): how long a drain started now would take to empty it. A drain lets each job run until it finishes or its retirement limit runs out, whichever is first. Retirement limits come from every claimed slot; expected finishing times exist only for jobs submitted from this access point, estimated from their owners' finished jobs. So a node whose jobs all have an estimate gets likely_empty_seconds; one with jobs from other access points gets at_least_seconds (the estimated part) and unknown_up_to_seconds (the latest retirement limit among the rest). The answer covers every user's jobs, is computed once for all callers, and is up to a minute old; seconds are counted from generated_at. Without ?machine the per-job slots are omitted. Not available in multi-AP mode.",
+        "description": "For every execute node with running jobs (or that is draining): how long a drain started now would take to empty it. A drain lets each job run until it finishes or its retirement limit runs out, whichever is first. Retirement limits come from every claimed slot; expected finishing times exist only for jobs submitted from this access point, estimated from their owners' finished jobs. So a node whose jobs all have an estimate gets likely_empty_seconds; one with jobs from other access points gets at_least_seconds (the estimated part) and unknown_up_to_seconds (the latest retirement limit among the rest). The answer covers every user's jobs, is computed once for all callers and refreshed in the background while it is being read, so it is normally up to about a minute old and never more than five minutes old unless a refresh has failed, when stale is set and error says why; seconds are counted from generated_at and age_seconds is its age. Without ?machine the per-job slots are omitted. Not available in multi-AP mode.",
         "operationId": "getPoolDrainEstimates",
         "parameters": [
           {

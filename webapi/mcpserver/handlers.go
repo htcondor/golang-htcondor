@@ -1551,7 +1551,10 @@ func (s *Server) toolQueryJobs(ctx context.Context, args map[string]interface{})
 	// queue is caught up (db_routing.go). Reproduces this path's self-scoping and
 	// falls through to the schedd on any miss, so the caller sees identical
 	// results plus a provenance note.
-	if res, ok, decision := s.tryJobsFromDB(ctx, constraint, projection, limit, pageToken); ok {
+	ctx = dbmirror.WithFallbackScope(ctx)
+	res, ok, decision := s.tryJobsFromDB(ctx, constraint, projection, limit, pageToken)
+	s.recordMirror(ctx, "mcp.query_jobs", "jobs", decision, true)
+	if ok {
 		return res, nil
 	} else if err := s.mirrorRequiredError(decision); err != nil {
 		return nil, err
@@ -2679,8 +2682,11 @@ func (s *Server) toolQueryHistory(ctx context.Context, args map[string]interface
 	// history file and competes with scheduling, so serving it from the mirror is
 	// a safe load win. Only the job-history source is mirrored; epochs and
 	// transfer history stay on the schedd. Any miss falls through transparently.
+	ctx = dbmirror.WithFallbackScope(ctx)
 	if source == htcondor.HistorySourceJobHistory {
-		if res, ok, decision := s.tryHistoryFromDB(ctx, constraint, opts, typeName, limitCapped); ok {
+		res, ok, decision := s.tryHistoryFromDB(ctx, constraint, opts, typeName, limitCapped)
+		s.recordMirror(ctx, "mcp.query_history", "history", decision, true)
+		if ok {
 			return res, nil
 		} else if err := s.mirrorRequiredError(decision); err != nil {
 			return nil, err

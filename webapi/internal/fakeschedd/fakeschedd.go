@@ -256,6 +256,60 @@ func (f *Schedd) ActedOn() []string {
 	return append([]string(nil), f.actedOn...)
 }
 
+// epochRecords is the epoch history as the schedd's backwards scan
+// returns it: newest first, and only the record kinds asked for --
+// HistoryAdTypeFilter, else run instances (EPOCH), the condor_history
+// helper's default. The schedd selects by the record's banner, whose name
+// it also writes into the record as EpochAdType; a record with no
+// EpochAdType is kept, so fixtures written before this filter still read.
+func epochRecords(set []*classad.ClassAd, req *classad.ClassAd) []*classad.ClassAd {
+	types := map[string]bool{"EPOCH": true}
+	if filter, ok := req.EvaluateAttrString("HistoryAdTypeFilter"); ok && filter != "" {
+		types = map[string]bool{}
+		for _, t := range strings.Split(filter, ",") {
+			types[strings.ToUpper(strings.TrimSpace(t))] = true
+		}
+	}
+	out := make([]*classad.ClassAd, 0, len(set))
+	for i := len(set) - 1; i >= 0; i-- {
+		typ, ok := set[i].EvaluateAttrString("EpochAdType")
+		if ok && !types[strings.ToUpper(typ)] && !types["ALL"] {
+			continue
+		}
+		out = append(out, set[i])
+	}
+	return out
+}
+
+// limited is ads cut to the request's NumJobMatches, as the schedd stops.
+func limited(ads []*classad.ClassAd, req *classad.ClassAd) []*classad.ClassAd {
+	if n, ok := req.EvaluateAttrInt("NumJobMatches"); ok && n >= 0 && int64(len(ads)) > n {
+		return ads[:n]
+	}
+	return ads
+}
+
+// projected is ads cut to the request's Projection, as the schedd sends
+// them; no projection is every attribute.
+func projected(ads []*classad.ClassAd, req *classad.ClassAd) []*classad.ClassAd {
+	list, ok := req.EvaluateAttrString("Projection")
+	if !ok || strings.TrimSpace(list) == "" {
+		return ads
+	}
+	out := make([]*classad.ClassAd, 0, len(ads))
+	for _, ad := range ads {
+		p := classad.New()
+		for _, name := range strings.Split(list, ",") {
+			name = strings.TrimSpace(name)
+			if e, ok := ad.Lookup(name); ok {
+				_ = p.Set(name, e)
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // matching returns the ads in set that constraint admits. A missing
 // constraint admits everything, as on the real schedd.
 func matching(set []*classad.ClassAd, constraint *classad.Expr) []*classad.ClassAd {
@@ -439,8 +493,14 @@ func (f *Schedd) queryHistory(ctx context.Context, c *cedarserver.Conn) error {
 	if scanLimit, ok := req.EvaluateAttrInt("ScanLimit"); ok && scanLimit > 0 && int64(len(set)) > scanLimit {
 		set = set[int64(len(set))-scanLimit:]
 	}
-	ads := matching(set, constraint)
 	scanned := len(set)
+	if source == "JOB_EPOCH" {
+		set = epochRecords(set, req)
+	}
+	ads := matching(set, constraint)
+	if source == "JOB_EPOCH" {
+		ads = projected(limited(ads, req), req)
+	}
 	f.mu.Unlock()
 	for _, ad := range ads {
 		if err := sendAd(ctx, c, ad); err != nil {
