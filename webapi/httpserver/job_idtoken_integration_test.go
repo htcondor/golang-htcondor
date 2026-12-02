@@ -54,6 +54,7 @@ func TestRESTJobInputIDToken(t *testing.T) {
 		SpoolBufferDir:           t.TempDir(),
 		OAuth2DBPath:             filepath.Join(harness.GetSpoolDir(), "oauth2.db"),
 		JobIDTokenScopes:         []string{"READ", "ADVERTISE_STARTD"},
+		JobIDTokenGroups:         "*",
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

@@ -158,10 +158,11 @@ type Config struct {
 	// SpoolMaxUploadBytes is HTTP_API_SPOOL_MAX_UPLOAD_BYTES: the most
 	// one upload command may transfer. Zero means the default.
 	SpoolMaxUploadBytes int64
-	// JobIDTokenScopes and JobIDTokenMaxLifetime are
-	// HTTP_API_JOB_IDTOKEN_SCOPES and _MAX_LIFETIME. See the
+	// JobIDTokenScopes, JobIDTokenGroups and JobIDTokenMaxLifetime are
+	// HTTP_API_JOB_IDTOKEN_SCOPES, _GROUPS and _MAX_LIFETIME. See the
 	// HandlerConfig fields of the same names.
 	JobIDTokenScopes      []string
+	JobIDTokenGroups      string
 	JobIDTokenMaxLifetime time.Duration
 	// RuntimeEstimateInterval and RuntimeEstimateBackfill are
 	// HTTP_API_RUNTIME_ESTIMATE_INTERVAL and _BACKFILL. See the
@@ -643,6 +644,7 @@ func NewServer(cfg Config) (*Server, error) {
 		UtilizationMaxJobs:          cfg.UtilizationMaxJobs,
 		SpoolMaxUploadBytes:         cfg.SpoolMaxUploadBytes,
 		JobIDTokenScopes:            cfg.JobIDTokenScopes,
+		JobIDTokenGroups:            cfg.JobIDTokenGroups,
 		JobIDTokenMaxLifetime:       cfg.JobIDTokenMaxLifetime,
 		RuntimeEstimateInterval:     cfg.RuntimeEstimateInterval,
 		RuntimeEstimateBackfill:     cfg.RuntimeEstimateBackfill,

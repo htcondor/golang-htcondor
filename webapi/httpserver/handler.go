@@ -722,6 +722,9 @@ type Handler struct {
 	// levels an IDTOKEN minted into a job's sandbox may carry. Empty
 	// disables the feature.
 	jobIDTokenScopes []string
+	// jobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS: who may have such
+	// a token minted. Empty is nobody; "*" is every signed-in user.
+	jobIDTokenGroups []string
 	// jobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME; zero
 	// means DefaultJobIDTokenMaxLifetime.
 	jobIDTokenMaxLifetime time.Duration
@@ -1036,6 +1039,9 @@ type HandlerConfig struct {
 	// ParseJobIDTokenScopes reads it: the authorization levels an IDTOKEN
 	// minted into a job's input sandbox may carry. Empty disables it.
 	JobIDTokenScopes []string
+	// JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS, unparsed: the
+	// groups whose members may have such a token minted. Empty is nobody.
+	JobIDTokenGroups string
 	// JobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME: the
 	// longest such a token may be valid. Zero means
 	// DefaultJobIDTokenMaxLifetime.
@@ -2140,6 +2146,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.utilizationMaxJobs = cfg.UtilizationMaxJobs
 	h.spoolMaxUploadBytes = cfg.SpoolMaxUploadBytes
 	h.jobIDTokenScopes = append([]string(nil), cfg.JobIDTokenScopes...)
+	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
 	// The mirror's own state is exported at scrape time from whatever
 	// discovery last saw, so /metrics answers "is the htcondordb

@@ -757,6 +757,22 @@ which starts the same thing.
 
 Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+### `HTTP_API_JOB_IDTOKEN_GROUPS`
+
+**String.** Unset lets nobody have a token minted, whatever HTTP_API_JOB_IDTOKEN_SCOPES says. Changing it needs a restart.
+
+Group(s) whose members may have an IDTOKEN minted into their job's
+input sandbox. Comma-separated, or a JSON array to spell a group name
+containing a comma; "*" is every signed-in user. Unset means nobody,
+as for a connector's or a site app's GROUPS: an empty value is far
+more often a mistake than a deliberate "everyone". The groups are read
+from the caller's sign-in session, or from this machine's account
+database for a request made without one; a caller whose membership
+neither can report is refused.
+
+See [An IDTOKEN in a job's
+sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
+
 ### `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`
 
 **Whole number.** Unset allows up to seven days (604800 seconds). Changing it needs a restart.

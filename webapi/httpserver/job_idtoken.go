@@ -162,6 +162,14 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 			"minting an IDTOKEN into a job's sandbox is disabled on this access point; "+
 				"the administrator enables it by setting HTTP_API_JOB_IDTOKEN_SCOPES")
 	}
+	if len(s.jobIDTokenGroups) == 0 {
+		return nil, idTokenRefusal(http.StatusForbidden,
+			"minting an IDTOKEN into a job's sandbox is open to nobody on this access point; "+
+				"the administrator names who may in HTTP_API_JOB_IDTOKEN_GROUPS")
+	}
+	if refusal := s.jobIDTokenGroupRefusal(ctx, r); refusal != nil {
+		return nil, refusal
+	}
 	if s.signingKeyPath == "" || s.trustDomain == "" {
 		return nil, idTokenRefusal(http.StatusNotImplemented,
 			"this server cannot mint IDTOKENs: it has no signing key or TRUST_DOMAIN configured")
@@ -236,6 +244,45 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 		Lifetime: time.Duration(req.Lifetime) * time.Second,
 		Subject:  subject,
 	}, nil
+}
+
+// jobIDTokenEveryone in HTTP_API_JOB_IDTOKEN_GROUPS is every signed-in
+// user, spelled as a connector's or a site app's GROUPS spells it.
+const jobIDTokenEveryone = "*"
+
+// jobIDTokenGroupRefusal refuses a caller outside HTTP_API_JOB_IDTOKEN_GROUPS.
+//
+// Membership comes from the caller's sign-in session when the request
+// carries one for the same user, and otherwise from this machine's
+// account database (liveGroupsFor). When neither can say, the request
+// is refused: this setting exists to confine the feature to people the
+// operator chose, and "could not ask" is not one of them. The refusal
+// does not name the groups, as a connector's does not.
+func (s *Handler) jobIDTokenGroupRefusal(ctx context.Context, r *http.Request) *jobIDTokenError {
+	if slices.Contains(s.jobIDTokenGroups, jobIDTokenEveryone) {
+		return nil
+	}
+	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
+	if actor == "" {
+		return idTokenRefusal(http.StatusUnauthorized, "cannot determine the authenticated user")
+	}
+	var groups []string
+	answered := false
+	if session, ok := s.getSessionFromRequest(r); ok && session.Username == actor {
+		groups, answered = session.Groups, true
+	} else {
+		groups, answered = s.liveGroupsFor(ctx, actor)
+	}
+	if !answered {
+		return idTokenRefusal(http.StatusForbidden,
+			"minting an IDTOKEN into a job's sandbox is limited to certain groups, and this server "+
+				"cannot read yours from this request; sign in to the web interface and try again")
+	}
+	if !groupListMatches(s.jobIDTokenGroups, groups) {
+		return idTokenRefusal(http.StatusForbidden,
+			"minting an IDTOKEN into a job's sandbox is not available to you on this access point")
+	}
+	return nil
 }
 
 // validateJobIDTokenName refuses anything but a plain file name in the

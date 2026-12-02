@@ -57,6 +57,7 @@ func idTokenTestHandler(t *testing.T) (*Handler, string) {
 		trustDomain:      pilotTestTrustDomain,
 		uidDomain:        pilotTestUIDDomain,
 		jobIDTokenScopes: []string{"READ", "WRITE", "ADVERTISE_STARTD", "ADVERTISE_MASTER"},
+		jobIDTokenGroups: []string{jobIDTokenEveryone},
 	}, logPath
 }
 
@@ -132,6 +133,101 @@ func TestJobIDTokenDisabledByDefault(t *testing.T) {
 	ctx, r := sessionCaller(t)
 	_, refusal := h.planJobIDToken(ctx, r, idTokenForm(t, idTokenSpec("idtoken", []string{"READ"}, 3600), nil))
 	wantRefusal(t, refusal, http.StatusForbidden, "HTTP_API_JOB_IDTOKEN_SCOPES")
+}
+
+func TestJobIDTokenNoGroupsIsNobody(t *testing.T) {
+	h, _ := idTokenTestHandler(t)
+	h.jobIDTokenGroups = nil
+	ctx, r := sessionCaller(t)
+	_, refusal := h.planJobIDToken(ctx, r, idTokenForm(t, idTokenSpec("idtoken", []string{"READ"}, 3600), nil))
+	wantRefusal(t, refusal, http.StatusForbidden, "HTTP_API_JOB_IDTOKEN_GROUPS")
+}
+
+// groupCaller is alice's request, with a session cookie for sessionUser
+// in sessionGroups when sessionUser is not empty.
+func groupCaller(t *testing.T, h *Handler, sessionUser string, sessionGroups []string) (context.Context, *http.Request) {
+	t.Helper()
+	ctx, r := sessionCaller(t)
+	if sessionUser != "" {
+		if h.sessionStore == nil {
+			h.sessionStore = createTestSessionStore(t, time.Hour)
+		}
+		sid, _, err := h.sessionStore.Create(sessionUser, sessionGroups)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
+	}
+	return ctx, r
+}
+
+func TestJobIDTokenGroups(t *testing.T) {
+	spec := idTokenSpec("idtoken", []string{"READ"}, 3600)
+	for _, tc := range []struct {
+		name          string
+		sessionUser   string
+		sessionGroups []string
+		system        map[string][]string // nil: no account database
+		allowed       bool
+		says          string
+	}{
+		{name: "session in the group", sessionUser: "alice", sessionGroups: []string{"Annex-Testers"}, allowed: true},
+		{name: "session outside it", sessionUser: "alice", sessionGroups: []string{"staff"}, says: "not available to you"},
+		{name: "no session, system says yes", system: map[string][]string{"alice": {"annex-testers"}}, allowed: true},
+		{name: "no session, system says no", system: map[string][]string{"alice": {"staff"}}, says: "not available to you"},
+		{name: "nothing can say", says: "cannot read yours"},
+		// A cookie for somebody else says nothing about alice.
+		{name: "another user's session", sessionUser: "bob", sessionGroups: []string{"annex-testers"}, says: "cannot read yours"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := idTokenTestHandler(t)
+			h.jobIDTokenGroups = []string{"annex-testers"}
+			if tc.system != nil {
+				h.localIdentity = &localIdentity{groups: &fakeGroups{groups: tc.system}}
+			}
+			ctx, r := groupCaller(t, h, tc.sessionUser, tc.sessionGroups)
+			plan, refusal := h.planJobIDToken(ctx, r, idTokenForm(t, spec, nil))
+			if tc.allowed {
+				if refusal != nil || plan == nil {
+					t.Fatalf("refused: %v", refusal)
+				}
+				return
+			}
+			wantRefusal(t, refusal, http.StatusForbidden, tc.says)
+			if strings.Contains(refusal.msg, "annex-testers") {
+				t.Errorf("refusal names the permitted group: %q", refusal.msg)
+			}
+		})
+	}
+}
+
+// TestJobIDTokenNeverUnscoped pins the rule that makes an empty scope
+// list fatal rather than harmless: HTCondor reads an IDTOKEN with no
+// scope claim as carrying every level its subject holds, and there is
+// no "no permissions" scope to write instead.
+func TestJobIDTokenNeverUnscoped(t *testing.T) {
+	h, _ := idTokenTestHandler(t)
+	for _, scopes := range [][]string{nil, {}} {
+		_, err := h.mintJobIDToken(&jobIDTokenPlan{
+			Name: "idtoken", Scopes: scopes, Lifetime: time.Hour, Subject: "alice@" + pilotTestUIDDomain,
+		}, "7.0")
+		if err == nil {
+			t.Fatalf("minted a token with scopes %#v", scopes)
+		}
+	}
+	minted, err := h.mintJobIDToken(&jobIDTokenPlan{
+		Name: "idtoken", Scopes: []string{"READ"}, Lifetime: time.Hour, Subject: "alice@" + pilotTestUIDDomain,
+	}, "7.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(minted.token, claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["scope"] != "condor:/READ" {
+		t.Errorf("scope claim = %#v, want condor:/READ", claims["scope"])
+	}
 }
 
 func TestJobIDTokenRefusedInMultiAPMode(t *testing.T) {

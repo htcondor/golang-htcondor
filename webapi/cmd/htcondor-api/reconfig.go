@@ -687,6 +687,7 @@ var reconfigParams = []reconfigParam{
 	// IDTOKENs minted into a job's input sandbox: which levels, and for
 	// how long at most. Copied into the handler at startup.
 	fromKnob(knobs.JobIDTokenScopes.Knob),
+	fromKnob(knobs.JobIDTokenGroups.Knob),
 	fromKnob(knobs.JobIDTokenMaxLifetime.Knob),
 
 	// Reaching daemons behind CCB. Restart-required: the dialer is

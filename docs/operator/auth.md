@@ -1088,14 +1088,20 @@ files. The token is not in the response, which says only its name,
 levels and expiry, and not in the log, which records one line per token
 with the user, job, file, levels, lifetime and the token's `jti`.
 
-It is off until an operator lists the levels it may carry:
+It is off until an operator lists the levels it may carry and who may
+ask for one:
 
 ```
 HTTP_API_JOB_IDTOKEN_SCOPES = READ, ADVERTISE_STARTD, ADVERTISE_MASTER
+HTTP_API_JOB_IDTOKEN_GROUPS = annex-testers
 HTTP_API_JOB_IDTOKEN_MAX_LIFETIME = 604800
 ```
 
-Unset, a request is refused with 403. Only `READ`, `WRITE`,
+With either of the first two unset, a request is refused with 403.
+`HTTP_API_JOB_IDTOKEN_GROUPS` takes group names, or `*` for every
+signed-in user. Membership is read from the caller's sign-in session, or
+from this machine's account database for a request made with an API key
+or token; a caller whose groups neither can report is refused. Only `READ`, `WRITE`,
 `ADVERTISE_MASTER`, `ADVERTISE_STARTD` and `ADVERTISE_SCHEDD` may be
 listed. `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` is in seconds and defaults to
 seven days, which allows for a pilot waiting days in a batch queue; a
@@ -1106,7 +1112,9 @@ What a request gets:
 - **Subject and issuer.** `user@UID_DOMAIN`, issued by `TRUST_DOMAIN`,
   signed with `HTTP_API_SIGNING_KEY` -- the same identity the server
   presents to the schedd for that user.
-- **Levels.** Each requested level must be in
+- **Levels.** At least one, always: HTCondor reads an IDTOKEN with no
+  `scope` claim as carrying every level its subject holds, so a request
+  naming none is refused rather than minted. Each requested level must be in
   `HTTP_API_JOB_IDTOKEN_SCOPES` and held by the credential the request
   was made with. A browser session is the user and holds all of them. An
   API key or an OAuth2 access token holds what its scopes map to

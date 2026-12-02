@@ -112,8 +112,8 @@ The server mints an IDTOKEN for you, valid for `lifetime` seconds and
 limited to `scopes`, and puts it in the sandbox as `idtoken`, readable
 by you alone. It never comes back in the response. `idtoken` has to be
 in the submit file's `transfer_input_files`, like any other input. The
-levels you may ask for, and the longest lifetime, are the access
-point's to set; a token or API key with narrower scopes than your own
+levels you may ask for, the longest lifetime and which groups may ask
+at all are the access point's to set; a token or API key with narrower scopes than your own
 cannot ask for more than it holds. See
 [An IDTOKEN in a job's sandbox](../operator/auth.md#an-idtoken-in-a-jobs-sandbox).
 

@@ -619,6 +619,20 @@ var InteractiveTerminal = config.DefineBool("HTTP_API_INTERACTIVE_TERMINAL", tru
 var InteractiveVSCode = config.DefineBool("HTTP_API_INTERACTIVE_VSCODE", true, config.Reconfig,
 	"Offer VS Code sessions. On by default, and otherwise exactly as above.")
 
+// JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS.
+//
+// Group(s) whose members may have an IDTOKEN minted into their job's
+// input sandbox. Comma-separated, or a JSON array to spell a group
+// name containing a comma; "*" is every signed-in user. Unset means
+// nobody, as for a connector's or a site app's GROUPS: an empty value
+// is far more often a mistake than a deliberate "everyone". The groups
+// are read from the caller's sign-in session, or from this machine's
+// account database for a request made without one; a caller whose
+// membership neither can report is refused. See "An IDTOKEN in a job's
+// sandbox" in the operator guide.
+var JobIDTokenGroups = config.DefineString("HTTP_API_JOB_IDTOKEN_GROUPS", "", config.Startup,
+	"Group(s) whose members may have an IDTOKEN minted into their job's input sandbox. Comma-separated, or a JSON array to spell a group name containing a comma; \"*\" is every signed-in user. Unset means nobody, as for a connector's or a site app's GROUPS: an empty value is far more often a mistake than a deliberate \"everyone\". The groups are read from the caller's sign-in session, or from this machine's account database for a request made without one; a caller whose membership neither can report is refused. See \"An IDTOKEN in a job's sandbox\" in the operator guide.")
+
 // JobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME.
 //
 // The longest, in whole seconds, an IDTOKEN minted into a job's input
@@ -2562,6 +2576,7 @@ var All = []config.Knob{
 	InteractiveRequirements.Knob,
 	InteractiveTerminal.Knob,
 	InteractiveVSCode.Knob,
+	JobIDTokenGroups.Knob,
 	JobIDTokenMaxLifetime.Knob,
 	JobIDTokenScopes.Knob,
 	JobIDCodec.Knob,

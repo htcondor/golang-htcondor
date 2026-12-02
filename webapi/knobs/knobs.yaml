@@ -1036,6 +1036,24 @@ knobs:
       readable by them in the job's spool, so this is what they could
       get from condor_token_fetch, bounded by this list.
 
+  - name: HTTP_API_JOB_IDTOKEN_GROUPS
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset lets nobody have a token minted, whatever HTTP_API_JOB_IDTOKEN_SCOPES says.
+    see:
+      - text: An IDTOKEN in a job's sandbox
+        url: auth.md#an-idtoken-in-a-jobs-sandbox
+    doc: >
+      Group(s) whose members may have an IDTOKEN minted into their job's
+      input sandbox. Comma-separated, or a JSON array to spell a group
+      name containing a comma; "*" is every signed-in user. Unset means
+      nobody, as for a connector's or a site app's GROUPS: an empty value
+      is far more often a mistake than a deliberate "everyone". The
+      groups are read from the caller's sign-in session, or from this
+      machine's account database for a request made without one; a
+      caller whose membership neither can report is refused.
+
   - name: HTTP_API_JOB_IDTOKEN_MAX_LIFETIME
     type: int
     default: "0"
