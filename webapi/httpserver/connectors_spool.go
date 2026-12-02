@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -178,20 +179,19 @@ func (s *Handler) connectorAccessToken(
 	def connectors.Definition,
 	user string,
 ) (string, error) {
-	store := s.connectorStore()
-	if store == nil {
-		return "", fmt.Errorf("no credential store is configured")
-	}
-	refresh, err := store.RefreshToken(ctx, user, def.ID)
+	unlock, err := s.connectorGrantLocks.lock(ctx, user, def.ID)
 	if err != nil {
+		return "", fmt.Errorf("%s: %w", def.ID, err)
+	}
+	tok, err := s.refreshConnectorGrant(ctx, def, user)
+	unlock()
+	if errors.Is(err, errNotConnected) {
 		return "", fmt.Errorf("you have not connected %s; visit %s",
 			def.ID, connectURL(def.ID))
 	}
-	secret, err := s.connectorSecret(ctx, def)
-	if err != nil {
+	if errors.Is(err, errSecretUnreadable) {
 		return "", fmt.Errorf("connector %s is not usable: %w", def.ID, err)
 	}
-	tok, err := s.connectorFlow().Refresh(ctx, def, secret, string(refresh))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", def.ID, err)
 	}

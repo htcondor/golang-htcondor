@@ -359,6 +359,15 @@ spaces as RFC 6749 delimits them -- the spelling a provider's own
 documentation uses, so it can be pasted. `HTTP_API_OAUTH2_SCOPES` is
 read the same way.
 
+#### `HTTP_API_CONNECTOR_<instance>_TOKEN_FORMAT`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+How the provider's token endpoint shapes its answers. oauth2 (the
+default) is RFC 6749. tapis is the Tapis v3 Authenticator, which wraps
+its tokens in a result envelope; with it, the client credentials go in
+a Basic Authorization header.
+
 #### `HTTP_API_CONNECTOR_<instance>_TOKEN_URL`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
@@ -370,8 +379,24 @@ one.
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
 
-How a job fetches from this account, where the connector supports more
-than one way.
+How a job uses this account. spool (the default): this server fetches
+the files and spools them as job input, and no token leaves it.
+direct: the user's access token is stored in the credd under this
+connector's service name, for a transfer plugin or a GAHP to read; a
+user stores it with POST /api/v1/connect/<id>/credd, and while they
+keep using it this server replaces it before it expires.
+
+### `HTTP_API_CONNECTOR_CREDD_KEEPALIVE`
+
+**Duration.** Default `168h`. A change is installed by `condor_reconfig`.
+
+How long after a user last stored a direct connector's token in the
+credd this server keeps replacing it before it expires. A store
+request restarts the clock. The server also stops once the credd no
+longer holds the token, which is what the credd does for a user with
+no jobs, so this bounds the work for a user who keeps a job queued
+without storing again. Long, because an HPC pilot can wait in a batch
+queue for days.
 
 ### `HTTP_API_CONNECTOR_OUTPUT_SWEEP_INTERVAL`
 

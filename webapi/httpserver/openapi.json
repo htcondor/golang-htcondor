@@ -76,7 +76,18 @@
           "needs_consent": {"type": "boolean", "description": "A grant exists but the provider will no longer renew it, which is a different thing from never having connected and wants a different sentence in a UI. NOTE that the listing does not currently set this: finding it out means asking the provider to refresh, which only GET /connect/{connector}/token does."},
           "last_used_at": {"type": "string", "format": "date-time", "description": "When a token was last obtained from this grant. Absent if never."},
           "connect_url": {"type": "string", "description": "The fixed entry point. It carries NO AUTHORITY and is safe to print in a tool result, a log or documentation: without an authenticated browser session it yields a login redirect rather than a credential."},
-          "transfer": {"type": "string", "enum": ["spool", "direct"], "description": "spool: the access point fetches the file into the job's spool on the way through. direct: the execute node fetches it itself."}
+          "transfer": {"type": "string", "enum": ["spool", "direct"], "description": "spool: the access point fetches the file into the job's spool on the way through. direct: the execute node fetches it itself."},
+          "credd_service": {"type": "string", "example": "webapi-site-tacc", "description": "For a direct connector, the credd service its token is stored under; what a job names to use it."},
+          "provider_subject": {"type": "string", "description": "Who the provider says the connected account is, where it says. A label for display."}
+        }
+      },
+      "ConnectorCreddStatus": {
+        "type": "object",
+        "properties": {
+          "connector": {"type": "string"},
+          "service": {"type": "string", "example": "webapi-site-tacc", "description": "The credd service name."},
+          "stored": {"type": "boolean"},
+          "expires_at": {"type": "string", "format": "date-time", "description": "When the stored access token expires."}
         }
       },
       "UtilDistribution": {
@@ -1983,6 +1994,43 @@
           "501": {"description": "The connector is of a kind that holds no token here (credd or vault)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "502": {"description": "The provider could not be reached to refresh", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "503": {"description": "No credential store is configured, or the connector's client secret could not be read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/connect/{connector}/credd": {
+      "get": {
+        "summary": "Whether your token for a direct connector is in the credd",
+        "operationId": "connectorCreddStatus",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
+        "security": [{"sessionCookie": []}],
+        "responses": {
+          "200": {"description": "Status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}},
+          "409": {"description": "The connector is not direct", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "501": {"description": "Multi-AP mode", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "summary": "Store a fresh access token in the credd",
+        "description": "Refreshes your grant and stores the access token, as you, under the connector's credd service, in the credmon .use form with NeedRefresh false. Only the access token goes to the credd; the refresh token and the client secret stay in this server. While you keep using it the server replaces it past its half-life, until the credd drops it, HTTP_API_CONNECTOR_CREDD_KEEPALIVE passes, or you leave the connector's groups. The token is not in the response.",
+        "operationId": "connectorCreddStore",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
+        "security": [{"sessionCookie": []}],
+        "responses": {
+          "200": {"description": "Stored", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}},
+          "403": {"description": "Not available to your groups", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "The connector is not direct, or you have not connected it, or the grant wants consent again (the body then carries connect_url)", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "501": {"description": "Multi-AP mode", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "502": {"description": "The provider or the credd failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "The credd is not available", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "delete": {
+        "summary": "Remove your token from the credd",
+        "operationId": "connectorCreddDelete",
+        "parameters": [{"name": "connector", "in": "path", "required": true, "schema": {"type": "string"}, "example": "site:tacc"}],
+        "security": [{"sessionCookie": []}],
+        "responses": {
+          "200": {"description": "Removed, or there was none", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConnectorCreddStatus"}}}}
         }
       }
     },

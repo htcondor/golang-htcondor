@@ -415,6 +415,35 @@ func (s *Store) RefreshToken(ctx context.Context, subject string, id ID) ([]byte
 	return s.open(data, dek)
 }
 
+// Refreshed records a successful refresh of one grant, and stores the
+// refresh token the provider issued with it when there was one (empty
+// newRefreshToken keeps the stored token).
+//
+// Not PutCredential, which is for a new grant and resets obtained_at.
+// A grant that is refreshed is the same grant.
+func (s *Store) Refreshed(ctx context.Context, subject string, id ID, newRefreshToken []byte) error {
+	if !s.ready() {
+		return nil
+	}
+	now := s.clock()
+	if len(newRefreshToken) == 0 {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE connector_credentials SET last_refreshed_at = ? WHERE subject = ? AND connector = ?`,
+			now, subject, id.String())
+		return err
+	}
+	data, dek, err := s.seal(newRefreshToken)
+	if err != nil {
+		return fmt.Errorf("seal the refresh token: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE connector_credentials
+		SET refresh_token = ?, refresh_token_dek = ?, last_refreshed_at = ?
+		WHERE subject = ? AND connector = ?`,
+		data, dek, now, subject, id.String())
+	return err
+}
+
 // MarkUsed records that a credential was handed to a job or the Picker.
 //
 // What makes it possible to tell a user their connection needs renewing

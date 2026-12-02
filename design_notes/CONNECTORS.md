@@ -418,6 +418,14 @@ Telling those apart matters: a revoked grant needs the user, and
 retrying it forever is how a provider starts rate-limiting the whole
 server.
 
+**Built for direct connectors (2026-12):** the user stores the access
+token with `POST /api/v1/connect/{id}/credd`, and a timer replaces it
+past its half-life while the credd still holds it and the user stored
+one within `HTTP_API_CONNECTOR_CREDD_KEEPALIVE`. The credd's own sweep
+of a user with no jobs is what ends it. Only the access token goes to
+the credd: the user can read their own credd entries back, and the
+refresh token is only useful with the client secret, which stays here.
+
 **Credentials reach the credd at submit time, not on a timer.** Pushing
 on every refresh would write credentials for every user whose connector
 exists, including those with nothing in the queue. Submit-time push

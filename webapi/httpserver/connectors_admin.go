@@ -447,6 +447,9 @@ func (s *Handler) adminTestConnector(w http.ResponseWriter, r *http.Request, id 
 	if _, err := s.connectorSecret(r.Context(), def); err != nil {
 		problems = append(problems, fmt.Sprintf("the client secret could not be read: %v", err))
 	}
+	if !def.TokenFormat.Valid() {
+		problems = append(problems, fmt.Sprintf("token format %q is not oauth2 or tapis", def.TokenFormat))
+	}
 	if def.Kind == connectors.KindOAuth2 && def.Transfer == connectors.TransferDirect {
 		if b, ok := connectors.Lookup(def.ID); ok && b.TransferMethod == "" {
 			problems = append(problems, fmt.Sprintf(

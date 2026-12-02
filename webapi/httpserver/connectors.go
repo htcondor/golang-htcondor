@@ -28,6 +28,7 @@ func (s *Handler) newConnectors(params *config.Config) {
 	s.connectorStored = connectors.NewStore(s.db, s.sealer)
 	s.connectorFlows = connectors.NewFlow()
 	s.connectorOutputSweepInterval = s.outputSweepIntervalFor(params)
+	s.setCreddKeepalive(params)
 }
 
 // outputSweepIntervalFor reads HTTP_API_CONNECTOR_OUTPUT_SWEEP_INTERVAL.
@@ -105,6 +106,7 @@ func connectorConfigFor(params *config.Config) *connectors.ConfigSource {
 // could see that edit either.
 func (s *Handler) SetConnectorConfig(params *config.Config) {
 	s.connectorConfig = connectorConfigFor(params)
+	s.setCreddKeepalive(params)
 	if dups := connectors.MacroCollision(s.connectorConfig.IDs()); len(dups) > 0 {
 		for macro, ids := range dups {
 			s.logger.Error(logging.DestinationHTTP,

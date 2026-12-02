@@ -504,6 +504,11 @@ type Handler struct {
 	// connectorFlows remembers authorizations in flight, bound to the
 	// session that began each one.
 	connectorFlows *connectors.Flow
+	// connectorGrantLocks serializes refreshes of one user's grant.
+	connectorGrantLocks connectorLocks
+	// connectorCreddKeepalive is HTTP_API_CONNECTOR_CREDD_KEEPALIVE as
+	// a time.Duration; see setCreddKeepalive.
+	connectorCreddKeepalive atomic.Int64
 	// connectorDriveBaseURL overrides the Drive API root. Empty means
 	// the real one; a test points it at a stand-in.
 	connectorDriveBaseURL string
@@ -3604,6 +3609,10 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// a mirror makes a change stream available.
 	h.startConnectorOutputSweeper(h.ctx)
 	h.startConnectorOutputNudge(h.ctx)
+
+	// Keep direct connectors' tokens in the credd ahead of expiry for
+	// users still using them.
+	h.startConnectorCreddRefresher(h.ctx)
 
 	// Start periodic ping goroutine if enabled
 	if h.pingInterval > 0 {
