@@ -757,6 +757,37 @@ which starts the same thing.
 
 Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+### `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`
+
+**Whole number.** Unset allows up to seven days (604800 seconds). Changing it needs a restart.
+
+The longest, in whole seconds, an IDTOKEN minted into a job's input
+sandbox may be valid. A request for longer is refused rather than
+shortened. A pilot can wait in a batch queue for days before it
+starts, so this wants to cover that wait. A value that is not a
+positive whole number is reported and the default applies.
+
+See [An IDTOKEN in a job's
+sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
+
+### `HTTP_API_JOB_IDTOKEN_SCOPES`
+
+**List, separated by commas or spaces.** Unset disables the feature, and a request for a token is refused. Changing it needs a restart.
+
+The HTCondor authorization levels an IDTOKEN minted into a job's input
+sandbox may carry, separated by commas or whitespace, e.g. "READ,
+ADVERTISE_STARTD, ADVERTISE_MASTER" for a pilot startd reporting to
+this access point. A request names the levels it wants, and each must
+be in this list and held by the credential the request was made with.
+Only READ, WRITE, ADVERTISE_MASTER, ADVERTISE_STARTD and
+ADVERTISE_SCHEDD may be listed; any other entry is reported and
+ignored. The token is the user's own, readable by them in the job's
+spool, so this is what they could get from condor_token_fetch, bounded
+by this list.
+
+See [An IDTOKEN in a job's
+sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
+
 ### `HTTP_API_JOB_ID_CODEC`
 
 **String.** Unset uses "at". Changing it needs a restart.

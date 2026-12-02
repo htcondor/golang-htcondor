@@ -36,7 +36,11 @@ Submitting and the sandbox:
   those names and silently drops anything else in the tar.**
 - `PUT /api/v1/jobs/{id}/input` — upload the sandbox as a tar. A bare
   cluster id spools every proc of the cluster still waiting.
-- `POST /api/v1/jobs/{id}/input/multipart` — the same as form-data.
+- `POST /api/v1/jobs/{id}/input/multipart` — the same as form-data. An
+  `htcondor_idtoken` field asks the server to mint an IDTOKEN for the
+  caller into the sandbox, for a pilot that authenticates back to the
+  access point; see
+  [An IDTOKEN in a job's sandbox](../operator/auth.md#an-idtoken-in-a-jobs-sandbox).
 - `POST /api/v1/jobs/dag` — submit a DAGMan workflow. Its sandbox is
   written once, so everything the workflow will ever need goes in this
   one call.

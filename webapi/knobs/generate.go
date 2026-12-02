@@ -550,6 +550,7 @@ var initialisms = map[string]string{
 	"GITHUB":   "GitHub", // two words the service spells as one
 	"ID":       "ID",
 	"IDP":      "IDP",
+	"IDTOKEN":  "IDToken", // HTCondor's token type, one word in its configuration
 	"KEK":      "KEK",
 	"LLM":      "LLM",
 	"MB":       "MB",
