@@ -84,6 +84,11 @@ type Handler struct {
 	scheddName       string       // Schedd name for discovery
 	scheddDiscovered bool         // Whether schedd address was discovered from collector
 	scheddHost       string       // SCHEDD_HOST, consulted when no address/name is configured
+	// scheddNameQuery reads the schedd's ad for the Name /api/v1/whoami
+	// reports; nil without a collector or in multi-AP mode. See
+	// accessPointName.
+	scheddNameQuery adQueryFunc
+	scheddNames     scheddNameCache
 	// scheddAddrSetAt is the timestamp at which h.schedd was last replaced
 	// with a new address (initial discovery, manual UpdateSchedd, or an
 	// updater tick that found a different address). It does NOT update on
@@ -1839,6 +1844,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		schedd:                    schedd,
 		scheddName:                cfg.ScheddName,
 		scheddHost:                cfg.ScheddHost,
+		scheddNameQuery:           singleAPQuery(multi, cfg.Collector),
 		scheddDiscovered:          scheddDiscovered,
 		scheddAddrSetAt:           now,
 		scheddAddrLastConfirmedAt: now,

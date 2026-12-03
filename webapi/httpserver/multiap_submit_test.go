@@ -323,12 +323,19 @@ func TestMultiAPReportsTheAssignment(t *testing.T) {
 
 	rec = doAlice(t, s.srv, http.MethodGet, "/api/v1/whoami", "")
 	var who WhoAmIResponse
-	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Assignment == nil || who.Assignment.Schedd != ap2 {
+	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Assignment == nil || who.Assignment.Schedd != ap2 ||
+		who.Schedd != ap2 {
 		t.Errorf("whoami = %s", rec.Body.String())
 	}
 	rec = doAs(t, s.srv, "carol", http.MethodGet, "/api/v1/whoami")
-	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Assignment == nil || who.Assignment.Reason != apassign.ReasonNoAssignment {
+	var unassigned map[string]json.RawMessage
+	who = WhoAmIResponse{}
+	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Assignment == nil || who.Assignment.Reason != apassign.ReasonNoAssignment ||
+		json.Unmarshal(rec.Body.Bytes(), &unassigned) != nil {
 		t.Errorf("whoami for an unassigned user = %s", rec.Body.String())
+	}
+	if _, ok := unassigned["schedd"]; ok {
+		t.Errorf("whoami for an unassigned user names a schedd: %s", rec.Body.String())
 	}
 }
 
