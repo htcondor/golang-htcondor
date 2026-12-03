@@ -585,6 +585,23 @@
           "user": {
             "type": "string",
             "description": "The authenticated username (only present if authenticated is true)"
+          },
+          "schedd": {
+            "type": "string",
+            "description": "The access point (schedd Name, as the collector advertises it) this server submits the caller's new jobs to: the server's schedd, or in multi-AP mode the caller's home AP. Absent when not authenticated, when a multi-AP caller has no assignment, and when the server cannot tell its schedd's Name.",
+            "example": "ap2001.chtc.wisc.edu"
+          },
+          "assignment": {
+            "type": "object",
+            "description": "Multi-AP mode only: where the caller's new work goes, or why it cannot be submitted",
+            "properties": {
+              "schedd": {"type": "string"},
+              "alternates": {"type": "array", "items": {"type": "string"}},
+              "source": {"type": "string"},
+              "stale": {"type": "boolean"},
+              "error": {"type": "string"},
+              "reason": {"type": "string"}
+            }
           }
         }
       },

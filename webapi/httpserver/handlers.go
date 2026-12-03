@@ -3670,6 +3670,11 @@ func (s *Handler) handleJobOutputFile(w http.ResponseWriter, r *http.Request, cl
 type WhoAmIResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	User          string `json:"user,omitempty"` // Omit if not authenticated
+	// Schedd is the access point (schedd Name, as the collector
+	// advertises it) this server submits the caller's new jobs to: the
+	// server's schedd, or in multi-AP mode the caller's home AP. Empty
+	// when that is unknown, and for an unauthenticated caller.
+	Schedd string `json:"schedd,omitempty"`
 	// Assignment is where the caller's new work goes (multi-AP mode).
 	Assignment *APAssignmentInfo `json:"assignment,omitempty"`
 }
@@ -3700,10 +3705,17 @@ func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 		Authenticated: username != "",
 		User:          username,
 	}
-	if s.multi != nil && username != "" {
+	switch {
+	case username == "":
+	case s.multi != nil:
 		if user, err := s.multi.svc.UserFor(username); err == nil {
 			response.Assignment = s.assignmentInfo(ctx, s.jobAssignRequest(ctx, r, user))
+			if response.Assignment != nil {
+				response.Schedd = response.Assignment.Schedd
+			}
 		}
+	default:
+		response.Schedd = s.accessPointName()
 	}
 
 	s.writeJSON(w, http.StatusOK, response)
