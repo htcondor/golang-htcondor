@@ -448,8 +448,14 @@ func (s *Handler) openBundleSource(r *http.Request) (siteAppBundleSource, int, e
 	if err != nil {
 		return siteAppBundleSource{}, http.StatusBadRequest, err
 	}
+	return fetchGitHubBundle(r.Context(), src)
+}
 
-	ctx := r.Context()
+// fetchGitHubBundle resolves a release, picks its bundle, reads the
+// checksum beside it and opens the bundle for reading. Shared by a
+// fresh install and an upgrade, so both verify the same way. The
+// returned status is the one to answer with on error.
+func fetchGitHubBundle(ctx context.Context, src githubSource) (siteAppBundleSource, int, error) {
 	client := newGitHubClient()
 
 	rel, err := resolveGitHubRelease(ctx, client, src)

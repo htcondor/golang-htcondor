@@ -171,6 +171,13 @@ func (s *Handler) handleAdminSiteApps(w http.ResponseWriter, r *http.Request) {
 		}
 		s.adminSiteAppHistory(w, r, strings.TrimSuffix(rest, "/history"))
 		return
+	case strings.HasSuffix(rest, "/upgrade"):
+		if r.Method != http.MethodPost {
+			s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+		s.adminUpgradeSiteApp(w, r, strings.TrimSuffix(rest, "/upgrade"))
+		return
 	case strings.HasSuffix(rest, "/config"):
 		id := strings.TrimSuffix(rest, "/config")
 		switch r.Method {
@@ -365,6 +372,10 @@ func (s *Handler) adminUploadSiteApp(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
+		if errors.Is(err, errBundleUnloadable) {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		s.writeError(w, http.StatusInternalServerError, "Could not store the bundle")
 		return
 	}
@@ -404,6 +415,10 @@ func (s *Handler) adminUploadSiteApp(w http.ResponseWriter, r *http.Request) {
 // errBundleDigestMismatch is returned when the bytes that arrived are
 // not the ones the checksum names.
 var errBundleDigestMismatch = errors.New("bundle does not match its checksum")
+
+// errBundleUnloadable is returned when the bytes are not a bundle the
+// loader can serve.
+var errBundleUnloadable = errors.New("bundle cannot be served")
 
 // writeUploadedBundle stores the bundle as <id>.zip, atomically.
 //
@@ -460,6 +475,15 @@ func (s *Handler) writeUploadedBundle(id string, src io.Reader, expect string) (
 			errBundleDigestMismatch, digest, expect)
 		return "", 0, err
 	}
+	// Opened the way the loader will open it, before it replaces
+	// anything: a bundle that cannot load would otherwise withdraw the
+	// app it was meant to replace.
+	b, openErr := siteapps.OpenBundle(tmpName, "")
+	if openErr != nil {
+		err = fmt.Errorf("%w: %w", errBundleUnloadable, openErr)
+		return "", 0, err
+	}
+	_ = b.Close()
 	target, err := bundlePath(dir, id)
 	if err != nil {
 		return "", 0, err

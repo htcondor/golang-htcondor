@@ -1442,6 +1442,7 @@ export default function AdminSiteAppsPage() {
                   app={a}
                   open={open === a.id}
                   uploadAllowed={data.upload_allowed}
+                  githubAllowed={data.github_allowed ?? false}
                   onToggle={() => setOpen(open === a.id ? null : a.id)}
                   onWithdraw={() => withdraw.mutate(a.id)}
                 />
@@ -1477,7 +1478,8 @@ export default function AdminSiteAppsPage() {
 }
 
 /**
- * "There is a newer release" for an app installed from one.
+ * "There is a newer release" for an app installed from one, and the
+ * button that installs it.
  *
  * Asked of GitHub by the browser. The access point is not made to poll
  * every repository it ever installed from -- that would be a standing
@@ -1488,8 +1490,15 @@ export default function AdminSiteAppsPage() {
  * Silent on every failure. A rate-limited or unreachable GitHub means
  * no badge; it must not put an error on a page that is otherwise
  * correct.
+ *
+ * The upgrade itself runs on the server, which fetches the same asset
+ * from the same repository at the tag shown here, checks it as it
+ * would a fresh install, and keeps the app's id and settings. The tag
+ * is sent rather than "latest" so that what is installed is what was
+ * confirmed.
  */
-function UpdateBadge({ app }: { app: AdminSiteApp }) {
+function UpdateBadge({ app, canUpgrade }: { app: AdminSiteApp; canUpgrade: boolean }) {
+  const qc = useQueryClient();
   const repo = app.source?.repo;
   const { data } = useQuery({
     queryKey: ['site-app-release', repo],
@@ -1501,18 +1510,59 @@ function UpdateBadge({ app }: { app: AdminSiteApp }) {
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
+  const upgrade = useMutation({
+    mutationFn: (tag: string) => api.admin.upgradeSiteApp(app.id, tag),
+    onSuccess: (d) => qc.setQueryData(['admin', 'site-apps'], d),
+  });
+  // The listing that came back carries the new release, so the badge
+  // below has nothing left to say; this says the upgrade took.
+  if (upgrade.isSuccess) {
+    return (
+      <div
+        role="status"
+        data-testid={`upgraded-${app.id}`}
+        className="mt-0.5 text-xs text-green-700"
+      >
+        Upgraded to {upgrade.variables}
+      </div>
+    );
+  }
   if (!repo || !data || !releaseDiffers(app.source?.ref, data.tag)) return null;
   return (
-    <a
-      href={data.url}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(e) => e.stopPropagation()}
-      data-testid={`update-${app.id}`}
-      className="mt-0.5 inline-block rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-900 hover:bg-amber-100"
-    >
-      {data.tag} is the current release
-    </a>
+    <div className="mt-0.5 space-y-0.5" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-wrap items-center gap-1">
+        <a
+          href={data.url}
+          target="_blank"
+          rel="noreferrer"
+          data-testid={`update-${app.id}`}
+          className="inline-block rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-900 hover:bg-amber-100"
+        >
+          {data.tag} is the current release
+        </a>
+        {canUpgrade ? (
+          <span data-testid={`upgrade-${app.id}`}>
+            <ConfirmButton
+              label={`Upgrade to ${data.tag}`}
+              confirmLabel={`Install ${data.tag}`}
+              compact
+              pending={upgrade.isPending}
+              onConfirm={() => upgrade.mutate(data.tag)}
+            />
+          </span>
+        ) : null}
+      </div>
+      {upgrade.isPending ? (
+        <div role="status" data-testid={`upgrading-${app.id}`} className="text-xs text-gray-500">
+          Installing {upgrade.variables}…
+        </div>
+      ) : null}
+      {upgrade.isError ? (
+        <div role="alert" data-testid={`upgrade-error-${app.id}`} className="text-xs text-red-600">
+          {upgrade.error.message}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1521,12 +1571,14 @@ function AppRows({
   app: a,
   open,
   uploadAllowed,
+  githubAllowed,
   onToggle,
   onWithdraw,
 }: {
   app: AdminSiteApp;
   open: boolean;
   uploadAllowed: boolean;
+  githubAllowed: boolean;
   onToggle: () => void;
   onWithdraw: () => void;
 }) {
@@ -1575,7 +1627,7 @@ function AppRows({
               {a.source.ref ? ` at ${a.source.ref}` : ''}
             </div>
           ) : null}
-          <UpdateBadge app={a} />
+          <UpdateBadge app={a} canUpgrade={a.managed && uploadAllowed && githubAllowed} />
         </td>
         <td className={TD}>
           {visibleTo(a.groups)}

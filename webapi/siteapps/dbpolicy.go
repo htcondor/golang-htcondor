@@ -271,6 +271,32 @@ func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 	return nil
 }
 
+// SetBundle records a new bundle for an app already uploaded, leaving
+// its policy as it is. It writes UploadedBy, UploadedAt, Digest,
+// SizeBytes and the three Source fields of u and nothing else, so a
+// settings change made while a release was downloading is not undone.
+// Reports false, and writes nothing, when there is no row for the app.
+func (s *UploadStore) SetBundle(ctx context.Context, u Upload) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, fmt.Errorf("no database is configured to record uploaded apps")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE site_app_uploads SET
+			uploaded_by = ?, uploaded_at = ?, digest = ?, size_bytes = ?,
+			source_repo = ?, source_ref = ?, source_asset = ?
+		 WHERE app_id = ?`,
+		u.UploadedBy, u.UploadedAt.Unix(), u.Digest, u.SizeBytes,
+		u.SourceRepo, u.SourceRef, u.SourceAsset, u.AppID)
+	if err != nil {
+		return false, fmt.Errorf("record bundle of uploaded app %q: %w", u.AppID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("record bundle of uploaded app %q: %w", u.AppID, err)
+	}
+	return n > 0, nil
+}
+
 // Get returns one uploaded app's record, and whether there is one.
 //
 // A row apiece rather than List plus a scan by the caller: the config
