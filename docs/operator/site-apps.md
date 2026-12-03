@@ -227,6 +227,15 @@ pinned an older tag on purpose is told what is current and decides for
 itself. That check is made by the browser that is looking at the page,
 so the access point does not poll GitHub on a schedule.
 
+Beside that mark is **Upgrade to** the current tag. After you confirm,
+the server fetches the asset with the same name from the same
+repository at that tag, checks it against its `.sha256` as an install
+does, and swaps it in under the same id. The app's groups, home flag,
+name, description and icon are kept. A bundle that fails its checksum
+or does not load is refused, and the installed release goes on being
+served. A release that no longer carries an asset of that name is
+refused too; publish it with **Replace an app** and name the asset.
+
 Set `HTTP_API_SITE_APPS_GITHUB = false` to leave this out, on an access
 point with no route to the internet. Attaching a file still works.
 

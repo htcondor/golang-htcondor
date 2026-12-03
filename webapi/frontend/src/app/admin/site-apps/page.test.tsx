@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type {
@@ -14,6 +14,7 @@ const listSiteApps = vi.fn();
 const siteAppHistory = vi.fn();
 const uploadSiteApp = vi.fn();
 const withdrawSiteApp = vi.fn();
+const upgradeSiteApp = vi.fn();
 const siteAppConfig = vi.fn();
 const setSiteAppConfig = vi.fn();
 
@@ -29,6 +30,7 @@ vi.mock('@/lib/api', async () => {
         siteAppHistory: (id: string) => siteAppHistory(id),
         uploadSiteApp: (f: FormData) => uploadSiteApp(f),
         withdrawSiteApp: (id: string) => withdrawSiteApp(id),
+        upgradeSiteApp: (id: string, ref: string) => upgradeSiteApp(id, ref),
         siteAppConfig: (id: string) => siteAppConfig(id),
         setSiteAppConfig: (id: string, settings: Record<string, string>) =>
           setSiteAppConfig(id, settings),
@@ -137,6 +139,7 @@ beforeEach(() => {
   siteAppHistory.mockReset();
   uploadSiteApp.mockReset();
   withdrawSiteApp.mockReset();
+  upgradeSiteApp.mockReset();
   siteAppConfig.mockReset();
   setSiteAppConfig.mockReset();
   siteAppConfig.mockResolvedValue(config());
@@ -1473,13 +1476,20 @@ describe('installing from a GitHub release', () => {
   });
 
   it('is quiet when the installed release is the current one', async () => {
-    releasesReturn('v0.1');
+    const asked = stubGitHub({
+      latest: { tag_name: 'v0.1', html_url: 'https://github.com/o/r/releases/tag/v0.1' },
+    });
     listSiteApps.mockResolvedValue(
       listing({ upload_allowed: true, github_allowed: true, apps: [installed] }),
     );
     renderPage();
     await screen.findByTestId('source-demos');
-    await waitFor(() => expect(screen.queryByTestId('update-demos')).toBeNull());
+    // Asked and answered, so the absence below is the answer rather
+    // than a question still in flight.
+    await waitFor(() => expect(asked.some((u) => u.includes('/releases/latest'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('update-demos')).toBeNull();
+    expect(screen.queryByTestId('upgrade-demos')).toBeNull();
   });
 
   it('shows no badge for an app that was uploaded as a file', async () => {
@@ -1493,5 +1503,96 @@ describe('installing from a GitHub release', () => {
     await screen.findByTestId('app-byhand');
     expect(screen.queryByTestId('update-byhand')).toBeNull();
     expect(screen.queryByTestId('source-byhand')).toBeNull();
+  });
+
+  it('upgrades to the current release after a confirmation', async () => {
+    releasesReturn('v0.3');
+    const upgraded = {
+      ...installed,
+      version: '0.3',
+      digest: 'ffff0000eeee1111',
+      source: { ...installed.source!, ref: 'v0.3' },
+    };
+    let finish: (d: AdminSiteApps) => void = () => {};
+    upgradeSiteApp.mockReturnValue(new Promise<AdminSiteApps>((r) => (finish = r)));
+    listSiteApps.mockResolvedValue(
+      listing({ upload_allowed: true, github_allowed: true, apps: [installed] }),
+    );
+    renderPage();
+    const upgrade = await screen.findByTestId('upgrade-demos');
+    // The release notes stay one click away.
+    expect(screen.getByTestId('update-demos')).toHaveAttribute(
+      'href',
+      'https://github.com/o/r/releases/tag/v0.3',
+    );
+
+    // The first click only arms it, and does not open the row.
+    fireEvent.click(within(upgrade).getByRole('button', { name: 'Upgrade to v0.3' }));
+    expect(upgradeSiteApp).not.toHaveBeenCalled();
+    expect(screen.getByTestId('app-demos')).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(within(upgrade).getByRole('button', { name: 'Install v0.3' }));
+    await waitFor(() => expect(upgradeSiteApp).toHaveBeenCalledWith('demos', 'v0.3'));
+    expect(screen.getByTestId('app-demos')).toHaveAttribute('aria-expanded', 'false');
+    expect(await screen.findByTestId('upgrading-demos')).toHaveTextContent('Installing v0.3');
+
+    finish(listing({ upload_allowed: true, github_allowed: true, apps: [upgraded] }));
+    expect(await screen.findByTestId('upgraded-demos')).toHaveTextContent('Upgraded to v0.3');
+    // The row is the server's answer: the new release, and no badge.
+    expect(screen.getByTestId('source-demos')).toHaveTextContent('at v0.3');
+    expect(screen.getByTestId('app-demos')).toHaveTextContent('0.3');
+    expect(screen.queryByTestId('update-demos')).toBeNull();
+    expect(screen.queryByTestId('upgrading-demos')).toBeNull();
+  });
+
+  it('shows the server\'s refusal and keeps the offer open', async () => {
+    releasesReturn('v0.3');
+    upgradeSiteApp.mockRejectedValue(new Error('release v0.3 has no asset named demos.zip'));
+    listSiteApps.mockResolvedValue(
+      listing({ upload_allowed: true, github_allowed: true, apps: [installed] }),
+    );
+    renderPage();
+    const upgrade = await screen.findByTestId('upgrade-demos');
+    fireEvent.click(within(upgrade).getByRole('button', { name: 'Upgrade to v0.3' }));
+    fireEvent.click(within(upgrade).getByRole('button', { name: 'Install v0.3' }));
+    const err = await screen.findByTestId('upgrade-error-demos');
+    expect(err).toHaveTextContent('has no asset named demos.zip');
+    // Selecting the message to copy it does not fold the row open.
+    fireEvent.click(err);
+    expect(screen.getByTestId('app-demos')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('source-demos')).toHaveTextContent('at v0.1');
+    expect(screen.getByTestId('update-demos')).toBeInTheDocument();
+    expect(screen.queryByTestId('upgraded-demos')).toBeNull();
+  });
+
+  it('offers no upgrade where the server would refuse one', async () => {
+    // The release notes are still worth a link; the button is not.
+    releasesReturn('v0.3');
+    const configured = { ...installed, id: 'configured', managed: false, url: '/site/configured/' };
+    for (const over of [
+      { upload_allowed: true, github_allowed: false, apps: [installed] },
+      { upload_allowed: false, github_allowed: true, apps: [installed] },
+      { upload_allowed: true, github_allowed: true, apps: [configured] },
+    ]) {
+      listSiteApps.mockResolvedValue(listing(over));
+      const { unmount } = renderPage();
+      const id = over.apps[0].id;
+      expect(await screen.findByTestId(`update-${id}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`upgrade-${id}`)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('offers no upgrade when GitHub cannot be reached', async () => {
+    stubGitHub({ status: 403 });
+    listSiteApps.mockResolvedValue(
+      listing({ upload_allowed: true, github_allowed: true, apps: [installed] }),
+    );
+    renderPage();
+    await screen.findByTestId('source-demos');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('update-demos')).toBeNull();
+    expect(screen.queryByTestId('upgrade-demos')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

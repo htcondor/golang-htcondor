@@ -3378,6 +3378,16 @@ export const api = {
       fetchJSON(`${BASE}/admin/site-apps/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
+    // Installs another release of an app that was installed from one:
+    // the same repository and asset at `ref`, keeping the app's id and
+    // settings. The server downloads and verifies it. Returns the
+    // listing after the new bundle is published.
+    upgradeSiteApp: (id: string, ref: string): Promise<AdminSiteApps> =>
+      fetchJSON(`${BASE}/admin/site-apps/${encodeURIComponent(id)}/upgrade`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ref }),
+      }),
     // An app's settings as configuration parameters, and whether this
     // server will accept a change to them.
     siteAppConfig: (id: string): Promise<AdminSiteAppConfig> =>
