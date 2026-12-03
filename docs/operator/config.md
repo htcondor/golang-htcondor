@@ -323,6 +323,17 @@ naming it -- so check a new connector with the admin test rather than
 waiting for a user to find it. Holds or names a credential: keep it
 readable only by the account the server runs as.
 
+#### `HTTP_API_CONNECTOR_<instance>_CREDD`
+
+**Boolean.** Default `false`. A change is installed by `condor_reconfig`.
+
+Whether users may keep this account's access token in their credd,
+under this connector's service name, for a GAHP or a transfer plugin
+to read. A user stores it with POST /api/v1/connect/<id>/credd; while
+they keep using it, this server replaces it before it expires. A job
+that names the service in use_oauth_services gets the token on its
+execute point.
+
 #### `HTTP_API_CONNECTOR_<instance>_ENABLED`
 
 **Boolean.** Default `true`. A change is installed by `condor_reconfig`.
@@ -379,12 +390,10 @@ one.
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
 
-How a job uses this account. spool (the default): this server fetches
-the files and spools them as job input, and no token leaves it.
-direct: the user's access token is stored in the credd under this
-connector's service name, for a transfer plugin or a GAHP to read; a
-user stores it with POST /api/v1/connect/<id>/credd, and while they
-keep using it this server replaces it before it expires.
+How files a job names from this account reach it. spool (the default):
+this server fetches them and spools them as job input, and no token
+leaves it. direct: the transfer plugin on the execute point fetches
+them with the user's token from the credd, which needs CREDD = true.
 
 ### `HTTP_API_CONNECTOR_CREDD_KEEPALIVE`
 

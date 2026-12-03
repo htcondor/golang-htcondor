@@ -46,6 +46,8 @@ type Stored struct {
 	Scopes           []string
 	Groups           []string
 	Transfer         Transfer
+	TokenFormat      TokenFormat
+	Credd            bool
 	Enabled          bool
 
 	CreatedAt time.Time
@@ -134,6 +136,9 @@ func (s *Store) PutConnector(ctx context.Context, c Stored, secret []byte) error
 	if !c.Transfer.Valid() {
 		return fmt.Errorf("connector %s: transfer %q is not spool or direct", c.ID, c.Transfer)
 	}
+	if !c.TokenFormat.Valid() {
+		return fmt.Errorf("connector %s: token format %q is not oauth2 or tapis", c.ID, c.TokenFormat)
+	}
 
 	now := s.clock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -149,8 +154,9 @@ func (s *Store) PutConnector(ctx context.Context, c Stored, secret []byte) error
 	// touches the column. See TestUpdateKeepsCreatedAt.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO connectors (id, kind, client_id, authorization_url, token_url,
-		                        scopes, groups, transfer, enabled, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)
+		                        scopes, groups, transfer, token_format, credd, enabled,
+		                        created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			kind = excluded.kind,
 			client_id = excluded.client_id,
@@ -159,11 +165,13 @@ func (s *Store) PutConnector(ctx context.Context, c Stored, secret []byte) error
 			scopes = excluded.scopes,
 			groups = excluded.groups,
 			transfer = excluded.transfer,
+			token_format = excluded.token_format,
+			credd = excluded.credd,
 			enabled = excluded.enabled,
 			updated_at = excluded.updated_at`,
 		c.ID.String(), string(c.Kind), c.ClientID, c.AuthorizationURL, c.TokenURL,
 		strings.Join(c.Scopes, ","), strings.Join(c.Groups, ","), string(c.Transfer),
-		c.Enabled, now, now); err != nil {
+		string(c.TokenFormat), c.Credd, c.Enabled, now, now); err != nil {
 		return err
 	}
 
@@ -236,7 +244,7 @@ const connectorSelect = `
 	SELECT id, kind, client_id,
 	       CASE WHEN client_secret IS NULL THEN 0 ELSE 1 END AS secret_set,
 	       secret_updated_at, authorization_url, token_url, scopes, groups,
-	       transfer, enabled, created_at, updated_at
+	       transfer, token_format, credd, enabled, created_at, updated_at
 	FROM connectors`
 
 func scanConnector(rows *sql.Rows) (Stored, error) {
@@ -246,12 +254,13 @@ func scanConnector(rows *sql.Rows) (Stored, error) {
 		scopes       string
 		groups       string
 		transfer     string
+		tokenFormat  string
 		secretSet    int
 		secretUpdate sql.NullTime
 	)
 	if err := rows.Scan(&idStr, &kind, &c.ClientID, &secretSet, &secretUpdate,
 		&c.AuthorizationURL, &c.TokenURL, &scopes, &groups, &transfer,
-		&c.Enabled, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		&tokenFormat, &c.Credd, &c.Enabled, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return Stored{}, err
 	}
 	id, err := ParseID(idStr)
@@ -263,6 +272,7 @@ func scanConnector(rows *sql.Rows) (Stored, error) {
 	c.Scopes = splitList(scopes)
 	c.Groups = splitList(groups)
 	c.Transfer = Transfer(transfer)
+	c.TokenFormat = TokenFormat(tokenFormat)
 	c.SecretSet = secretSet != 0
 	if secretUpdate.Valid {
 		c.SecretUpdatedAt = secretUpdate.Time

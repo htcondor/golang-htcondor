@@ -77,7 +77,7 @@
           "last_used_at": {"type": "string", "format": "date-time", "description": "When a token was last obtained from this grant. Absent if never."},
           "connect_url": {"type": "string", "description": "The fixed entry point. It carries NO AUTHORITY and is safe to print in a tool result, a log or documentation: without an authenticated browser session it yields a login redirect rather than a credential."},
           "transfer": {"type": "string", "enum": ["spool", "direct"], "description": "spool: the access point fetches the file into the job's spool on the way through. direct: the execute node fetches it itself."},
-          "credd_service": {"type": "string", "example": "webapi-site-tacc", "description": "For a direct connector, the credd service its token is stored under; what a job names to use it."},
+          "credd_service": {"type": "string", "example": "webapi-site-tacc", "description": "For a connector whose tokens may be kept in the credd, the credd service they are stored under; what a job names to use it."},
           "provider_subject": {"type": "string", "description": "Who the provider says the connected account is, where it says. A label for display."}
         }
       },

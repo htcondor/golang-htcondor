@@ -87,6 +87,8 @@ function row(over: Partial<AdminConnector> = {}): AdminConnector {
     groups: ['smith_lab'],
     scopes: [],
     transfer: 'spool',
+    token_format: '',
+    credd: false,
     client_id: '1234.apps.googleusercontent.com',
     secret_set: true,
     users: 0,
@@ -342,5 +344,123 @@ describe('the admin connectors form', () => {
     // No secret field was touched, so none is sent: an empty string would
     // clear the stored one.
     expect(saveConnector.mock.calls[0][0].client_secret).toBeUndefined();
+  });
+  // A Tapis tenant is a site connector with Tapis token responses whose
+  // tokens users keep in the credd. Both are settable here, and neither
+  // is tied to Transfer.
+  it('saves the token format and the credd switch', async () => {
+    await renderPage();
+    await waitFor(() => expect(screen.getByTestId('connector-namespace-site')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('connector-namespace-site'));
+    fireEvent.change(screen.getByTestId('connector-site-name'), { target: { value: 'tacc' } });
+    fireEvent.click(screen.getByTestId('connector-manual-toggle'));
+    fireEvent.change(screen.getByTestId('connector-auth-url'), {
+      target: { value: 'https://tacc.tapis.io/v3/oauth2/authorize' },
+    });
+    fireEvent.change(screen.getByTestId('connector-token-url'), {
+      target: { value: 'https://tacc.tapis.io/v3/oauth2/tokens' },
+    });
+    fireEvent.change(screen.getByTestId('connector-token-format'), { target: { value: 'tapis' } });
+    fireEvent.click(screen.getByTestId('connector-credd'));
+    fireEvent.change(screen.getByTestId('connector-client-id'), { target: { value: 'cid' } });
+    fireEvent.click(screen.getByTestId('connector-everyone'));
+    fireEvent.click(screen.getByTestId('connector-save'));
+
+    await waitFor(() => expect(saveConnector).toHaveBeenCalled());
+    expect(saveConnector.mock.calls[0][0]).toMatchObject({
+      id: 'site:tacc',
+      token_format: 'tapis',
+      credd: true,
+      transfer: 'spool',
+      authorization_url: 'https://tacc.tapis.io/v3/oauth2/authorize',
+      token_url: 'https://tacc.tapis.io/v3/oauth2/tokens',
+    });
+  });
+
+  // Direct transfer is a plugin reading the token from the credd, so
+  // choosing it turns the credd on and holds it there.
+  it('keeps tokens in the credd when transfer is direct', async () => {
+    await renderPage();
+    await waitFor(() => expect(screen.getByTestId('connector-builtin')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('connector-builtin'), {
+      target: { value: 'builtin:gdrive' },
+    });
+    const credd = () => screen.getByTestId('connector-credd') as HTMLInputElement;
+    expect(credd().checked).toBe(false);
+    fireEvent.change(screen.getByTestId('connector-transfer'), { target: { value: 'direct' } });
+    expect(credd().checked).toBe(true);
+    expect(credd().disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId('connector-everyone'));
+    fireEvent.click(screen.getByTestId('connector-save'));
+    await waitFor(() => expect(saveConnector).toHaveBeenCalled());
+    expect(saveConnector.mock.calls[0][0]).toMatchObject({ transfer: 'direct', credd: true });
+  });
+
+  // A disabled Save with no reason reads as a page ignoring the click.
+  it('says why Save is disabled', async () => {
+    await renderPage();
+    await waitFor(() => expect(screen.getByTestId('connector-namespace-site')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('connector-namespace-site'));
+    expect(screen.getByTestId('connector-save-blocked').textContent).toContain('Name the connector');
+
+    fireEvent.change(screen.getByTestId('connector-site-name'), { target: { value: 'tacc' } });
+    expect(screen.getByTestId('connector-save-blocked').textContent).toContain('who may connect');
+
+    fireEvent.click(screen.getByTestId('connector-everyone'));
+    expect(screen.queryByTestId('connector-save-blocked')).toBeNull();
+  });
+
+  // A save that worked used to leave the new-connector form exactly as it
+  // was, which looked like nothing had happened.
+  it('confirms a save and empties the form', async () => {
+    saveConnector.mockResolvedValue({ id: 'site:tacc', saved: true });
+    await renderPage();
+    await waitFor(() => expect(screen.getByTestId('connector-namespace-site')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('connector-namespace-site'));
+    fireEvent.change(screen.getByTestId('connector-site-name'), { target: { value: 'tacc' } });
+    fireEvent.change(screen.getByTestId('connector-client-id'), { target: { value: 'cid' } });
+    fireEvent.click(screen.getByTestId('connector-everyone'));
+    fireEvent.click(screen.getByTestId('connector-save'));
+
+    await waitFor(() => expect(screen.getByTestId('connector-saved').textContent).toContain('site:tacc'));
+    expect((screen.getByTestId('connector-client-id') as HTMLInputElement).value).toBe('');
+  });
+
+  // A site connector being edited starts from its stored endpoints, token
+  // format and credd switch, and saves them back rather than blanks.
+  it('loads a site connector\'s endpoints and settings when editing', async () => {
+    listConnectors.mockResolvedValue([
+      row({
+        id: 'site:tacc',
+        client_id: 'cid',
+        groups: ['*'],
+        token_format: 'tapis',
+        credd: true,
+        authorization_url: 'https://tacc.tapis.io/v3/oauth2/authorize',
+        token_url: 'https://tacc.tapis.io/v3/oauth2/tokens',
+      }),
+    ]);
+    await renderPage();
+    await waitFor(() => expect(screen.getByTestId('connector-site:tacc')).toBeTruthy());
+    fireEvent.click(screen.getByText('Edit'));
+
+    await waitFor(() =>
+      expect((screen.getByTestId('connector-token-url') as HTMLInputElement).value).toBe(
+        'https://tacc.tapis.io/v3/oauth2/tokens',
+      ),
+    );
+    expect((screen.getByTestId('connector-token-format') as HTMLSelectElement).value).toBe('tapis');
+    expect((screen.getByTestId('connector-credd') as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('connector-save'));
+    await waitFor(() => expect(saveConnector).toHaveBeenCalled());
+    expect(saveConnector.mock.calls[0][0]).toMatchObject({
+      id: 'site:tacc',
+      token_format: 'tapis',
+      credd: true,
+      authorization_url: 'https://tacc.tapis.io/v3/oauth2/authorize',
+      token_url: 'https://tacc.tapis.io/v3/oauth2/tokens',
+    });
   });
 });

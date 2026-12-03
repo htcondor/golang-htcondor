@@ -143,19 +143,23 @@ takes it from.
   the file and rewrites the reference to a bare name, so **no
   third-party token reaches an execute node**. Needs nothing deployed
   anywhere.
-- **`direct`** — the credential goes to the credd and the transfer
-  plugin on the execute node fetches. Avoids moving bytes twice, at the
-  cost of the user's token sitting on an execute machine. No plugin
-  ships for any builtin today, and the admin usability check reports
-  that as a problem rather than letting it fail at run time.
+- **`direct`** — the transfer plugin on the execute node fetches, with
+  the user's token from the credd, so it needs `_CREDD = true`. Avoids
+  moving bytes twice, at the cost of the user's token sitting on an
+  execute machine. No plugin ships for any builtin today, and the admin
+  usability check reports that as a problem rather than letting it fail
+  at run time.
 
 Because the submitter writes the same URL either way, a submit file
 moves between modes without being rewritten.
 
 ### Tokens in the credd
 
-With `_TRANSFER = direct`, a user stores their access token in the
-credd with `POST /api/v1/connect/<id>/credd`, from a browser session.
+With `_CREDD = true` (default false), a user stores their access token
+in the credd with `POST /api/v1/connect/<id>/credd`, from a browser
+session, for a GAHP or a transfer plugin running as them. It is
+independent of `_TRANSFER`. A job that names the service in
+`use_oauth_services` gets the token on its execute node.
 The server refreshes the grant and writes the access token, as the user,
 under the connector's service name (`webapi-site-tacc` for `site:tacc`),
 in the credmon's `.use` form with `NeedRefresh` false. Only the access
@@ -195,9 +199,14 @@ HTTP_API_CONNECTOR_SITE_TACC_CLIENT_SECRET_FILE = /etc/condor/connectors/tacc.se
 HTTP_API_CONNECTOR_SITE_TACC_AUTHORIZATION_URL = https://tacc.tapis.io/v3/oauth2/authorize
 HTTP_API_CONNECTOR_SITE_TACC_TOKEN_URL = https://tacc.tapis.io/v3/oauth2/tokens
 HTTP_API_CONNECTOR_SITE_TACC_TOKEN_FORMAT = tapis
-HTTP_API_CONNECTOR_SITE_TACC_TRANSFER = direct
+HTTP_API_CONNECTOR_SITE_TACC_CREDD = true
 HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
 ```
+
+The same can be stored from the admin pages: **Site-defined**, the two
+endpoints under **Set the endpoints myself** (Tapis publishes no
+metadata, so discovery fails), **Token responses: Tapis v3**, and
+**Users may keep their token in the credd**.
 
 Register the Tapis client with the callback
 `<server>/api/v1/connect/site:tacc/callback`. Tapis does not implement
@@ -244,7 +253,7 @@ two verbs worth distinguishing:
   id, no authorization or token endpoint, no groups (*"so nobody may
   use it"* — a connector nobody can reach looks identical to a broken
   one from outside), an unreadable client secret, or direct transfer
-  with no plugin.
+  with no plugin or without `_CREDD`.
 - **revoke** forgets *every* user's grant on a connector while leaving
   the connector configured. **This is what to do when a client secret
   leaks or is rotated**: the stored refresh tokens were issued to the

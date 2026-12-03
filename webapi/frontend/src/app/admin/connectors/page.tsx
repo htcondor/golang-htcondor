@@ -59,6 +59,11 @@ export default function ConnectorsPage() {
   const qc = useQueryClient();
   const [tests, setTests] = useState<Record<string, AdminConnectorTest>>({});
   const [editing, setEditing] = useState<string | null>(null);
+  // What the last save stored, and a counter that remounts the empty form
+  // after one. Without them a new connector's form kept every field after
+  // a successful save, and Save looked like it had done nothing.
+  const [savedID, setSavedID] = useState<string | null>(null);
+  const [newForm, setNewForm] = useState(0);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin", "connectors"],
@@ -78,8 +83,10 @@ export default function ConnectorsPage() {
 
   const save = useMutation({
     mutationFn: (req: AdminConnectorRequest) => api.admin.saveConnector(req),
-    onSuccess: () => {
+    onSuccess: (result) => {
       setEditing(null);
+      setSavedID(result.id);
+      setNewForm((n) => n + 1);
       void invalidate();
     },
   });
@@ -149,12 +156,21 @@ export default function ConnectorsPage() {
                   onTest={() => test.mutate(c.id)}
                   onRevoke={() => revoke.mutate(c.id)}
                   onDelete={() => remove.mutate(c.id)}
-                  onEdit={() => setEditing(c.id)}
+                  onEdit={() => {
+                    setSavedID(null);
+                    setEditing(c.id);
+                  }}
                 />
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {savedID && (
+        <p className="text-sm text-green-700" role="status" data-testid="connector-saved">
+          Saved <Code>{savedID}</Code>.
+        </p>
       )}
 
       <ConnectorForm
@@ -163,7 +179,7 @@ export default function ConnectorsPage() {
            a change of editingID -- is a cascade of setState calls inside
            an effect, and it was also the version that left Edit opening a
            blank form and saving the blanks. */
-        key={editing ?? "new"}
+        key={editing ?? `new-${newForm}`}
         catalog={catalog.data?.builtins ?? []}
         editingID={editing}
         existing={rows.find((r) => r.id === editing)}
@@ -378,9 +394,15 @@ function ConnectorForm({
   const [clientID, setClientID] = useState(existing?.client_id ?? "");
   const [secret, setSecret] = useState("");
   const [issuer, setIssuer] = useState("");
-  const [authURL, setAuthURL] = useState("");
-  const [tokenURL, setTokenURL] = useState("");
-  const [manualEndpoints, setManualEndpoints] = useState(false);
+  const [authURL, setAuthURL] = useState(existing?.authorization_url ?? "");
+  const [tokenURL, setTokenURL] = useState(existing?.token_url ?? "");
+  // A site connector being edited shows the endpoints it has, rather than
+  // hiding them behind a disclosure and saving blanks over them.
+  const [manualEndpoints, setManualEndpoints] = useState(
+    Boolean(editingID?.startsWith("site:") && (existing?.authorization_url || existing?.token_url)),
+  );
+  const [tokenFormat, setTokenFormat] = useState(existing?.token_format ?? "");
+  const [credd, setCredd] = useState(existing?.credd ?? false);
   const [everyone, setEveryone] = useState(existing?.groups.includes(EVERYONE) ?? false);
   const [groups, setGroups] = useState<string[]>(
     (existing?.groups ?? []).filter((g) => g !== EVERYONE),
@@ -409,6 +431,8 @@ function ConnectorForm({
       // by hand, so open the advanced panel rather than hiding the gap.
       if (!result.token_url) setManualEndpoints(true);
     },
+    // A provider that publishes nothing is the case the panel is for.
+    onError: () => setManualEndpoints(true),
   });
 
   const effectiveGroups = everyone
@@ -419,6 +443,22 @@ function ConnectorForm({
       ? groups
       : [...groups, ...parseGroupList(pendingGroup)];
 
+  const effectiveTransfer = canChooseTransfer ? transfer : "spool";
+  // Direct transfer is the plugin reading the token from the credd, so it
+  // cannot be had without it.
+  const effectiveCredd = credd || effectiveTransfer === "direct";
+
+  // Why Save is greyed out, said next to it. A disabled button with no
+  // reason reads as a page that ignores the click.
+  const saveBlocked =
+    effectiveID === ""
+      ? namespace === "builtin"
+        ? "Choose a service."
+        : "Name the connector."
+      : effectiveGroups.length === 0
+        ? "Name who may connect an account."
+        : null;
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const req: AdminConnectorRequest = {
@@ -428,7 +468,9 @@ function ConnectorForm({
       authorization_url: authURL || undefined,
       token_url: tokenURL || undefined,
       groups: effectiveGroups,
-      transfer: canChooseTransfer ? transfer : "spool",
+      transfer: effectiveTransfer,
+      token_format: isBuiltin ? undefined : tokenFormat,
+      credd: effectiveCredd,
     };
     // Only send the secret when one was typed. An empty string would CLEAR
     // a stored secret, so an edit that does not mention it must not carry
@@ -649,6 +691,23 @@ function ConnectorForm({
               </label>
             </>
           )}
+
+          <label className="block text-sm">
+            <span className="text-gray-700">Token responses</span>
+            <select
+              value={tokenFormat}
+              onChange={(e) => setTokenFormat(e.target.value)}
+              className="mt-1 block rounded border border-gray-300 px-2 py-1 text-sm"
+              data-testid="connector-token-format"
+            >
+              <option value="">Standard OAuth 2.0</option>
+              <option value="tapis">Tapis v3</option>
+            </select>
+            <span className="block text-xs text-gray-500">
+              Tapis wraps its tokens in a <Code>result</Code> envelope; choose it for a Tapis
+              tenant such as <Code>tacc.tapis.io</Code>.
+            </span>
+          </label>
         </div>
       )}
 
@@ -699,6 +758,27 @@ function ConnectorForm({
         onPending={setPendingGroup}
       />
 
+      {effectiveID !== "" && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={effectiveCredd}
+            disabled={effectiveTransfer === "direct"}
+            onChange={(e) => setCredd(e.target.checked)}
+            data-testid="connector-credd"
+          />
+          <span>
+            <span className="text-gray-900">Users may keep their token in the credd</span>
+            <span className="block text-xs text-gray-500">
+              For a GAHP or a transfer plugin that runs as the user. A job that names the
+              service in <Code>use_oauth_services</Code> gets the token on its execute node.
+              {effectiveTransfer === "direct" ? " Direct transfer needs it." : ""}
+            </span>
+          </span>
+        </label>
+      )}
+
       {canChooseTransfer && (
         <label className="block text-sm">
           <span className="text-gray-700">Transfer</span>
@@ -729,12 +809,17 @@ function ConnectorForm({
       <div className="flex gap-2">
         <button
           type="submit"
-          disabled={pending || effectiveID === "" || effectiveGroups.length === 0}
+          disabled={pending || saveBlocked !== null}
           className="rounded bg-gray-900 px-3 py-1 text-sm text-white disabled:opacity-50"
           data-testid="connector-save"
         >
           {pending ? "Saving…" : "Save"}
         </button>
+        {saveBlocked && (
+          <span className="self-center text-xs text-gray-600" data-testid="connector-save-blocked">
+            {saveBlocked}
+          </span>
+        )}
         {editingID && (
           <button
             type="button"
