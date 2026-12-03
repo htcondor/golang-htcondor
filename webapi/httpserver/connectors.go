@@ -194,6 +194,8 @@ func (s *Handler) definitionFromStored(row connectors.Stored) connectors.Definit
 		Scopes:           row.Scopes,
 		Groups:           row.Groups,
 		Transfer:         row.Transfer,
+		TokenFormat:      row.TokenFormat,
+		Credd:            row.Credd,
 		Enabled:          row.Enabled,
 		Service:          row.ID.Service(s.connectorConfig.ServicePrefix()),
 		Origin:           "stored",
@@ -213,6 +215,7 @@ func (s *Handler) definitionFromStored(row connectors.Stored) connectors.Definit
 		}
 		d.AuthStyle = b.AuthStyle
 	}
+	d.ApplyTokenFormat()
 	return d
 }
 

@@ -80,6 +80,42 @@ func TestConnectorRoundTrip(t *testing.T) {
 	}
 }
 
+func TestConnectorRoundTripTokenFormatAndCredd(t *testing.T) {
+	s, _ := newTestStore(t, false)
+	in := sampleConnector()
+	in.TokenFormat = TokenFormatTapis
+	in.Credd = true
+	mustPut(t, s, in, nil)
+
+	got, _, err := s.Connector(context.Background(), in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TokenFormat != TokenFormatTapis || !got.Credd {
+		t.Errorf("token format %q, credd %v; want tapis, true", got.TokenFormat, got.Credd)
+	}
+
+	in.TokenFormat = TokenFormatOAuth2
+	in.Credd = false
+	mustPut(t, s, in, nil)
+	got, _, err = s.Connector(context.Background(), in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TokenFormat != TokenFormatOAuth2 || got.Credd {
+		t.Errorf("after an edit: token format %q, credd %v; want oauth2, false", got.TokenFormat, got.Credd)
+	}
+}
+
+func TestPutConnectorRefusesAnUnknownTokenFormat(t *testing.T) {
+	s, _ := newTestStore(t, false)
+	in := sampleConnector()
+	in.TokenFormat = "soap"
+	if err := s.PutConnector(context.Background(), in, nil); err == nil {
+		t.Error("stored a token format nothing implements")
+	}
+}
+
 // Stored carries no secret, by construction. A struct with a secret
 // field is a struct that ends up in a JSON response the first time
 // somebody adds an endpoint.

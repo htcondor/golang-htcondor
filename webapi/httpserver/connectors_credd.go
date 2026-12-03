@@ -213,10 +213,9 @@ func (s *Handler) readCreddToken(ctx context.Context, def connectors.Definition)
 // Browser session only, like every connect endpoint. The token itself is
 // never in a response: the credd and the job are where it goes.
 func (s *Handler) connectorCredd(w http.ResponseWriter, r *http.Request, session *SessionData, def connectors.Definition) {
-	if def.Kind != connectors.KindOAuth2 || def.Transfer != connectors.TransferDirect {
+	if def.Kind != connectors.KindOAuth2 || !def.Credd {
 		s.writeError(w, http.StatusConflict, fmt.Sprintf(
-			"Connector %q does not store tokens in the credd (its transfer is %q, not direct)",
-			def.ID, def.Transfer))
+			"Connector %q does not keep tokens in the credd", def.ID))
 		return
 	}
 	if s.multi != nil {
@@ -376,7 +375,7 @@ func (s *Handler) refreshCreddTokens(ctx context.Context, now time.Time) {
 	}
 	keepalive := s.creddKeepalive()
 	for _, def := range s.connectorDefinitions() {
-		if !def.Enabled || def.Kind != connectors.KindOAuth2 || def.Transfer != connectors.TransferDirect {
+		if !def.Enabled || def.Kind != connectors.KindOAuth2 || !def.Credd {
 			continue
 		}
 		creds, err := store.CredentialsFor(ctx, def.ID)

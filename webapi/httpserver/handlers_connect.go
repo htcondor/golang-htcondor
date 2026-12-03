@@ -127,7 +127,7 @@ func (h *Handler) handleConnectCollection(w http.ResponseWriter, r *http.Request
 			ConnectURL: connectURL(d.ID),
 			Transfer:   string(d.Transfer),
 		}
-		if d.Transfer == connectors.TransferDirect {
+		if d.Credd {
 			st.CreddService = d.Service
 		}
 		if cred, found, err := h.connectorStore().Credential(r.Context(), session.Username, d.ID); err == nil && found {
@@ -245,10 +245,10 @@ func (h *Handler) disconnect(w http.ResponseWriter, r *http.Request, session *Se
 	}
 	defer unlock()
 
-	// A direct connector's token in the credd goes too: it was issued
-	// from the grant being forgotten. Best effort -- the grant is what
-	// matters, and the stored token expires on its own.
-	if def.Transfer == connectors.TransferDirect && h.multi == nil {
+	// A token in the credd goes too: it was issued from the grant being
+	// forgotten. Best effort -- the grant is what matters, and the
+	// stored token expires on its own.
+	if def.Credd && h.multi == nil {
 		ctx, err := h.actAsOwner(r.Context(), session.Username, creddAuthz, creddActLifetime)
 		if err == nil {
 			err = h.deleteCreddToken(ctx, def)

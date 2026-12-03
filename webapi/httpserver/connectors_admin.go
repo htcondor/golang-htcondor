@@ -52,6 +52,16 @@ type AdminConnector struct {
 	Groups   []string `json:"groups"`
 	Scopes   []string `json:"scopes"`
 	Transfer string   `json:"transfer"`
+	// TokenFormat is "" for RFC 6749 and "tapis" for the Tapis v3
+	// Authenticator.
+	TokenFormat string `json:"token_format"`
+	// Credd is whether users may keep this connector's access token in
+	// their credd.
+	Credd bool `json:"credd"`
+	// The endpoints, so an edit form starts from what is stored rather
+	// than from blanks it would then save.
+	AuthorizationURL string `json:"authorization_url,omitempty"`
+	TokenURL         string `json:"token_url,omitempty"`
 
 	ClientID string `json:"client_id,omitempty"`
 	// SecretSet reports that a secret is held, without being one. The
@@ -90,7 +100,10 @@ type AdminConnectorRequest struct {
 	Scopes   []string `json:"scopes"`
 	Groups   []string `json:"groups"`
 	Transfer string   `json:"transfer"`
-	Enabled  *bool    `json:"enabled,omitempty"`
+	// TokenFormat is "oauth2" (or "") or "tapis".
+	TokenFormat string `json:"token_format"`
+	Credd       bool   `json:"credd"`
+	Enabled     *bool  `json:"enabled,omitempty"`
 }
 
 // AdminConnectorUser is one person's grant, for the per-connector view.
@@ -202,6 +215,11 @@ func (s *Handler) adminListConnectors(w http.ResponseWriter, r *http.Request) {
 			Transfer:   string(d.Transfer),
 			ClientID:   d.ClientID,
 			SecretFile: d.ClientSecretFile,
+
+			TokenFormat:      string(d.TokenFormat),
+			Credd:            d.Credd,
+			AuthorizationURL: d.AuthorizationURL,
+			TokenURL:         d.TokenURL,
 		}
 		if b, ok := connectors.Lookup(d.ID); ok {
 			row.TransferMethod = b.TransferMethod
@@ -300,6 +318,11 @@ func (s *Handler) adminPutConnector(w http.ResponseWriter, r *http.Request, id c
 	if transfer == "" {
 		transfer = connectors.TransferSpool
 	}
+	tokenFormat, err := connectors.ParseTokenFormat(req.TokenFormat)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
@@ -314,6 +337,8 @@ func (s *Handler) adminPutConnector(w http.ResponseWriter, r *http.Request, id c
 		Scopes:           req.Scopes,
 		Groups:           req.Groups,
 		Transfer:         transfer,
+		TokenFormat:      tokenFormat,
+		Credd:            req.Credd,
 		Enabled:          enabled,
 	}
 
@@ -454,6 +479,10 @@ func (s *Handler) adminTestConnector(w http.ResponseWriter, r *http.Request, id 
 		if b, ok := connectors.Lookup(def.ID); ok && b.TransferMethod == "" {
 			problems = append(problems, fmt.Sprintf(
 				"transfer is direct but no file transfer plugin ships for %s", def.ID))
+		}
+		if !def.Credd {
+			problems = append(problems,
+				"transfer is direct, which reads the token from the credd, but tokens may not be kept there")
 		}
 	}
 

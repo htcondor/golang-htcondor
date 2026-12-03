@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
+	"golang.org/x/oauth2"
 )
 
 // The admin surface. The property that matters most here is that the
@@ -377,3 +378,113 @@ func TestAdminReportsAShadowedStoredConnector(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A connector made in the admin pages can say everything one in the
+// configuration can: the token format and whether tokens may be kept in
+// the credd, and an edit form gets the endpoints back to start from.
+func TestAdminStoresTokenFormatAndCredd(t *testing.T) {
+	f := newAdminFixture(t, "smith_lab")
+	c := f.admin(t)
+
+	resp := f.adminCall(t, c, http.MethodPost, "/api/v1/admin/connectors",
+		AdminConnectorRequest{ //nolint:gosec // G101: test endpoints, not a credential
+			ID: "site:tacc", Kind: "oauth2", ClientID: "cid",
+			AuthURL: "https://tapis.example/v3/oauth2/authorize", TokenURL: "https://tapis.example/v3/oauth2/tokens",
+			Groups: []string{"*"}, TokenFormat: "tapis", Credd: true,
+		})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST status %d", resp.StatusCode)
+	}
+
+	resp = f.adminCall(t, c, http.MethodGet, "/api/v1/admin/connectors", nil)
+	var rows []AdminConnector
+	decode(t, resp, &rows)
+	_ = resp.Body.Close()
+	var row *AdminConnector
+	for i := range rows {
+		if rows[i].ID == "site:tacc" {
+			row = &rows[i]
+		}
+	}
+	if row == nil {
+		t.Fatalf("site:tacc is not listed: %+v", rows)
+	}
+	if row.TokenFormat != "tapis" || !row.Credd {
+		t.Errorf("token format %q, credd %v; want tapis, true", row.TokenFormat, row.Credd)
+	}
+	if row.AuthorizationURL != "https://tapis.example/v3/oauth2/authorize" || row.TokenURL != "https://tapis.example/v3/oauth2/tokens" {
+		t.Errorf("endpoints %q, %q", row.AuthorizationURL, row.TokenURL)
+	}
+
+	def, ok := f.h.connectorDefinition(connectors.MustParse("site:tacc"))
+	if !ok {
+		t.Fatal("no definition for the stored connector")
+	}
+	if def.TokenFormat != connectors.TokenFormatTapis || !def.Credd {
+		t.Errorf("definition: token format %q, credd %v", def.TokenFormat, def.Credd)
+	}
+	if def.AuthStyle != oauth2.AuthStyleInHeader {
+		t.Errorf("AuthStyle = %v, want in header, as a configured Tapis connector has", def.AuthStyle)
+	}
+
+	resp = f.adminCall(t, c, http.MethodGet, "/api/v1/connect", nil)
+	var listing []ConnectorStatus
+	decode(t, resp, &listing)
+	_ = resp.Body.Close()
+	found := false
+	for _, st := range listing {
+		if st.ID == "site:tacc" {
+			found = true
+			if st.CreddService != "webapi-site-tacc" {
+				t.Errorf("credd service %q, want webapi-site-tacc", st.CreddService)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("site:tacc is not offered to users: %+v", listing)
+	}
+}
+
+func TestAdminRefusesAnUnknownTokenFormat(t *testing.T) {
+	f := newAdminFixture(t, "smith_lab")
+	c := f.admin(t)
+
+	resp := f.adminCall(t, c, http.MethodPost, "/api/v1/admin/connectors",
+		AdminConnectorRequest{ID: "site:x", Kind: "oauth2", Groups: []string{"*"}, TokenFormat: "soap"})
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status %d, want 400", resp.StatusCode)
+	}
+}
+
+// Direct transfer reads the token from the credd, so a connector that
+// asks for it without CREDD cannot work, and the test verb says so.
+func TestAdminTestReportsDirectWithoutCredd(t *testing.T) {
+	f := newAdminFixture(t, "smith_lab")
+	c := f.admin(t)
+
+	resp := f.adminCall(t, c, http.MethodPost, "/api/v1/admin/connectors",
+		AdminConnectorRequest{ //nolint:gosec // G101: a test value, not a credential
+			ID: "site:x", Kind: "oauth2", ClientID: "cid", Secret: strPtr("s"),
+			AuthURL: "https://x/auth", TokenURL: "https://x/token",
+			Groups: []string{"*"}, Transfer: "direct",
+		})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST status %d", resp.StatusCode)
+	}
+
+	resp = f.adminCall(t, c, http.MethodPost, "/api/v1/admin/connectors/site:x/test", nil)
+	defer func() { _ = resp.Body.Close() }()
+	var body struct {
+		Usable   bool     `json:"usable"`
+		Problems []string `json:"problems"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Usable || !strings.Contains(strings.Join(body.Problems, "; "), "credd") {
+		t.Errorf("usable %v, problems %v; want the missing credd setting named", body.Usable, body.Problems)
+	}
+}

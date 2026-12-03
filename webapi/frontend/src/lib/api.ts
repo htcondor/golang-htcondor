@@ -1812,6 +1812,12 @@ export interface AdminConnector {
   groups: string[];
   scopes: string[];
   transfer: string;
+  /** "" for RFC 6749, "tapis" for the Tapis v3 Authenticator. */
+  token_format: string;
+  /** Whether users may keep this connector's access token in their credd. */
+  credd: boolean;
+  authorization_url?: string;
+  token_url?: string;
   client_id?: string;
   /** Whether a secret is held. The secret itself is NEVER sent. */
   secret_set: boolean;
@@ -1847,6 +1853,9 @@ export interface AdminConnectorRequest {
   scopes?: string[];
   groups?: string[];
   transfer?: string;
+  /** "" (or "oauth2") for RFC 6749, "tapis" for the Tapis v3 Authenticator. */
+  token_format?: string;
+  credd?: boolean;
   enabled?: boolean;
 }
 

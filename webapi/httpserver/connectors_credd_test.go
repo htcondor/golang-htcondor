@@ -21,8 +21,9 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb"
 )
 
-// A direct connector whose provider is Tapis: the user's access token
-// goes to the credd, as the user, and this server keeps it fresh.
+// A connector whose provider is Tapis and whose tokens may be kept in
+// the credd: the user's access token goes there, as the user, and this
+// server keeps it fresh.
 
 // memCredd keeps OAuth service credentials per AUTHENTICATED user, the
 // way the credd does: a caller reads and writes only its own.
@@ -143,7 +144,9 @@ type creddFixture struct {
 
 const taccService = "webapi-site-tacc"
 
-func newCreddFixture(t *testing.T, transfer, groups string) *creddFixture {
+// newCreddFixture declares site:tacc for groups. settings are further
+// HTTP_API_CONNECTOR_SITE_TACC_ settings, as "NAME = value".
+func newCreddFixture(t *testing.T, groups string, settings ...string) *creddFixture {
 	t.Helper()
 	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
@@ -189,7 +192,7 @@ func newCreddFixture(t *testing.T, transfer, groups string) *creddFixture {
 	if err := os.WriteFile(secretFP, []byte("tapis-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.NewFromReader(strings.NewReader(strings.Join([]string{
+	lines := []string{
 		"HTTP_API_CONNECTORS = site:tacc",
 		"HTTP_API_CONNECTOR_SITE_TACC_KIND = oauth2",
 		"HTTP_API_CONNECTOR_SITE_TACC_CLIENT_ID = ap-client",
@@ -197,9 +200,12 @@ func newCreddFixture(t *testing.T, transfer, groups string) *creddFixture {
 		"HTTP_API_CONNECTOR_SITE_TACC_AUTHORIZATION_URL = " + tapis.URL + "/v3/oauth2/authorize",
 		"HTTP_API_CONNECTOR_SITE_TACC_TOKEN_URL = " + tapis.URL + "/v3/oauth2/tokens",
 		"HTTP_API_CONNECTOR_SITE_TACC_TOKEN_FORMAT = tapis",
-		"HTTP_API_CONNECTOR_SITE_TACC_TRANSFER = " + transfer,
 		"HTTP_API_CONNECTOR_SITE_TACC_GROUPS = " + groups,
-	}, "\n")))
+	}
+	for _, setting := range settings {
+		lines = append(lines, "HTTP_API_CONNECTOR_SITE_TACC_"+setting)
+	}
+	cfg, err := config.NewFromReader(strings.NewReader(strings.Join(lines, "\n")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +250,7 @@ func (f *creddFixture) do(t *testing.T, c *http.Client, method, path string) (in
 }
 
 func TestStoreInCreddWritesTheUsersAccessTokenAsTheUser(t *testing.T) {
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	alice := f.login(t, "alice", "condor-users")
 	f.grant(t, "alice")
 
@@ -286,7 +292,7 @@ func TestStoreInCreddWritesTheUsersAccessTokenAsTheUser(t *testing.T) {
 }
 
 func TestStoreInCreddTouchesOnlyTheCaller(t *testing.T) {
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	alice := f.login(t, "alice", "condor-users")
 	bob := f.login(t, "bob", "condor-users")
 	f.grant(t, "alice")
@@ -309,20 +315,33 @@ func TestStoreInCreddTouchesOnlyTheCaller(t *testing.T) {
 	}
 }
 
-func TestStoreInCreddNeedsADirectConnector(t *testing.T) {
-	f := newCreddFixture(t, "spool", "condor-users")
-	alice := f.login(t, "alice", "condor-users")
-	f.grant(t, "alice")
-	if status, _, raw := f.do(t, alice, http.MethodPost, "/api/v1/connect/site:tacc/credd"); status != http.StatusConflict {
-		t.Errorf("a spool connector stored to the credd: %d %s", status, raw)
-	}
-	if f.credd.puts != 0 {
-		t.Error("the credd was written")
+// Whether a token may be kept in the credd is CREDD alone. TRANSFER is
+// how files reach a job, and direct does not stand in for it.
+func TestStoreInCreddNeedsCredd(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings []string
+	}{
+		{"unset", nil},
+		{"false", []string{"CREDD = false"}},
+		{"direct transfer", []string{"TRANSFER = direct"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreddFixture(t, "condor-users", tc.settings...)
+			alice := f.login(t, "alice", "condor-users")
+			f.grant(t, "alice")
+			if status, _, raw := f.do(t, alice, http.MethodPost, "/api/v1/connect/site:tacc/credd"); status != http.StatusConflict {
+				t.Errorf("stored to the credd: %d %s", status, raw)
+			}
+			if f.credd.puts != 0 {
+				t.Error("the credd was written")
+			}
+		})
 	}
 }
 
 func TestStoreInCreddRefusesACallerOutsideTheGroups(t *testing.T) {
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	mallory := f.login(t, "mallory", "other")
 	f.grant(t, "mallory")
 	if status, _, _ := f.do(t, mallory, http.MethodPost, "/api/v1/connect/site:tacc/credd"); status != http.StatusForbidden {
@@ -331,7 +350,7 @@ func TestStoreInCreddRefusesACallerOutsideTheGroups(t *testing.T) {
 }
 
 func TestDisconnectRemovesTheCreddCopy(t *testing.T) {
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	alice := f.login(t, "alice", "condor-users")
 	f.grant(t, "alice")
 	if status, _, raw := f.do(t, alice, http.MethodPost, "/api/v1/connect/site:tacc/credd"); status != http.StatusOK {
@@ -346,7 +365,7 @@ func TestDisconnectRemovesTheCreddCopy(t *testing.T) {
 }
 
 func TestListingNamesTheCreddService(t *testing.T) {
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	alice := f.login(t, "alice", "condor-users")
 	f.grant(t, "alice")
 	resp := f.get(t, alice, "/api/v1/connect", "application/json")
@@ -376,7 +395,7 @@ func (f *creddFixture) storeForAlice(t *testing.T) creddToken {
 }
 
 func TestRefresherReplacesATokenPastItsHalfLife(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	first := f.storeForAlice(t)
@@ -396,7 +415,7 @@ func TestRefresherReplacesATokenPastItsHalfLife(t *testing.T) {
 }
 
 func TestRefresherLeavesASweptCredentialGone(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	f.storeForAlice(t)
@@ -414,7 +433,7 @@ func TestRefresherLeavesASweptCredentialGone(t *testing.T) {
 }
 
 func TestRefresherStopsAfterTheKeepalive(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(time.Hour))
 	f.grant(t, "alice")
 	first := f.storeForAlice(t)
@@ -430,7 +449,7 @@ func TestRefresherProceedsWhenGroupMembershipIsUnknown(t *testing.T) {
 	// alice is still a member, which on an access point with an identity
 	// provider is the ordinary case. The refresh goes ahead, as the
 	// output sweep does (connectorStillPermitted).
-	f := newCreddFixture(t, "direct", "condor-users")
+	f := newCreddFixture(t, "condor-users", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	first := f.storeForAlice(t)
@@ -444,7 +463,7 @@ func TestRefresherProceedsWhenGroupMembershipIsUnknown(t *testing.T) {
 // The refresher's own writes are not use: the keepalive runs from the
 // last time the user stored a token, or it would never run out.
 func TestRefresherDoesNotRenewItsOwnKeepalive(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	f.storeForAlice(t)
@@ -467,7 +486,7 @@ func TestRefresherDoesNotRenewItsOwnKeepalive(t *testing.T) {
 // A provider that stops answering mid-refresh must not hold a request
 // for the same grant past the request's own deadline.
 func TestAStalledRefreshDoesNotHoldOtherRequests(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	f.h.connectorCreddKeepalive.Store(int64(7 * 24 * time.Hour))
 	f.grant(t, "alice")
 	f.storeForAlice(t)
@@ -494,7 +513,7 @@ func TestAStalledRefreshDoesNotHoldOtherRequests(t *testing.T) {
 }
 
 func TestAnUnreadableClientSecretIs503(t *testing.T) {
-	f := newCreddFixture(t, "direct", "*")
+	f := newCreddFixture(t, "*", "CREDD = true")
 	alice := f.login(t, "alice", "condor-users")
 	f.grant(t, "alice")
 	if err := os.Remove(f.secretFP); err != nil {

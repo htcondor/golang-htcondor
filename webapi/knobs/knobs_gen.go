@@ -2370,15 +2370,27 @@ func (s ConnectorSettings) Groups() config.CommaListKnob {
 
 // Transfer is HTTP_API_CONNECTOR_<instance>_TRANSFER.
 //
-// How a job uses this account. spool (the default): this server
-// fetches the files and spools them as job input, and no token leaves
-// it. direct: the user's access token is stored in the credd under
-// this connector's service name, for a transfer plugin or a GAHP to
-// read; a user stores it with POST /api/v1/connect/<id>/credd, and
-// while they keep using it this server replaces it before it expires.
+// How files a job names from this account reach it. spool (the
+// default): this server fetches them and spools them as job input, and
+// no token leaves it. direct: the transfer plugin on the execute point
+// fetches them with the user's token from the credd, which needs CREDD
+// = true.
 func (s ConnectorSettings) Transfer() config.StringKnob {
 	return config.DefineString("HTTP_API_CONNECTOR_"+s.id+"_TRANSFER", "", config.Reconfig,
-		"How a job uses this account. spool (the default): this server fetches the files and spools them as job input, and no token leaves it. direct: the user's access token is stored in the credd under this connector's service name, for a transfer plugin or a GAHP to read; a user stores it with POST /api/v1/connect/<id>/credd, and while they keep using it this server replaces it before it expires.")
+		"How files a job names from this account reach it. spool (the default): this server fetches them and spools them as job input, and no token leaves it. direct: the transfer plugin on the execute point fetches them with the user's token from the credd, which needs CREDD = true.")
+}
+
+// Credd is HTTP_API_CONNECTOR_<instance>_CREDD.
+//
+// Whether users may keep this account's access token in their credd,
+// under this connector's service name, for a GAHP or a transfer plugin
+// to read. A user stores it with POST /api/v1/connect/<id>/credd;
+// while they keep using it, this server replaces it before it expires.
+// A job that names the service in use_oauth_services gets the token on
+// its execute point.
+func (s ConnectorSettings) Credd() config.BoolKnob {
+	return config.DefineBool("HTTP_API_CONNECTOR_"+s.id+"_CREDD", false, config.Reconfig,
+		"Whether users may keep this account's access token in their credd, under this connector's service name, for a GAHP or a transfer plugin to read. A user stores it with POST /api/v1/connect/<id>/credd; while they keep using it, this server replaces it before it expires. A job that names the service in use_oauth_services gets the token on its execute point.")
 }
 
 // TokenFormat is HTTP_API_CONNECTOR_<instance>_TOKEN_FORMAT.

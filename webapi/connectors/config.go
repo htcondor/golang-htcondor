@@ -55,6 +55,12 @@ type Definition struct {
 	Transfer Transfer
 	Enabled  bool
 
+	// Credd is whether users may keep this connector's access token in
+	// their credd, for a GAHP or a transfer plugin to read. Separate
+	// from Transfer: a GAHP that reads the token has nothing to do with
+	// how files reach a job.
+	Credd bool
+
 	// Service is the credd service name this connector's credentials are
 	// stored under. See ID.Service.
 	Service string
@@ -73,6 +79,20 @@ type Definition struct {
 	// answers. A value this server does not implement is kept as it was
 	// written so the admin check can name it; Flow.Begin refuses it.
 	TokenFormat TokenFormat
+}
+
+// ApplyTokenFormat sets what a token format implies about the rest of
+// the definition. Called wherever a definition is built, so a connector
+// stored from the admin pages behaves as one written in the
+// configuration.
+func (d *Definition) ApplyTokenFormat() {
+	// The Tapis Authenticator reads client credentials from a Basic
+	// Authorization header when one is present and from the body when
+	// not (controllers.py, TokensResource). Saying which avoids the
+	// probe BuiltinDef.AuthStyle describes.
+	if d.TokenFormat == TokenFormatTapis && d.AuthStyle == oauth2.AuthStyleAutoDetect {
+		d.AuthStyle = oauth2.AuthStyleInHeader
+	}
 }
 
 // ClientSecret reads the secret from disk.
@@ -260,14 +280,9 @@ func (c *ConfigSource) Definition(id ID) (Definition, bool) {
 		}
 		d.TokenFormat = f
 	}
-	// The Tapis Authenticator reads client credentials from a Basic
-	// Authorization header when one is present and from the body when
-	// not (controllers.py, TokensResource). Saying which avoids the
-	// probe BuiltinDef.AuthStyle describes.
-	if d.TokenFormat == TokenFormatTapis && d.AuthStyle == oauth2.AuthStyleAutoDetect {
-		d.AuthStyle = oauth2.AuthStyleInHeader
-	}
+	d.Credd = set.Credd().Get(c.params)
 	d.Enabled = set.Enabled().Get(c.params)
+	d.ApplyTokenFormat()
 
 	return d, true
 }
