@@ -103,7 +103,7 @@ func (f *fakeSlurm) Run(_ context.Context, path string, args ...string) ([]byte,
 }
 
 // sbatchArgs are the arguments of every sbatch that queued a job.
-func (f *fakeSlurm) sbatchArgs() [][]string {
+func (f *fakeSlurm) sbatchArgs() [][]string { //nolint:unused // read by the integration-tagged annex test
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([][]string(nil), f.sbatches...)
