@@ -154,8 +154,26 @@ func (f *fakeSlurm) sbatch(args []string) ([]byte, []byte, error) {
 		_ = out.Close()
 		return nil, []byte(err.Error()), err
 	}
+	// As slurmd does, the job runs a COPY of the script from a spool
+	// directory, in the --chdir directory: a script that finds its
+	// files through "$0" finds the spool, as it would under Slurm.
+	if !filepath.IsAbs(script) {
+		script = filepath.Join(dir, script)
+	}
+	body, err := os.ReadFile(script) //nolint:gosec // the test's own job script
+	if err != nil {
+		_ = out.Close()
+		_ = errf.Close()
+		return nil, []byte(err.Error()), err
+	}
+	spooled := filepath.Join(f.t.TempDir(), "slurm_script")
+	if err := os.WriteFile(spooled, body, 0o700); err != nil { //nolint:gosec // a script, as slurmd writes it
+		_ = out.Close()
+		_ = errf.Close()
+		return nil, []byte(err.Error()), err
+	}
 	// The job outlives the sbatch call; killAll ends what is left.
-	cmd := exec.CommandContext(context.Background(), "/bin/sh", script) //nolint:gosec // the test's own job script
+	cmd := exec.CommandContext(context.Background(), "/bin/sh", spooled) //nolint:gosec // the test's own job script
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, errf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

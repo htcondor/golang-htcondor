@@ -259,7 +259,7 @@ func (e *jobsE2E) describe(key, wrapper string, inputs []siteagent.InputFile, co
 // wrapperFor is a job wrapper as the GAHP writes it: run the job, keep
 // its exit code, exit 0.
 func wrapperFor(command string) string {
-	return "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nrm -f .htcondor_exit_status\n" +
+	return "#!/bin/sh\nrm -f .htcondor_exit_status\n" +
 		command + " </dev/null >_condor_stdout 2>_condor_stderr\n" +
 		"rc=$?\necho \"$rc\" > .htcondor_exit_status\nexit 0\n"
 }

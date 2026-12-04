@@ -296,8 +296,10 @@ func TestExtraArgs(t *testing.T) {
 	}
 }
 
-// The wrapper, run by sh as the batch job would: arguments, environment
-// and redirections reach the job intact, and its exit code is kept.
+// The wrapper, run as Slurm runs a batch script -- a copy in a spool
+// directory, in the --chdir directory: arguments, environment and
+// redirections reach the job intact, and its exit code is kept where the
+// agent looks for it.
 func TestWrapperRuns(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
@@ -311,8 +313,10 @@ func TestWrapperRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, siteagent.WrapperName), w, 0o755)
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", filepath.Join(dir, siteagent.WrapperName)) //nolint:gosec // the test's own script
+	spooled := filepath.Join(t.TempDir(), "slurm_script")
+	writeFile(t, spooled, w, 0o755)
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", spooled) //nolint:gosec // the test's own script
+	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("wrapper: %v\n%s", err, out)
 	}
