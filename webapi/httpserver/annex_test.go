@@ -138,7 +138,7 @@ func newAnnexFixture(t *testing.T, mutate func(*Config)) *annexFixture {
 // Slurm does not record.
 const anvilProbe = `{"present":true,"partitions":[
  {"name":"shared","default":true,"available":"up","time_limit":"2-00:00:00","nodes":100,
-  "node_groups":[{"nodes":90,"cpus":128,"memory_mb":256000},{"nodes":10,"cpus":64,"memory_mb":128000}]},
+  "node_groups":[{"nodes":90,"cpus":128,"memory_mb":256000},{"nodes":10,"cpus":64,"memory_mb":192000}]},
  {"name":"debug","available":"up","time_limit":"00:30:00","nodes":2,"node_groups":[{"nodes":2,"cpus":128,"memory_mb":256000}]},
  {"name":"gh","available":"up","time_limit":"12:00:00","nodes":4,"memory_unrecorded":true,
   "node_groups":[{"nodes":4,"cpus":72,"memory_mb":1,"gres":"gpu:1"}]},
@@ -380,7 +380,7 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 
 // A launch on alice's own cluster is one grid job per node, submitted
 // as alice: batch site on anvil, its partition, account and walltime,
-// the cores and memory of a 64-core node, the marker, and the glidein's
+// the cores and memory of the smaller node that has 64 cores, the marker, and the glidein's
 // arguments; each gets the glidein script and its own IDTOKEN for
 // alice, spooled as alice.
 func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one launch, every fact about it
@@ -424,7 +424,7 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 			}
 		}
 		for name, want := range map[string]int64{
-			"BatchRuntime": 6 * 3600, "remote_RequestCpus": 64, "remote_RequestMemory": 128000,
+			"BatchRuntime": 6 * 3600, "remote_RequestCpus": 64, "remote_RequestMemory": 192000,
 		} {
 			if got := annexAdNum(ad, name); got != want {
 				t.Errorf("%s %s = %d, want %d", id, name, got, want)
@@ -438,7 +438,7 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 			"--schedd": "ap.example.org", "--pool": "ap.example.org:9618?sock=ap_collector",
 			"--ccb": "ap.example.org:9618?sock=ap_collector", "--owner": "alice", "--token": "idtoken",
 			"--annex-name": "anvil-alice", "--idle": "900", "--lifetime": "21600", "--cpus": "64",
-			"--memory": "115200", "--tarball-url": "https://example.org/condor.tar.gz",
+			"--memory": "172800", "--tarball-url": "https://example.org/condor.tar.gz",
 		} {
 			if got, ok := args[opt]; !ok || got != want {
 				t.Errorf("%s glidein %s = %q, want %q", id, opt, got, want)
