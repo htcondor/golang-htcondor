@@ -520,3 +520,86 @@ func TestProbeRequested(t *testing.T) {
 		}
 	})
 }
+
+// TestRunReopensALapsedSession: a renewal that comes late lets the
+// lease lapse, and the next claim is refused with a 409 that names no
+// other agent. The agent reopens its session and keeps serving rather
+// than stopping as if another agent held the cluster.
+func TestRunReopensALapsedSession(t *testing.T) {
+	fs := newFakeServer(t)
+	server, _ := NormalizeServer(fs.srv.URL)
+	var logs syncBuffer
+	cfg := Config{
+		Server:     server,
+		Store:      testStore(t),
+		HTTPClient: fs.srv.Client(),
+		Prober:     testProber(slurmHost(), map[string]string{"HOME": "/home/x-alice"}),
+		StateDir:   t.TempDir(),
+		JobsDir:    t.TempDir(),
+		CacheDir:   t.TempDir(),
+		Logger:     slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		backoffMax: 50 * time.Millisecond,
+	}
+	fs.get(func() {
+		fs.refresh = "rt-0"
+		fs.taskGiven = true
+	})
+	if err := cfg.Store.Save(server, CredEntry{RefreshToken: "rt-0"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	runErr := make(chan error, 1)
+	go func() { runErr <- Run(ctx, cfg, "") }()
+
+	waitSessions := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var got int
+			fs.get(func() { got = len(fs.sessions) })
+			if got >= n {
+				return
+			}
+			select {
+			case err := <-runErr:
+				t.Fatalf("the agent stopped: %v\nlog:\n%s", err, logs.String())
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d session requests, want %d\nlog:\n%s", got, n, logs.String())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitSessions(1)
+	// The lease lapses and nobody else takes the cluster: claims are
+	// refused until the agent opens the session again.
+	var before int
+	fs.get(func() {
+		fs.leaseHolder = ""
+		before = fs.claims
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var holder string
+		var claims int
+		fs.get(func() { holder, claims = fs.leaseHolder, fs.claims })
+		if holder != "" && claims > before+2 {
+			break
+		}
+		select {
+		case err := <-runErr:
+			t.Fatalf("the agent stopped after its lease lapsed: %v\nlog:\n%s", err, logs.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent did not reopen its session (holder %q, claims %d -> %d)\nlog:\n%s", holder, before, claims, logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-runErr; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
