@@ -45,6 +45,8 @@ type fakeSlurm struct {
 	next  int
 	jobs  map[string]*fakeBatchJob
 	calls []string
+	// sbatches are the arguments of every sbatch that queued a job.
+	sbatches [][]string
 }
 
 type fakeBatchJob struct {
@@ -98,6 +100,13 @@ func (f *fakeSlurm) Run(_ context.Context, path string, args ...string) ([]byte,
 		return []byte("normal*|up|2-00:00:00|4|64|256000|(null)\n"), nil, nil
 	}
 	return nil, []byte(name + ": not supported by the fake"), errors.New("exit status 1")
+}
+
+// sbatchArgs are the arguments of every sbatch that queued a job.
+func (f *fakeSlurm) sbatchArgs() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string(nil), f.sbatches...)
 }
 
 func (f *fakeSlurm) callsOf(name string) int {
@@ -164,6 +173,7 @@ func (f *fakeSlurm) sbatch(args []string) ([]byte, []byte, error) {
 		return nil, []byte(err.Error()), err
 	}
 	f.mu.Lock()
+	f.sbatches = append(f.sbatches, append([]string(nil), args...))
 	f.next++
 	id := strconv.Itoa(f.next)
 	j := &fakeBatchJob{id: id, cmd: cmd, state: "RUNNING", start: time.Now(), done: make(chan struct{})}
