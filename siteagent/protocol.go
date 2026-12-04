@@ -121,8 +121,16 @@ var (
 
 // ValidClusterName reports whether name can name a cluster: lowercase
 // letters, digits and dashes, 1 to 32 characters, not starting or
-// ending with a dash. It appears in job attributes and job ids.
-func ValidClusterName(name string) bool { return clusterPattern.MatchString(name) }
+// ending with a dash, and not one of reservedClusterNames. It appears in
+// job attributes, job ids and the paths under PathClusters.
+func ValidClusterName(name string) bool {
+	return clusterPattern.MatchString(name) && !contains(reservedClusterNames, name)
+}
+
+// reservedClusterNames are path segments under PathClusters that are not
+// clusters: /api/v1/clusters/jobs/status, /transfers/wanted and
+// /enrollments/<code>.
+var reservedClusterNames = []string{"enrollments", "jobs", "transfers"}
 
 // Validate checks a platform report from an agent. Every field is
 // shown to a person and stored, and the agent is not trusted, so each
