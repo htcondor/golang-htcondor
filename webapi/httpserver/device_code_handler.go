@@ -37,13 +37,20 @@ var (
 	}
 )
 
-// deviceCodePollInterval is the polling interval handed to clients.
-const deviceCodePollInterval = 5 * time.Second
+// defaultDeviceCodePollInterval is the polling interval handed to
+// clients; deviceCodePollInterval in setup_seams.go holds it.
+const defaultDeviceCodePollInterval = 5 * time.Second
 
 // deviceCodeMinPollGap is the gap between polls that is enforced: the
-// interval less a second, so a client that waits exactly the interval
-// is not refused over network jitter.
-const deviceCodeMinPollGap = deviceCodePollInterval - time.Second
+// interval less a fifth (a second, at the 5s interval), so a client
+// that waits exactly the interval is not refused over network jitter.
+func deviceCodeMinPollGap() time.Duration {
+	return deviceCodeMinPollGapFor(deviceCodePollInterval)
+}
+
+func deviceCodeMinPollGapFor(interval time.Duration) time.Duration {
+	return interval - interval/5
+}
 
 // DeviceCodeHandler implements the OAuth 2.0 Device Authorization Grant (RFC 8628)
 type DeviceCodeHandler struct {
@@ -214,7 +221,7 @@ func (h *DeviceCodeHandler) handleDeviceAccessRequest(ctx context.Context, devic
 	// RFC 8628 section 3.5: a client polling faster than its interval
 	// is told to slow down, whatever state the code is in, and that
 	// poll does not count as one.
-	paced, err := h.storage.MarkDeviceCodePolled(ctx, deviceCode, h.now(), deviceCodeMinPollGap)
+	paced, err := h.storage.MarkDeviceCodePolled(ctx, deviceCode, h.now(), deviceCodeMinPollGap())
 	if err != nil {
 		return nil, fosite.ErrServerError.WithWrap(err).WithDebug("Failed to record device code poll")
 	}

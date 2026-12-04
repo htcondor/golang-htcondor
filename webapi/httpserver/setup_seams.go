@@ -26,3 +26,8 @@ var generateSigningKey = func() (*rsa.PrivateKey, error) {
 // seedAppDB, when set, is called with the application database's path
 // before the database is opened and migrated.
 var seedAppDB func(path string)
+
+// deviceCodePollInterval is the device-flow polling interval handed to
+// clients. A client waits it out before its first poll, so every
+// enrollment a test drives through a real client pays it.
+var deviceCodePollInterval = defaultDeviceCodePollInterval

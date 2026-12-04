@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb"
 	"golang.org/x/crypto/bcrypt"
@@ -24,6 +25,9 @@ func installTestSetupSeams() {
 	secretHashCost = bcrypt.MinCost
 	generateSigningKey = pooledSigningKey
 	seedAppDB = seedMigratedAppDB
+	// The enforced gap scales with the interval, so the pacing tests
+	// see the same proportions over a fifth of the time.
+	deviceCodePollInterval = time.Second
 }
 
 // signingKeyPoolSize is how many distinct signing keys the tests use.
