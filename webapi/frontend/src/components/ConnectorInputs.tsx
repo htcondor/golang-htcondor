@@ -16,6 +16,7 @@ import {
   chooseFiles,
   fetchPickers,
   fileReference,
+  isPublicPicker,
   partitionPicked,
   type Picker,
 } from '@/lib/picker';
@@ -100,8 +101,13 @@ export function ConnectorInputs({
       // the rest are still added: picking three files and being told
       // "no" about all of them because one is called "my data.csv"
       // loses the two choices that were fine.
-      const { usable, rejected } = partitionPicked(out.files);
-      setRefused(rejected.map((r) => ({ name: r.file.name, problem: r.problem })));
+      const { usable, rejected } = partitionPicked(out.files, p);
+      setRefused(
+        rejected.map((r) => ({
+          name: isPublicPicker(p) ? r.file.id : r.file.name,
+          problem: r.problem,
+        })),
+      );
 
       const have = new Set(value.map((v) => v.reference));
       const add: ConnectorInput[] = [];
@@ -143,8 +149,9 @@ export function ConnectorInputs({
         ))}
         {list.length > 0 && (
           <span className="text-gray-500">
-            Fetched by the access point when the job is submitted — nothing
-            is uploaded from this browser.
+            {list.some(isPublicPicker)
+              ? 'Nothing is uploaded from this browser.'
+              : 'Fetched by the access point when the job is submitted — nothing is uploaded from this browser.'}
           </span>
         )}
       </div>

@@ -8,6 +8,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
+	"github.com/htcondor/golang-htcondor/webapi/pelican"
 )
 
 // Pickers: the browser file choosers an access point offers.
@@ -63,6 +64,12 @@ type PickerProvider struct {
 	// not a connector flag.
 	NeedsAPIKey bool
 
+	// Public reports a chooser for public data that this server lists
+	// on the page's behalf. It borrows no connector, ships no adapter
+	// script, needs no origins in the page's policy, and names a chosen
+	// object by its URL rather than by <service>+<method>://.
+	Public bool
+
 	// Summary is one line for the admin page.
 	Summary string
 }
@@ -89,6 +96,10 @@ var pickerProviders = map[string]PickerProvider{
 		Method:      "gdrive2",
 		NeedsAPIKey: true,
 		Summary:     "Google Drive file chooser",
+	},
+	"pelican": {
+		Public:  true,
+		Summary: "Public objects in a Pelican federation, such as the OSDF",
 	},
 }
 
@@ -129,6 +140,17 @@ type Picker struct {
 	// means this server's own; a test points it at a stand-in so the
 	// production path and the tested path are the same path.
 	Origin string
+	// Federation and Root are a Public chooser's: the federation's
+	// discovery host, such as osg-htc.org, and the collection the
+	// chooser opens at and never leaves.
+	Federation string
+	Root       string
+}
+
+// ReferencePrefix is what a Public chooser's object paths are appended
+// to in a submit file: pelican://<federation>.
+func (p Picker) ReferencePrefix() string {
+	return "pelican://" + p.Federation
 }
 
 // Def returns the shipped definition behind this picker.
@@ -219,6 +241,8 @@ func (c *ConfigSource) Pickers() []Picker {
 		p.APIKey = set.APIKey().Get(c.params)
 		p.AppID = set.AppID().Get(c.params)
 		p.Origin = set.Origin().Get(c.params)
+		p.Federation = set.Federation().Get(c.params)
+		p.Root = set.Root().Get(c.params)
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -264,6 +288,17 @@ func (p Picker) Problems() []string {
 	if !ok {
 		return []string{fmt.Sprintf("no chooser ships for the provider %q; known: %s",
 			p.Provider, strings.Join(PickerProviderNames(), ", "))}
+	}
+	if def.Public {
+		if err := pelican.CheckFederation(p.Federation); err != nil {
+			out = append(out, fmt.Sprintf("its federation %s; set %s to the federation's discovery host, such as osg-htc.org",
+				err, PickerConfigKey(p.Name, "FEDERATION")))
+		}
+		if !pelican.CleanPath(p.Root) {
+			out = append(out, fmt.Sprintf("its root %q is not an absolute collection path such as /ospool/uc-shared/public (set %s)",
+				p.Root, PickerConfigKey(p.Name, "ROOT")))
+		}
+		return out
 	}
 	if p.Connector == (ID{}) {
 		out = append(out, fmt.Sprintf("names no connector, so it has no credential to show files with (set %s)",

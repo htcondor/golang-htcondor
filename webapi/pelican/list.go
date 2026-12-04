@@ -1,0 +1,337 @@
+// Package pelican lists collections in a Pelican federation on a user's
+// behalf, for the submit page's object chooser.
+//
+// It reads public data only and never sends a credential. A listing
+// takes three requests, each to a host this server did not choose
+// itself: the federation's discovery document names its director, the
+// director redirects a PROPFIND to the origin holding the namespace,
+// and the origin answers it. Every request therefore goes through a
+// client that dials public addresses only, and the director's redirect
+// is followed here, by hand, rather than by the HTTP client.
+package pelican
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/htcondor/golang-htcondor/webapi/internal/publicdial"
+)
+
+// Entry is one object or collection in a listing.
+//
+// The JSON spelling is @pelicanplatform/web-client's ObjectList, so the
+// page hands a listing to its ObjectPicker unchanged.
+type Entry struct {
+	Href          string `json:"href"`
+	ContentLength int64  `json:"getcontentlength"`
+	LastModified  string `json:"getlastmodified"`
+	ResourceType  string `json:"resourcetype"`
+	IsCollection  bool   `json:"iscollection"`
+	Executable    string `json:"executable"`
+	Status        string `json:"status"`
+}
+
+var (
+	// ErrNotFound is a collection the federation does not have.
+	ErrNotFound = errors.New("no such collection")
+	// ErrNotPublic is a collection that cannot be read without a token.
+	ErrNotPublic = errors.New("this collection is not public")
+)
+
+const (
+	// maxListing bounds one PROPFIND response. A collection large
+	// enough to exceed it is not one anybody browses on a submit page.
+	maxListing = 8 << 20
+	// maxDiscovery bounds the discovery document, which is a few
+	// hundred bytes.
+	maxDiscovery = 64 << 10
+	// directorTTL is how long a federation's director is remembered.
+	directorTTL = 15 * time.Minute
+)
+
+// Lister lists collections. The zero value is not usable; use New.
+type Lister struct {
+	client *http.Client
+	now    func() time.Time
+
+	mu        sync.Mutex
+	directors map[string]director
+}
+
+type director struct {
+	url     *url.URL
+	fetched time.Time
+}
+
+// New returns a Lister that dials public addresses only.
+func New(timeout time.Duration) *Lister {
+	return NewWithClient(publicdial.Client(timeout))
+}
+
+// NewWithClient returns a Lister using client, for a test serving the
+// federation from loopback. The client's redirect policy is replaced:
+// a Lister follows the director's redirect itself.
+func NewWithClient(client *http.Client) *Lister {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Lister{client: &c, now: time.Now, directors: map[string]director{}}
+}
+
+// List returns the entries of the collection at objectPath in the
+// federation whose discovery host is federation, such as "osg-htc.org".
+// The collection's own entry is included, as PROPFIND returns it.
+func (l *Lister) List(ctx context.Context, federation, objectPath string) ([]Entry, error) {
+	dir, err := l.director(ctx, federation)
+	if err != nil {
+		return nil, err
+	}
+	origin, err := l.resolve(ctx, dir, objectPath)
+	if err != nil {
+		return nil, err
+	}
+	return l.propfind(ctx, origin)
+}
+
+// director returns the federation's director endpoint, from its
+// discovery document.
+func (l *Lister) director(ctx context.Context, federation string) (*url.URL, error) {
+	if err := CheckFederation(federation); err != nil {
+		return nil, fmt.Errorf("federation %q: %w", federation, err)
+	}
+	l.mu.Lock()
+	cached, ok := l.directors[federation]
+	l.mu.Unlock()
+	if ok && l.now().Sub(cached.fetched) < directorTTL {
+		return cached.url, nil
+	}
+
+	discovery := &url.URL{Scheme: "https", Host: federation, Path: "/.well-known/pelican-configuration"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discovery.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := l.client.Do(req) //nolint:gosec // G704: operator-configured federation, public-address-only client
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the federation's discovery document at %s: %w", discovery, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the federation's discovery document at %s answered %s", discovery, resp.Status)
+	}
+	var doc struct {
+		DirectorEndpoint string `json:"director_endpoint"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDiscovery)).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("the federation's discovery document at %s is not JSON: %w", discovery, err)
+	}
+	u, err := httpsURL(doc.DirectorEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("the federation's discovery document names director %q: %w", doc.DirectorEndpoint, err)
+	}
+
+	l.mu.Lock()
+	l.directors[federation] = director{url: u, fetched: l.now()}
+	l.mu.Unlock()
+	return u, nil
+}
+
+// resolve asks the director which origin holds objectPath.
+func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (*url.URL, error) {
+	target := dir.JoinPath(objectPath)
+	resp, err := l.do(ctx, target)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the federation's director: %w", err)
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusTemporaryRedirect, http.StatusFound, http.StatusMovedPermanently, http.StatusPermanentRedirect:
+	case http.StatusNotFound:
+		return nil, ErrNotFound
+	default:
+		return nil, fmt.Errorf("the federation's director answered %s for %s", resp.Status, objectPath)
+	}
+	loc, err := resp.Location()
+	if err != nil {
+		return nil, fmt.Errorf("the federation's director redirected %s nowhere: %w", objectPath, err)
+	}
+	if loc.Scheme != "https" || loc.Host == "" {
+		return nil, fmt.Errorf("the federation's director redirected %s to %s, which is not an https URL", objectPath, loc.Redacted())
+	}
+	return loc, nil
+}
+
+// propfind lists the collection at u.
+func (l *Lister) propfind(ctx context.Context, u *url.URL) ([]Entry, error) {
+	resp, err := l.do(ctx, u)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the origin at %s: %w", u.Host, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusMultiStatus, http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, ErrNotPublic
+	case http.StatusNotFound:
+		return nil, ErrNotFound
+	default:
+		return nil, fmt.Errorf("the origin at %s answered %s", u.Host, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxListing+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading the listing from %s: %w", u.Host, err)
+	}
+	if len(body) > maxListing {
+		return nil, fmt.Errorf("the listing from %s is larger than %d bytes", u.Host, maxListing)
+	}
+	return parseMultistatus(body)
+}
+
+// do sends an unauthenticated PROPFIND with Depth: 1.
+func (l *Lister) do(ctx context.Context, u *url.URL) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "PROPFIND", u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Depth", "1")
+	return l.client.Do(req) //nolint:gosec // G704: URL from the federation's own director, public-address-only client
+}
+
+// multistatus is the part of a WebDAV PROPFIND response a listing uses.
+// Origins put the properties in the DAV: namespace under their own
+// prefixes, which encoding/xml resolves.
+type multistatus struct {
+	Responses []struct {
+		Href      string `xml:"DAV: href"`
+		Propstats []struct {
+			Status string `xml:"DAV: status"`
+			Prop   struct {
+				ContentLength string `xml:"DAV: getcontentlength"`
+				LastModified  string `xml:"DAV: getlastmodified"`
+				ResourceType  struct {
+					Collection *struct{} `xml:"DAV: collection"`
+				} `xml:"DAV: resourcetype"`
+				IsCollection string `xml:"DAV: iscollection"`
+				Executable   string `xml:"DAV: executable"`
+			} `xml:"DAV: prop"`
+		} `xml:"DAV: propstat"`
+	} `xml:"DAV: response"`
+}
+
+func parseMultistatus(body []byte) ([]Entry, error) {
+	var ms multistatus
+	if err := xml.Unmarshal(body, &ms); err != nil {
+		return nil, fmt.Errorf("the origin's listing is not a WebDAV multistatus document: %w", err)
+	}
+	out := make([]Entry, 0, len(ms.Responses))
+	for _, r := range ms.Responses {
+		href, ok := objectPath(r.Href)
+		if !ok {
+			continue
+		}
+		e := Entry{Href: href}
+		for _, ps := range r.Propstats {
+			if !strings.Contains(ps.Status, " 200 ") && ps.Status != "" {
+				continue
+			}
+			p := ps.Prop
+			if n, err := strconv.ParseInt(strings.TrimSpace(p.ContentLength), 10, 64); err == nil && n >= 0 {
+				e.ContentLength = n
+			}
+			e.LastModified = strings.TrimSpace(p.LastModified)
+			e.Executable = strings.TrimSpace(p.Executable)
+			e.IsCollection = p.ResourceType.Collection != nil || strings.TrimSpace(p.IsCollection) == "1"
+		}
+		if e.IsCollection {
+			e.ResourceType = "collection"
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// objectPath turns a response's href into the object path it names.
+// WebDAV allows an absolute URL as well as a path, and escapes both; a
+// collection's href may end in a slash. An href that does not come out
+// as a clean path is dropped rather than passed to the page.
+func objectPath(href string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return "", false
+	}
+	p := u.Path
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	if !CleanPath(p) {
+		return "", false
+	}
+	return p, true
+}
+
+// CleanPath reports whether p is an absolute object path written the
+// one way this package writes it: no empty, "." or ".." segments, no
+// trailing slash, and no control characters.
+func CleanPath(p string) bool {
+	if p == "" || p[0] != '/' || path.Clean(p) != p {
+		return false
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// Within reports whether p is root or inside it. Both must be clean.
+func Within(root, p string) bool {
+	return root == "/" || p == root || strings.HasPrefix(p, root+"/")
+}
+
+// CheckFederation accepts a federation's discovery host: a bare host or
+// host:port, such as osg-htc.org.
+func CheckFederation(h string) error {
+	if h == "" {
+		return errors.New("is empty")
+	}
+	host := h
+	if strings.Contains(h, ":") {
+		var port string
+		var err error
+		if host, port, err = net.SplitHostPort(h); err != nil {
+			return fmt.Errorf("is not a host or host:port: %w", err)
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("has port %q, which is not a port number", port)
+		}
+	}
+	u, err := url.Parse("https://" + h)
+	if err != nil || u.Host != h || host == "" || u.Path != "" {
+		return errors.New("is not a host or host:port")
+	}
+	return nil
+}
+
+func httpsURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("not an https URL")
+	}
+	return u, nil
+}

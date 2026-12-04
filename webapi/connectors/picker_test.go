@@ -145,3 +145,55 @@ func TestNoChoosersConfiguredIsNone(t *testing.T) {
 		t.Errorf("read %d choosers with no configuration at all", n)
 	}
 }
+
+// A pelican chooser needs a federation and a root, and no connector.
+func TestAPelicanChooserNeedsAFederationAndARootOnly(t *testing.T) {
+	src := NewConfigSource(fakeParams{
+		"HTTP_API_PICKERS":                "osdf",
+		"HTTP_API_PICKER_OSDF_PROVIDER":   "pelican",
+		"HTTP_API_PICKER_OSDF_FEDERATION": "osg-htc.org",
+		"HTTP_API_PICKER_OSDF_ROOT":       "/ospool/uc-shared/public",
+	})
+	pickers := src.Pickers()
+	if len(pickers) != 1 {
+		t.Fatalf("pickers = %+v", pickers)
+	}
+	p := pickers[0]
+	if p.Federation != "osg-htc.org" || p.Root != "/ospool/uc-shared/public" {
+		t.Errorf("Federation = %q Root = %q", p.Federation, p.Root)
+	}
+	if problems := p.Problems(); len(problems) != 0 {
+		t.Errorf("problems = %v, want none", problems)
+	}
+	if got := p.ReferencePrefix(); got != "pelican://osg-htc.org" {
+		t.Errorf("ReferencePrefix = %q", got)
+	}
+}
+
+func TestAPelicanChoosersBadSettingsAreProblems(t *testing.T) {
+	cases := []struct {
+		federation, root string
+		want             []string
+	}{
+		{"", "/pub", []string{"HTTP_API_PICKER_OSDF_FEDERATION"}},
+		{"https://osg-htc.org", "/pub", []string{"HTTP_API_PICKER_OSDF_FEDERATION"}},
+		{"osg-htc.org", "", []string{"HTTP_API_PICKER_OSDF_ROOT"}},
+		{"osg-htc.org", "pub", []string{"HTTP_API_PICKER_OSDF_ROOT"}},
+		{"osg-htc.org", "/pub/", []string{"HTTP_API_PICKER_OSDF_ROOT"}},
+		{"osg-htc.org", "/pub/../x", []string{"HTTP_API_PICKER_OSDF_ROOT"}},
+		{"", "", []string{"HTTP_API_PICKER_OSDF_FEDERATION", "HTTP_API_PICKER_OSDF_ROOT"}},
+	}
+	for _, tc := range cases {
+		p := Picker{Name: "osdf", Provider: "pelican", Federation: tc.federation, Root: tc.root}
+		problems := p.Problems()
+		if len(problems) != len(tc.want) {
+			t.Errorf("federation %q root %q: problems = %v, want %d", tc.federation, tc.root, problems, len(tc.want))
+			continue
+		}
+		for i, key := range tc.want {
+			if !strings.Contains(problems[i], key) {
+				t.Errorf("federation %q root %q: problem %q does not name %s", tc.federation, tc.root, problems[i], key)
+			}
+		}
+	}
+}

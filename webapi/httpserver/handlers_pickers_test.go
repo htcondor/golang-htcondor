@@ -204,10 +204,16 @@ func TestEveryShippedAdapterHasARegisteredProvider(t *testing.T) {
 }
 
 // And every registered provider has an adapter, or a chooser an
-// operator can configure loads nothing.
+// operator can configure loads nothing. A public chooser is the
+// exception: the page draws it itself, so it ships none.
 func TestEveryRegisteredProviderHasAnAdapter(t *testing.T) {
 	for _, name := range connectors.PickerProviderNames() {
-		if _, err := pickerAdapters.ReadFile("pickerjs/" + name + ".js"); err != nil {
+		def, _ := connectors.LookupPickerProvider(name)
+		_, err := pickerAdapters.ReadFile("pickerjs/" + name + ".js")
+		switch {
+		case def.Public && err == nil:
+			t.Errorf("provider %q is public but ships an adapter nothing loads", name)
+		case !def.Public && err != nil:
 			t.Errorf("provider %q is registered but ships no adapter: %v", name, err)
 		}
 	}

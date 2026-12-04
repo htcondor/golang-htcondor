@@ -2479,6 +2479,24 @@ func (s PickerSettings) Origin() config.StringKnob {
 		"The origin the chooser is loaded from, when it is not the provider's default.")
 }
 
+// Federation is HTTP_API_PICKER_<instance>_FEDERATION.
+//
+// For a pelican chooser, the discovery host of the federation it
+// browses, such as osg-htc.org for the OSDF.
+func (s PickerSettings) Federation() config.StringKnob {
+	return config.DefineString("HTTP_API_PICKER_"+s.id+"_FEDERATION", "", config.Reconfig,
+		"For a pelican chooser, the discovery host of the federation it browses, such as osg-htc.org for the OSDF.")
+}
+
+// Root is HTTP_API_PICKER_<instance>_ROOT.
+//
+// For a pelican chooser, the collection it opens at, such as
+// /ospool/uc-shared/public. The chooser does not go above it.
+func (s PickerSettings) Root() config.StringKnob {
+	return config.DefineString("HTTP_API_PICKER_"+s.id+"_ROOT", "", config.Reconfig,
+		"For a pelican chooser, the collection it opens at, such as /ospool/uc-shared/public. The chooser does not go above it.")
+}
+
 // SiteAppSettings names the SiteApp settings of one instance.
 //
 // A lab's own web interface, published to the people it belongs to.
