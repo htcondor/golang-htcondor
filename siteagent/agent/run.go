@@ -90,12 +90,20 @@ type runner struct {
 	mu        sync.Mutex
 	claimWait int
 
+	// workCtx is Run's: job tasks run under it rather than under one
+	// connection's.
+	workCtx context.Context
+
 	// probeMu serializes probe runs; last is the newest report and
 	// lastPosted whether the server has it.
 	probeMu     sync.Mutex
 	last        *siteagent.ProbeReport
 	lastPosted  bool
 	probeWanted chan struct{}
+
+	// jobs does the job tasks and tracks the batch jobs; it outlives
+	// each connection, so a reconnect does not stop a submit.
+	jobs *jobManager
 }
 
 // Run is the agent's main loop. It opens a session, renews it, and
@@ -132,17 +140,36 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		r.lastPosted = true
 		cfg.Limiter.Record(OpProbe, last.GeneratedAt)
 	}
+	jobsDir := cfg.JobsDir
+	if jobsDir == "" {
+		if jobsDir, err = DefaultJobsDir(cfg.Prober.LookupEnv); err != nil {
+			return err
+		}
+	}
+	slurmRunner := cfg.SlurmRunner
+	if slurmRunner == nil {
+		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput}
+	}
+	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
 	r.log.Info("agent starting", "server", cfg.Server, "cluster", entry.Cluster,
-		"version", ReportedVersion(), "host", r.platform.Host, "batch_system", r.platform.BatchSystem)
+		"version", ReportedVersion(), "host", r.platform.Host, "batch_system", r.platform.BatchSystem,
+		"jobs_dir", jobsDir)
 
-	// The worker stops with Run, whichever way Run ends.
+	// The workers stop with Run, whichever way Run ends, and Run waits
+	// for the job tasks under way.
 	wctx, stopWorker := context.WithCancel(ctx)
+	r.workCtx = wctx
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		r.probeWorker(wctx)
 	}()
+	go func() {
+		defer wg.Done()
+		r.jobs.statusLoop(wctx)
+	}()
+	defer r.jobs.workers.Wait()
 	defer wg.Wait()
 	defer stopWorker()
 
@@ -193,11 +220,13 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- r.renewLoop(cctx, sr) }()
 	go func() { errc <- r.claimLoop(cctx) }()
+	go func() { errc <- r.jobClaimLoop(cctx) }()
 	err = <-errc
 	cancel()
+	<-errc
 	<-errc
 	return true, classify(err)
 }
@@ -452,4 +481,125 @@ func (r *runner) probeWorker(ctx context.Context) {
 			r.log.Info("probe report sent", "fresh", fresh)
 		}
 	}
+}
+
+// jobClaimLoop resumes tracking the cluster's jobs, then claims job
+// tasks and runs each on its own worker, up to maxJobWorkers at once.
+// A task that outlives the connection finishes and posts its result
+// when the agent reconnects.
+func (r *runner) jobClaimLoop(ctx context.Context) error {
+	if err := r.jobs.resume(ctx); err != nil {
+		return err
+	}
+	slots := make(chan struct{}, maxJobWorkers)
+	fatalc := make(chan error, maxJobWorkers)
+	for {
+		select {
+		case err := <-fatalc:
+			return err
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		n := 1
+		for n < siteagentClaimMax {
+			select {
+			case slots <- struct{}{}:
+				n++
+				continue
+			default:
+			}
+			break
+		}
+		r.mu.Lock()
+		wait := r.claimWait
+		r.mu.Unlock()
+		start := time.Now()
+		cctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+30*time.Second)
+		resp, err := r.cl.Claim(cctx, siteagent.ClaimRequest{
+			SessionID:   r.sessionID,
+			Kinds:       siteagent.JobTaskKinds,
+			Max:         n,
+			WaitSeconds: wait,
+		})
+		cancel()
+		if err != nil {
+			for range n {
+				<-slots
+			}
+			return fmt.Errorf("claiming job tasks: %w", err)
+		}
+		for range n - len(resp.Tasks) {
+			<-slots
+		}
+		for _, t := range resp.Tasks {
+			r.jobs.workers.Add(1)
+			go func() {
+				defer r.jobs.workers.Done()
+				defer func() { <-slots }()
+				if err := r.runJobTask(t); err != nil {
+					select {
+					case fatalc <- err:
+					default:
+					}
+				}
+			}()
+		}
+		if len(resp.Tasks) == 0 {
+			if err := siteagent.Sleep(ctx, minClaimSpacing-time.Since(start)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// siteagentClaimMax is the most tasks one claim asks for; the server
+// gives no more than ten.
+const siteagentClaimMax = 10
+
+// runJobTask does one job task and posts its result. The error is one
+// that ends the agent's connection.
+func (r *runner) runJobTask(t siteagent.Task) error {
+	ctx := r.workCtx
+	log := r.log.With("task", t.ID, "kind", t.Kind, "attempt", t.Attempt)
+	log.Info("task claimed")
+	res := r.jobs.handle(ctx, t)
+	res.SessionID = r.sessionID
+	if err := r.postResult(ctx, t.ID, res); err != nil {
+		if fatal(classify(err)) || errors.Is(err, siteagent.ErrReauthRequired) {
+			return err
+		}
+		log.Warn("could not send a task result", "error", err)
+		return nil
+	}
+	log.Info("task done", "ok", res.OK, "error", res.Error)
+	return nil
+}
+
+// memoryUnrecorded reports whether the last probe found the queue's
+// nodes recorded with 1 MB of memory (the default partition when queue
+// is empty), where a job asking for more with --mem never starts.
+func (r *runner) memoryUnrecorded(queue string) bool {
+	r.probeMu.Lock()
+	last := r.last
+	r.probeMu.Unlock()
+	if last == nil {
+		return false
+	}
+	p, ok := last.Probes["batch.slurm"]
+	if !ok || len(p.Data) == 0 {
+		return false
+	}
+	var data struct {
+		Partitions []SlurmPartition `json:"partitions"`
+	}
+	if json.Unmarshal(p.Data, &data) != nil {
+		return false
+	}
+	for _, part := range data.Partitions {
+		if (queue == "" && part.Default) || part.Name == queue {
+			return part.MemoryUnrecorded
+		}
+	}
+	return false
 }

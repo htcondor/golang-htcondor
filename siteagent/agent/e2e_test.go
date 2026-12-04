@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,9 @@ func newFakeServer(t *testing.T) *fakeServer {
 	mux.HandleFunc("POST "+siteagent.PathAgentProbe, f.authed(f.probe))
 	mux.HandleFunc("POST "+siteagent.PathAgentClaim, f.authed(f.claim))
 	mux.HandleFunc("POST "+siteagent.PathAgentTasks+"/{id}/result", f.authed(f.result))
+	mux.HandleFunc("GET "+siteagent.PathAgentJobs, f.authed(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, siteagent.AgentJobList{})
+	}))
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -222,7 +226,17 @@ func (f *fakeServer) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Kinds) != 1 || req.Kinds[0] != siteagent.TaskProbe {
-		f.t.Errorf("claimed kinds %v, want only probe", req.Kinds)
+		// The job loop's claim: this server queues no jobs.
+		f.mu.Unlock()
+		if !slices.Equal(req.Kinds, siteagent.JobTaskKinds) {
+			f.t.Errorf("claimed kinds %v, want probe or the job kinds", req.Kinds)
+		}
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		writeJSON(w, 200, siteagent.ClaimResponse{})
+		return
 	}
 	give := !f.taskGiven
 	f.taskGiven = true

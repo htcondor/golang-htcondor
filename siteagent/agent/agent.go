@@ -54,6 +54,11 @@ type Config struct {
 	// StateDir keeps the last probe report, so the probe limit holds
 	// across restarts. Nothing is kept when empty.
 	StateDir string
+	// JobsDir holds the job directories; DefaultJobsDir when empty.
+	JobsDir string
+	// SlurmRunner runs the batch commands for jobs; the real commands
+	// when nil.
+	SlurmRunner Runner
 	// Logger logs operations, to stderr in the command.
 	Logger *slog.Logger
 	// Out is where messages for the person go: the enrollment code.

@@ -49,26 +49,34 @@ type Runner interface {
 	// LookPath finds a command on PATH, as exec.LookPath does.
 	LookPath(name string) (string, error)
 	// Run runs path with args, no shell, and returns what it wrote.
-	// Each stream is cut at siteagent.MaxProbeRawBytes.
+	// Each stream is cut at a bound (siteagent.MaxProbeRawBytes for
+	// the probes).
 	Run(ctx context.Context, path string, args ...string) (stdout, stderr []byte, err error)
 }
 
 // ExecRunner runs real commands.
-type ExecRunner struct{}
+type ExecRunner struct {
+	// MaxOutput bounds each stream; zero is siteagent.MaxProbeRawBytes.
+	MaxOutput int
+}
 
 // LookPath implements Runner.
 func (ExecRunner) LookPath(name string) (string, error) { return exec.LookPath(name) }
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byte, []byte, error) {
+func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is from LookPath of a fixed name; args are fixed or validated
 	// Fixed output formats (df, sinfo) regardless of the user's locale.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	// A command that leaves a child holding its pipes must not hang
 	// the probe after the deadline kills it.
 	cmd.WaitDelay = 2 * time.Second
-	stdout := &boundedBuffer{max: siteagent.MaxProbeRawBytes}
-	stderr := &boundedBuffer{max: siteagent.MaxProbeRawBytes}
+	limit := r.MaxOutput
+	if limit <= 0 {
+		limit = siteagent.MaxProbeRawBytes
+	}
+	stdout := &boundedBuffer{max: limit}
+	stderr := &boundedBuffer{max: limit}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()
