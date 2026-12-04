@@ -47,6 +47,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // SiteAgentConfig is HTTP_API_SITE_AGENT and its related settings.
@@ -348,6 +349,13 @@ func (h *Handler) siteAgentUser(w http.ResponseWriter, r *http.Request) (context
 	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
 	if actor == "" {
 		h.writeError(w, http.StatusUnauthorized, "Authentication required")
+		return nil, "", false
+	}
+	// Clusters are filed under Owner, the part of the actor before the
+	// "@". A condor_placementd account's domain need not be UID_DOMAIN,
+	// so its Owner can be a local user's (see ownerscope.WithUserScope).
+	if ownerscope.UserScoped(ctx) {
+		h.writeError(w, http.StatusForbidden, "Site agents are not available to an account assigned by condor_placementd")
 		return nil, "", false
 	}
 	return ctx, ownerFromActor(actor), true
