@@ -39,10 +39,18 @@ const (
 	// works on the agent endpoints and nowhere else.
 	Scope = "site-agent"
 
+	// OfflineScope asks for a refresh token; the server grants
+	// grant_type=refresh_token only to grants that carry it.
+	OfflineScope = "offline_access"
+
 	// ReportFormField carries the agent's EnrollmentReport, as JSON, in
 	// the device authorization request. The approval screen shows it.
 	ReportFormField = "site_agent_report"
 )
+
+// Scopes are what the agent's device authorization asks for, joined
+// with spaces.
+var Scopes = []string{Scope, OfflineScope}
 
 // Paths the agent and the user call. The server routes these; clients
 // join them to the server's base URL.
