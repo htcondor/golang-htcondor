@@ -158,6 +158,20 @@ build-site-agent: ## Cross-compile the site agent for every target in SITE_AGENT
 			-o "$$out" ./cmd/htcondor-site-agent) || exit 1; \
 	done
 
+# The site GAHP, which HTCondor's gridmanager runs for `grid_resource =
+# batch site` jobs (SITE_GAHP). It runs on the access point, so it is built
+# for the package's own platform: linux and PKG_ARCH.
+SITE_GAHP_GOOS ?= linux
+SITE_GAHP_BINARY = bin/siteagent_gahp-$(SITE_GAHP_GOOS)-$(PKG_ARCH)
+
+.PHONY: build-site-gahp
+build-site-gahp: ## Build siteagent_gahp for SITE_GAHP_GOOS (linux) and PKG_ARCH into bin/
+	@mkdir -p bin
+	@echo "Building $(SITE_GAHP_BINARY)..."
+	@cd siteagent && GOOS=$(SITE_GAHP_GOOS) GOARCH=$(PKG_ARCH) CGO_ENABLED=0 GOWORK=off go build -trimpath \
+		-ldflags "-s -w -X main.version=$(VERSION)" \
+		-o "$(CURDIR)/$(SITE_GAHP_BINARY)" ./cmd/siteagent_gahp
+
 .PHONY: embed-site-agent
 embed-site-agent: build-site-agent ## Stage gzipped site agent builds for a server built with -tags embed_site_agent
 	@for f in $(SITE_AGENT_DIST)/htcondor-site-agent-*; do \
@@ -425,9 +439,12 @@ PKG_VENDOR     ?= HTCondor / PATh
 # node of either kind may ask for one. Release tarballs carry them embedded
 # in the binary instead (-tags embed_site_agent).
 PKG_SITE_AGENT_DIR ?= $(SITE_AGENT_DIST)
+# The site GAHP the RPM installs as /usr/libexec/condor/siteagent_gahp: a
+# linux build for PKG_ARCH (make build-site-gahp).
+PKG_SITE_GAHP ?= $(SITE_GAHP_BINARY)
 
 .PHONY: rpm
-rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64) and the site agent builds (PKG_SITE_AGENT_DIR)
+rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), the site agent builds (PKG_SITE_AGENT_DIR) and the site GAHP (PKG_SITE_GAHP)
 	@command -v $(NFPM) >/dev/null 2>&1 || { \
 		echo "nfpm not found. Build the pinned version:"; \
 		echo "  (cd .github/tools && GOWORK=off go build -o \"$$HOME/go/bin/nfpm\" github.com/goreleaser/nfpm/v2/cmd/nfpm)"; \
@@ -444,9 +461,14 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64) a
 			echo "Build them first (make build-site-agent), or set PKG_SITE_AGENT_DIR."; \
 			exit 1; }; \
 	done
+	@test -f "$(PKG_SITE_GAHP)" || { \
+		echo "No site GAHP at $(PKG_SITE_GAHP)."; \
+		echo "Build it first (make build-site-gahp PKG_ARCH=$(PKG_ARCH)), or set PKG_SITE_GAHP."; \
+		exit 1; }
 	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)/site-agent
 	@cp $(PKG_BINARY) $(PKG_STAGE)/htcondor-api
 	@cp $(PKG_SITE_AGENT_DIR)/htcondor-site-agent-* $(PKG_STAGE)/site-agent/
+	@cp $(PKG_SITE_GAHP) $(PKG_STAGE)/siteagent_gahp
 	# nfpm writes to --target as a FILE unless the path is an existing
 	# directory, so this has to exist before it runs rather than be left to
 	# whoever ran make.
@@ -462,5 +484,5 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64) a
 	@ls -1 $(PKG_DIR)/*.rpm
 
 .PHONY: rpm-prod
-rpm-prod: build-prod build-site-agent ## Build the production binary and the site agents, then package them
+rpm-prod: build-prod build-site-agent build-site-gahp ## Build the production binary, the site agents and the site GAHP, then package them
 	@$(MAKE) rpm PKG_BINARY=bin/htcondor-api

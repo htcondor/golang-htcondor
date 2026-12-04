@@ -7,7 +7,8 @@ name: Release Binaries
 # The site agent builds go two ways. The tarball's binary embeds them
 # (-tags embed_site_agent), since a tarball is a single file. The RPM
 # installs them as files under /usr/share/htcondor-api/site-agent, which
-# its config names, and its binary is built without them.
+# its config names, and its binary is built without them. The RPM also
+# installs the site GAHP, siteagent_gahp, in /usr/libexec/condor.
 #
 # Mirrors the release-container.yml trigger so a `git tag vX.Y.Z` push
 # (or a UI-created release) produces both the multi-arch container
@@ -202,6 +203,12 @@ jobs:
           build "embed_frontend embed_jupyter_helper embed_site_agent" "$GITHUB_WORKSPACE/dist/htcondor-api"
           if [ "$GOOS" = linux ]; then
             build "embed_frontend embed_jupyter_helper" "$GITHUB_WORKSPACE/dist/rpm/htcondor-api"
+            # The site GAHP the RPM installs in /usr/libexec/condor.
+            (cd siteagent && GOWORK=off go build \
+              -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "$GITHUB_WORKSPACE/dist/rpm/siteagent_gahp" \
+              ./cmd/siteagent_gahp)
           fi
           ls -l dist dist/rpm
 
@@ -238,6 +245,7 @@ jobs:
             NFPM="$RUNNER_TEMP/bin/nfpm" \
             PKG_BINARY=dist/rpm/htcondor-api \
             PKG_SITE_AGENT_DIR=bin/site-agent \
+            PKG_SITE_GAHP=dist/rpm/siteagent_gahp \
             PKG_ARCH="${GOARCH}" \
             PKG_DIR=artifacts \
             VERSION="${VERSION}"

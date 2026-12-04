@@ -32,6 +32,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ory/fosite"
+
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
@@ -44,11 +46,20 @@ type siteAgentFixture struct {
 
 func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgentFixture {
 	t.Helper()
+	return newSiteAgentFixtureWith(t, mutate, nil, nil)
+}
+
+// newSiteAgentFixtureWith is newSiteAgentFixture with changes to the
+// server's Config, served on ts when it is given (unstarted; it is
+// started here, so its URL can be known first).
+func newSiteAgentFixtureWith(t *testing.T, mutate func(*SiteAgentConfig), mutateCfg func(*Config),
+	ts *httptest.Server) *siteAgentFixture {
+	t.Helper()
 	sa := SiteAgentConfig{Enabled: true, Groups: "*", ClaimWait: 2 * time.Second, Lease: 30 * time.Second}
 	if mutate != nil {
 		mutate(&sa)
 	}
-	srv, err := NewServer(Config{
+	cfg := Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
 		ScheddAddr:     "127.0.0.1:1",
@@ -60,7 +71,11 @@ func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgent
 		UIDDomain:      "d",
 		SessionTTL:     time.Hour,
 		SiteAgent:      sa,
-	})
+	}
+	if mutateCfg != nil {
+		mutateCfg(&cfg)
+	}
+	srv, err := NewServer(cfg)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -71,7 +86,12 @@ func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgent
 			t.Fatalf("seeding the agent client: %v", err)
 		}
 	}
-	ts := httptest.NewServer(srv)
+	if ts == nil {
+		ts = httptest.NewServer(srv)
+	} else {
+		ts.Config.Handler = srv
+		ts.Start()
+	}
 	t.Cleanup(ts.Close)
 	return &siteAgentFixture{server: srv, ts: ts}
 }
@@ -566,6 +586,77 @@ func TestSiteAgentCodeRefusedByGenericConsent(t *testing.T) {
 	}
 }
 
+// With the web UI compiled in, the verification link an agent prints
+// lands on the UI's approval for its code; any other client's code is
+// left to the generic page, and without the UI nothing redirects.
+func TestSiteAgentApproveRedirect(t *testing.T) {
+	agent := fosite.NewRequest()
+	agent.Client = &fosite.DefaultClient{ID: siteagent.ClientID}
+	other := fosite.NewRequest()
+	other.Client = &fosite.DefaultClient{ID: "some-app"}
+	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", true); got != "/annexes?user_code=BCDF-GHJK" {
+		t.Errorf("agent code, UI embedded: %q", got)
+	}
+	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", false); got != "" {
+		t.Errorf("agent code, no UI: %q", got)
+	}
+	if got := siteAgentApproveRedirect(other, "BCDF-GHJK", true); got != "" {
+		t.Errorf("another client's code: %q", got)
+	}
+	if got := siteAgentApproveRedirect(nil, "BCDF-GHJK", true); got != "" {
+		t.Errorf("no request: %q", got)
+	}
+}
+
+// The session tells the web UI whether to offer the Annexes page and
+// the agent's install line: the line only to someone who may enroll an
+// agent, and always with the URL agents reach this server at.
+func TestSiteAgentSessionAdvertisement(t *testing.T) {
+	me := func(t *testing.T, f *siteAgentFixture) AuthMeResponse {
+		t.Helper()
+		status, body := f.asUser(t, "alice", http.MethodGet, "/api/v1/auth/me", nil)
+		if status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", status, body)
+		}
+		var resp AuthMeResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("auth/me: %v", err)
+		}
+		return resp
+	}
+	t.Run("everyone may enroll", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, nil))
+		if resp.SiteAgentInstallURL != "http://localhost:8080"+siteagent.PathInstallScript {
+			t.Errorf("install URL: %q", resp.SiteAgentInstallURL)
+		}
+		if resp.Annexes {
+			t.Error("annexes advertised with HTTP_API_ANNEX off")
+		}
+	})
+	t.Run("not in the groups", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.Groups = "admins" }))
+		if resp.SiteAgentInstallURL != "" {
+			t.Errorf("install URL for someone who may not enroll: %q", resp.SiteAgentInstallURL)
+		}
+	})
+	t.Run("in the groups", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.Groups = "admins, users" }))
+		if resp.SiteAgentInstallURL == "" {
+			t.Error("no install URL for a member of the groups")
+		}
+	})
+	t.Run("site agents off, annexes on", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixtureWith(t, func(c *SiteAgentConfig) { c.Enabled = false },
+			func(c *Config) { c.Annex = true }, nil))
+		if resp.SiteAgentInstallURL != "" {
+			t.Errorf("install URL with site agents off: %q", resp.SiteAgentInstallURL)
+		}
+		if !resp.Annexes {
+			t.Error("annexes not advertised with HTTP_API_ANNEX on")
+		}
+	})
+}
+
 func TestSiteAgentVersionAtLeast(t *testing.T) {
 	for _, c := range []struct {
 		have, min string
@@ -675,5 +766,30 @@ func TestSiteAgentInstallScript(t *testing.T) {
 	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "does not match the manifest") {
 		t.Fatalf("a mismatched build: %v\n%s", err, out)
+	}
+}
+
+// TestSiteAgentsRefusePlacementdAccounts: a placementd account named like
+// a local user shares that user's Owner, under which clusters are filed;
+// it is refused rather than shown, or allowed to approve into, alice's.
+func TestSiteAgentsRefusePlacementdAccounts(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	f.enroll(t, "login1.example")
+	sid := placementdSession(t, f.server, "alice@remote.example")
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, siteagent.PathClusters},
+		{http.MethodGet, siteagent.PathClusters + "/anvil"},
+		{http.MethodDelete, siteagent.PathClusters + "/anvil"},
+	} {
+		req, _ := http.NewRequestWithContext(t.Context(), c.method, f.ts.URL+c.path, nil)
+		req.Header.Set("Origin", f.ts.URL)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
+		status, body := f.do(t, req)
+		if status != http.StatusForbidden || !strings.Contains(string(body), "placementd") {
+			t.Errorf("%s %s as a placementd account: %d %s", c.method, c.path, status, body)
+		}
+	}
+	if status, body := f.asUser(t, "alice", http.MethodGet, siteagent.PathClusters+"/anvil", nil); status != http.StatusOK {
+		t.Fatalf("alice's own cluster after the refusals: %d %s", status, body)
 	}
 }

@@ -44,6 +44,7 @@ import (
 // the GAHP will drive them.
 type jobsE2E struct {
 	f       *siteAgentFixture
+	owner   string
 	slurm   *fakeSlurm
 	logs    *lockedBuffer
 	store   *agent.CredStore
@@ -79,15 +80,20 @@ func fastLimits() agent.Limits {
 
 func newJobsE2E(t *testing.T, mutate func(*SiteAgentConfig)) *jobsE2E {
 	t.Helper()
-	f := newSiteAgentFixture(t, func(c *SiteAgentConfig) {
+	return newJobsE2EFor(t, "alice", newSiteAgentFixture(t, func(c *SiteAgentConfig) {
 		c.ClaimWait = time.Second
 		c.Lease = 2 * time.Second
 		if mutate != nil {
 			mutate(c)
 		}
-	})
+	}))
+}
+
+// newJobsE2EFor is the story for owner, on a server made elsewhere.
+func newJobsE2EFor(t *testing.T, owner string, f *siteAgentFixture) *jobsE2E {
+	t.Helper()
 	f.server.oauth2Provider.UpdateIssuer(f.ts.URL)
-	sid, _, err := f.server.sessionStore.Create("alice", []string{"users"})
+	sid, _, err := f.server.sessionStore.Create(owner, []string{"users"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +102,7 @@ func newJobsE2E(t *testing.T, mutate func(*SiteAgentConfig)) *jobsE2E {
 		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
 	})
 	return &jobsE2E{
-		f: f, slurm: newFakeSlurm(t), logs: &lockedBuffer{},
+		f: f, owner: owner, slurm: newFakeSlurm(t), logs: &lockedBuffer{},
 		store:    &agent.CredStore{Path: filepath.Join(t.TempDir(), "credentials.json")},
 		jobsDir:  filepath.Join(t.TempDir(), "jobs"),
 		cacheDir: filepath.Join(t.TempDir(), "cache"),
@@ -133,7 +139,7 @@ func (e *jobsE2E) agentConfig(t *testing.T, host string) agent.Config {
 	}
 }
 
-// enroll signs the agent in, approved by alice as cluster anvil.
+// enroll signs the agent in, approved by its owner as cluster anvil.
 func (e *jobsE2E) enroll(ctx context.Context, t *testing.T, cfg agent.Config) *agent.EnrollResult {
 	t.Helper()
 	approved := make(chan error, 1)
@@ -152,7 +158,7 @@ func (e *jobsE2E) enroll(ctx context.Context, t *testing.T, cfg agent.Config) *a
 				approved <- err
 				return
 			}
-			status, body := e.f.asUser(t, "alice", http.MethodPost, siteagent.PathEnrollments+"/"+code,
+			status, body := e.f.asUser(t, e.owner, http.MethodPost, siteagent.PathEnrollments+"/"+code,
 				siteagent.EnrollmentDecision{Action: "approve", Cluster: "anvil"})
 			if status != http.StatusOK {
 				approved <- errors.New("approve: " + string(body))
@@ -253,7 +259,7 @@ func (e *jobsE2E) describe(key, wrapper string, inputs []siteagent.InputFile, co
 // wrapperFor is a job wrapper as the GAHP writes it: run the job, keep
 // its exit code, exit 0.
 func wrapperFor(command string) string {
-	return "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nrm -f .htcondor_exit_status\n" +
+	return "#!/bin/sh\nrm -f .htcondor_exit_status\n" +
 		command + " </dev/null >_condor_stdout 2>_condor_stderr\n" +
 		"rc=$?\necho \"$rc\" > .htcondor_exit_status\nexit 0\n"
 }

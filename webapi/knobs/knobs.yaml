@@ -2795,6 +2795,22 @@ knobs:
       written as a byte count or a size -- 500M, 2G -- in powers of
       1024. It can only lower an agent's own limit, never raise it.
 
+  # Annexes: glideins on a user's clusters, launched by this server.
+  - name: HTTP_API_ANNEX
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Annexes
+        url: annex.md
+    doc: >
+      Let users launch annexes from this server: glideins on their
+      site-agent clusters and on TACC's clusters through a Tapis
+      connector, submitted as the user, each with an IDTOKEN minted under
+      HTTP_API_JOB_IDTOKEN_SCOPES and _GROUPS. Off by default. With it off
+      the /api/v1/annexes endpoints answer 503 naming this setting. A
+      value that is not a boolean refuses to start.
+
   # Site apps: operator-deployed static bundles, served under /site/.
   - name: HTTP_API_SITE_APPS_DIR
     type: string

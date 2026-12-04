@@ -2326,6 +2326,10 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 		if h.refusePlacementdDeviceClient(w, r, request) {
 			return
 		}
+		if to := siteAgentApproveRedirect(request, userCode, webui.IsEmbedded()); to != "" {
+			http.Redirect(w, r, to, http.StatusFound)
+			return
+		}
 		if h.refuseSiteAgentDeviceCode(w, request) {
 			return
 		}

@@ -81,6 +81,11 @@ type Schedd struct {
 	submitted   []Submitted
 	spools      []Spool
 	nextCluster int
+	// queueSubmitted puts committed jobs in the queue; see
+	// QueueSubmissions.
+	queueSubmitted bool
+	// schedds are schedd ads, for a test that points its collector here.
+	schedds []*classad.ClassAd
 
 	// config answers DC_CONFIG_VAL once SetConfig has set it, by
 	// upper-cased name; configReads is every name asked, in order.
@@ -172,6 +177,7 @@ func Start(t testing.TB, keyFile, trustDomain string) *Schedd {
 	srv.Handle(commands.QUERY_JOB_ADS_WITH_AUTH, f.queryJobs, "READ")
 	srv.Handle(commands.QUERY_SCHEDD_HISTORY, f.queryHistory, "READ")
 	srv.Handle(commands.QUERY_STARTD_ADS, f.queryStartds, "READ")
+	srv.Handle(commands.QUERY_SCHEDD_ADS, f.querySchedds, "READ")
 	srv.Handle(commands.ACT_ON_JOBS, f.actOnJobs, "WRITE")
 	srv.Handle(commands.TRANSFER_DATA_WITH_PERMS, f.transferData, "WRITE")
 	srv.Handle(commands.QMGMT_WRITE_CMD, f.qmgmtWrite, "WRITE")
@@ -444,17 +450,34 @@ func (f *Schedd) configVal(ctx context.Context, c *cedarserver.Conn) error {
 	return out.FinishMessage(ctx)
 }
 
+// AddSchedds adds schedd ads, answered to QUERY_SCHEDD_ADS as a
+// collector answers it.
+func (f *Schedd) AddSchedds(ads ...*classad.ClassAd) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.schedds = append(f.schedds, ads...)
+}
+
 // queryStartds answers as a collector does: every matching ad in ONE
 // message, each preceded by a non-zero "more" flag, then a zero.
 func (f *Schedd) queryStartds(ctx context.Context, c *cedarserver.Conn) error {
+	return f.queryCollector(ctx, c, &f.startds, &f.startdQueries)
+}
+
+func (f *Schedd) querySchedds(ctx context.Context, c *cedarserver.Conn) error {
+	var n int
+	return f.queryCollector(ctx, c, &f.schedds, &n)
+}
+
+func (f *Schedd) queryCollector(ctx context.Context, c *cedarserver.Conn, set *[]*classad.ClassAd, count *int) error {
 	req, err := readRequest(ctx, c)
 	if err != nil {
 		return err
 	}
 	constraint, _ := req.Lookup("Requirements")
 	f.mu.Lock()
-	ads := matching(f.startds, constraint)
-	f.startdQueries++
+	ads := matching(*set, constraint)
+	*count++
 	f.mu.Unlock()
 	m := message.NewMessageForStream(c.Stream)
 	for _, ad := range ads {

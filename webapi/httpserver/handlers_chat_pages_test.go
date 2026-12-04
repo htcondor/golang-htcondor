@@ -68,7 +68,7 @@ func TestChatPanelPagesHaveInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the SPA's pages: %v", err)
 	}
-	for _, want := range []string{"jobs", "submit", "job-detail", "archive", "archive-detail", "issues", "utilization", "pool"} {
+	for _, want := range []string{"jobs", "submit", "job-detail", "archive", "archive-detail", "issues", "utilization", "pool", "annexes"} {
 		if !seen[want] {
 			t.Errorf("no page mounts the chat with page %q", want)
 		}
@@ -98,6 +98,9 @@ func TestChatToolsOnReadOnlyPages(t *testing.T) {
 		// the event log or stdout/stderr, which are read from the live
 		// queue and so are not found for a job only in history.
 		"archive-detail": {"get_job_attributes", "get_match_analysis", "query_jobs_archive"},
+		// The Annexes page: launching, removing and approving are the
+		// page's buttons, not the assistant's.
+		"annexes": {},
 	} {
 		on := chatToolsOnPage(tools, page)
 		for _, name := range want {

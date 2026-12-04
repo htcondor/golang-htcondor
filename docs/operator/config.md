@@ -42,6 +42,19 @@ default, and a no-op without COLLECTOR_HOST -- so this only matters as
 a way to opt OUT where a collector is configured. A non-boolean
 refuses to start.
 
+### `HTTP_API_ANNEX`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Let users launch annexes from this server: glideins on their
+site-agent clusters and on TACC's clusters through a Tapis connector,
+submitted as the user, each with an IDTOKEN minted under
+`HTTP_API_JOB_IDTOKEN_SCOPES` and _GROUPS. Off by default. With it off
+the /api/v1/annexes endpoints answer 503 naming this setting. A value
+that is not a boolean refuses to start.
+
+See [Annexes](annex.md).
+
 ### `HTTP_API_ANYUSER_READ_GROUPS`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.

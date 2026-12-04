@@ -18,6 +18,18 @@ import (
 var Advertise = config.DefineBool("HTTP_API_ADVERTISE", true, config.Startup,
 	"Advertise this API server to the collector, as an HTCondorAPI ad carrying the endpoint, the schedd, mirror health and versions. On by default, and a no-op without COLLECTOR_HOST -- so this only matters as a way to opt OUT where a collector is configured. A non-boolean refuses to start.")
 
+// Annex is HTTP_API_ANNEX.
+//
+// Let users launch annexes from this server: glideins on their
+// site-agent clusters and on TACC's clusters through a Tapis
+// connector, submitted as the user, each with an IDTOKEN minted under
+// HTTP_API_JOB_IDTOKEN_SCOPES and _GROUPS. Off by default. With it off
+// the /api/v1/annexes endpoints answer 503 naming this setting. A
+// value that is not a boolean refuses to start. See "Annexes" in the
+// operator guide.
+var Annex = config.DefineBool("HTTP_API_ANNEX", false, config.Startup,
+	"Let users launch annexes from this server: glideins on their site-agent clusters and on TACC's clusters through a Tapis connector, submitted as the user, each with an IDTOKEN minted under HTTP_API_JOB_IDTOKEN_SCOPES and _GROUPS. Off by default. With it off the /api/v1/annexes endpoints answer 503 naming this setting. A value that is not a boolean refuses to start. See \"Annexes\" in the operator guide.")
+
 // AnyUserReadGroups is HTTP_API_ANYUSER_READ_GROUPS.
 //
 // Groups whose members may request the anyuser:read entitlement, which
@@ -2682,6 +2694,7 @@ func (s SiteAppSettings) Icon() config.StringKnob {
 // are not here: they have no name until an instance does.
 var All = []config.Knob{
 	Advertise.Knob,
+	Annex.Knob,
 	AnyUserReadGroups.Knob,
 	AnyUserReadUsers.Knob,
 	AnyUserWriteGroups.Knob,

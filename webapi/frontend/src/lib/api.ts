@@ -26,6 +26,11 @@ export class ApiError extends Error {
   // Multi-AP mode: a 409 for a job id that exists on several access
   // points lists them.
   candidates?: JobCandidate[];
+  // A 409 for an Idempotency-Key already used: the submission it
+  // repeated went through, and job_id is its job when the server knows.
+  // The message is then the server's, about the key; a page says what
+  // happened in its own words instead.
+  duplicate?: { job_id?: string };
   constructor(status: number, message: string, candidates?: JobCandidate[]) {
     super(message);
     this.status = status;
@@ -135,11 +140,15 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
     // text and finally to the HTTP status line so the user always sees
     // *something* more specific than "500".
     const detail = body.message || body.error || res.statusText;
-    throw new ApiError(
+    const err = new ApiError(
       res.status,
       detail,
       Array.isArray(body.candidates) ? body.candidates : undefined,
     );
+    if (res.status === 409 && typeof body.idempotency_key === "string") {
+      err.duplicate = { job_id: typeof body.job_id === "string" && body.job_id ? body.job_id : undefined };
+    }
+    throw err;
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -227,6 +236,13 @@ export interface Session {
   // The session's placement identity, when this server issues placement
   // tokens.
   placement?: PlacementSessionIdentity;
+  // This server launches annexes for this session (not in multi-AP
+  // mode), so the Annexes page is offered. Advisory.
+  annexes?: boolean;
+  // The site agent's install script, present when this server offers
+  // site agents and this session may enroll one. Its origin is the one
+  // agents reach the server at, which need not be the browser's.
+  site_agent_install_url?: string;
 }
 
 // The built-in interactive applications, as /auth/me names them.
@@ -3646,6 +3662,52 @@ export const api = {
       fetchJSON(`${BASE}/placement/records/projects`),
   },
 
+  // Annexes: nodes of a cluster, started as the user's batch jobs, that
+  // join this access point. Mirrors webapi/httpserver/annex.go; the
+  // enrollment and cluster calls are siteagent_handlers.go's.
+  annexes: {
+    clusters: (): Promise<AnnexClusterList> => fetchJSON(`${BASE}/annexes/clusters`),
+    list: (): Promise<AnnexGlideinList> => fetchJSON(`${BASE}/annexes`),
+    // The key makes a repeated submission a 409 rather than a second
+    // annex: the caller keeps it for a retry of the same submission.
+    launch: (body: AnnexLaunchRequest, idempotencyKey: string): Promise<AnnexLaunchResponse> =>
+      fetchJSON(`${BASE}/annexes`, {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    remove: (jobID: string): Promise<void> =>
+      fetchJSON(`${BASE}/annexes/${encodeURIComponent(jobID)}`, { method: "DELETE" }),
+    startTest: (body: { cluster: string; annex_name?: string }): Promise<AnnexTestJob> =>
+      fetchJSON(`${BASE}/annexes/test`, { method: "POST", body: JSON.stringify(body) }),
+    // The newest test job, or the one named. 404 when there is none.
+    test: (jobID?: string): Promise<AnnexTestJob> =>
+      fetchJSON(`${BASE}/annexes/test${jobID ? `?job=${encodeURIComponent(jobID)}` : ""}`),
+  },
+
+  // The caller's own clusters, served by site agents.
+  clusters: {
+    // Asks the cluster's agent to report its partitions and accounts again.
+    probe: (name: string): Promise<{ task_id: string }> =>
+      fetchJSON(`${BASE}/clusters/${encodeURIComponent(name)}/probe`, {
+        method: "POST",
+        body: "{}",
+      }),
+    // Forgets the cluster and signs its agent out.
+    remove: (name: string): Promise<void> =>
+      fetchJSON(`${BASE}/clusters/${encodeURIComponent(name)}`, { method: "DELETE" }),
+    enrollment: (code: string): Promise<SiteEnrollment> =>
+      fetchJSON(`${BASE}/clusters/enrollments/${encodeURIComponent(code)}`),
+    decide: (
+      code: string,
+      decision: { action: "approve" | "deny"; cluster?: string },
+    ): Promise<SiteEnrollmentResult> =>
+      fetchJSON(`${BASE}/clusters/enrollments/${encodeURIComponent(code)}`, {
+        method: "POST",
+        body: JSON.stringify(decision),
+      }),
+  },
+
   chat: {
     // Probe the chat feature. Returns enabled=false (with a reason)
     // when the operator hasn't configured an LLM key, MCP isn't on,
@@ -3670,6 +3732,164 @@ export const api = {
     streamURL: `${BASE}/chat`,
   },
 };
+
+// --- Annexes -------------------------------------------------------
+// Mirrors webapi/httpserver/annex.go and siteagent/protocol.go.
+
+export interface AnnexNodeKind {
+  count: number;
+  cpus: number;
+  memory_mb?: number;
+  gres?: string;
+}
+
+export interface AnnexQueue {
+  name: string;
+  label?: string;
+  // Longest a node may run there, and the most nodes one launch may ask for.
+  max_hours: number;
+  max_nodes: number;
+  // Cores a node asks for by default: a whole typical node.
+  cores?: number;
+  max_cores?: number;
+  memory_mb?: number;
+  memory_unrecorded?: boolean;
+  default?: boolean;
+  // The partition's state as the batch system reports it ("up").
+  available?: string;
+  nodes?: AnnexNodeKind[];
+}
+
+export interface AnnexCluster {
+  // "agent:<name>" or "tapis:<name>": what a launch names.
+  id: string;
+  kind: "agent" | "tapis";
+  name: string;
+  title: string;
+  arch?: string;
+  ready: boolean;
+  // Why a launch cannot go ahead now.
+  not_ready?: string;
+  queues: AnnexQueue[];
+  default_queue?: string;
+  accounts?: string[];
+  default_account?: string;
+  default_annex_name: string;
+  agent?: {
+    online: boolean;
+    last_seen?: string;
+    host?: string;
+    probed_at?: string;
+  };
+  tapis?: {
+    connector: string;
+    connected: boolean;
+    connect_url: string;
+    credd_service?: string;
+    tenant?: string;
+    system?: string;
+    token_stored?: boolean;
+    token_expires_at?: string;
+  };
+}
+
+export interface AnnexLimits {
+  max_nodes: number;
+  max_idle_minutes: number;
+  max_hours: number;
+  max_token_lifetime_seconds?: number;
+}
+
+export interface AnnexClusterList {
+  clusters: AnnexCluster[];
+  // Why a kind of cluster is not listed.
+  notes?: string[];
+  limits: AnnexLimits;
+}
+
+export interface AnnexLaunchRequest {
+  cluster: string;
+  connector?: string;
+  queue?: string;
+  nodes?: number;
+  hours?: number;
+  idle_minutes?: number;
+  project?: string;
+  annex_name?: string;
+  require_target?: boolean;
+  cores?: number;
+}
+
+export interface AnnexLaunchResponse {
+  cluster_id: number;
+  job_ids: string[];
+  cluster: string;
+  annex_name: string;
+  queue: string;
+  nodes: number;
+  hours: number;
+  cores: number;
+  token_expires_at?: string;
+  warnings?: string[];
+}
+
+export interface AnnexGlidein {
+  job_id: string;
+  annex_name: string;
+  cluster: string;
+  kind: string;
+  title: string;
+  queue?: string;
+  submitted_at?: string;
+  job_status: number;
+  // The node's state in words.
+  message: string;
+  // Why a failed node failed.
+  error?: string;
+  hold_reason?: string;
+  launcher?: "server" | "site-app";
+}
+
+export interface AnnexGlideinList {
+  glideins: AnnexGlidein[];
+}
+
+export interface AnnexTestJob {
+  job_id: string;
+  annex_name: string;
+  cluster: string;
+  job_status: number;
+  done?: boolean;
+  message: string;
+  output?: string;
+  existing?: boolean;
+}
+
+export interface SiteEnrollment {
+  user_code: string;
+  report: {
+    platform: {
+      host: string;
+      user: string;
+      os: string;
+      arch: string;
+      distro?: string;
+      batch_system?: string;
+      agent_version?: string;
+    };
+    suggested_cluster?: string;
+  };
+  expires_at: string;
+  // The suggested cluster is already one of the caller's: approving
+  // replaces its agent.
+  existing?: boolean;
+}
+
+export interface SiteEnrollmentResult {
+  approved: boolean;
+  cluster?: string;
+  replaced?: boolean;
+}
 
 // ChatScopeRequest is what a page asks the assistant to cover: the
 // position of its Mine/Everyone toggle. It is a request; the server

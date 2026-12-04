@@ -1,6 +1,6 @@
 # Site agent: HTCondor jobs on clusters reachable only by SSH
 
-Status: design, not implemented (2026-12-03).
+Status: implemented in phases 1 to 4, in review (2026-12-04).
 
 ## Goal
 
@@ -93,7 +93,7 @@ The GAHP behaves like blahpd for a batch system, with the differences noted.
 
 **Status ad.** JobStatus (1 queued, 2 running, 3 removed outside HTCondor, 4 completed with outputs in place, 5 held), and from the batch system's accounting where it has them: `ExitCode`, `ExitBySignal`, `ExitSignal`, `ExitReason`, `RemoteWallClockTime`, `RemoteUserCpu`, `RemoteSysCpu`, `CpusProvisioned`, `MemoryProvisioned`, `NumRestarts`, plus `HoldReason` and `HoldReasonCode` with status 5. These are the attributes `ProcessRemoteAd` copies into the job.
 
-- The gridmanager propagates a remote hold only from the second status reply on, so a failed submit reaches the user one status cycle later.
+- The gridmanager propagates a remote hold on the first status reply for a job it submitted. A job it reloads after a restart ignores a first HELD, taking it for an old hold already reflected in the job, and propagates one from the second reply on.
 - A job cancelled at the site (`scancel` by hand) is reported as 3, which the gridmanager holds as "removed from batch queue manually".
 - Batch-system holds (Slurm `JobHeldUser`, `JobHeldAdmin`) are reported as 5 with the batch system's reason.
 - A job that never ran (refused, or failed before the wrapper started) is held with the batch system's reason.
@@ -410,6 +410,7 @@ URL fetches send `User-Agent: htcondor-site-agent/<version>`.
   - the agent's log of every operation.
 - **Approval binds the agent to the approver.** The approval page shows the reported host, remote user and platform, so a code pasted from someone else is visibly not one's own. Codes expire after 10 minutes.
 - **Install integrity.** The script checks each build's SHA-256 against the manifest. Authenticity comes from TLS to the server.
+- **Local accounts only.** Clusters and annexes are filed under Owner. A condor_placementd account's domain need not be UID_DOMAIN, so its Owner can be a local user's; the cluster, remote-job and annex endpoints answer 403 to such an account.
 - **Credentials at rest.** The refresh token is in a 0600 file in the user's home.
 - **Audit.** Security-log lines for enrollment requests, approvals, session takeovers, revocations, self-updates, and each submit, cancel, hold and release.
 
@@ -433,7 +434,12 @@ htgoose's server side (its store and factory API) is not carried over; the endpo
 
 ## Annex on top
 
-`POST /api/v1/annexes` takes cluster, queue, nodes, hours, idle time and allocation. The server writes the glidein's grid job (`batch site` for agent clusters, `batch tapis` for TACC), mints its IDTOKEN, and submits it as the user. The test job, the failure messages and the per-cluster choices from the TACC Annex site app move with it. The built-in page lists both kinds of cluster.
+`POST /api/v1/annexes` takes cluster, queue, nodes, hours, idle time and allocation. The server writes the glidein's grid job (`batch site` for agent clusters, `batch tapis` for TACC), mints its IDTOKEN, and submits it as the user. The test job, the failure messages and the per-cluster choices from the TACC Annex site app move with it. Behind `HTTP_API_ANNEX`, off by default.
+
+- Every schedd and collector call is made with the caller's credentials. The server signs only the glidein's IDTOKEN (under the `HTTP_API_JOB_IDTOKEN_*` policy) and, for TACC, the short-lived WRITE token that stores the caller's Tapis token in the credd.
+- A queue offers no more hours than the IDTOKEN lifetime limit covers, with an hour to spare.
+- Glideins are marked `+SiteAnnex`; the default annex name is `<cluster>-<owner>`.
+- The built-in page, `/annexes`, lists both kinds of cluster, launches, lists and removes glideins, runs the test job, and approves an agent's enrollment code: the device verification page sends an agent's code there.
 
 ## Plan
 

@@ -68,6 +68,20 @@
           "order": 35
         },
         {
+          "path": "user/site-jobs.md",
+          "url": "/docs/user/site-jobs",
+          "title": "Running jobs on your own cluster",
+          "audience": "user",
+          "order": 38
+        },
+        {
+          "path": "user/annex.md",
+          "url": "/docs/user/annex",
+          "title": "Adding nodes to this access point (annexes)",
+          "audience": "user",
+          "order": 39
+        },
+        {
           "path": "user/files.md",
           "url": "/docs/user/files",
           "title": "Files and jobs over SFTP",
@@ -170,6 +184,13 @@
           "title": "Site agents",
           "audience": "operator",
           "order": 81
+        },
+        {
+          "path": "operator/annex.md",
+          "url": "/docs/operator/annex",
+          "title": "Annexes",
+          "audience": "operator",
+          "order": 82
         },
         {
           "path": "operator/branding.md",

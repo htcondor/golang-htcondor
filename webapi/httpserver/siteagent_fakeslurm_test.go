@@ -45,6 +45,8 @@ type fakeSlurm struct {
 	next  int
 	jobs  map[string]*fakeBatchJob
 	calls []string
+	// sbatches are the arguments of every sbatch that queued a job.
+	sbatches [][]string
 }
 
 type fakeBatchJob struct {
@@ -98,6 +100,13 @@ func (f *fakeSlurm) Run(_ context.Context, path string, args ...string) ([]byte,
 		return []byte("normal*|up|2-00:00:00|4|64|256000|(null)\n"), nil, nil
 	}
 	return nil, []byte(name + ": not supported by the fake"), errors.New("exit status 1")
+}
+
+// sbatchArgs are the arguments of every sbatch that queued a job.
+func (f *fakeSlurm) sbatchArgs() [][]string { //nolint:unused // read by the integration-tagged annex test
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string(nil), f.sbatches...)
 }
 
 func (f *fakeSlurm) callsOf(name string) int {
@@ -154,8 +163,26 @@ func (f *fakeSlurm) sbatch(args []string) ([]byte, []byte, error) {
 		_ = out.Close()
 		return nil, []byte(err.Error()), err
 	}
+	// As slurmd does, the job runs a COPY of the script from a spool
+	// directory, in the --chdir directory: a script that finds its
+	// files through "$0" finds the spool, as it would under Slurm.
+	if !filepath.IsAbs(script) {
+		script = filepath.Join(dir, script)
+	}
+	body, err := os.ReadFile(script) //nolint:gosec // the test's own job script
+	if err != nil {
+		_ = out.Close()
+		_ = errf.Close()
+		return nil, []byte(err.Error()), err
+	}
+	spooled := filepath.Join(f.t.TempDir(), "slurm_script")
+	if err := os.WriteFile(spooled, body, 0o700); err != nil { //nolint:gosec // a script, as slurmd writes it
+		_ = out.Close()
+		_ = errf.Close()
+		return nil, []byte(err.Error()), err
+	}
 	// The job outlives the sbatch call; killAll ends what is left.
-	cmd := exec.CommandContext(context.Background(), "/bin/sh", script) //nolint:gosec // the test's own job script
+	cmd := exec.CommandContext(context.Background(), "/bin/sh", spooled) //nolint:gosec // the test's own job script
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, errf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -164,6 +191,7 @@ func (f *fakeSlurm) sbatch(args []string) ([]byte, []byte, error) {
 		return nil, []byte(err.Error()), err
 	}
 	f.mu.Lock()
+	f.sbatches = append(f.sbatches, append([]string(nil), args...))
 	f.next++
 	id := strconv.Itoa(f.next)
 	j := &fakeBatchJob{id: id, cmd: cmd, state: "RUNNING", start: time.Now(), done: make(chan struct{})}

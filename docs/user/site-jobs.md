@@ -1,0 +1,133 @@
+---
+title: Running jobs on your own cluster
+audience: user
+order: 38
+---
+
+# Running jobs on your own cluster
+
+Submitting HTCondor jobs from this access point to the Slurm of a cluster
+where you have a login, through a site agent. Part of the
+[User guide](index.md).
+
+You start a site agent on the cluster's login node once, and give the
+cluster a name. From then on, a job submitted here with
+`grid_resource = batch site` and that name runs in the cluster's Slurm as
+you. Its files go through this access point's API server; nothing
+connects in to the cluster.
+
+## Start an agent
+
+On the cluster's login node:
+
+```
+curl -fsSL https://ap.example.edu/agent/install.sh | sh
+```
+
+The agent prints a code and a link. Open the link while signed in to
+this access point: it shows the code on the **Annexes** page, where you
+approve it and name the cluster (for example `anvil`). The same page
+shows the install line with this access point's address. The approval shows the login
+host, account and platform the agent reported, so you can tell it is
+yours. [Site agents](../operator/site-agent.md) has the details.
+
+## Submit a job
+
+```
+universe              = grid
+grid_resource         = batch site
++remote_SiteCluster   = "anvil"
++remote_RequestCpus   = 4
+executable            = analyze.sh
+arguments             = "--input data.csv"
+transfer_input_files  = data.csv, https://example.org/ref.fa
+output                = out.txt
+error                 = err.txt
+log                   = job.log
+request_memory        = 4000
+batch_queue           = shared
+batch_project         = abc123
+batch_runtime         = 3600
+queue
+```
+
+| Submit command | On the cluster |
+|---|---|
+| `+remote_SiteCluster` | Which of your clusters. Required. |
+| `+remote_RequestCpus` | Cores for the job, on one node (`--cpus-per-task`). `request_cpus` does not reach the cluster: HTCondor does not pass it to a batch GAHP. |
+| `request_memory` | MB of memory (`--mem`). |
+| `request_gpus` | GPUs (`--gpus`). |
+| `batch_queue` | Slurm partition (`--partition`). |
+| `batch_project` | Slurm account (`--account`). |
+| `batch_runtime` | Seconds of walltime, as whole minutes rounded up (`--time`). |
+| `batch_extra_submit_args` | More `sbatch` options, such as `--qos debug`. Each must start with `-`. |
+| `+remote_NodeNumber`, `+remote_HostNumber`, `+remote_SMPGranularity` | Cores in all, nodes, and cores per node, for a job on more than one node. |
+
+Without `batch_queue`, `batch_project` or `batch_runtime`, Slurm's
+defaults for your account apply.
+
+### Files
+
+- The executable is sent with the job. With `transfer_executable = false`
+  it is a path on the cluster instead, and must be absolute.
+- `transfer_input_files` lists files and directories inside the job's
+  directory (`initialdir`, or the directory you submitted from). Each file
+  lands at the top of the job's directory on the cluster under its own
+  name, as HTCondor places inputs; a directory keeps its name, and a
+  trailing `/` sends its contents instead. Files outside the job's
+  directory are refused, except the executable.
+- `http://` and `https://` entries are fetched by the agent on the login
+  node, so the login node needs to reach them.
+- `output` and `error` come back to the paths you gave. So do the files
+  in `transfer_output_files`, under their own names, or where
+  `transfer_output_remaps` sends them. Without `transfer_output_files`,
+  every new file at the top of the job's directory comes back.
+- Everything comes back inside the job's directory. An `output`,
+  `error` or remap outside it is refused when you submit.
+- An input or output is at most 1 GiB, unless the access point says
+  otherwise.
+
+## What comes back
+
+When the batch job ends, the outputs are brought into the job's
+directory, and only then does the job complete. The job's ad gets:
+
+- `ExitCode`, or `ExitBySignal` and `ExitSignal`: the job's own, written
+  by the wrapper that runs it, not Slurm's;
+- `RemoteWallClockTime`, `RemoteUserCpu` and `RemoteSysCpu`, from
+  Slurm's accounting;
+- `CpusProvisioned` and `MemoryProvisioned`, what Slurm gave the job;
+- `ResidentSetSize` and `ImageSize`, its peak memory in KiB, so
+  `MemoryUsage` is set. The schedd rounds both; `ResidentSetSize_RAW`
+  holds the exact value.
+
+`GridJobId` is `batch site <sandbox> site/<cluster>/<key>`; the key names
+the job's directory on the cluster.
+
+## Holds
+
+| `HoldReasonCode` | `HoldReason` starts with | Meaning |
+|---|---|---|
+| 47 | `Ran past its batch_runtime of N minutes` | Slurm ended the job at its walltime (`TIMEOUT`). Raise `batch_runtime`. |
+| 34, subcode 102 | `Used more than the N MB it was given` | Slurm ended the job for its memory (`OUT_OF_MEMORY`). Raise `request_memory`. |
+| 12 | `The job did not create`, `The job finished, but these output files are missing` | A file in `transfer_output_files` was not there when the job ended. |
+| 12 | `Fetching output` | An output could not be brought back, five times. |
+| 13 | (contains) `input changed after submit` | An input changed between the submit and the agent fetching it. Release the job to send the new file. |
+| any | `Cluster "anvil" refused the job:` | Slurm or the agent refused the submit: a partition, account or limit it does not accept. The rest is Slurm's message. |
+| any | `Creating the job on cluster "anvil": server answered 404: You have no cluster named "anvil"` | No cluster of yours has that name. |
+| any | `The job does not say which cluster to run on` | `+remote_SiteCluster` is missing. |
+| any | `Input ... is outside the job's directory`, `output ... is outside the job's directory` | See Files above. |
+| any | `Job removed from batch queue manually` | Someone ran `scancel` on the batch job at the site. |
+| any | `The site GAHP is not set up` | The access point is missing a setting; tell its administrators. |
+
+A batch job Slurm holds (`JobHeldUser`, `JobHeldAdmin`) is held here with
+Slurm's reason. A job preempted, or whose node failed, is held with
+Slurm's state and reason.
+
+`condor_release` submits a held job again, as a new batch job: holding a
+job cancels its batch job and removes its directory on the cluster.
+`condor_rm` does the same.
+
+While the cluster's agent is away, the job keeps the state the agent
+last reported. Start the agent again on the login node
+(`htcondor-site-agent start`), and it picks up its jobs where they are.

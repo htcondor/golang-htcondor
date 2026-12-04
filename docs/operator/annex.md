@@ -1,0 +1,142 @@
+---
+title: Annexes
+audience: operator
+order: 82
+---
+
+# Annexes
+
+Letting users add nodes of their own clusters to this access point, for
+their own jobs. Part of the [HTTP API + MCP server](index.md)
+documentation; the user's side is
+[Adding nodes to this access point](../user/annex.md).
+
+An annex is a set of glideins: grid jobs, one per node, each of which
+starts an HTCondor execute point that attaches directly to the user's
+schedd (`STARTD_DIRECT_ATTACH`) and runs only that user's jobs. The
+server submits them as the user, to the schedd it submits to:
+
+- on the user's [site-agent](site-agent.md) clusters, with
+  `grid_resource = batch site`, through `siteagent_gahp`;
+- on TACC's Stampede3 and Vista, with `grid_resource = batch tapis`,
+  through `tapis_gahp` and the user's TACC token from a Tapis
+  connector.
+
+## Turning it on
+
+```
+HTTP_API_ANNEX = true
+HTTP_API_JOB_IDTOKEN_SCOPES = READ, WRITE, ADVERTISE_STARTD
+HTTP_API_JOB_IDTOKEN_GROUPS = *
+```
+
+- `HTTP_API_ANNEX` turns on `/api/v1/annexes`; off, those endpoints
+  answer 503 naming it. It is read at startup.
+- Every glidein gets an IDTOKEN for its user, minted as
+  [an IDTOKEN in a job's sandbox](auth.md#an-idtoken-in-a-jobs-sandbox)
+  is, under the same three settings. `HTTP_API_JOB_IDTOKEN_GROUPS` is who
+  may launch annexes; unset, nobody may. A launch these settings refuse
+  fails with a message naming the setting.
+- The token is valid for the glidein's hours plus up to three days of
+  queue wait, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` (default seven
+  days). A launch whose hours plus one hour the limit cannot cover is
+  refused.
+- Not available in multi-AP mode.
+
+| Level | Where | For |
+|---|---|---|
+| `READ` | collector | the startd finds the schedd (`STARTD_DIRECT_ATTACH_SCHEDD_POOL`) |
+| `WRITE` | schedd | `DIRECT_ATTACH` |
+| `ADVERTISE_STARTD` | collector | the startd's ads, and `CCB_REGISTER` |
+
+The server reads its schedd's `Name` and `CollectorHost` from the
+collector (`COLLECTOR_HOST`), as the user. The
+glidein's `--pool` and `--ccb` are the access point's annex collector
+when the schedd reports to one (`use feature:HPC_ANNEX`, which names it
+with `?sock=ap_collector`); otherwise its `--pool` is every collector the
+schedd reports to.
+
+## Users' own clusters
+
+Needs [site agents](site-agent.md) on (`HTTP_API_SITE_AGENT`) and the
+site GAHP set up for the schedd ([Jobs from the access
+point](site-agent.md#jobs-from-the-access-point)). A cluster's
+partitions, node sizes, time limits and accounts come from its agent's
+probe report; a launch is held to them. Each glidein asks Slurm for the
+cores asked (a whole node by default) and that share of the node's
+memory, and offers HTCondor 90% of the memory it gets. Where Slurm
+records no memory for the nodes, it asks for 1 MB, which the agent
+passes as `--mem=1`, and the glidein offers the node's.
+
+## TACC's clusters
+
+Needs `tapis_gahp` on the access point (`TAPIS_GAHP`), the credd, and a
+connector with Tapis token responses kept in the credd
+([Tokens in the credd](connectors.md#tokens-in-the-credd)):
+
+```
+HTTP_API_CONNECTORS = $(HTTP_API_CONNECTORS) site:tacc
+HTTP_API_CONNECTOR_SITE_TACC_KIND = oauth2
+HTTP_API_CONNECTOR_SITE_TACC_CLIENT_ID = <client id>
+HTTP_API_CONNECTOR_SITE_TACC_CLIENT_SECRET_FILE = /etc/condor/connectors/tacc.secret
+HTTP_API_CONNECTOR_SITE_TACC_AUTHORIZATION_URL = https://tacc.tapis.io/v3/oauth2/authorize
+HTTP_API_CONNECTOR_SITE_TACC_TOKEN_URL = https://tacc.tapis.io/v3/oauth2/tokens
+HTTP_API_CONNECTOR_SITE_TACC_TOKEN_FORMAT = tapis
+HTTP_API_CONNECTOR_SITE_TACC_CREDD = true
+HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
+```
+
+- A launch stores the user's Tapis access token in the credd as the
+  user, under the connector's credd service, before it submits; the
+  glidein names that service (`+remote_TapisCreddService`) and the
+  tenant from the connector's token URL (`+remote_TapisBaseUrl`).
+- TACC's clusters are offered only to a browser session, as the
+  connector endpoints are.
+- The queues and their limits are those of the Tapis systems
+  `stampede3-tapis` and `vista-tapis`, which Tapis enforces; the server
+  holds launches to them.
+
+## What each glidein is
+
+```
+universe              = grid
+grid_resource         = batch site            # or: batch tapis
++remote_SiteCluster   = "anvil"               # batch site only
+executable            = glidein.sh
+arguments             = "--schedd 'ap.example.edu' --pool '<annex collector>' --owner 'alice' --token idtoken ..."
+transfer_input_files  = idtoken
+transfer_output_files = glidein-logs.tar.gz
+batch_queue           = shared
+batch_project         = abc123
+batch_runtime         = 21600
++remote_RequestCpus   = 128
++remote_RequestMemory = 256000
++SiteAnnex            = true
++SiteAnnexName        = "anvil-alice"
++SiteAnnexCluster     = "agent:anvil"
++SiteAnnexKind        = "agent"
+queue 2
+```
+
+`glidein.sh` is tapis-gahp's annex glidein, built into the server: it
+downloads an HTCondor tarball (checked against the release's
+`sha256sum.txt`), configures the execute point as HTCondor's own annex
+glideins do, and runs it until it is idle or its batch job is about to
+end. Glideins launched by the TACC Annex site app carry `TapisAnnex`
+instead of `SiteAnnex`; the server lists those too.
+
+## Authorization at the access point
+
+The same as for the TACC Annex site app:
+
+- The collector admits the users' identities for `ADVERTISE_STARTD` and
+  `READ`, e.g.
+  `COLLECTOR.ALLOW_ADVERTISE_STARTD = $(ALLOW_ADVERTISE_STARTD) *@$(UID_DOMAIN)`.
+- The schedd admits them for `WRITE`, and **not** for `DAEMON`: a
+  startd authorized at `DAEMON` gets slots any user's jobs may use.
+- A user's token can advertise any startd ad to that collector. Where a
+  negotiator reads it, keep users' slots from it with
+  `NEGOTIATOR_SLOT_CONSTRAINT`, or give the glideins an annex collector
+  (`use feature:HPC_ANNEX`).
+- The clusters' compute nodes connect out to the collector and the
+  schedd, so those ports must be open to them.

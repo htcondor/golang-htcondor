@@ -18,6 +18,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 )
@@ -118,12 +119,20 @@ func (t *jobIDToken) tarEntry() spoolTarEntry {
 type jobIDTokenError struct {
 	status int
 	msg    string
+	// setting is the configuration that refused it, when one did.
+	setting string
 }
 
 func (e *jobIDTokenError) Error() string { return e.msg }
 
 func idTokenRefusal(status int, format string, args ...any) *jobIDTokenError {
 	return &jobIDTokenError{status: status, msg: fmt.Sprintf(format, args...)}
+}
+
+// bySetting records the setting a refusal comes from.
+func (e *jobIDTokenError) bySetting(name string) *jobIDTokenError {
+	e.setting = name
+	return e
 }
 
 // authzLevelPattern is the shape of an HTCondor authorization level.
@@ -150,29 +159,8 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 			"%s may be given once; one token is minted per upload", jobIDTokenField)
 	}
 
-	// The signing key is this access point's. In multi-AP mode the job
-	// may live on another one, whose schedd would not accept the token.
-	if s.multi != nil {
-		return nil, idTokenRefusal(http.StatusNotImplemented,
-			"%s is not available in multi-AP mode: the token would be signed by this server's "+
-				"key, and the job's access point may not trust it", jobIDTokenField)
-	}
-	if len(s.jobIDTokenScopes) == 0 {
-		return nil, idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is disabled on this access point; "+
-				"the administrator enables it by setting HTTP_API_JOB_IDTOKEN_SCOPES")
-	}
-	if len(s.jobIDTokenGroups) == 0 {
-		return nil, idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is open to nobody on this access point; "+
-				"the administrator names who may in HTTP_API_JOB_IDTOKEN_GROUPS")
-	}
-	if refusal := s.jobIDTokenGroupRefusal(ctx, r); refusal != nil {
+	if refusal := s.jobIDTokenPolicy(ctx, r); refusal != nil {
 		return nil, refusal
-	}
-	if s.signingKeyPath == "" || s.trustDomain == "" {
-		return nil, idTokenRefusal(http.StatusNotImplemented,
-			"this server cannot mint IDTOKENs: it has no signing key or TRUST_DOMAIN configured")
 	}
 
 	var req jobIDTokenRequest
@@ -187,18 +175,29 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 		return nil, idTokenRefusal(http.StatusBadRequest, "%s carries more than one JSON value", jobIDTokenField)
 	}
 
+	var uploads []string
+	for _, headers := range form.File {
+		for _, fh := range headers {
+			uploads = append(uploads, fh.Filename)
+		}
+	}
+	return s.planJobIDTokenRequest(ctx, r, req, uploads)
+}
+
+// planJobIDTokenRequest checks a request for an IDTOKEN, read from a
+// form or made by this server (an annex launch), against the caller's
+// own credential, the operator's scopes and lifetime, and the file
+// name, which must not be one of uploads. jobIDTokenPolicy is checked
+// first, by the caller.
+func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, req jobIDTokenRequest,
+	uploads []string) (*jobIDTokenPlan, *jobIDTokenError) {
 	if err := validateJobIDTokenName(req.Name); err != nil {
 		return nil, idTokenRefusal(http.StatusBadRequest, "%s name %q: %v", jobIDTokenField, req.Name, err)
 	}
-	for _, headers := range form.File {
-		for _, fh := range headers {
-			if fh.Filename == req.Name {
-				return nil, idTokenRefusal(http.StatusBadRequest,
-					"%s name %q is also the name of an uploaded file", jobIDTokenField, req.Name)
-			}
-		}
+	if slices.Contains(uploads, req.Name) {
+		return nil, idTokenRefusal(http.StatusBadRequest,
+			"%s name %q is also the name of an uploaded file", jobIDTokenField, req.Name)
 	}
-
 	scopes, refusal := s.jobIDTokenScopesFor(ctx, r, req.Scopes)
 	if refusal != nil {
 		return nil, refusal
@@ -215,7 +214,7 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 	if req.Lifetime > int64(maxLifetime/time.Second) {
 		return nil, idTokenRefusal(http.StatusBadRequest,
 			"%s lifetime %d exceeds this access point's limit of %d seconds (HTTP_API_JOB_IDTOKEN_MAX_LIFETIME)",
-			jobIDTokenField, req.Lifetime, int64(maxLifetime/time.Second))
+			jobIDTokenField, req.Lifetime, int64(maxLifetime/time.Second)).bySetting(knobs.JobIDTokenMaxLifetime.Name())
 	}
 
 	// A placementd account's tokens are held to what the identity that
@@ -244,6 +243,38 @@ func (s *Handler) planJobIDToken(ctx context.Context, r *http.Request, form *mul
 		Lifetime: time.Duration(req.Lifetime) * time.Second,
 		Subject:  subject,
 	}, nil
+}
+
+// jobIDTokenPolicy refuses a caller this server will not mint a job's
+// IDTOKEN for at all: in multi-AP mode, with the feature off, outside
+// HTTP_API_JOB_IDTOKEN_GROUPS, or without a key to sign with.
+func (s *Handler) jobIDTokenPolicy(ctx context.Context, r *http.Request) *jobIDTokenError {
+	// The signing key is this access point's. In multi-AP mode the job
+	// may live on another one, whose schedd would not accept the token.
+	if s.multi != nil {
+		return idTokenRefusal(http.StatusNotImplemented,
+			"%s is not available in multi-AP mode: the token would be signed by this server's "+
+				"key, and the job's access point may not trust it", jobIDTokenField)
+	}
+	if len(s.jobIDTokenScopes) == 0 {
+		return idTokenRefusal(http.StatusForbidden,
+			"minting an IDTOKEN into a job's sandbox is disabled on this access point; "+
+				"the administrator enables it by setting HTTP_API_JOB_IDTOKEN_SCOPES").bySetting(knobs.JobIDTokenScopes.Name())
+	}
+	if len(s.jobIDTokenGroups) == 0 {
+		return idTokenRefusal(http.StatusForbidden,
+			"minting an IDTOKEN into a job's sandbox is open to nobody on this access point; "+
+				"the administrator names who may in HTTP_API_JOB_IDTOKEN_GROUPS").bySetting(knobs.JobIDTokenGroups.Name())
+	}
+	if refusal := s.jobIDTokenGroupRefusal(ctx, r); refusal != nil {
+		return refusal.bySetting(knobs.JobIDTokenGroups.Name())
+	}
+	if s.signingKeyPath == "" || s.trustDomain == "" {
+		return idTokenRefusal(http.StatusNotImplemented,
+			"this server cannot mint IDTOKENs: it has no signing key or TRUST_DOMAIN configured")
+	}
+
+	return nil
 }
 
 // jobIDTokenEveryone in HTTP_API_JOB_IDTOKEN_GROUPS is every signed-in
@@ -320,7 +351,7 @@ func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requ
 		if !slices.Contains(s.jobIDTokenScopes, level) {
 			return nil, idTokenRefusal(http.StatusForbidden,
 				"%s scope %s is not one this access point grants (HTTP_API_JOB_IDTOKEN_SCOPES allows %s)",
-				jobIDTokenField, level, strings.Join(s.jobIDTokenScopes, ", "))
+				jobIDTokenField, level, strings.Join(s.jobIDTokenScopes, ", ")).bySetting(knobs.JobIDTokenScopes.Name())
 		}
 	}
 	if held, bounded := s.callerAuthzBound(ctx, r); bounded {

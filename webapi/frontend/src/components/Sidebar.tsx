@@ -38,6 +38,9 @@ interface SidebarProps {
   // The session opened the full console deliberately, so show the way
   // back rather than only the way out.
   expertActive?: boolean;
+  // This server offers the Annexes page to this session: it launches
+  // annexes, or it offers site agents, whose codes are approved there.
+  annexes?: boolean;
   // This session can request a placement token.
   placement?: boolean;
   // A placement-assigned account's projects and the selected one.
@@ -64,6 +67,7 @@ const NAV = [
   { href: '/submit', label: 'Submit' },
   { href: '/interactive', label: 'Interactive' },
   { href: '/pool', label: 'Pool' },
+  { href: '/annexes', label: 'Annexes' },
   { href: '/connectors', label: 'Connectors' },
   { href: '/info', label: 'Info' },
   { href: DOCS_HREF, label: 'Documentation' },
@@ -121,6 +125,7 @@ export function Sidebar({
   siteApps,
   appOnly,
   expertActive,
+  annexes,
   placement,
   placementProjects,
   placementProject,
@@ -201,6 +206,9 @@ export function Sidebar({
                   interactive === undefined ||
                   interactive.length > 0,
               )
+              // Off unless the server says so: a server too old to say
+              // has no such page.
+              .filter((item) => item.href !== '/annexes' || !!annexes)
               .map((item) => (
                 <NavLink
                   key={item.href}

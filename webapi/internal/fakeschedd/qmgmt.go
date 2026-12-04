@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/message"
@@ -19,6 +21,8 @@ import (
 type Submitted struct {
 	Cluster, Proc int
 	Attrs         map[string]string
+	// User is the identity the submission authenticated as.
+	User string
 }
 
 // Spool is one SPOOL_JOB_FILES_WITH_PERMS request: the jobs it named and
@@ -26,6 +30,91 @@ type Submitted struct {
 type Spool struct {
 	Jobs  int
 	Files []int64
+	// User is the identity the spool authenticated as; IDs the jobs it
+	// named ("cluster.proc"); Names, Modes and Contents each file's, in
+	// the order sent.
+	User     string
+	IDs      []string
+	Names    []string
+	Modes    []int64
+	Contents [][]byte
+}
+
+// QueueSubmissions makes committed jobs part of the queue, so job
+// queries, spools and actions find them: each proc's attributes over its
+// cluster's, held for input (JobStatus 5, HoldReasonCode 16) until a
+// spool names it. Off, as by default, a submission is only recorded.
+func (f *Schedd) QueueSubmissions(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queueSubmitted = on
+}
+
+// SetJobAttr sets an attribute of a queued job, as the schedd would, to
+// the expression text value.
+func (f *Schedd) SetJobAttr(cluster, proc int, name, value string) error {
+	expr, err := classad.ParseExpr(value)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, ad := range f.jobs {
+		c, _ := ad.EvaluateAttrInt("ClusterId")
+		p, _ := ad.EvaluateAttrInt("ProcId")
+		if int(c) == cluster && int(p) == proc {
+			ad.InsertExpr(name, expr)
+			return nil
+		}
+	}
+	return fmt.Errorf("fakeschedd: no job %d.%d", cluster, proc)
+}
+
+// queueCommitted adds committed procs to the queue, owned by who
+// submitted them as the schedd records it (Owner, the identity's local
+// part). f.mu is held.
+func (f *Schedd) queueCommitted(batch []Submitted) {
+	clusterAttrs := map[int]map[string]string{}
+	for _, s := range f.submitted {
+		if s.Proc == -1 {
+			clusterAttrs[s.Cluster] = s.Attrs
+		}
+	}
+	for _, s := range batch {
+		if s.Proc < 0 {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString("[")
+		for k, v := range clusterAttrs[s.Cluster] {
+			fmt.Fprintf(&b, "%s = %s;", k, v)
+		}
+		for k, v := range s.Attrs {
+			fmt.Fprintf(&b, "%s = %s;", k, v)
+		}
+		owner, _, _ := strings.Cut(s.User, "@")
+		fmt.Fprintf(&b, "Owner = %q; ClusterId = %d; ProcId = %d; JobStatus = 5; HoldReasonCode = 16;]", owner, s.Cluster, s.Proc)
+		ad, err := classad.Parse(b.String())
+		if err != nil {
+			continue
+		}
+		f.jobs = append(f.jobs, ad)
+	}
+}
+
+// releaseSpooled marks spooled jobs idle, as the schedd does. f.mu is
+// held.
+func (f *Schedd) releaseSpooled(ids []string) {
+	for _, ad := range f.jobs {
+		c, _ := ad.EvaluateAttrInt("ClusterId")
+		p, _ := ad.EvaluateAttrInt("ProcId")
+		if slices.Contains(ids, fmt.Sprintf("%d.%d", c, p)) {
+			if st, _ := ad.EvaluateAttrInt("JobStatus"); st == 5 {
+				ad.InsertAttr("JobStatus", int64(1))
+				ad.Delete("HoldReasonCode")
+			}
+		}
+	}
 }
 
 // SubmittedJobs is every ad committed so far, cluster ads included.
@@ -141,8 +230,13 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 			}
 		case qmgmt.OpCommitTransactionNoFlags:
 			f.mu.Lock()
+			var batch []Submitted
 			for k, attrs := range pending {
-				f.submitted = append(f.submitted, Submitted{Cluster: k[0], Proc: k[1], Attrs: attrs})
+				batch = append(batch, Submitted{Cluster: k[0], Proc: k[1], Attrs: attrs, User: c.AuthorizationUser()})
+			}
+			f.submitted = append(f.submitted, batch...)
+			if f.queueSubmitted {
+				f.queueCommitted(batch)
 			}
 			f.mu.Unlock()
 			clear(pending)
@@ -157,20 +251,26 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 	}
 }
 
-// sizeSink is a filetransfer.Sink that keeps only each file's size.
-type sizeSink struct{ sizes *[]int64 }
+// spoolSink is a filetransfer.Sink that keeps each file.
+type spoolSink struct{ spool *Spool }
 
-func (s sizeSink) File(_ string, _ int64, size int64) (io.WriteCloser, error) {
-	*s.sizes = append(*s.sizes, size)
-	return nopWriteCloser{}, nil
+func (s spoolSink) File(name string, mode int64, size int64) (io.WriteCloser, error) {
+	s.spool.Files = append(s.spool.Files, size)
+	s.spool.Names = append(s.spool.Names, name)
+	s.spool.Modes = append(s.spool.Modes, mode)
+	s.spool.Contents = append(s.spool.Contents, nil)
+	return &contentWriter{dst: &s.spool.Contents[len(s.spool.Contents)-1]}, nil
 }
 
-func (sizeSink) Mkdir(string) error { return nil }
+func (spoolSink) Mkdir(string) error { return nil }
 
-type nopWriteCloser struct{}
+type contentWriter struct{ dst *[]byte }
 
-func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
-func (nopWriteCloser) Close() error                { return nil }
+func (w *contentWriter) Write(p []byte) (int, error) {
+	*w.dst = append(*w.dst, p...)
+	return len(p), nil
+}
+func (w *contentWriter) Close() error { return nil }
 
 // spoolJobFiles serves SPOOL_JOB_FILES_WITH_PERMS as the schedd does for
 // a remote submitter: the version and job count, the PROC_IDs, then a
@@ -186,22 +286,28 @@ func (f *Schedd) spoolJobFiles(ctx context.Context, c *cedarserver.Conn) error {
 		return err
 	}
 	ids := message.NewMessageFromStream(c.Stream)
+	spool := Spool{Jobs: int(jobs), User: c.AuthorizationUser()}
 	for range jobs {
-		if _, err := ids.GetInt32(ctx); err != nil {
+		cluster, err := ids.GetInt32(ctx)
+		if err != nil {
 			return err
 		}
-		if _, err := ids.GetInt32(ctx); err != nil {
+		proc, err := ids.GetInt32(ctx)
+		if err != nil {
 			return err
 		}
+		spool.IDs = append(spool.IDs, fmt.Sprintf("%d.%d", cluster, proc))
 	}
-	spool := Spool{Jobs: int(jobs)}
 	for range jobs {
-		if _, err := filetransfer.ReceiveStream(ctx, c.Stream, sizeSink{&spool.Files}, filetransfer.Options{ReceiveAck: true}); err != nil {
+		if _, err := filetransfer.ReceiveStream(ctx, c.Stream, spoolSink{&spool}, filetransfer.Options{ReceiveAck: true}); err != nil {
 			return err
 		}
 	}
 	f.mu.Lock()
 	f.spools = append(f.spools, spool)
+	if f.queueSubmitted {
+		f.releaseSpooled(spool.IDs)
+	}
 	f.mu.Unlock()
 	return nil
 }
