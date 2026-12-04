@@ -420,9 +420,14 @@ PKG_ARCH   ?= $(shell go env GOARCH)
 PKG_DIR    ?= dist
 PKG_MAINTAINER ?= Brian Bockelman <bbockelman@morgridge.org>
 PKG_VENDOR     ?= HTCondor / PATh
+# The site agent builds the RPM ships as files in its own directory, one per
+# SITE_AGENT_TARGETS entry, whatever the package's own architecture: a login
+# node of either kind may ask for one. Release tarballs carry them embedded
+# in the binary instead (-tags embed_site_agent).
+PKG_SITE_AGENT_DIR ?= $(SITE_AGENT_DIST)
 
 .PHONY: rpm
-rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
+rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64) and the site agent builds (PKG_SITE_AGENT_DIR)
 	@command -v $(NFPM) >/dev/null 2>&1 || { \
 		echo "nfpm not found. Build the pinned version:"; \
 		echo "  (cd .github/tools && GOWORK=off go build -o \"$$HOME/go/bin/nfpm\" github.com/goreleaser/nfpm/v2/cmd/nfpm)"; \
@@ -432,8 +437,16 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
 		echo "No binary at $(PKG_BINARY)."; \
 		echo "Build one first (make build-prod for a release binary), or set PKG_BINARY."; \
 		exit 1; }
-	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)
+	@for target in $(SITE_AGENT_TARGETS); do \
+		f="$(PKG_SITE_AGENT_DIR)/htcondor-site-agent-$${target%/*}-$${target#*/}"; \
+		test -f "$$f" || { \
+			echo "No site agent build at $$f."; \
+			echo "Build them first (make build-site-agent), or set PKG_SITE_AGENT_DIR."; \
+			exit 1; }; \
+	done
+	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)/site-agent
 	@cp $(PKG_BINARY) $(PKG_STAGE)/htcondor-api
+	@cp $(PKG_SITE_AGENT_DIR)/htcondor-site-agent-* $(PKG_STAGE)/site-agent/
 	# nfpm writes to --target as a FILE unless the path is an existing
 	# directory, so this has to exist before it runs rather than be left to
 	# whoever ran make.
@@ -449,5 +462,5 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
 	@ls -1 $(PKG_DIR)/*.rpm
 
 .PHONY: rpm-prod
-rpm-prod: build-prod ## Build the production binary, then package it
+rpm-prod: build-prod build-site-agent ## Build the production binary and the site agents, then package them
 	@$(MAKE) rpm PKG_BINARY=bin/htcondor-api
