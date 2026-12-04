@@ -266,7 +266,9 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 			go func() {
 				defer b.wg.Done()
 				defer b.guard("cleanup of a refused job")
-				_, _ = b.c.DeleteJob(b.ctx, spec.Cluster, rec.Key, 0)
+				ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
+				defer cancel()
+				_, _ = b.c.DeleteJob(ctx, spec.Cluster, rec.Key, 0)
 			}()
 			reason := v.Ad.HoldReason
 			if reason == "" {
@@ -471,7 +473,11 @@ func (b *Backend) wantedLoop() {
 			return
 		}
 		b.mu.Unlock()
-		wanted, err := b.c.Wanted(b.ctx, b.cfg.WantedWait)
+		// The server answers within the wait; a connection that does
+		// not is given up on.
+		pctx, cancel := context.WithTimeout(b.ctx, b.cfg.WantedWait+time.Minute)
+		wanted, err := b.c.Wanted(pctx, b.cfg.WantedWait)
+		cancel()
 		if err != nil {
 			if b.ctx.Err() != nil {
 				return
@@ -573,7 +579,9 @@ func (b *Backend) sendInput(w siteagent.WantedInput) {
 			"job", siteagent.JobID(w.Cluster, w.Key), "path", p)
 		return
 	}
-	if err := b.c.SendInput(b.ctx, w, f); err != nil {
+	ctx, cancel := context.WithTimeout(b.ctx, 5*time.Minute+time.Duration(w.Size/(256<<10))*time.Second)
+	defer cancel()
+	if err := b.c.SendInput(ctx, w, f); err != nil {
 		if b.ctx.Err() == nil {
 			b.log.Warn("sending an input", "job", siteagent.JobID(w.Cluster, w.Key), "path", p, "err", err)
 		}
@@ -888,7 +896,11 @@ func (b *Backend) fetchOne(r *jobRecord, o siteagent.OutputFile, local string) e
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // inside the job's own Iwd
 		return err
 	}
-	body, _, err := b.c.FetchOutput(b.ctx, r.Cluster, r.Key, o.N)
+	// The server waits up to two minutes for the agent to start
+	// sending; after that, allow the file 256 KiB/s.
+	ctx, cancel := context.WithTimeout(b.ctx, 5*time.Minute+time.Duration(o.Size/(256<<10))*time.Second)
+	defer cancel()
+	body, _, err := b.c.FetchOutput(ctx, r.Cluster, r.Key, o.N)
 	if err != nil {
 		return err
 	}
@@ -938,7 +950,9 @@ func (b *Backend) cleanupLocked(r *jobRecord) {
 	go func() {
 		defer b.wg.Done()
 		defer b.guard("cleaning up a job")
-		_, err := b.c.DeleteJob(b.ctx, cluster, key, 0)
+		ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
+		_, err := b.c.DeleteJob(ctx, cluster, key, 0)
+		cancel()
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.cleaning, id)
