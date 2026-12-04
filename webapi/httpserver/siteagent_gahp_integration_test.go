@@ -38,7 +38,7 @@ func buildSiteGAHP(t *testing.T) string {
 	_, file, _, _ := runtime.Caller(0)
 	module := filepath.Join(filepath.Dir(file), "..", "..", "siteagent")
 	bin := filepath.Join(t.TempDir(), "siteagent_gahp")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "./cmd/siteagent_gahp") //nolint:gosec // the test builds its own binary
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "./cmd/siteagent_gahp") //nolint:gosec // the test builds its own binary
 	cmd.Dir = module
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {

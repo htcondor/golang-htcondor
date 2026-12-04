@@ -215,9 +215,18 @@ func TestWantedSendsOnlyTheManifest(t *testing.T) {
 	if got, _ := f.got(id, 1); string(got) != "a,b\n1,2\n" {
 		t.Fatalf("sent %q", got)
 	}
-	if n := f.count("input"); n != 1 {
-		t.Fatalf("%d inputs sent; only the listed one should be", n)
+	// What was received, whatever the number of sends (a want stands
+	// until its input arrives, so the listed one may go twice): the
+	// listed input of this job and nothing else.
+	f.mu.Lock()
+	for job, inputs := range f.received {
+		for n := range inputs {
+			if job != id || n != 1 {
+				t.Errorf("input %d of %s was sent; only the listed one should be", n, job)
+			}
+		}
 	}
+	f.mu.Unlock()
 	if !strings.Contains(e.logs.String(), "refused to send an input") {
 		t.Fatalf("refusals were not logged:\n%s", e.logs.String())
 	}
