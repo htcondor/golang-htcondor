@@ -90,8 +90,12 @@ export function utilizationHrefForJob(u: UtilizationForJob | undefined, viewer: 
   return `/utilization?${qs.toString()}`;
 }
 
-/** batchHref lists a job's batch, on /jobs for a queued job or /archive. */
-export function batchHref(cluster: number, archived: boolean): string {
+/**
+ * batchHref lists a job's batch, on /jobs for a queued job or /archive;
+ * schedd, in multi-AP mode, limits it to the job's access point.
+ */
+export function batchHref(cluster: number, archived: boolean, schedd?: string): string {
   const qs = new URLSearchParams({ constraint: `ClusterId == ${cluster}`, why: `jobs in batch ${cluster}` });
+  if (schedd) qs.set('schedd', schedd);
   return `/${archived ? 'archive' : 'jobs'}?${qs.toString()}`;
 }

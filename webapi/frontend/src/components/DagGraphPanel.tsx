@@ -980,7 +980,7 @@ function DagGroupDetail({
                   </span>
                   {n.job_id && (
                     <Link
-                      href={`/jobs/${n.job_id}`}
+                      href={`/jobs/${encodeURIComponent(n.job_id)}`}
                       className="text-brand-700 hover:underline"
                     >
                       job {n.job_id}

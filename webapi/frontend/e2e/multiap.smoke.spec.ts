@@ -228,3 +228,149 @@ test('multi-AP: the job page plots resource usage for the job on its access poin
   }
   expect(errors).toEqual([]);
 });
+
+// openJobPage serves the export's placeholder for a job page and the one
+// job's ad, as the Go server would, and records every API request the
+// page makes. It opens the job's URL, or with via opens that page and
+// follows its link to the job.
+async function openJobPage(
+  page: import('@playwright/test').Page,
+  kind: 'jobs' | 'archive',
+  id: string,
+  ad: Record<string, unknown>,
+  via?: string,
+) {
+  const placeholder = path.join(__dirname, '..', 'out', kind, '_.html');
+  await page.route(
+    (url) => decodeURIComponent(url.pathname) === `/${kind}/${id}`,
+    async (r) => {
+      if (r.request().resourceType() !== 'document') return r.fallback();
+      await r.fulfill({ path: placeholder, contentType: 'text/html; charset=utf-8' });
+    },
+  );
+  await page.route(
+    (url) => decodeURIComponent(url.pathname) === `/api/v1/jobs/${id}`,
+    (r) => (r.request().method() === 'GET' ? r.fulfill({ json: ad }) : r.fallback()),
+  );
+  await page.route('**/api/v1/metrics/job_metrics?**', (r) =>
+    r.fulfill({ json: { enabled: false, table: 'job_metrics', sources: { aps: 2, fresh: 2, degraded: [] } } }),
+  );
+  const requested: URL[] = [];
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.startsWith('/api/v1/')) requested.push(u);
+  });
+  if (via) {
+    await page.goto(via);
+    await page.getByRole('link', { name: id }).click();
+    await expect(page).toHaveURL(`/${kind}/${encodeURIComponent(id)}`);
+  } else {
+    await page.goto(`/${kind}/${encodeURIComponent(id)}`);
+  }
+  return requested;
+}
+
+// The routes a multi-AP server refuses that a job page would otherwise
+// call. /api/v1/chat/info is served, and says chat is off.
+function refusedJobPageCalls(requested: URL[]): string[] {
+  return requested
+    .map((u) => u.pathname)
+    .filter((p) =>
+      /\/(similar|runtime-estimate)$|^\/api\/v1\/utilization\/for-job\/|^\/api\/v1\/jobs\/epochs$|^\/api\/v1\/chat(\/(?!info$)|$)/.test(p),
+    );
+}
+
+test('multi-AP: the job page acts on the job by its complete id', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const id = '9302.0@ap2.smoke.example';
+  const encoded = '9302.0%40ap2.smoke.example';
+  const released: string[] = [];
+  await page.route('**/api/v1/jobs/*/release', (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    released.push(new URL(r.request().url()).pathname);
+    return r.fulfill({ json: { success: true } });
+  });
+  const requested = await openJobPage(page, 'jobs', id, {
+    schedd: 'ap2.smoke.example',
+    cluster: 9302,
+    proc: 0,
+    job_id: id,
+    archived: false,
+    source: 'hub',
+    ClusterId: 9302,
+    ProcId: 0,
+    Owner: 'e2e',
+    JobStatus: 5,
+    HoldReason: 'held by e2e',
+    JobUniverse: 5,
+    JobStartDate: SMOKE_NOW - 3600,
+    QDate: SMOKE_NOW - 7200,
+    Cmd: '/bin/smoke',
+  });
+
+  await expect(page.getByText('Access point', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Remove job ${id}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Hold', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Release', exact: true }).click();
+  await expect.poll(() => released).toEqual([`/api/v1/jobs/${encoded}/release`]);
+
+  // The panels whose routes multi-AP mode serves.
+  for (const heading of ['Output Files', 'Job Log', 'Job Details']) {
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+  }
+  await expect(page.getByText('Match Analysis', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Download as tar' })).toHaveAttribute(
+    'href',
+    `/api/v1/jobs/${encoded}/output`,
+  );
+  const batch = page.getByTestId('job-related').getByRole('link', { name: 'Batch 9302' });
+  expect(new URL((await batch.getAttribute('href')) as string, page.url()).searchParams.get('schedd')).toBe(
+    'ap2.smoke.example',
+  );
+  // And not the ones it refuses.
+  await expect(page.getByRole('button', { name: 'Similar jobs' })).toHaveCount(0);
+  expect(refusedJobPageCalls(requested)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('multi-AP: an archived job, opened from the archive, is analysed from history by its complete id', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const id = '39.0@ap1.smoke.example';
+  const analysed: URL[] = [];
+  await page.route('**/api/v1/jobs/*/match-analysis?**', (r) => {
+    analysed.push(new URL(r.request().url()));
+    return r.fulfill({
+      json: {
+        job_id: id,
+        requirements: 'true',
+        result: { total_slots: 0, full_matches: 0, narrowing_predicate_index: -1, predicates: [] },
+      },
+    });
+  });
+  const requested = await openJobPage(page, 'archive', id, {
+    schedd: 'ap1.smoke.example',
+    cluster: 39,
+    proc: 0,
+    job_id: id,
+    archived: true,
+    ClusterId: 39,
+    ProcId: 0,
+    Owner: 'e2e',
+    JobStatus: 4,
+    ExitCode: 0,
+    CompletionDate: SMOKE_NOW - 600,
+    Cmd: '/bin/smoke',
+  }, '/archive');
+
+  await expect(page.getByText('Access point', { exact: true })).toBeVisible();
+  await page.getByText('Match against current pool').click();
+  await page.getByRole('button', { name: 'Run analysis' }).click();
+  await expect.poll(() => analysed.length).toBe(1);
+  expect(analysed[0].pathname).toBe('/api/v1/jobs/39.0%40ap1.smoke.example/match-analysis');
+  expect(analysed[0].searchParams.get('source')).toBe('archive');
+
+  await expect(page.getByRole('button', { name: /^Remove job/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Similar jobs' })).toHaveCount(0);
+  expect(refusedJobPageCalls(requested)).toEqual([]);
+  expect(errors).toEqual([]);
+});

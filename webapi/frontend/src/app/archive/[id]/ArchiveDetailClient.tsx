@@ -25,6 +25,12 @@
 // The chat assistant (ArchiveDetailChat) is read-only: the job has
 // finished. === KEEP IN SYNC WITH archiveDetailPageInstructions IN
 // httpserver/handlers_chat_tools.go ===
+//
+// In multi-AP mode MultiAPJobView reads the job by its complete id and
+// draws the header; ArchiveJobDetail draws the rest, less the memory
+// estimate and similar jobs (/jobs/{id}/runtime-estimate, .../similar),
+// the Utilization workflow link and chat, which a multi-AP server does
+// not serve.
 
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -43,6 +49,7 @@ import {
   JobDetailsSection,
   MultiAPJobView,
   RequirementsSection,
+  decodeIDSegment,
   humanDuration,
   useNowTick,
   jobAttributesTool,
@@ -60,7 +67,7 @@ import { jobRequest } from '@/lib/jobRequests';
 import { peakMemoryMiB } from '@/lib/similar';
 
 export default function ArchiveDetailClient() {
-  const { id } = useResolvedParams<{ id: string }>('/archive/[id]');
+  const id = decodeIDSegment(useResolvedParams<{ id: string }>('/archive/[id]').id);
   const mode = useMultiAPMode();
   // Pull the single ad from history. We use `projection=*` so the
   // AttributesTable on the page can render the full ad — same UX as
@@ -84,7 +91,15 @@ export default function ArchiveDetailClient() {
     return <p className="text-gray-400">Loading…</p>;
   }
   if (mode) {
-    return <MultiAPJobView id={id} archivedView />;
+    return (
+      <MultiAPJobView
+        id={id}
+        archivedView
+        renderArchived={(jobID, job, schedd) => (
+          <ArchiveJobDetail jobID={jobID} job={job} multiAP schedd={schedd} />
+        )}
+      />
+    );
   }
 
   return (
@@ -140,9 +155,14 @@ export default function ArchiveDetailClient() {
 function ArchiveJobDetail({
   jobID,
   job,
+  multiAP = false,
+  schedd,
 }: {
   jobID: string;
   job: ClassAd;
+  multiAP?: boolean;
+  // The job's access point, in multi-AP mode.
+  schedd?: string;
 }) {
   const owner = str(job.Owner);
   const cmd = str(job.Cmd);
@@ -180,7 +200,8 @@ function ArchiveJobDetail({
     setTimeout(() => document.getElementById('similar-jobs')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
   };
   // Amber where its run was unusual: the estimate the memory card reads.
-  const { data: estimate } = useQuery(archivedEstimateQuery(jobID, jobStatus));
+  const estimateQuery = archivedEstimateQuery(jobID, jobStatus);
+  const { data: estimate } = useQuery({ ...estimateQuery, enabled: estimateQuery.enabled && !multiAP });
   const judged = estimate?.available ? estimate : undefined;
   // This job on the group's spread: how long it took.
   const similarMark =
@@ -196,12 +217,19 @@ function ArchiveJobDetail({
 
   return (
     <div className="space-y-6">
-      <JobRelated jobID={jobID} cluster={num(job.ClusterId)} archived onSimilar={showSimilar} />
+      <JobRelated
+        jobID={jobID}
+        cluster={num(job.ClusterId)}
+        archived
+        schedd={schedd}
+        onSimilar={multiAP ? undefined : showSimilar}
+      />
 
-      <ArchiveDetailChat jobID={jobID} job={job} />
+      {!multiAP && <ArchiveDetailChat jobID={jobID} job={job} />}
 
       <div className="rounded-sm border border-gray-200 bg-white p-4 grid grid-cols-2 gap-3 text-sm">
         <Field label="Status" value={<StatusBadge display={display} />} />
+        {multiAP && <Field label="Access point" value={schedd ?? '—'} mono />}
         <Field label="Owner" value={<OwnerLink owner={owner} />} />
         <Field
           label="Submitted"
@@ -262,17 +290,19 @@ function ArchiveJobDetail({
           out, which is why there is no empty-state here. The job's final
           status means it never polls for updates. */}
       {/* What it peaked at against what similar jobs peaked at. */}
-      <ArchivedMemoryEstimate jobID={jobID} status={jobStatus} job={job} />
+      {!multiAP && <ArchivedMemoryEstimate jobID={jobID} status={jobStatus} job={job} />}
 
-      <ResourceUsagePanel jobID={jobID} status={jobStatus} job={job} />
+      <ResourceUsagePanel jobID={jobID} status={jobStatus} job={job} multiAP={multiAP} />
 
-      <SimilarJobsSection
-        jobID={jobID}
-        open={similarOpen}
-        onToggle={() => setSimilarOpen((v) => !v)}
-        mark={similarMark}
-        memory={similarMemory}
-      />
+      {!multiAP && (
+        <SimilarJobsSection
+          jobID={jobID}
+          open={similarOpen}
+          onToggle={() => setSimilarOpen((v) => !v)}
+          mark={similarMark}
+          memory={similarMemory}
+        />
+      )}
 
       {/* "Would this job match the current pool?" — uses the same
           analyzer the live page does, but pulls the ad from the
