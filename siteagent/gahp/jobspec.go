@@ -490,14 +490,17 @@ func validEnvName(n string) bool {
 	return n != "" && !strings.ContainsAny(n, "=\x00") && n[0] != '-'
 }
 
-// Wrapper renders the script the batch job runs, from the job's
-// directory: it runs exe with args, env and the redirections, writes
-// the job's exit code to siteagent.ExitStatusName, and exits 0, so that
-// the batch system's verdict says only whether the job could run.
+// Wrapper renders the script the batch job runs: it runs exe with args,
+// env and the redirections, writes the job's exit code to
+// siteagent.ExitStatusName, and exits 0, so that the batch system's
+// verdict says only whether the job could run.
+//
+// It runs in the job's directory because the agent submits it with
+// --chdir there. It must not find that directory through "$0": Slurm
+// runs a copy of the script from its own spool directory.
 func Wrapper(exe string, args []string, env []blah.EnvVar, stdin, stdout, stderr string) (string, error) {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n# Written by siteagent_gahp. Runs one HTCondor job.\n")
-	b.WriteString("cd \"$(dirname \"$0\")\" || exit 1\n")
 	b.WriteString("rm -f " + siteagent.ExitStatusName + "\n")
 	var cmd strings.Builder
 	// The environment goes through env(1), not shell assignments, so

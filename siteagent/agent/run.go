@@ -22,7 +22,9 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -83,7 +85,8 @@ type runner struct {
 	log       *slog.Logger
 	cl        *siteagent.Client
 	sessionID string
-	platform  siteagent.Platform
+	// platformReport is what the agent says of where it runs.
+	platformReport siteagent.Platform
 
 	// mu guards claimWait and platform, which the session's renewals
 	// and the probes change.
@@ -104,6 +107,18 @@ type runner struct {
 	// jobs does the job tasks and tracks the batch jobs; it outlives
 	// each connection, so a reconnect does not stop a submit.
 	jobs *jobManager
+	// cache is the input cache, nil when it could not be set up;
+	// maxInput is the server's per-file input limit, for URL fetches.
+	cache    *Cache
+	maxInput atomic.Int64
+
+	// Self-update: the executable it replaces and the build it asks
+	// for; updateErr (under mu) says why the last try failed, and
+	// lastUpdate when that was.
+	exe        string
+	platform   string
+	updateErr  string
+	lastUpdate time.Time
 }
 
 // Run is the agent's main loop. It opens a session, renews it, and
@@ -134,7 +149,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		probeWanted: make(chan struct{}, 1),
 	}
 	r.cl.Tokens = cfg.tokenSource(r.cl, nil, siteagent.Token{RefreshToken: entry.RefreshToken})
-	r.platform = cfg.Prober.Platform(ctx)
+	r.platformReport = cfg.Prober.Platform(ctx)
 	if last := cfg.loadProbeReport(); last != nil {
 		r.last = last
 		r.lastPosted = true
@@ -151,9 +166,41 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput}
 	}
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
+	cacheDir := cfg.CacheDir
+	if cacheDir == "" {
+		if cacheDir, err = CacheDir(); err != nil {
+			r.log.Warn("no input cache: cannot find a cache directory", "error", err)
+		}
+	}
+	if cacheDir != "" {
+		r.cache = NewCache(cacheDir, cfg.CacheLimit, r.log)
+		r.jobs.cache = r.cache
+	}
+	urlLimits := DefaultURLLimits()
+	if cfg.URLLimits != nil {
+		urlLimits = *cfg.URLLimits
+	}
+	urlClient := cfg.URLClient
+	if urlClient == nil {
+		urlClient = &http.Client{Transport: http.DefaultTransport}
+	}
+	r.jobs.urls = NewURLFetcher(urlClient, r.cl.UserAgent, urlLimits, r.maxInput.Load)
+	r.platform = cfg.updatePlatform
+	if cfg.Executable != "" {
+		r.exe, err = filepath.EvalSymlinks(cfg.Executable)
+	} else {
+		r.exe, err = executablePath()
+	}
+	if err != nil {
+		r.exe = ""
+		r.log.Warn("cannot find the agent's own executable; it cannot update itself", "error", err)
+	}
+	if r.platform == "" {
+		r.platform = selfPlatform()
+	}
 	r.log.Info("agent starting", "server", cfg.Server, "cluster", entry.Cluster,
-		"version", ReportedVersion(), "host", r.platform.Host, "batch_system", r.platform.BatchSystem,
-		"jobs_dir", jobsDir)
+		"version", ReportedVersion(), "host", r.platformReport.Host, "batch_system", r.platformReport.BatchSystem,
+		"jobs_dir", jobsDir, "cache_dir", cacheDir)
 
 	// The workers stop with Run, whichever way Run ends, and Run waits
 	// for the job tasks under way.
@@ -180,7 +227,8 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 			r.log.Info("agent stopping")
 			return nil
 		}
-		if fatal(err) {
+		var restart *RestartError
+		if fatal(err) || errors.As(err, &restart) {
 			return err
 		}
 		if opened {
@@ -201,7 +249,13 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 func (r *runner) sessionRequest() siteagent.SessionRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return siteagent.SessionRequest{SessionID: r.sessionID, Platform: r.platform}
+	return siteagent.SessionRequest{SessionID: r.sessionID, Platform: r.platformReport, UpdateError: r.updateErr}
+}
+
+func (r *runner) setUpdateError(msg string) {
+	r.mu.Lock()
+	r.updateErr = msg
+	r.mu.Unlock()
 }
 
 // connect opens the session and serves it until it breaks. opened
@@ -217,6 +271,9 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 		r.log.Warn("could not record the cluster name with the credentials", "error", err)
 	}
 	r.applySettings(sr.Settings)
+	if !siteagent.VersionAtLeast(ReportedVersion(), sr.Settings.MinAgentVersion) {
+		return true, classify(r.serveOutdated(ctx, sr))
+	}
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -231,7 +288,64 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 	return true, classify(err)
 }
 
+// serveOutdated is the session of an agent older than the server's
+// minimum: it updates itself, or, when it cannot, keeps the session
+// open without claiming work (the server would refuse it), says why in
+// each renewal so its user sees it, and tries again every updateRetry.
+func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionResponse) error {
+	minimum := sr.Settings.MinAgentVersion
+	retry := r.cfg.updateRetry
+	if retry <= 0 {
+		retry = updateRetry
+	}
+	for {
+		if r.lastUpdate.IsZero() || time.Since(r.lastUpdate) >= retry {
+			r.lastUpdate = time.Now()
+			r.log.Info("the server needs a newer agent; updating", "version", ReportedVersion(), "minimum", minimum,
+				"executable", r.exe, "platform", r.platform)
+			var (
+				v   string
+				err error
+			)
+			if r.exe == "" {
+				err = errors.New("the agent cannot find its own executable to replace")
+			} else {
+				v, err = selfUpdate(ctx, r.cl, r.exe, r.platform, minimum)
+			}
+			if err == nil {
+				r.setUpdateError("")
+				r.log.Info("agent updated; restarting", "version", v, "executable", r.exe)
+				return &RestartError{Path: r.exe, Version: v, SessionID: r.sessionID}
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			r.setUpdateError(updateError(err))
+			r.log.Error("could not update the agent; it does no work until it can", "error", err,
+				"retry_in", retry)
+		}
+		next, err := r.cl.Session(ctx, r.sessionRequest())
+		if err != nil {
+			return fmt.Errorf("renewing the session: %w", err)
+		}
+		r.applySettings(next.Settings)
+		if siteagent.VersionAtLeast(ReportedVersion(), next.Settings.MinAgentVersion) {
+			r.setUpdateError("")
+			r.log.Info("the server accepts this agent's version again", "version", ReportedVersion())
+			return errUpdateSettled
+		}
+		minimum = next.Settings.MinAgentVersion
+		if err := siteagent.Sleep(ctx, min(renewInterval(next), retry)); err != nil {
+			return err
+		}
+	}
+}
+
 func (r *runner) applySettings(s siteagent.Settings) {
+	if r.cache != nil {
+		r.cache.SetServerLimit(s.CacheLimitBytes)
+	}
+	r.maxInput.Store(s.MaxInputBytes)
 	w := s.ClaimWaitSeconds
 	if w <= 0 {
 		w = defaultClaimWait
@@ -422,7 +536,7 @@ func (r *runner) probe(ctx context.Context, names []string) (*siteagent.ProbeRep
 		rep = merged
 	}
 	r.mu.Lock()
-	r.platform = rep.Platform
+	r.platformReport = rep.Platform
 	r.mu.Unlock()
 	r.last = &rep
 	r.lastPosted = false

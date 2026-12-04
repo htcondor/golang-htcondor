@@ -60,11 +60,13 @@ type siteClusterRow struct {
 	AgentHost        string
 	AgentUser        string
 	AgentVersion     string
+	// AgentUpdateError is why the agent could not update itself.
+	AgentUpdateError string
 }
 
 const siteClusterColumns = `id, owner, name, kind, grant_id, created_at, enrollment_report,
 	probe_report, probed_at, batch_system, probe_requested,
-	session_id, session_since, lease_expires, last_seen, agent_host, agent_user, agent_version`
+	session_id, session_since, lease_expires, last_seen, agent_host, agent_user, agent_version, agent_update_error`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -75,7 +77,7 @@ func scanSiteCluster(s rowScanner) (*siteClusterRow, error) {
 	)
 	if err := s.Scan(&c.ID, &c.Owner, &c.Name, &c.Kind, &c.GrantID, &c.CreatedAt, &c.EnrollmentReport,
 		&c.ProbeReport, &probed, &c.BatchSystem, &c.ProbeRequested,
-		&c.SessionID, &since, &leaseUntil, &lastSeen, &c.AgentHost, &c.AgentUser, &c.AgentVersion); err != nil {
+		&c.SessionID, &since, &leaseUntil, &lastSeen, &c.AgentHost, &c.AgentUser, &c.AgentVersion, &c.AgentUpdateError); err != nil {
 		return nil, err
 	}
 	c.ProbedAt = nullTimePtr(probed)
@@ -116,10 +118,11 @@ func (c *siteClusterRow) view(now time.Time, withProbe bool) siteagent.Cluster {
 	}
 	if c.LastSeen != nil || c.AgentHost != "" {
 		st := &siteagent.AgentStatus{
-			Online:  c.online(now),
-			Host:    c.AgentHost,
-			User:    c.AgentUser,
-			Version: c.AgentVersion,
+			Online:      c.online(now),
+			Host:        c.AgentHost,
+			User:        c.AgentUser,
+			Version:     c.AgentVersion,
+			UpdateError: c.AgentUpdateError,
 		}
 		if c.LastSeen != nil {
 			st.LastSeen = *c.LastSeen
@@ -265,7 +268,7 @@ func (s *siteAgentStore) remove(ctx context.Context, owner, name string) (grantI
 // another session holds an unexpired lease, it returns that holder and
 // changes nothing.
 func (s *siteAgentStore) openSession(ctx context.Context, clusterID int64, sessionID string, p siteagent.Platform,
-	now time.Time, lease time.Duration) (*siteClusterRow, *siteClusterRow, error) {
+	updateError string, now time.Time, lease time.Duration) (*siteClusterRow, *siteClusterRow, error) {
 	if err := s.ok(); err != nil {
 		return nil, nil, err
 	}
@@ -277,12 +280,12 @@ func (s *siteAgentStore) openSession(ctx context.Context, clusterID int64, sessi
 		`UPDATE site_clusters
 		    SET session_since = CASE WHEN session_id = ? THEN session_since ELSE ? END,
 		        session_id = ?, lease_expires = ?, last_seen = ?,
-		        agent_host = ?, agent_user = ?, agent_version = ?,
+		        agent_host = ?, agent_user = ?, agent_version = ?, agent_update_error = ?,
 		        batch_system = CASE WHEN ? != '' THEN ? ELSE batch_system END
 		  WHERE id = ?
 		    AND (session_id = ? OR session_id = '' OR lease_expires IS NULL OR lease_expires <= ?)`,
 		sessionID, dbTime(now), sessionID, until, dbTime(now),
-		p.Host, p.User, p.AgentVersion, p.BatchSystem, p.BatchSystem,
+		p.Host, p.User, p.AgentVersion, updateError, p.BatchSystem, p.BatchSystem,
 		clusterID, sessionID, dbTime(now))
 	if err != nil {
 		return nil, nil, err

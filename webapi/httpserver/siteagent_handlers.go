@@ -73,6 +73,16 @@ type SiteAgentConfig struct {
 	MaxTransfersPerUser int
 	MaxTransfers        int
 
+	// HoldAfter is how long an agent may be silent before its jobs are
+	// held (HTTP_API_SITE_AGENT_HOLD_AFTER).
+	HoldAfter time.Duration
+	// CacheLimit, when positive, lowers each agent's input cache limit
+	// (HTTP_API_SITE_AGENT_CACHE_LIMIT).
+	CacheLimit int64
+	// Now is the clock of the away sweep and its holds; time.Now when
+	// nil. Tests replace it.
+	Now func() time.Time
+
 	// ClaimWait is the longest a task claim waits for work. Tests
 	// shorten it.
 	ClaimWait time.Duration
@@ -129,7 +139,17 @@ func (c SiteAgentConfig) withDefaults() SiteAgentConfig {
 	if c.JobCreateBurst <= 0 {
 		c.JobCreateBurst = siteJobCreateBurst
 	}
+	if c.HoldAfter <= 0 {
+		c.HoldAfter = knobs.SiteAgentHoldAfter.Default()
+	}
 	return c
+}
+
+func (c SiteAgentConfig) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 // Fixed limits. The knobs are the ones an operator would plausibly
@@ -206,6 +226,20 @@ func (h *Handler) startSiteAgents(ctx context.Context) {
 			if err := h.siteAgents().pruneJobs(ctx, siteJobKeep, time.Now()); err != nil && ctx.Err() == nil {
 				h.logger.Warn(logging.DestinationHTTP, "Pruning cleaned-up remote jobs failed", "error", err)
 			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		t := time.NewTicker(siteAwaySweepEvery(h.siteAgent.HoldAfter))
+		defer t.Stop()
+		for {
+			h.holdAwaySiteJobs(ctx, h.siteAgent.now())
 			select {
 			case <-ctx.Done():
 				return
@@ -787,8 +821,18 @@ func (h *Handler) handleSiteAgentSession(w http.ResponseWriter, r *http.Request)
 		h.writeError(w, http.StatusBadRequest, "The agent's platform report is not valid: "+err.Error())
 		return
 	}
+	if len(req.UpdateError) > siteagent.MaxUpdateErrorBytes {
+		req.UpdateError = req.UpdateError[:siteagent.MaxUpdateErrorBytes]
+	}
+	req.UpdateError = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(req.UpdateError, "?"))
 	now := time.Now()
-	got, holder, err := h.siteAgents().openSession(r.Context(), c.ID, req.SessionID, req.Platform, now, h.siteAgent.Lease)
+	got, holder, err := h.siteAgents().openSession(r.Context(), c.ID, req.SessionID, req.Platform, req.UpdateError,
+		now, h.siteAgent.Lease)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Opening an agent session failed", "cluster", c.Name, "error", err)
 		h.writeError(w, http.StatusInternalServerError, "Could not open the session")
@@ -813,6 +857,12 @@ func (h *Handler) handleSiteAgentSession(w http.ResponseWriter, r *http.Request)
 			"owner", got.Owner, "cluster", got.Name, "host", req.Platform.Host,
 			"remote_user", req.Platform.User, "version", req.Platform.AgentVersion, "took_over", c.SessionID != "")
 	}
+	if req.UpdateError != "" && req.UpdateError != c.AgentUpdateError {
+		h.logger.Warn(logging.DestinationSecurity, "Site agent cannot update itself to this server's minimum version",
+			"owner", got.Owner, "cluster", got.Name, "host", req.Platform.Host, "version", req.Platform.AgentVersion,
+			"minimum", h.siteAgent.MinVersion, "reason", req.UpdateError)
+	}
+	h.liftSiteAwayHolds(r.Context(), got)
 	lease := int(h.siteAgent.Lease.Seconds())
 	h.writeJSON(w, http.StatusOK, siteagent.SessionResponse{
 		Owner:        got.Owner,
@@ -823,6 +873,8 @@ func (h *Handler) handleSiteAgentSession(w http.ResponseWriter, r *http.Request)
 			MinAgentVersion:  h.siteAgent.MinVersion,
 			ClaimWaitSeconds: int(h.siteAgent.ClaimWait.Seconds()),
 			ProbeRequested:   got.ProbeRequested || got.ProbeReport == "",
+			CacheLimitBytes:  h.siteAgent.CacheLimit,
+			MaxInputBytes:    h.siteAgent.MaxInputBytes,
 		},
 	})
 }
@@ -887,7 +939,7 @@ func (h *Handler) handleSiteAgentClaim(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusConflict, "This session does not hold the cluster; open a session first")
 		return
 	}
-	if !siteAgentVersionAtLeast(c.AgentVersion, h.siteAgent.MinVersion) {
+	if !siteagent.VersionAtLeast(c.AgentVersion, h.siteAgent.MinVersion) {
 		h.writeError(w, http.StatusUpgradeRequired, fmt.Sprintf(
 			"This server needs agent version %s or later; this agent is %s", h.siteAgent.MinVersion, c.AgentVersion))
 		return
@@ -1037,51 +1089,4 @@ func (h *Handler) markSubmitting(ctx context.Context, c *siteClusterRow, tasks [
 	if err := h.siteAgents().markSubmitting(ctx, ids, time.Now()); err != nil {
 		h.logger.Warn(logging.DestinationHTTP, "Marking remote jobs submitting failed", "cluster", c.Name, "error", err)
 	}
-}
-
-// siteAgentVersionAtLeast compares dotted numeric versions ("1.2.10"),
-// ignoring a leading "v" and anything after a "-" or "+". An empty
-// minimum accepts anything; a version that is not numeric is older
-// than any minimum, so a development build is accepted only where no
-// minimum is set.
-func siteAgentVersionAtLeast(have, minimum string) bool {
-	if minimum == "" {
-		return true
-	}
-	parse := func(v string) ([]int, bool) {
-		v = strings.TrimPrefix(v, "v")
-		if i := strings.IndexAny(v, "-+"); i >= 0 {
-			v = v[:i]
-		}
-		var out []int
-		for _, p := range strings.Split(v, ".") {
-			n, err := strconv.Atoi(p)
-			if err != nil || n < 0 {
-				return nil, false
-			}
-			out = append(out, n)
-		}
-		return out, len(out) > 0
-	}
-	h, okH := parse(have)
-	m, okM := parse(minimum)
-	if !okM {
-		return true
-	}
-	if !okH {
-		return false
-	}
-	for i := 0; i < max(len(h), len(m)); i++ {
-		var a, b int
-		if i < len(h) {
-			a = h[i]
-		}
-		if i < len(m) {
-			b = m[i]
-		}
-		if a != b {
-			return a > b
-		}
-	}
-	return true
 }

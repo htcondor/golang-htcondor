@@ -142,6 +142,52 @@ jobs:
         GOWORK: off
       run: go test -count=1 -v ./droppriv/...
 
+  # The site agent's Slurm code against a real slurmctld and slurmd,
+  # started by the test itself as the job's user with no munge and no
+  # slurmdbd (siteagent/agent/minislurm_test.go). In Debian bookworm's
+  # container, for its Slurm 22.05: Ubuntu 24.04's 23.11.4 starts the
+  # same configuration but leaves every job pending (InvalidAccount)
+  # without accounting storage. SITE_AGENT_REQUIRE_SLURM=1 turns the
+  # test's skip on a host without Slurm into a failure, and the last
+  # step checks that it ran and passed, so this job cannot go green by
+  # skipping.
+  siteagent-slurm:
+    name: Site agent (real Slurm)
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+
+    steps:
+    - name: Install Slurm
+      run: |
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          slurm-wlm ca-certificates git tar gzip
+
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        check-latest: true
+        go-version-file: .go-version
+        cache: true
+        cache-dependency-path: siteagent/go.sum
+
+    - name: Run the real-Slurm tests
+      shell: bash
+      working-directory: siteagent
+      env:
+        GOWORK: 'off'
+        CGO_ENABLED: '0'
+        SITE_AGENT_REQUIRE_SLURM: '1'
+      run: |
+        go test -count=1 -v -run 'TestRealSlurm' ./agent/ 2>&1 | tee "$RUNNER_TEMP/real-slurm.log"
+        if ! grep -q -- '--- PASS: TestRealSlurm' "$RUNNER_TEMP/real-slurm.log"; then
+          echo "::error::TestRealSlurm did not run and pass"
+          exit 1
+        fi
+
   lint:
     # The label keeps these names stable ("Lint (.)", "Lint (webapi)") rather
     # than letting the matrix append every dimension to them.

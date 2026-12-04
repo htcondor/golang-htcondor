@@ -30,7 +30,74 @@ The agent keeps each job in its own directory,
 one `squeue` a minute for all its jobs, `sacct` every two minutes for
 those that left the queue, a submit every two seconds, and a pause of
 every Slurm command, from 30 seconds doubling to 10 minutes, when Slurm
-times out or says it is busy.
+times out or says it is busy. On a cluster without Slurm accounting
+(no `slurmdbd`), it judges how a job ended from `squeue` and the job's
+exit status file.
+
+## Inputs: the agent's cache and URLs
+
+The agent keeps the inputs it receives in a cache in the user's home
+directory, `~/.cache/htcondor-site-agent/files` (`$XDG_CACHE_HOME` if
+set), so a file sent for one job is not sent again for the next. Entries
+are named by the file's SHA-256 and compressed with zstd when that saves
+5% or more. The cache holds 2 GiB on disk, least recently used out, and
+takes no file that would fill more than a quarter of it. Each entry is
+checked against its digest when it is used; a damaged one is removed and
+the file is sent again. Agents on several login nodes may share it.
+
+`HTTP_API_SITE_AGENT_CACHE_LIMIT` lowers every agent's limit; a user can
+lower their own with `--cache-limit` (`htcondor-site-agent start
+--cache-limit 500M`). Neither can raise it.
+
+`http://` and `https://` inputs are fetched by the agent itself, from the
+login node, and are not cached. It fetches two at once and one per host,
+at most 30 requests a minute to a host and 25 MiB/s in all, tries three
+more times with backoff (longer when the server sends `Retry-After`),
+and refuses a file larger than `HTTP_API_SITE_AGENT_MAX_INPUT_BYTES`. It
+sends `User-Agent: htcondor-site-agent/<version>`. A URL it cannot fetch
+holds the job, naming the URL and the error.
+
+## When an agent is away
+
+The server keeps each job's last reported state while its agent is away:
+a running job stays running. Once the agent has been silent for
+`HTTP_API_SITE_AGENT_HOLD_AFTER` (24 hours), its jobs are held with
+`HoldReasonCode` 40, saying when and where the agent was last seen and
+how to start it again. A job submitted to the cluster meanwhile waits as
+long, then is held too.
+
+When the agent comes back, its jobs go back to where they were.
+Releasing a job does the same: one already in Slurm resumes; one that
+never reached it is submitted again. An agent too old to work that
+cannot update itself counts as away.
+
+## Agent updates
+
+`HTTP_API_SITE_AGENT_MIN_VERSION` is the oldest agent the server gives
+work to. An older agent downloads its platform's build from
+`/agent/manifest`, checks its SHA-256, puts it in place of its own
+binary and restarts. If it cannot (no build for its platform, a
+directory it cannot write, a failed download), it does no work, tries
+again every 30 minutes, and reports why: `GET /api/v1/clusters/<name>`
+shows it as the agent's `update_error`.
+
+## Keeping the agent running
+
+```
+htcondor-site-agent keepalive
+```
+
+adds an entry that runs `htcondor-site-agent start --if-not-running`
+every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
+`scrontab`, otherwise it prints the line to add by hand. `--use crontab` or `--use scrontab` chooses; `keepalive
+--remove` takes it out. Running it again replaces the entry rather than
+adding another, and other entries are left as they were. The entry runs
+a script in `~/.local/state/htcondor-site-agent/` that carries the
+`PATH`, `$SCRATCH` and proxy settings of the shell that ran `keepalive`.
+
+A scrontab entry runs as a Slurm job, usually on a compute node, and
+the agent it starts ends with that job. It is the fallback for clusters
+that turn crontab off.
 
 ## Turning it on
 
@@ -180,6 +247,8 @@ lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds).
 | `HTTP_API_SITE_AGENT_MAX_INPUT_BYTES` | 1 GiB | the largest input relayed to an agent |
 | `HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER` | 16 | one user's file transfers under way |
 | `HTTP_API_SITE_AGENT_MAX_TRANSFERS` | 512 | file transfers under way in all |
+| `HTTP_API_SITE_AGENT_HOLD_AFTER` | 24h | agent silence before its jobs are held |
+| `HTTP_API_SITE_AGENT_CACHE_LIMIT` | unset | lowers every agent's input cache below 2 GiB |
 
 Fixed limits: each cluster's agent may make 10 requests a second
 (bursts of 50) and hold two task claims open; the install script,
@@ -192,5 +261,6 @@ other side and is cut after 60 seconds without a byte.
 active jobs, unless `?force=true`.
 
 Enrollments, approvals, denials, removals, each agent session that
-starts, and each remote job's submit, cancel, hold and release are
-logged to the security log.
+starts, each remote job's submit, cancel, hold and release, holds for an
+agent's absence, and agents that cannot update are logged to the
+security log.

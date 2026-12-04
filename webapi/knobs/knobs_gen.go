@@ -1703,6 +1703,15 @@ var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
 var SiteAgent = config.DefineBool("HTTP_API_SITE_AGENT", false, config.Startup,
 	"Let users enroll site agents: a program run on a cluster's login node that connects back to this server and does work there for its user. Off by default. With it off the agent and cluster endpoints answer 503 naming this setting. A value that is not a boolean refuses to start. See \"Site agents\" in the operator guide.")
 
+// SiteAgentCacheLimit is HTTP_API_SITE_AGENT_CACHE_LIMIT.
+//
+// The most disk each agent's input cache may use on its cluster,
+// written as a byte count or a size -- 500M, 2G -- in powers of 1024.
+// It can only lower an agent's own limit, never raise it. See "Site
+// agents" in the operator guide.
+var SiteAgentCacheLimit = config.DefineBytes("HTTP_API_SITE_AGENT_CACHE_LIMIT", 0 /* 0 */, config.Startup,
+	"The most disk each agent's input cache may use on its cluster, written as a byte count or a size -- 500M, 2G -- in powers of 1024. It can only lower an agent's own limit, never raise it. See \"Site agents\" in the operator guide.")
+
 // SiteAgentDir is HTTP_API_SITE_AGENT_DIR.
 //
 // A directory of agent builds, htcondor-site-agent-<os>-<arch>, as the
@@ -1719,6 +1728,17 @@ var SiteAgentDir = config.DefineString("HTTP_API_SITE_AGENT_DIR", "", config.Sta
 // app's GROUPS. See "Site agents" in the operator guide.
 var SiteAgentGroups = config.DefineString("HTTP_API_SITE_AGENT_GROUPS", "", config.Startup,
 	"Group(s) whose members may enroll site agents. Comma-separated, or a JSON array to spell a group name containing a comma; \"*\" is every signed-in user. Unset means nobody, as for a connector's or a site app's GROUPS. See \"Site agents\" in the operator guide.")
+
+// SiteAgentHoldAfter is HTTP_API_SITE_AGENT_HOLD_AFTER.
+//
+// How long a cluster's agent may be silent before its remote jobs are
+// held. The hold reason says when the agent was last seen and how to
+// start it again; a job submitted to such a cluster waits this long
+// for the agent, then is held too. An agent that comes back lifts
+// these holds, and releasing a job puts it back as it was. See "Site
+// agents" in the operator guide.
+var SiteAgentHoldAfter = config.DefineDuration("HTTP_API_SITE_AGENT_HOLD_AFTER", time.Duration(86400000000000) /* 24h */, config.Startup,
+	"How long a cluster's agent may be silent before its remote jobs are held. The hold reason says when the agent was last seen and how to start it again; a job submitted to such a cluster waits this long for the agent, then is held too. An agent that comes back lifts these holds, and releasing a job puts it back as it was. See \"Site agents\" in the operator guide.")
 
 // SiteAgentLease is HTTP_API_SITE_AGENT_LEASE.
 //
@@ -2839,8 +2859,10 @@ var All = []config.Knob{
 	SharedPortAddress.Knob,
 	SigningKey.Knob,
 	SiteAgent.Knob,
+	SiteAgentCacheLimit.Knob,
 	SiteAgentDir.Knob,
 	SiteAgentGroups.Knob,
+	SiteAgentHoldAfter.Knob,
 	SiteAgentLease.Knob,
 	SiteAgentMaxActiveJobs.Knob,
 	SiteAgentMaxClusters.Knob,

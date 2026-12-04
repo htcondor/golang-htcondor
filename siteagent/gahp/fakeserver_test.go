@@ -124,9 +124,17 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) { //nolint:go
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		deadline := time.After(time.Duration(req.WaitSeconds) * time.Second)
 		for {
+			// As the server does, a want stands until its input has
+			// arrived: a poll whose GAHP has gone (closed, restarted)
+			// must not take it away from the next one.
 			f.mu.Lock()
-			list := f.wanted
-			f.wanted = nil
+			var list []siteagent.WantedInput
+			for _, w := range f.wanted {
+				if _, got := f.received[siteagent.JobID(w.Cluster, w.Key)][w.N]; !got {
+					list = append(list, w)
+				}
+			}
+			f.wanted = list
 			f.mu.Unlock()
 			if len(list) > 0 {
 				writeJSON(w, http.StatusOK, siteagent.WantedResponse{Transfers: list})

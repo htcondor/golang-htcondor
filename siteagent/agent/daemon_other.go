@@ -40,3 +40,9 @@ func (d *Daemon) Start(bool, []string, io.Writer) error { return errNoDaemon }
 
 // Stop is not supported here.
 func (d *Daemon) Stop(io.Writer) error { return errNoDaemon }
+
+// execSelf cannot replace the process here; the agent exits and is
+// started again with its new build.
+func execSelf(string, []string, []string) error {
+	return errors.New("restarting in place needs a Unix system; start the agent again")
+}

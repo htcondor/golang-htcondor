@@ -122,6 +122,12 @@ The GAHP behaves like blahpd for a batch system, with the differences noted.
 
 **Agent away.** The server keeps each job's last reported state, so a running job stays Running. Once the agent has been silent for `HTTP_API_SITE_AGENT_HOLD_AFTER` (24 h), the job is held with a reason that says when the agent was last seen and how to restart it. Submits to such a cluster wait at the server for the same time.
 
+- The rule: a job waiting on the agent (created, submitting, queued, running, finished) is held when both the agent's last sign of life and the job's last change are older than the limit. A sweep checks every 1/48 of the limit (10 s to 10 min).
+- `HoldReasonCode` 40. HTCondor has no code for an unreachable grid resource; 40 (EC2ConnectionProblem) is the gridmanager's for a remote service it cannot contact.
+- The hold records the state it interrupted (`held_from`). The agent's return, or a release, puts the job back there. A job with no batch job is submitted again with the same generation, so an agent that did submit it answers with the batch job recorded in its directory. A held job's waiting submit is failed, so a returning agent does not run it before the hold is lifted.
+- An agent below the minimum version that cannot update counts as away: its jobs are held with its update error, and its sessions lift nothing.
+- Removing a held job that has, or may have, a batch job queues a cancel for the agent's return.
+
 ### Authenticating to the server
 
 The GAHP fetches a short-lived IDTOKEN from the local schedd (FS authentication, as `condor_token_fetch` does) and presents it as a bearer token. The server asks the schedd who it names, as it already does for IDTOKENs. Nothing is stored for the GAHP. Fallback for an AP whose schedd does not issue tokens to users: a token the server keeps in the user's credd entry, read with CREDD_GET_TOKEN, as connectors do.
@@ -147,17 +153,20 @@ The agent also confines every path to the job's directory: it refuses absolute p
 
 `http(s)` entries in `transfer_input_files` go to the agent as URLs, and it fetches them itself, within the limits under "Limits". That needs network access from the login node, which the glidein needs anyway.
 
+Redirects are followed only to `http(s)`. Network errors, 5xx, 408 and 429 are retried; other answers are not. "Per host" is the host name, without the port. A URL that cannot be fetched fails the submit with `HoldReasonCode` 13 and a message naming the URL; URL inputs are fetched again for each submission.
+
 ### The agent's cache
 
-Inputs are cached in `~/.cache/htcondor-site-agent/files/`, default limit 2 GiB of disk, least recently used out first.
+Inputs are cached in `~/.cache/htcondor-site-agent/files/` (`$XDG_CACHE_HOME`), default limit 2 GiB of disk, least recently used out first.
 
 - **Keys.** An entry's name is the SHA-256 of the file's uncompressed bytes, which is the digest the manifest carries.
 - **Compression.** Each entry is stored with a codec and named for it: `<sha256>.zst` (zstd, from `klauspost/compress`, which golang-htcondor already depends on) or `<sha256>.raw` (none). The agent compresses each entry with zstd and keeps the raw copy instead when zstd saves less than 5% (tarballs, images, already-compressed data). New codecs are new suffixes; readers skip suffixes they do not know.
 - **Limit.** The limit counts bytes on disk, after compression. A file whose stored size would pass a quarter of the limit is not cached.
 - **Checks.** A file enters the cache only after its digest is checked. On a hit, the agent decompresses it into the job directory, checking the digest again as it streams, so a damaged entry is removed and fetched again rather than used.
 - **Scope.** The cache is per user. URL inputs are not cached.
+- **Sharing.** Agents on several login nodes share the directory. An entry is written to a temporary file (`.tmp-*`) and renamed into place, under a lock (`.lock`) held only for eviction and the rename, and never changed after; readers need no lock. Recency is the entry's modification time, set when it is used. Temporary files a dead writer left are removed after a day.
 
-The limit and location are agent settings; the server can lower the limit in the session settings.
+The limit is `--cache-limit` on `run`, `start`, `enroll` and `keepalive`; the server can lower it with `HTTP_API_SITE_AGENT_CACHE_LIMIT`, sent in the session settings.
 
 ## The agent
 
@@ -208,10 +217,12 @@ Agent access tokens last 1 h; refresh tokens rotate on use and are revoked with 
 htcondor-site-agent run          # foreground
 htcondor-site-agent start        # background (setsid); log in ~/.local/state/htcondor-site-agent/
 htcondor-site-agent stop | status
-htcondor-site-agent keepalive    # scrontab entry if Slurm allows, else crontab, else print what to run
+htcondor-site-agent keepalive    # crontab entry, else scrontab, else print what to run
 ```
 
-The keepalive entry runs `start --if-not-running` every 10 minutes.
+The keepalive entry runs `start --if-not-running` every 10 minutes. A table "works" when its `-l` succeeds or answers "no crontab for"; `--use crontab|scrontab` overrides the order. The entry runs `~/.local/state/htcondor-site-agent/keepalive.sh`, which carries `PATH`, `$SCRATCH`, `SLURM_CONF`, the XDG directories and proxy settings from the shell that ran `keepalive`, since cron provides none of them; it logs only a failed start. The agent's lines are a marker comment, any `#SCRON` lines, and the entry; nothing else in the table is touched. The table is written through `crontab -` / `scrontab -`.
+
+crontab comes first: a scrontab entry is a Slurm job, usually on a compute node, and the agent it starts ends with the job. scrontab is the fallback where crontab is off.
 
 One agent per (user, cluster) is active. A session holds a lease that it renews; another agent, for example on a second login node, is told the cluster is served and exits. When the lease runs out, the next agent to connect takes over. The agent keeps no state the server cannot give back: on start, it asks for its cluster's active jobs and resumes tracking them.
 
@@ -224,6 +235,10 @@ The session response carries the server's minimum agent version. An agent older 
 3. Re-executes itself with the same arguments.
 
 If it cannot (read-only install directory, failed download), it keeps running only long enough to say why in its log and in its session, and the cluster page shows it.
+
+- The new build is written next to the executable with symlinks resolved, checked against the manifest's size and SHA-256, and renamed over it. A build whose version is below the minimum is refused, so an agent cannot loop.
+- The re-exec keeps `os.Args` and hands the session to the new process (`HTCONDOR_SITE_AGENT_SESSION_ID`), so it does not find the cluster held by its own old session. Both programs accept both spellings: the agent takes a leading `site-agent`, and `htcondor-api` installed under a name starting `htcondor-site-agent` runs as the agent. Either build can replace the other.
+- An agent that cannot update keeps renewing its session without claiming work, reports `update_error` in each renewal, and tries again every 30 minutes. A server that lowers its minimum lets it work again.
 
 ### Batch systems
 
@@ -238,7 +253,9 @@ Each batch command runs with an argument list, never through a shell.
 | extra arguments | appended as given (`batch_extra_submit_args`) |
 | name, output | `--job-name`, `--output` / `--error` in the job directory |
 
-Slurm comes first, then PBS Pro/Torque, LSF and HTCondor-as-batch. For Slurm the agent runs one `squeue -u $USER` per cycle for its jobs, and `sacct` for jobs that have left the queue.
+Slurm comes first, then PBS Pro/Torque, LSF and HTCondor-as-batch. For Slurm the agent runs one `squeue --me --states=all --jobs=…` per cycle for its jobs, and `sacct` for jobs that have left the queue. `--states=all` shows a job that has just ended (for `MinJobAge`, 300 s by default) with its end state. Where sacct answers "accounting storage is disabled", the agent stops asking and judges a job's end from that state and the wrapper's exit status.
+
+The wrapper starts in the job's directory (`--chdir`). It cannot find the directory from `$0`: Slurm runs a copy of the script from slurmd's spool directory.
 
 ### Probes
 
@@ -410,7 +427,7 @@ URL fetches send `User-Agent: htcondor-site-agent/<version>`.
 | Slurm tracking by wckey | One `squeue` per cycle for the agent's jobs, `sacct` for jobs that left the queue |
 | `/dl/htgoose` serving the daemon binary or embedded builds | golang-ccb's order: directory, embedded, the server itself |
 | `glidein` subcommand, `internal/glidein`, HTCondor schedd submit path, SSH dial, log archive upload, rate gate | Not carried over |
-| Real `slurmctld`/`slurmd` test harness | Carried over for integration tests |
+| Real `slurmctld`/`slurmd` test harness | Carried over for integration tests (`siteagent/agent/minislurm_test.go`); CI runs it on Debian bookworm's Slurm 22.05, since Ubuntu 24.04's 23.11.4 leaves jobs pending (InvalidAccount) without accounting storage |
 
 htgoose's server side (its store and factory API) is not carried over; the endpoints follow golang-htcondor's conventions.
 
