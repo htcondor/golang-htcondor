@@ -324,7 +324,7 @@ func TestStatusCycle(t *testing.T) { //nolint:gocyclo // one cycle after another
 	if keys := m.trackedKeys(); len(keys) != 0 {
 		t.Fatalf("tracked after forget: %v", keys)
 	}
-	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me --jobs=501,502,503") {
+	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me --states=all --jobs=501,502,503") {
 		t.Fatalf("squeue calls: %q", calls)
 	}
 }
