@@ -291,7 +291,7 @@ func TestSiteJobLimits(t *testing.T) {
 		}
 	})
 	t.Run("transfers per user", func(t *testing.T) {
-		f := newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.MaxTransfersPerUser = 1; c.TransferPeerWait = 3 * time.Second })
+		f := newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.MaxTransfersPerUser = 1; c.TransferPeerWait = time.Second })
 		a := f.enrollAs(t, "alice", "anvil", sessionA)
 		alice := f.user(t, "alice")
 		desc := simpleJob([]byte("a"))

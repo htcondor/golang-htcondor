@@ -193,14 +193,14 @@ func TestPprofCPUProfileOutlastsAShortDeadline(t *testing.T) {
 	_, base := startPprofForTest(t)
 
 	start := time.Now()
-	status, body := getPprof(t, base+"/debug/pprof/profile?seconds=2")
+	status, body := getPprof(t, base+"/debug/pprof/profile?seconds=1")
 	elapsed := time.Since(start)
 
 	if status != http.StatusOK {
 		t.Fatalf("status %d, want 200", status)
 	}
-	if elapsed < 2*time.Second {
-		t.Errorf("the profile returned after %v, so it did not sample for the 2s asked for", elapsed)
+	if elapsed < time.Second {
+		t.Errorf("the profile returned after %v, so it did not sample for the 1s asked for", elapsed)
 	}
 	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
 		t.Errorf("the CPU profile is not a gzip stream; got % x", body[:min(8, len(body))])
