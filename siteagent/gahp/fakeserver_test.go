@@ -89,12 +89,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (f *fakeServer) count(kind string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests[kind]
-}
-
 func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // every endpoint of the fake
 	if r.Header.Get("Authorization") != "Bearer test" {
 		writeErr(w, http.StatusUnauthorized, "no credential")
