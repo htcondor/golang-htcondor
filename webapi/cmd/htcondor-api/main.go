@@ -1682,6 +1682,21 @@ func reservationsEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// annexEnabled reads HTTP_API_ANNEX; a value that is not a boolean is
+// fatal, as HTTP_API_SITE_AGENT's is.
+func annexEnabled(cfg *config.Config) bool {
+	key := knobs.Annex.Name()
+	raw, ok := cfg.Get(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	v, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		log.Fatalf("invalid %s=%q: must be a boolean", key, raw)
+	}
+	return v
+}
+
 // loadSiteAgentConfig reads HTTP_API_SITE_AGENT*. Like
 // HTTP_API_RESERVATIONS, a value of HTTP_API_SITE_AGENT that is not a
 // boolean is fatal: the two ways to misread it are "offered" and "not
@@ -3064,6 +3079,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
 		SiteAgent:                   loadSiteAgentConfig(cfg),
+		Annex:                       annexEnabled(cfg),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
 		RuntimeEstimateBackfill:     runtimeEstimateBackfill,
@@ -3526,6 +3542,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
 		SiteAgent:              loadSiteAgentConfig(cfg),
+		Annex:                  annexEnabled(cfg),
 		SSHGatewayAddress:      demoGatewayAddr,
 		SSHGatewayPublicHost:   demoGatewayHost,
 		SSHHostKeyFile:         demoSSHHostKey,

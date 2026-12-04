@@ -229,6 +229,10 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc(siteagent.PathAgentJobs+"/", h.handleSiteAgentJobFile)
 	mux.Handle(siteagent.PathClusters, cors(http.HandlerFunc(h.handleSiteClusters)))
 	mux.Handle(siteagent.PathClusters+"/", cors(http.HandlerFunc(h.handleSiteCluster)))
+	// Annexes (annex.go). Registered whether or not the feature is on:
+	// off, they answer 503 naming HTTP_API_ANNEX.
+	mux.Handle(annexPath, cors(http.HandlerFunc(h.handleAnnexes)))
+	mux.Handle(annexPath+"/", cors(http.HandlerFunc(h.handleAnnexPath)))
 	// The gateway's certificate authority, and certificates signed by
 	// it. Registered whether or not the gateway listens: the endpoints
 	// answer 503 without a CA, which is a clearer answer than a 404

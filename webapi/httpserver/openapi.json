@@ -66,6 +66,417 @@
       }
     },
     "schemas": {
+      "AnnexQueue": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "max_hours": {
+            "type": "integer",
+            "description": "Longest a glidein may run there"
+          },
+          "max_nodes": {
+            "type": "integer",
+            "description": "Most glideins one launch may put there"
+          },
+          "cores": {
+            "type": "integer",
+            "description": "What a glidein asks for by default: a whole typical node"
+          },
+          "max_cores": {
+            "type": "integer"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "description": "Memory of that node, when recorded"
+          },
+          "memory_unrecorded": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Kinds of node",
+            "items": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "cpus": {
+                  "type": "integer"
+                },
+                "memory_mb": {
+                  "type": "integer"
+                },
+                "gres": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AnnexCluster": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "title",
+          "ready",
+          "queues",
+          "default_annex_name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "agent:<name> or tapis:<name>; what a launch names"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "tapis"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string",
+            "description": "HTCondor's Arch of the nodes; for an agent cluster, its login node's"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "not_ready": {
+            "type": "string",
+            "description": "Why a launch cannot go ahead now"
+          },
+          "queues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnexQueue"
+            }
+          },
+          "default_queue": {
+            "type": "string"
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default_account": {
+            "type": "string"
+          },
+          "default_annex_name": {
+            "type": "string",
+            "description": "<cluster>-<owner>"
+          },
+          "agent": {
+            "type": "object",
+            "properties": {
+              "online": {
+                "type": "boolean"
+              },
+              "last_seen": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "host": {
+                "type": "string"
+              },
+              "probed_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "tapis": {
+            "type": "object",
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "connect_url": {
+                "type": "string"
+              },
+              "credd_service": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              },
+              "system": {
+                "type": "string"
+              },
+              "token_stored": {
+                "type": "boolean"
+              },
+              "token_expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "AnnexClusterList": {
+        "type": "object",
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnexCluster"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "description": "Why a kind of cluster is not listed",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "max_nodes": {
+                "type": "integer"
+              },
+              "max_idle_minutes": {
+                "type": "integer"
+              },
+              "max_hours": {
+                "type": "integer"
+              },
+              "max_token_lifetime_seconds": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "AnnexLaunchRequest": {
+        "type": "object",
+        "required": [
+          "cluster"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "A cluster id from GET /annexes/clusters"
+          },
+          "connector": {
+            "type": "string",
+            "description": "The Tapis connector, when there are several"
+          },
+          "queue": {
+            "type": "string",
+            "description": "Default: the cluster's default queue"
+          },
+          "nodes": {
+            "type": "integer",
+            "description": "Default 1"
+          },
+          "hours": {
+            "type": "integer",
+            "description": "Default 4, at most the queue's"
+          },
+          "idle_minutes": {
+            "type": "integer",
+            "description": "Default 10; a glidein with no claim this long exits"
+          },
+          "project": {
+            "type": "string",
+            "description": "Allocation (Slurm account); default the account's default"
+          },
+          "annex_name": {
+            "type": "string",
+            "description": "Default <cluster>-<owner>"
+          },
+          "require_target": {
+            "type": "boolean",
+            "description": "Run only jobs whose TargetAnnexName is this annex"
+          },
+          "cores": {
+            "type": "integer",
+            "description": "Cores each glidein asks for; default a whole node"
+          },
+          "tarball_url": {
+            "type": "string",
+            "description": "HTCondor tarball the glidein runs; default the current release"
+          }
+        }
+      },
+      "AnnexLaunchResponse": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "integer"
+          },
+          "job_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "annex_name": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "integer"
+          },
+          "hours": {
+            "type": "integer"
+          },
+          "cores": {
+            "type": "integer"
+          },
+          "token_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "token_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AnnexGlidein": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "annex_name": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "job_status": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string",
+            "description": "The glidein's state in words"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why a failed glidein failed, from its stderr"
+          },
+          "hold_reason": {
+            "type": "string"
+          },
+          "launcher": {
+            "type": "string",
+            "enum": [
+              "server",
+              "site-app"
+            ]
+          }
+        }
+      },
+      "AnnexGlideinList": {
+        "type": "object",
+        "properties": {
+          "glideins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnexGlidein"
+            }
+          }
+        }
+      },
+      "AnnexTestRequest": {
+        "type": "object",
+        "required": [
+          "cluster"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string"
+          },
+          "annex_name": {
+            "type": "string",
+            "description": "Default <cluster>-<owner>"
+          }
+        }
+      },
+      "AnnexTestJob": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "annex_name": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "job_status": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "existing": {
+            "type": "boolean"
+          }
+        }
+      },
       "SitePlatform": {
         "type": "object",
         "required": [
@@ -2249,6 +2660,546 @@
     }
   },
   "paths": {
+    "/annexes": {
+      "get": {
+        "summary": "List your glideins",
+        "operationId": "listAnnexGlideins",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Your annex glideins, newest first: those this server launched (SiteAnnex) and those the TACC Annex site app launched (TapisAnnex). Each has its state in words, and a failed one the last error from its stderr.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your glideins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexGlideinList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The schedd could not be asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Launch an annex",
+        "operationId": "launchAnnex",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Submits one glidein job per node as you: grid_resource = batch site for your own (site-agent) clusters, batch tapis for TACC's. The request is checked against the cluster's limits; each glidein gets the glidein script and an IDTOKEN for you (READ, WRITE, ADVERTISE_STARTD) in its sandbox, valid for its hours plus up to three days of queue wait, within HTTP_API_JOB_IDTOKEN_MAX_LIFETIME. For a TACC cluster your Tapis token is stored in the credd first, which needs a browser session. An Idempotency-Key header makes a repeated launch a 409 rather than a second annex.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnexLaunchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Launched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexLaunchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not within the cluster's limits, or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The IDTOKEN policy (HTTP_API_JOB_IDTOKEN_SCOPES, _GROUPS) refuses the glidein's token; the message names the setting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The cluster is not ready (no partitions reported, TACC not connected), or the Idempotency-Key was used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Send application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The schedd, the collector, TACC or the credd failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/annexes/clusters": {
+      "get": {
+        "summary": "List the clusters you can launch an annex on",
+        "operationId": "listAnnexClusters",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Your site-agent clusters, with partitions, node sizes and accounts from their agents' probes, and TACC's clusters when a Tapis connector is open to you (browser session only), with whether you have connected it and stored a token. One shape for both.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Tapis connector to use, when there are several"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The clusters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexClusterList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/annexes/test": {
+      "get": {
+        "summary": "Follow a test job",
+        "operationId": "getAnnexTest",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Your newest annex test job, or the one named, with its state and, once it finished, its output.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The test job's id, cluster.proc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The test job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexTestJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no test job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run a test job on an annex",
+        "operationId": "submitAnnexTest",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Submits a one-core job that only your annex of that name, on nodes of the cluster's Arch, can run. A test job still waiting or running is returned instead (200, existing).",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnexTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A test job already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexTestJob"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexTestJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/annexes/{job}": {
+      "delete": {
+        "summary": "Remove or clear a glidein",
+        "operationId": "removeAnnexGlidein",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Removes one of your glideins or test jobs: a running glidein stops, and a finished one leaves the list.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The glidein's job id, cluster.proc"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "description": "Not a job id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no glidein with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/clusters": {
       "get": {
         "summary": "List your clusters",

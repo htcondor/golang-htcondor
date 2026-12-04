@@ -742,7 +742,9 @@ type Handler struct {
 	// parsed; siteAgentWake wakes agents' task claims.
 	siteAgent       SiteAgentConfig
 	siteAgentGroups []string
-	siteAgentWake   siteAgentWaker
+	// annexEnabled is HTTP_API_ANNEX.
+	annexEnabled  bool
+	siteAgentWake siteAgentWaker
 	// The agents' request limit, the anonymous install limit, and the
 	// builds' digests; see siteAgentLimiter and siteAgentBuilds.
 	siteAgentLimitOnce      sync.Once
@@ -1075,6 +1077,8 @@ type HandlerConfig struct {
 	JobIDTokenMaxLifetime time.Duration
 	// SiteAgent configures site agents (HTTP_API_SITE_AGENT*).
 	SiteAgent SiteAgentConfig
+	// Annex is HTTP_API_ANNEX: users may launch annexes (annex.go).
+	Annex bool
 	// RuntimeEstimateInterval is how often the runtime estimator reads
 	// newly finished jobs from the htcondordb mirror
 	// (HTTP_API_RUNTIME_ESTIMATE_INTERVAL). Zero or negative disables
@@ -2185,6 +2189,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
 	h.siteAgent = cfg.SiteAgent.withDefaults()
 	h.siteAgentGroups = parseGroupList(cfg.SiteAgent.Groups)
+	h.annexEnabled = cfg.Annex
 	// The mirror's own state is exported at scrape time from whatever
 	// discovery last saw, so /metrics answers "is the htcondordb
 	// integration working?" without a request having to exercise it.
