@@ -1,0 +1,102 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import { installApiFixtures } from './fixtures/api';
+import { installAnnexFixtures } from './fixtures/annexes';
+
+// The Annexes page against mocked responses: the clusters in each state,
+// a launch that sends what the form shows with an Idempotency-Key, and
+// the approval of an agent's code from the link it prints.
+//
+// ANNEX_SCREENSHOTS=<dir> saves a picture of each state there.
+
+function watchForErrors(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  return errors;
+}
+
+async function shoot(page: Page, name: string) {
+  const dir = process.env.ANNEX_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
+
+test.beforeEach(async ({ page }) => {
+  await installApiFixtures(page);
+});
+
+test('annexes: clusters, then a launch whose nodes are listed', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const state = await installAnnexFixtures(page);
+
+  await page.goto('/annexes');
+  await expect(page.getByRole('heading', { name: 'Annexes', level: 1 })).toBeVisible();
+  // Offered in the navigation because the session says so.
+  await expect(page.getByRole('link', { name: 'Annexes' })).toBeVisible();
+
+  const anvil = page.getByTestId('cluster-agent:anvil');
+  await expect(anvil.getByText('Ready')).toBeVisible();
+  const delta = page.getByTestId('cluster-agent:delta');
+  await expect(delta).toContainText('curl -fsSL https://ap.smoke.example/agent/install.sh | sh');
+  const stampede = page.getByTestId('cluster-tapis:stampede3');
+  await expect(stampede.getByRole('link', { name: 'Connect TACC' })).toHaveAttribute(
+    'href',
+    '/api/v1/connect/site:tacc',
+  );
+  await expect(page.getByTestId('annex-1230.0')).toContainText('Disk quota exceeded');
+  await expect(page.getByTestId('annex-test')).toContainText('Ran on a345.anvil.rcac.purdue.edu');
+  await shoot(page, 'annexes');
+
+  const form = page.getByRole('form', { name: 'Launch an annex' });
+  await form.getByLabel('Queue').selectOption('debug');
+  // Over the queue's limit: caught here, nothing sent.
+  await form.getByLabel('Nodes').fill('3');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByText('Nodes on debug: a whole number from 1 to 2.')).toBeVisible();
+  expect(state.launches).toHaveLength(0);
+
+  await form.getByLabel('Nodes').fill('2');
+  await form.getByLabel('Allocation').selectOption('xyz789');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByRole('status')).toContainText('Launched 2 nodes of annex anvil-e2e on anvil');
+
+  expect(state.launches).toHaveLength(1);
+  expect(state.launches[0].body).toMatchObject({
+    cluster: 'agent:anvil',
+    queue: 'debug',
+    nodes: 2,
+    hours: 2,
+    project: 'xyz789',
+    annex_name: 'anvil-e2e',
+  });
+  expect(state.launches[0].key).toMatch(/^annex-/);
+
+  await expect(page.getByTestId('annex-1250.0')).toContainText('Submitting to anvil');
+  await expect(page.getByTestId('annex-1250.1')).toBeVisible();
+  await shoot(page, 'annexes-launched');
+
+  expect(errors).toEqual([]);
+});
+
+test('annexes: the link an agent prints opens its approval', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const state = await installAnnexFixtures(page);
+
+  await page.goto('/annexes?user_code=BCDF-GHJK');
+  const approve = page.getByRole('form', { name: 'Approve the agent' });
+  await expect(approve).toContainText('login05.expanse.sdsc.edu');
+  await expect(approve).toContainText('BCDF-GHJK');
+  await expect(approve.getByLabel(/Cluster name/)).toHaveValue('expanse');
+  await approve.scrollIntoViewIfNeeded();
+  await shoot(page, 'annexes-approve');
+
+  await approve.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByText('Cluster expanse added.', { exact: false })).toBeVisible();
+  expect(state.decisions).toEqual([{ code: 'BCDF-GHJK', body: { action: 'approve', cluster: 'expanse' } }]);
+  // The code leaves the address bar once it is used.
+  await expect(page).toHaveURL(/\/annexes$/);
+
+  expect(errors).toEqual([]);
+});

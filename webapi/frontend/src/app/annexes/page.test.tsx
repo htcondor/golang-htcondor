@@ -1,0 +1,303 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type Session } from '@/lib/api';
+import {
+  annexClustersFixture,
+  annexGlideinsFixture,
+  siteEnrollmentFixture,
+} from '@/lib/annexes.fixture';
+import { chatPanelProps, resetChatPanelSpy } from '@/test/chatPanelSpy';
+
+// The Annexes page against a mocked API: what each cluster state shows,
+// the plain message when annexes are not offered, the launch form's
+// checks and its Idempotency-Key, removing a node, and approving an
+// agent's code.
+
+const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(nav.search),
+  usePathname: () => '/annexes',
+}));
+vi.mock('@/components/ChatPanel', async () => (await import('@/test/chatPanelSpy')).chatPanelMock());
+
+const session = vi.hoisted(() => ({ current: {} as Session }));
+const m = vi.hoisted(() => ({
+  clusters: vi.fn(),
+  list: vi.fn(),
+  launch: vi.fn(),
+  remove: vi.fn(),
+  test: vi.fn(),
+  startTest: vi.fn(),
+  probe: vi.fn(),
+  removeCluster: vi.fn(),
+  enrollment: vi.fn(),
+  decide: vi.fn(),
+}));
+
+vi.mock('@/lib/api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      auth: { ...actual.api.auth, me: () => Promise.resolve(session.current) },
+      chat: { ...actual.api.chat, info: () => Promise.resolve({ enabled: false }) },
+      annexes: {
+        clusters: () => m.clusters(),
+        list: () => m.list(),
+        launch: (b: unknown, k: string) => m.launch(b, k),
+        remove: (id: string) => m.remove(id),
+        test: (id?: string) => m.test(id),
+        startTest: (b: unknown) => m.startTest(b),
+      },
+      clusters: {
+        probe: (n: string) => m.probe(n),
+        remove: (n: string) => m.removeCluster(n),
+        enrollment: (c: string) => m.enrollment(c),
+        decide: (c: string, d: unknown) => m.decide(c, d),
+      },
+    },
+  };
+});
+
+const NOW = Math.floor(Date.now() / 1000);
+const INSTALL = 'https://ap.example.edu/agent/install.sh';
+
+async function renderPage() {
+  const { default: Page } = await import('./page');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <Page />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  Object.values(m).forEach((f) => f.mockReset());
+  nav.search = '';
+  nav.replace.mockReset();
+  resetChatPanelSpy();
+  session.current = {
+    authenticated: true,
+    username: 'e2e',
+    is_admin: false,
+    annexes: true,
+    site_agent_install_url: INSTALL,
+  };
+  m.clusters.mockResolvedValue(annexClustersFixture(NOW));
+  m.list.mockResolvedValue(annexGlideinsFixture(NOW));
+  m.test.mockRejectedValue(new ApiError(404, 'You have no annex test job'));
+});
+
+describe('the clusters', () => {
+  it('shows each state and what to do about it', async () => {
+    await renderPage();
+    const anvil = await screen.findByTestId('cluster-agent:anvil');
+    expect(within(anvil).getByText('Ready')).toBeInTheDocument();
+    expect(anvil).toHaveTextContent('Agent online on login03.anvil.rcac.purdue.edu');
+
+    // An agent away that never reported: when it was last seen, and the
+    // install line with this server's URL -- not the API path the
+    // server's own reason names.
+    const delta = screen.getByTestId('cluster-agent:delta');
+    expect(within(delta).getByText('Not ready')).toBeInTheDocument();
+    expect(delta).toHaveTextContent('Agent last seen 3h ago on dt-login01.delta.ncsa.illinois.edu');
+    expect(delta).toHaveTextContent('Start it again on dt-login01.delta.ncsa.illinois.edu with htcondor-site-agent start');
+    expect(delta).toHaveTextContent(`curl -fsSL ${INSTALL} | sh`);
+    expect(delta).not.toHaveTextContent('/api/v1/');
+
+    // TACC not connected: the link that connects it.
+    const stampede = screen.getByTestId('cluster-tapis:stampede3');
+    expect(within(stampede).getByText('Not connected')).toBeInTheDocument();
+    expect(within(stampede).getByRole('link', { name: 'Connect TACC' })).toHaveAttribute(
+      'href',
+      '/api/v1/connect/site:tacc',
+    );
+    expect(within(stampede).getByRole('link', { name: 'Connectors' })).toHaveAttribute('href', '/connectors');
+  });
+
+  it('offers to ask an online agent again when it has not reported', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[1].agent!.online = true;
+    m.clusters.mockResolvedValue(list);
+    m.probe.mockResolvedValue({ task_id: 't1' });
+    await renderPage();
+    const delta = await screen.findByTestId('cluster-agent:delta');
+    expect(delta).toHaveTextContent("The agent has not reported this cluster's partitions yet.");
+    fireEvent.click(within(delta).getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(m.probe).toHaveBeenCalledWith('delta'));
+  });
+
+  it('offers no install line to someone who may not enroll', async () => {
+    session.current = { ...session.current, site_agent_install_url: undefined };
+    await renderPage();
+    const delta = await screen.findByTestId('cluster-agent:delta');
+    expect(delta).not.toHaveTextContent('curl');
+    expect(screen.queryByRole('heading', { name: 'Add a cluster' })).not.toBeInTheDocument();
+  });
+
+  it('tells the assistant what it shows', async () => {
+    await renderPage();
+    await screen.findByTestId('cluster-agent:anvil');
+    await waitFor(() => expect(chatPanelProps().pageContext).toContain('Annexes (2 nodes'));
+    expect(chatPanelProps().page).toBe('annexes');
+    expect(chatPanelProps().pageContext).toContain('not ready: the TACC account is not connected');
+  });
+});
+
+describe('when annexes are not offered', () => {
+  it('says so for a server with annexes off (503)', async () => {
+    m.clusters.mockRejectedValue(new ApiError(503, 'Annexes are not enabled on this server (HTTP_API_ANNEX)'));
+    await renderPage();
+    expect(await screen.findByTestId('annexes-unavailable')).toHaveTextContent(
+      'Annexes are not turned on for this access point.',
+    );
+    expect(screen.queryByRole('heading', { name: 'Launch' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/HTTP_API_ANNEX/)).not.toBeInTheDocument();
+  });
+
+  it('says so in multi-AP mode (501)', async () => {
+    m.clusters.mockRejectedValue(new ApiError(501, "Annexes are not available in multi-AP mode: a glidein's token..."));
+    await renderPage();
+    expect(await screen.findByTestId('annexes-unavailable')).toHaveTextContent(
+      'Annexes are not available on this server: it serves several access points.',
+    );
+    expect(screen.queryByText(/token/)).not.toBeInTheDocument();
+  });
+
+  it('asks nothing when the session says they are off, and still approves agents', async () => {
+    session.current = { ...session.current, annexes: false };
+    await renderPage();
+    expect(await screen.findByTestId('annexes-unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add a cluster' })).toBeInTheDocument();
+    expect(m.clusters).not.toHaveBeenCalled();
+    expect(m.list).not.toHaveBeenCalled();
+  });
+});
+
+describe('launching', () => {
+  async function form() {
+    await renderPage();
+    return screen.findByRole('form', { name: 'Launch an annex' });
+  }
+
+  it('refuses values beyond the queue before sending anything', async () => {
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'debug' } });
+    fireEvent.change(within(f).getByLabelText('Nodes'), { target: { value: '5' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText('Nodes on debug: a whole number from 1 to 2.')).toBeInTheDocument();
+    expect(m.launch).not.toHaveBeenCalled();
+  });
+
+  it('sends a key per submission, the same one for a retry, and shows the refusal', async () => {
+    m.launch.mockRejectedValueOnce(new ApiError(502, 'Could not reach the schedd'));
+    m.launch.mockRejectedValueOnce(new ApiError(400, 'Partition shared on anvil is down, not up'));
+    m.launch.mockResolvedValueOnce({
+      cluster_id: 1250,
+      job_ids: ['1250.0', '1250.1'],
+      cluster: 'agent:anvil',
+      annex_name: 'anvil-e2e',
+      queue: 'shared',
+      nodes: 2,
+      hours: 4,
+      cores: 128,
+    });
+    const f = await form();
+    const launch = () => fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+
+    launch();
+    expect(await within(f).findByText('Could not reach the schedd')).toBeInTheDocument();
+    // The same submission again: it may have launched, so the same key.
+    launch();
+    expect(await within(f).findByText('Partition shared on anvil is down, not up')).toBeInTheDocument();
+    const [first, second] = m.launch.mock.calls;
+    expect(first[1]).toMatch(/^annex-/);
+    expect(second[1]).toBe(first[1]);
+    expect(first[0]).toMatchObject({ cluster: 'agent:anvil', queue: 'shared', nodes: 1, hours: 4, project: 'abc123' });
+
+    // Refused outright, then changed: a new submission, a new key.
+    fireEvent.change(within(f).getByLabelText('Nodes'), { target: { value: '2' } });
+    launch();
+    expect(await within(f).findByText(/Launched 2 nodes of annex/)).toHaveTextContent('jobs 1250.0, 1250.1');
+    const third = m.launch.mock.calls[2];
+    expect(third[1]).not.toBe(first[1]);
+    expect(third[0]).toMatchObject({ nodes: 2 });
+  });
+
+  it('says a repeated launch was already sent, without the key', async () => {
+    const dup = new ApiError(409, 'idempotency key "annex-x" is already in use by job 1250.0, which is queued');
+    dup.duplicate = { job_id: '1250.0' };
+    m.launch.mockRejectedValue(dup);
+    const f = await form();
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText(/This launch was already sent \(job 1250\.0\)/)).toBeInTheDocument();
+    expect(within(f).queryByText(/idempotency/)).not.toBeInTheDocument();
+  });
+});
+
+describe('your annexes', () => {
+  it('shows a failed node with its error, and removes only after confirming', async () => {
+    m.remove.mockResolvedValue(undefined);
+    await renderPage();
+    const failed = await screen.findByTestId('annex-1230.0');
+    expect(failed).toHaveTextContent('Disk quota exceeded');
+    expect(within(failed).getByText('Failed')).toBeInTheDocument();
+
+    const running = screen.getByTestId('annex-1234.0');
+    fireEvent.click(within(running).getByRole('button', { name: 'Remove node 1234.0' }));
+    expect(m.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(running).getByRole('button', { name: 'Stop node' }));
+    await waitFor(() => expect(m.remove).toHaveBeenCalledWith('1234.0'));
+    // A finished node is cleared, not stopped.
+    expect(within(failed).getByRole('button', { name: 'Clear node 1230.0' })).toBeInTheDocument();
+  });
+
+  it('runs a test job on an annex and shows its output', async () => {
+    m.startTest.mockResolvedValue({
+      job_id: '1240.0',
+      annex_name: 'anvil-e2e',
+      cluster: 'agent:anvil',
+      job_status: 4,
+      done: true,
+      message: 'Test job 1240.0 ran on your annex',
+      output: 'Ran on a345.anvil',
+    });
+    await renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Run test job' }));
+    await waitFor(() => expect(m.startTest).toHaveBeenCalledWith({ cluster: 'agent:anvil', annex_name: 'anvil-e2e' }));
+    expect(await screen.findByText('Ran on a345.anvil')).toBeInTheDocument();
+  });
+});
+
+describe('adding a cluster', () => {
+  it('approves the code from the link, under the name given', async () => {
+    nav.search = 'user_code=bcdf-ghjk';
+    m.enrollment.mockResolvedValue(siteEnrollmentFixture(NOW));
+    m.decide.mockResolvedValue({ approved: true, cluster: 'expanse-gpu' });
+    await renderPage();
+    const approve = await screen.findByRole('form', { name: 'Approve the agent' });
+    expect(m.enrollment).toHaveBeenCalledWith('BCDF-GHJK');
+    expect(approve).toHaveTextContent('login05.expanse.sdsc.edu');
+    const name = within(approve).getByLabelText(/Cluster name/);
+    expect(name).toHaveValue('expanse');
+    fireEvent.change(name, { target: { value: 'Expanse GPU' } });
+    expect(within(approve).getByRole('button', { name: 'Approve' })).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'expanse-gpu' } });
+    fireEvent.click(within(approve).getByRole('button', { name: 'Approve' }));
+    await waitFor(() =>
+      expect(m.decide).toHaveBeenCalledWith('BCDF-GHJK', { action: 'approve', cluster: 'expanse-gpu' }),
+    );
+    expect(await screen.findByText(/Cluster expanse-gpu added/)).toBeInTheDocument();
+  });
+
+  it('says plainly when no agent waits with the code', async () => {
+    nav.search = 'user_code=ZZZZ-ZZZZ';
+    m.enrollment.mockRejectedValue(new ApiError(404, 'No enrollment is waiting with that code'));
+    await renderPage();
+    expect(await screen.findByText(/No agent is waiting with code ZZZZ-ZZZZ/)).toBeInTheDocument();
+  });
+});

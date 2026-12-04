@@ -119,6 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         siteApps={session?.site_apps}
         appOnly={session?.app_only}
         expertActive={session?.expert_active}
+        annexes={!!session?.annexes || !!session?.site_agent_install_url}
         placement={!!session?.placement}
         placementProjects={session?.placement?.projects}
         placementProject={session?.placement?.project}

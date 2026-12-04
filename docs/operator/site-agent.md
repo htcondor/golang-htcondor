@@ -157,7 +157,11 @@ POST /api/v1/clusters/enrollments/<code>   {"action": "approve", "cluster": "anv
 `DELETE /api/v1/clusters/<name>` removes it and signs the agent out.
 Approving a new enrollment for an existing cluster replaces its agent.
 
-The generic device approval page does not approve an agent's code.
+The link the agent prints is the server's device verification page;
+for an agent's code it redirects to the web interface's Annexes page,
+which shows the report and asks for the cluster's name. The generic
+device approval page does not approve an agent's code, and without the
+web interface the code is approved through the endpoint above.
 
 ## Jobs from the access point
 

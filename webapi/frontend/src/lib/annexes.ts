@@ -1,0 +1,372 @@
+// The Annexes page's logic, apart from its rendering: what state a
+// cluster is in, the launch form's defaults and its checks against the
+// queue's limits, and what the page tells the chat assistant.
+//
+// The checks mirror webapi/httpserver/annex.go (planLaunch,
+// checkLaunchLimits) so a launch the server would refuse is caught
+// before it is sent. The server checks again; its refusal text is shown
+// as it comes.
+
+import type {
+  AnnexCluster,
+  AnnexClusterList,
+  AnnexGlidein,
+  AnnexLaunchRequest,
+  AnnexLimits,
+  AnnexQueue,
+  AnnexTestJob,
+} from './api';
+import { ApiError } from './api';
+import { timeAgo } from './usage';
+
+// annex.ValidAnnexName, annex.ValidProject, siteagent.ValidClusterName.
+export const ANNEX_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+export const PROJECT_RE = /^[A-Za-z0-9._-]{0,64}$/;
+export const CLUSTER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+// A device code as an agent prints it: letters and digits, perhaps with
+// a dash. The server's format is configurable, so this only keeps out
+// what cannot be one.
+export const USER_CODE_RE = /^[A-Z0-9-]{4,32}$/;
+
+// The server's defaults (annex.DefaultHours and friends).
+export const DEFAULT_NODES = 1;
+export const DEFAULT_HOURS = 4;
+export const DEFAULT_IDLE_MINUTES = 10;
+
+// unavailableText is the plain message for a server that does not
+// launch annexes for this session: off (503), or a server in front of
+// several access points (501), whose own key cannot sign a node in.
+export function unavailableText(err: unknown, multiAP?: boolean): string | null {
+  if (multiAP || (err instanceof ApiError && err.status === 501)) {
+    return 'Annexes are not available on this server: it serves several access points.';
+  }
+  if (err instanceof ApiError && err.status === 503) {
+    return 'Annexes are not turned on for this access point.';
+  }
+  return null;
+}
+
+// --- clusters -------------------------------------------------------
+
+export type ClusterState =
+  // A launch can go ahead.
+  | { kind: 'ready' }
+  // A launch can go ahead, but the agent has not been seen lately, so
+  // nodes wait until it is back.
+  | { kind: 'agent-away'; lastSeen?: string; host?: string }
+  // The agent has not reported the cluster's partitions.
+  | { kind: 'no-partitions'; online: boolean; lastSeen?: string; host?: string }
+  // The TACC account is not connected.
+  | { kind: 'tacc-not-connected'; connectURL: string }
+  // Anything else the server says stops a launch, in its words.
+  | { kind: 'not-ready'; reason: string };
+
+// clusterState reads a cluster's readiness. The server's not_ready
+// text is shown as it is except where the page has something better to
+// offer than words: a button to ask the agent again, the install line,
+// a link to connect TACC.
+export function clusterState(c: AnnexCluster): ClusterState {
+  if (c.kind === 'tapis' && c.tapis && !c.tapis.connected) {
+    return { kind: 'tacc-not-connected', connectURL: c.tapis.connect_url };
+  }
+  if (c.kind === 'agent' && c.agent) {
+    const { online, last_seen: lastSeen, host } = c.agent;
+    if (!c.ready && c.queues.length === 0) {
+      return { kind: 'no-partitions', online, lastSeen, host };
+    }
+    if (c.ready && !online) return { kind: 'agent-away', lastSeen, host };
+  }
+  if (!c.ready) return { kind: 'not-ready', reason: c.not_ready || 'Not ready.' };
+  return { kind: 'ready' };
+}
+
+// canLaunch is whether the form offers a cluster.
+export function canLaunch(c: AnnexCluster): boolean {
+  return c.ready;
+}
+
+// lastSeenText says when an agent was last heard from.
+export function lastSeenText(lastSeen: string | undefined, now: number = Date.now()): string {
+  return lastSeen ? `last seen ${timeAgo(lastSeen, now)}` : 'not seen yet';
+}
+
+// installCommand is the line a person runs on a login node.
+export function installCommand(installURL: string): string {
+  return `curl -fsSL ${installURL} | sh`;
+}
+
+// --- the launch form ------------------------------------------------
+
+// LaunchForm is the form's inputs as typed: numbers stay strings until
+// they are checked, so "" can mean "the default".
+export interface LaunchForm {
+  cluster: string;
+  queue: string;
+  nodes: string;
+  hours: string;
+  cores: string;
+  idleMinutes: string;
+  project: string;
+  annexName: string;
+  requireTarget: boolean;
+}
+
+export type LaunchField = Exclude<keyof LaunchForm, 'requireTarget'>;
+export type FieldErrors = Partial<Record<LaunchField, string>>;
+
+// defaultQueue is the queue a launch gets when it names none.
+export function defaultQueue(c: AnnexCluster): AnnexQueue | undefined {
+  return (
+    c.queues.find((q) => q.name === c.default_queue) ??
+    c.queues.find((q) => q.default) ??
+    c.queues[0]
+  );
+}
+
+export function queueOf(c: AnnexCluster | undefined, name: string): AnnexQueue | undefined {
+  return c?.queues.find((q) => q.name === name);
+}
+
+// nodeLimit, hourLimit and coreLimit are a queue's bounds within the
+// annex's own.
+export function nodeLimit(q: AnnexQueue, limits?: AnnexLimits): number {
+  return limits?.max_nodes ? Math.min(q.max_nodes, limits.max_nodes) : q.max_nodes;
+}
+
+export function hourLimit(q: AnnexQueue, limits?: AnnexLimits): number {
+  return limits?.max_hours ? Math.min(q.max_hours, limits.max_hours) : q.max_hours;
+}
+
+export function coreLimit(q: AnnexQueue): number | undefined {
+  return q.max_cores && q.max_cores > 0 ? q.max_cores : undefined;
+}
+
+// formFor is the form filled with a cluster's defaults, keeping what
+// was typed for the annex name only when it was typed for this cluster.
+export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
+  const q = defaultQueue(c);
+  return {
+    cluster: c.id,
+    queue: q?.name ?? '',
+    nodes: String(DEFAULT_NODES),
+    hours: String(q ? Math.min(DEFAULT_HOURS, hourLimit(q, limits)) : DEFAULT_HOURS),
+    cores: '',
+    idleMinutes: String(DEFAULT_IDLE_MINUTES),
+    project: c.default_account ?? '',
+    annexName: c.default_annex_name,
+    requireTarget: false,
+  };
+}
+
+// withQueue moves the form to another queue, bringing the hours down
+// to what it allows.
+export function withQueue(form: LaunchForm, c: AnnexCluster, name: string, limits?: AnnexLimits): LaunchForm {
+  const q = queueOf(c, name);
+  if (!q) return { ...form, queue: name };
+  const hours = Number(form.hours);
+  const max = hourLimit(q, limits);
+  return {
+    ...form,
+    queue: name,
+    hours: Number.isInteger(hours) && hours > max ? String(max) : form.hours,
+    cores: '',
+  };
+}
+
+// wholeNumber reads a form field: undefined for blank, NaN for anything
+// that is not a whole number.
+function wholeNumber(v: string): number | undefined {
+  const t = v.trim();
+  if (t === '') return undefined;
+  return /^\d+$/.test(t) ? Number(t) : NaN;
+}
+
+function rangeError(what: string, n: number | undefined, max: number, where?: string): string | undefined {
+  if (n === undefined || Number.isNaN(n) || n < 1 || n > max) {
+    return `${what}${where ? ` on ${where}` : ''}: a whole number from 1 to ${max}.`;
+  }
+  return undefined;
+}
+
+// validateLaunch checks the form against the cluster's queue and the
+// annex's limits. With no errors, request is what to send.
+export function validateLaunch(
+  form: LaunchForm,
+  c: AnnexCluster | undefined,
+  limits?: AnnexLimits,
+): { errors: FieldErrors; request?: AnnexLaunchRequest } {
+  const errors: FieldErrors = {};
+  if (!c) {
+    errors.cluster = 'Choose a cluster.';
+    return { errors };
+  }
+  if (!c.ready) {
+    errors.cluster = `${c.title} is not ready.`;
+    return { errors };
+  }
+  const q = queueOf(c, form.queue);
+  if (!q) {
+    errors.queue = 'Choose a queue.';
+    return { errors };
+  }
+  if (q.available && q.available.toLowerCase() !== 'up') {
+    errors.queue = `${q.name} is ${q.available}, not up.`;
+  }
+  if (q.max_hours < 1) errors.queue = `${q.name} allows less than an hour.`;
+
+  const nodes = wholeNumber(form.nodes) ?? DEFAULT_NODES;
+  const nodesErr = rangeError('Nodes', nodes, nodeLimit(q, limits), q.name);
+  if (nodesErr) errors.nodes = nodesErr;
+
+  const hours = wholeNumber(form.hours) ?? Math.min(DEFAULT_HOURS, hourLimit(q, limits));
+  const hoursErr = q.max_hours >= 1 ? rangeError('Hours', hours, hourLimit(q, limits), q.name) : undefined;
+  if (hoursErr) errors.hours = hoursErr;
+
+  const cores = wholeNumber(form.cores);
+  const maxCores = coreLimit(q);
+  if (cores !== undefined) {
+    if (maxCores !== undefined) {
+      const coresErr = rangeError('Cores per node', cores, maxCores, q.name);
+      if (coresErr) errors.cores = coresErr;
+    } else if (Number.isNaN(cores) || cores < 1) {
+      errors.cores = 'Cores per node: a whole number, at least 1.';
+    }
+  }
+
+  const idle = wholeNumber(form.idleMinutes) ?? DEFAULT_IDLE_MINUTES;
+  const idleErr = rangeError('Idle minutes', idle, limits?.max_idle_minutes || 1440);
+  if (idleErr) errors.idleMinutes = idleErr;
+
+  const annexName = form.annexName.trim() || c.default_annex_name;
+  if (!ANNEX_NAME_RE.test(annexName)) {
+    errors.annexName = 'Annex name: 1 to 64 letters, digits, ".", "_" or "-".';
+  }
+
+  const project = form.project.trim();
+  if (!PROJECT_RE.test(project)) {
+    errors.project = 'Allocation: up to 64 letters, digits, ".", "_" or "-".';
+  } else if (
+    project &&
+    c.accounts &&
+    c.accounts.length > 0 &&
+    !c.accounts.some((a) => a.toLowerCase() === project.toLowerCase())
+  ) {
+    errors.project = `${c.title} lists no allocation ${project} for you.`;
+  }
+
+  if (Object.keys(errors).length > 0) return { errors };
+  const request: AnnexLaunchRequest = {
+    cluster: c.id,
+    queue: q.name,
+    nodes,
+    hours,
+    idle_minutes: idle,
+    annex_name: annexName,
+  };
+  if (c.tapis?.connector) request.connector = c.tapis.connector;
+  if (cores !== undefined) request.cores = cores;
+  if (project) request.project = project;
+  if (form.requireTarget) request.require_target = true;
+  return { errors, request };
+}
+
+// newIdempotencyKey names one launch. A retry of the same launch sends
+// the same key, so the server answers it rather than launching twice.
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `annex-${crypto.randomUUID()}`;
+  }
+  return `annex-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// --- the list -------------------------------------------------------
+
+// glideinFinished is a node that has left the cluster: its row is
+// cleared rather than stopped.
+export function glideinFinished(g: AnnexGlidein): boolean {
+  return g.job_status === 3 || g.job_status === 4;
+}
+
+// annexNames are the annexes the list holds, for the test job's choice.
+export function annexNames(glideins: AnnexGlidein[]): { name: string; cluster: string }[] {
+  const seen = new Map<string, { name: string; cluster: string }>();
+  for (const g of glideins) {
+    if (glideinFinished(g)) continue;
+    const key = `${g.cluster} ${g.annex_name}`;
+    if (!seen.has(key)) seen.set(key, { name: g.annex_name, cluster: g.cluster });
+  }
+  return [...seen.values()];
+}
+
+// --- the chat assistant ---------------------------------------------
+
+// annexesChatContext is what the page shows, for the assistant. Kept in
+// step with annexesPageInstructions in handlers_chat_tools.go.
+export function annexesChatContext({
+  clusters,
+  glideins,
+  test,
+  unavailable,
+  now = Date.now(),
+}: {
+  clusters?: AnnexClusterList;
+  glideins?: AnnexGlidein[];
+  test?: AnnexTestJob | null;
+  unavailable?: string;
+  now?: number;
+}): string {
+  if (unavailable) return `The page shows only: ${unavailable}`;
+  const lines: string[] = [];
+  if (!clusters) {
+    lines.push('Clusters: still loading.');
+  } else if (clusters.clusters.length === 0) {
+    lines.push('Clusters: none.');
+  } else {
+    lines.push('Clusters:');
+    for (const c of clusters.clusters) {
+      const s = clusterState(c);
+      let state: string;
+      switch (s.kind) {
+        case 'ready':
+          state = 'ready';
+          break;
+        case 'agent-away':
+          state = `ready, but its agent is away (${lastSeenText(s.lastSeen, now)}${s.host ? ` on ${s.host}` : ''})`;
+          break;
+        case 'no-partitions':
+          state = `not ready: its agent has not reported partitions (agent ${s.online ? 'online' : lastSeenText(s.lastSeen, now)})`;
+          break;
+        case 'tacc-not-connected':
+          state = 'not ready: the TACC account is not connected';
+          break;
+        default:
+          state = `not ready: ${s.reason}`;
+      }
+      const queues = c.queues.map((q) => `${q.name} (≤${q.max_nodes} nodes, ≤${q.max_hours} h)`).join(', ');
+      lines.push(
+        `  - ${c.title} [${c.kind === 'agent' ? 'own cluster' : 'TACC'}, id ${c.id}${c.arch ? `, Arch ${c.arch}` : ''}]: ${state}.` +
+          (queues ? ` Queues: ${queues}.` : '') +
+          (c.accounts?.length ? ` Allocations: ${c.accounts.join(', ')}.` : ''),
+      );
+    }
+  }
+  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n}`);
+  if (!glideins) {
+    lines.push('Annexes: still loading.');
+  } else if (glideins.length === 0) {
+    lines.push('Annexes: none.');
+  } else {
+    lines.push(`Annexes (${glideins.length} nodes, newest first):`);
+    for (const g of glideins.slice(0, 30)) {
+      lines.push(
+        `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +
+          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : ''),
+      );
+    }
+  }
+  if (test) {
+    lines.push(`Test job ${test.job_id} on annex ${test.annex_name}: ${test.message}.`);
+    if (test.output) lines.push(`Its output:\n${test.output.slice(0, 1500)}`);
+  }
+  return lines.join('\n');
+}

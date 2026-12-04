@@ -1,0 +1,364 @@
+'use client';
+
+// The launch form. Values are checked against the chosen queue's limits
+// before anything is sent (validateLaunch); the server checks again and
+// its refusal is shown as it comes.
+//
+// Each submission carries an Idempotency-Key. A retry of the same
+// submission (same values) after a failure that may have launched -- a
+// network error, a 5xx -- reuses the key, so the server answers 409
+// rather than launching twice. A clear refusal or a success retires it.
+
+import { useMemo, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  api,
+  ApiError,
+  type AnnexCluster,
+  type AnnexLaunchRequest,
+  type AnnexLaunchResponse,
+  type AnnexLimits,
+} from '@/lib/api';
+import {
+  coreLimit,
+  formFor,
+  hourLimit,
+  newIdempotencyKey,
+  nodeLimit,
+  queueOf,
+  validateLaunch,
+  withQueue,
+  type FieldErrors,
+  type LaunchField,
+  type LaunchForm as Form,
+} from '@/lib/annexes';
+
+const INPUT = 'mt-1 w-full rounded-sm border border-gray-300 px-2 py-1.5 text-sm';
+
+export function LaunchForm({
+  clusters,
+  limits,
+}: {
+  clusters: AnnexCluster[];
+  limits?: AnnexLimits;
+}) {
+  const qc = useQueryClient();
+  const first = clusters.find((c) => c.ready) ?? clusters[0];
+  const [form, setForm] = useState<Form | null>(first ? formFor(first, limits) : null);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [launched, setLaunched] = useState<AnnexLaunchResponse | null>(null);
+  const pendingKey = useRef<{ key: string; body: string } | null>(null);
+
+  // The cluster list may arrive after the first render, or lose the
+  // chosen cluster; the form follows it.
+  const current = form ? clusters.find((c) => c.id === form.cluster) : undefined;
+  if (first && (!form || !current)) {
+    const next = formFor(first, limits);
+    setForm(next);
+  }
+
+  const launch = useMutation({
+    mutationFn: ({ request, key }: { request: AnnexLaunchRequest; key: string }) =>
+      api.annexes.launch(request, key),
+    onMutate: () => setLaunched(null),
+    onSuccess: (r) => {
+      pendingKey.current = null;
+      setLaunched(r);
+      void qc.invalidateQueries({ queryKey: ['annexes', 'list'] });
+    },
+    onError: (err) => {
+      // Refused outright: nothing was launched, so the next try is a new
+      // submission. Anything else may have launched; keep the key.
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && !err.duplicate) {
+        pendingKey.current = null;
+      }
+      if (err instanceof ApiError && err.duplicate) {
+        void qc.invalidateQueries({ queryKey: ['annexes', 'list'] });
+      }
+    },
+  });
+
+  const queue = queueOf(current, form?.queue ?? '');
+  const readyCount = useMemo(() => clusters.filter((c) => c.ready).length, [clusters]);
+
+  if (!form || clusters.length === 0) {
+    return <p className="text-sm text-gray-500">Add a cluster to launch an annex.</p>;
+  }
+
+  const set = (field: keyof Form, value: string | boolean) => {
+    setForm({ ...form, [field]: value });
+    if (field in errors) setErrors({ ...errors, [field]: undefined });
+  };
+
+  const submit = () => {
+    const { errors: errs, request } = validateLaunch(form, current, limits);
+    setErrors(errs);
+    if (!request) return;
+    const body = JSON.stringify(request);
+    if (!pendingKey.current || pendingKey.current.body !== body) {
+      pendingKey.current = { key: newIdempotencyKey(), body };
+    }
+    launch.mutate({ request, key: pendingKey.current.key });
+  };
+
+  const err = (f: LaunchField) =>
+    errors[f] ? (
+      <span className="mt-1 block text-xs text-red-700" role="alert">
+        {errors[f]}
+      </span>
+    ) : null;
+
+  return (
+    <form
+      noValidate
+      aria-label="Launch an annex"
+      className="space-y-4 rounded-lg border border-gray-200 bg-white p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Cluster</span>
+          <select
+            aria-label="Cluster"
+            className={INPUT}
+            value={form.cluster}
+            onChange={(e) => {
+              const c = clusters.find((x) => x.id === e.target.value);
+              if (c) {
+                setForm(formFor(c, limits));
+                setErrors({});
+              }
+            }}
+          >
+            {clusters.map((c) => (
+              <option key={c.id} value={c.id} disabled={!c.ready}>
+                {c.title}
+                {c.kind === 'tapis' ? ' (TACC)' : ''}
+                {c.ready ? '' : ' — not ready'}
+              </option>
+            ))}
+          </select>
+          {err('cluster')}
+          {readyCount === 0 && (
+            <span className="mt-1 block text-xs text-gray-500">
+              None of your clusters is ready; see above.
+            </span>
+          )}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Queue</span>
+          <select
+            aria-label="Queue"
+            className={INPUT}
+            value={form.queue}
+            disabled={!current || current.queues.length === 0}
+            onChange={(e) => current && setForm(withQueue(form, current, e.target.value, limits))}
+          >
+            {current?.queues.map((q) => (
+              <option key={q.name} value={q.name}>
+                {q.label || q.name}
+              </option>
+            ))}
+          </select>
+          {queue && (
+            <span className="mt-1 block text-xs text-gray-500">
+              At most {nodeLimit(queue, limits)} nodes and {hourLimit(queue, limits)} hours.
+              {queue.cores ? ` ${queue.cores} cores per node.` : ''}
+              {queue.memory_mb && !queue.memory_unrecorded
+                ? ` ${Math.round(queue.memory_mb / 1024)} GB memory per node.`
+                : ''}
+            </span>
+          )}
+          {err('queue')}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Nodes</span>
+          <input
+            aria-label="Nodes"
+            className={INPUT}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={queue ? nodeLimit(queue, limits) : undefined}
+            value={form.nodes}
+            onChange={(e) => set('nodes', e.target.value)}
+            aria-invalid={!!errors.nodes}
+          />
+          {err('nodes')}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Hours</span>
+          <input
+            aria-label="Hours"
+            className={INPUT}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={queue ? hourLimit(queue, limits) : undefined}
+            value={form.hours}
+            onChange={(e) => set('hours', e.target.value)}
+            aria-invalid={!!errors.hours}
+          />
+          <span className="mt-1 block text-xs text-gray-500">How long each node runs, at most.</span>
+          {err('hours')}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Cores per node</span>
+          <input
+            aria-label="Cores per node"
+            className={INPUT}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={queue ? coreLimit(queue) : undefined}
+            placeholder={queue?.cores ? `${queue.cores} (the whole node)` : 'the whole node'}
+            value={form.cores}
+            onChange={(e) => set('cores', e.target.value)}
+            aria-invalid={!!errors.cores}
+          />
+          {err('cores')}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Allocation</span>
+          {current?.accounts && current.accounts.length > 0 ? (
+            <select
+              aria-label="Allocation"
+              className={INPUT}
+              value={form.project}
+              onChange={(e) => set('project', e.target.value)}
+            >
+              {!current.default_account && <option value="">Your default</option>}
+              {current.accounts.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                  {a === current.default_account ? ' (default)' : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              aria-label="Allocation"
+              className={INPUT}
+              type="text"
+              autoComplete="off"
+              placeholder="Your default"
+              value={form.project}
+              onChange={(e) => set('project', e.target.value)}
+              aria-invalid={!!errors.project}
+            />
+          )}
+          <span className="mt-1 block text-xs text-gray-500">Charged for each node while it runs.</span>
+          {err('project')}
+        </label>
+
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">Annex name</span>
+          <input
+            aria-label="Annex name"
+            className={`${INPUT} font-mono`}
+            type="text"
+            autoComplete="off"
+            value={form.annexName}
+            placeholder={current?.default_annex_name}
+            onChange={(e) => set('annexName', e.target.value)}
+            aria-invalid={!!errors.annexName}
+          />
+          <span className="mt-1 block text-xs text-gray-500">
+            A job with <code className="font-mono">+TargetAnnexName = &quot;{form.annexName.trim() || current?.default_annex_name}&quot;</code>{' '}
+            runs only here.
+          </span>
+          {err('annexName')}
+        </label>
+      </div>
+
+      <details className="text-sm">
+        <summary className="cursor-pointer text-gray-700">More options</summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="font-medium text-gray-800">Idle minutes</span>
+            <input
+            aria-label="Idle minutes"
+              className={INPUT}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={limits?.max_idle_minutes}
+              value={form.idleMinutes}
+              onChange={(e) => set('idleMinutes', e.target.value)}
+              aria-invalid={!!errors.idleMinutes}
+            />
+            <span className="mt-1 block text-xs text-gray-500">A node with no job for this long leaves.</span>
+            {err('idleMinutes')}
+          </label>
+          <label className="flex items-start gap-2 self-center">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={form.requireTarget}
+              onChange={(e) => set('requireTarget', e.target.checked)}
+            />
+            <span className="text-gray-800">Run only jobs that name this annex</span>
+          </label>
+        </div>
+      </details>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="submit"
+          disabled={launch.isPending || !current?.ready}
+          className="rounded-sm bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60"
+        >
+          {launch.isPending ? 'Launching…' : 'Launch'}
+        </button>
+        <span className="text-xs text-gray-500">
+          Each node leaves when it has been idle for {form.idleMinutes || '10'} minutes or its hours are up.
+        </span>
+      </div>
+
+      {launch.error && <LaunchError err={launch.error} />}
+      {launched && <Launched r={launched} />}
+    </form>
+  );
+}
+
+function LaunchError({ err }: { err: Error }) {
+  if (err instanceof ApiError && err.duplicate) {
+    return (
+      <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+        This launch was already sent{err.duplicate.job_id ? ` (job ${err.duplicate.job_id})` : ''}. Its nodes are
+        listed below.
+      </p>
+    );
+  }
+  return (
+    <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+      {err.message}
+    </p>
+  );
+}
+
+function Launched({ r }: { r: AnnexLaunchResponse }) {
+  const name = r.cluster.replace(/^(agent|tapis):/, '');
+  return (
+    <div className="rounded-sm border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" role="status">
+      <p>
+        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'} of annex{' '}
+        <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
+        {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).
+      </p>
+      {(r.warnings ?? []).map((w) => (
+        <p key={w} className="mt-1 text-amber-900">
+          {w}
+        </p>
+      ))}
+    </div>
+  );
+}

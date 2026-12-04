@@ -584,6 +584,37 @@ There is no event log, stdout or stderr here: they lived in the job's sandbox, w
 the access point no longer keeps for a job that has left the queue. Say so if asked,
 and point to the files the job transferred back, wherever its submit file sent them.`
 
+// annexesPageInstructions is appended to the chat system prompt when the
+// SPA reports `page=annexes`.
+//
+// === KEEP IN SYNC WITH frontend/src/app/annexes/page.tsx and
+// frontend/src/lib/annexes.ts (annexesChatContext) ===
+// If a section, a control or what the page context reports changes,
+// update the matching language here.
+const annexesPageInstructions = `The user is on the Annexes page: clusters where they have an
+allocation, and annexes -- nodes of those clusters, started as batch jobs in the user's name,
+that join this access point and run only the user's own jobs until they are idle for a while
+or their hours are up. Each node is charged to the user's allocation while it runs.
+
+What the page shows, and the page context reports:
+  - Clusters: the user's own clusters (served by a site agent the user runs on the cluster's
+    login node) and TACC's clusters (Stampede3, Vista; through the user's TACC account). Each
+    is ready or says what is missing: an agent not seen recently (start it again on the login
+    node), partitions not reported yet, or a TACC account not connected (the Connect link).
+  - Add a cluster: the one-line install to run on a login node. The agent prints a code; the
+    user approves it on this page and names the cluster.
+  - Launch: cluster, queue, nodes, hours per node, cores per node, allocation and annex name,
+    checked against the queue's limits before anything is sent.
+  - Your annexes: each node's job id, annex name, cluster, queue, state in words, and the
+    error of a failed one, with a Remove button.
+  - Test: a one-core test job that only the chosen annex can run; its output when it ends.
+
+A job runs on an annex when it fits a node there; +TargetAnnexName = "<annex name>" in the
+submit file keeps it there, and a node runs only jobs of its Arch (Vista's are aarch64).
+
+You cannot launch, remove or test an annex, or approve an agent, from here: say which button
+on the page does it. Quote error and state text from the page context exactly.`
+
 // chatPageInstructions returns the per-page system-prompt suffix map
 // the engine expects. Centralized so both the production engine
 // constructor and tests use the same mapping.
@@ -597,6 +628,7 @@ func chatPageInstructions() map[string]string {
 		"issues":         issuesPageInstructions,
 		"utilization":    utilizationPageInstructions,
 		"pool":           poolPageInstructions,
+		"annexes":        annexesPageInstructions,
 	}
 }
 

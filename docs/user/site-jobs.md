@@ -24,8 +24,10 @@ On the cluster's login node:
 curl -fsSL https://ap.example.edu/agent/install.sh | sh
 ```
 
-The agent prints a code. Approve it as yourself on this access point,
-and name the cluster (for example `anvil`). The approval shows the login
+The agent prints a code and a link. Open the link while signed in to
+this access point: it shows the code on the **Annexes** page, where you
+approve it and name the cluster (for example `anvil`). The same page
+shows the install line with this access point's address. The approval shows the login
 host, account and platform the agent reported, so you can tell it is
 yours. [Site agents](../operator/site-agent.md) has the details.
 

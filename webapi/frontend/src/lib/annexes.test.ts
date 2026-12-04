@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError, type AnnexCluster } from './api';
+import {
+  annexesChatContext,
+  clusterState,
+  formFor,
+  installCommand,
+  unavailableText,
+  validateLaunch,
+  withQueue,
+} from './annexes';
+import { annexClustersFixture, annexGlideinsFixture } from './annexes.fixture';
+
+const NOW = 1_800_000_000;
+const list = annexClustersFixture(NOW);
+const [anvil, delta, stampede] = list.clusters;
+const limits = list.limits;
+
+function connected(c: AnnexCluster): AnnexCluster {
+  return { ...c, ready: true, not_ready: undefined, tapis: { ...c.tapis!, connected: true } };
+}
+
+describe('the launch form checks the queue limits before sending', () => {
+  it('fills the defaults the server would', () => {
+    const { errors, request } = validateLaunch(formFor(anvil, limits), anvil, limits);
+    expect(errors).toEqual({});
+    expect(request).toEqual({
+      cluster: 'agent:anvil',
+      queue: 'shared',
+      nodes: 1,
+      hours: 4,
+      idle_minutes: 10,
+      annex_name: 'anvil-e2e',
+      project: 'abc123',
+    });
+  });
+
+  it('refuses more nodes than the queue allows', () => {
+    const form = { ...formFor(anvil, limits), queue: 'debug', nodes: '3', hours: '1' };
+    const { errors, request } = validateLaunch(form, anvil, limits);
+    expect(request).toBeUndefined();
+    expect(errors.nodes).toBe('Nodes on debug: a whole number from 1 to 2.');
+  });
+
+  it('refuses more hours than the queue allows, and the annex allows', () => {
+    const form = { ...formFor(anvil, limits), hours: '97' };
+    expect(validateLaunch(form, anvil, limits).errors.hours).toBe('Hours on shared: a whole number from 1 to 96.');
+    const capped = { ...limits, max_hours: 48 };
+    expect(validateLaunch({ ...form, hours: '49' }, anvil, capped).errors.hours).toMatch(/from 1 to 48/);
+  });
+
+  it('refuses cores beyond a node, and anything not a whole number', () => {
+    const form = formFor(anvil, limits);
+    expect(validateLaunch({ ...form, cores: '129' }, anvil, limits).errors.cores).toMatch(/from 1 to 128/);
+    expect(validateLaunch({ ...form, nodes: '1.5' }, anvil, limits).errors.nodes).toBeDefined();
+    expect(validateLaunch({ ...form, nodes: '0' }, anvil, limits).errors.nodes).toBeDefined();
+    expect(validateLaunch({ ...form, cores: '64' }, anvil, limits).request?.cores).toBe(64);
+  });
+
+  it('refuses an allocation the cluster does not list, in any case', () => {
+    const form = formFor(anvil, limits);
+    expect(validateLaunch({ ...form, project: 'nope' }, anvil, limits).errors.project).toBe(
+      'anvil lists no allocation nope for you.',
+    );
+    expect(validateLaunch({ ...form, project: 'XYZ789' }, anvil, limits).errors.project).toBeUndefined();
+  });
+
+  it('refuses a bad annex name and idle time', () => {
+    const form = formFor(anvil, limits);
+    expect(validateLaunch({ ...form, annexName: 'has space' }, anvil, limits).errors.annexName).toBeDefined();
+    expect(validateLaunch({ ...form, idleMinutes: '1441' }, anvil, limits).errors.idleMinutes).toMatch(/1 to 1440/);
+  });
+
+  it('refuses a queue that is not up, and a cluster that is not ready', () => {
+    const down: AnnexCluster = {
+      ...anvil,
+      queues: anvil.queues.map((q) => (q.name === 'shared' ? { ...q, available: 'drain' } : q)),
+    };
+    expect(validateLaunch(formFor(down, limits), down, limits).errors.queue).toBe('shared is drain, not up.');
+    expect(validateLaunch(formFor(delta, limits), delta, limits).errors.cluster).toBe('delta is not ready.');
+  });
+
+  it('moves the hours down to a shorter queue', () => {
+    const form = { ...formFor(anvil, limits), hours: '12' };
+    expect(withQueue(form, anvil, 'debug', limits).hours).toBe('2');
+    expect(withQueue({ ...form, hours: '1' }, anvil, 'debug', limits).hours).toBe('1');
+  });
+
+  it('names the TACC connector, and leaves the allocation to TACC when blank', () => {
+    const c = connected(stampede);
+    const { request } = validateLaunch(formFor(c, limits), c, limits);
+    expect(request).toMatchObject({ cluster: 'tapis:stampede3', queue: 'skx', connector: 'site:tacc' });
+    expect(request?.project).toBeUndefined();
+  });
+});
+
+describe('cluster readiness', () => {
+  it('tells apart what each cluster lacks', () => {
+    expect(clusterState(anvil)).toEqual({ kind: 'ready' });
+    expect(clusterState(delta)).toMatchObject({ kind: 'no-partitions', online: false });
+    expect(clusterState(stampede)).toEqual({ kind: 'tacc-not-connected', connectURL: '/api/v1/connect/site:tacc' });
+    expect(clusterState({ ...anvil, agent: { ...anvil.agent!, online: false } }).kind).toBe('agent-away');
+    expect(
+      clusterState({ ...anvil, ready: false, not_ready: 'Annexes need Slurm, and cluster anvil runs pbs.' }),
+    ).toEqual({ kind: 'not-ready', reason: 'Annexes need Slurm, and cluster anvil runs pbs.' });
+  });
+
+  it('writes the install line with the URL agents reach', () => {
+    expect(installCommand('https://ap.example.edu/agent/install.sh')).toBe(
+      'curl -fsSL https://ap.example.edu/agent/install.sh | sh',
+    );
+  });
+});
+
+describe('the page when annexes are not offered', () => {
+  it('says so plainly for each refusal', () => {
+    expect(unavailableText(new ApiError(503, 'Annexes are not enabled on this server (HTTP_API_ANNEX)'))).toBe(
+      'Annexes are not turned on for this access point.',
+    );
+    expect(unavailableText(new ApiError(501, 'multi-AP'))).toMatch(/several access points/);
+    expect(unavailableText(null, true)).toMatch(/several access points/);
+    expect(unavailableText(new ApiError(502, 'schedd'))).toBeNull();
+  });
+});
+
+describe('what the assistant is told', () => {
+  it('names each cluster state and each node', () => {
+    const text = annexesChatContext({ clusters: list, glideins: annexGlideinsFixture(NOW).glideins, now: NOW * 1000 });
+    expect(text).toContain('anvil [own cluster, id agent:anvil, Arch X86_64]: ready.');
+    expect(text).toContain('delta');
+    expect(text).toContain('not ready: its agent has not reported partitions');
+    expect(text).toContain('Stampede3 [TACC');
+    expect(text).toContain('not ready: the TACC account is not connected');
+    expect(text).toContain('job 1230.0, annex anvil-e2e on anvil (debug): Glidein failed (exit 1)');
+    // Nothing the page does not show.
+    expect(text).not.toContain('/api/v1/');
+  });
+});

@@ -24,6 +24,16 @@ Two kinds of cluster can take an annex:
 | `agent` | any Slurm cluster where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
 | `tapis` | TACC's Stampede3 and Vista | `grid_resource = batch tapis`, through TACC's Tapis with your TACC account |
 
+## On the web
+
+The **Annexes** page of this access point's web interface does all of
+this without the API: it lists your clusters of both kinds with what
+each one lacks (an agent to start again, a TACC account to connect),
+adds a cluster of your own, launches an annex within the queue's
+limits, lists your annexes with their state, removes them, and runs the
+test job. It is in the navigation when this access point launches
+annexes or offers site agents.
+
 ## Which clusters you can use
 
 ```
