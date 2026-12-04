@@ -61,6 +61,12 @@ type fakeServer struct {
 	taskGiven    bool
 	claims       int
 	results      chan postedResult
+	// Self-update: the minimum version sessions carry, the manifest
+	// and build served, and every session request.
+	minVersion string
+	manifest   siteagent.Manifest
+	build      []byte
+	sessions   []siteagent.SessionRequest
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -78,6 +84,22 @@ func newFakeServer(t *testing.T) *fakeServer {
 	mux.HandleFunc("GET "+siteagent.PathAgentJobs, f.authed(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, siteagent.AgentJobList{})
 	}))
+	mux.HandleFunc("GET "+siteagent.PathManifest, func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		writeJSON(w, 200, f.manifest)
+	})
+	mux.HandleFunc("GET "+siteagent.PathDownload, func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, b := range f.manifest.Builds {
+			if b.Platform == r.URL.Query().Get("platform") {
+				_, _ = w.Write(f.build)
+				return
+			}
+		}
+		apiErr(w, 404, "not_found", "no build")
+	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -196,8 +218,9 @@ func (f *fakeServer) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.leaseHolder = req.SessionID
+	f.sessions = append(f.sessions, req)
 	writeJSON(w, 200, siteagent.SessionResponse{Owner: "alice", Cluster: "anvil", LeaseSeconds: 3, RenewSeconds: 1,
-		Settings: siteagent.Settings{ClaimWaitSeconds: 1}})
+		Settings: siteagent.Settings{ClaimWaitSeconds: 1, MinAgentVersion: f.minVersion}})
 }
 
 func (f *fakeServer) probe(w http.ResponseWriter, r *http.Request) {

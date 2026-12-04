@@ -16,6 +16,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -172,8 +173,8 @@ func TestSubmitIdempotentByMarker(t *testing.T) {
 	}
 }
 
-// The agent checks the job itself: a URL input is refused plainly, and
-// a bad path never reaches the filesystem.
+// The agent checks the job itself: a URL that is not http or https is
+// refused plainly, and a bad path never reaches the filesystem.
 func TestSubmitRefusals(t *testing.T) {
 	base := t.TempDir()
 	r := sbatchRunner()
@@ -182,8 +183,8 @@ func TestSubmitRefusals(t *testing.T) {
 		d    siteagent.JobDescription
 		want string
 	}{
-		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "ref.fa", URL: "https://example.org/ref.fa"}}},
-			"cannot fetch URL inputs yet"},
+		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "ref.fa", URL: "ftp://example.org/ref.fa"}}},
+			"not an http or https URL"},
 		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "../../.bashrc", Size: 1, SHA256: sum([]byte("x"))}}},
 			"leaves the job's directory"},
 		{siteagent.JobDescription{Wrapper: "x", Batch: siteagent.BatchDirectives{Queue: "a b"}}, "queue"},
@@ -324,7 +325,7 @@ func TestStatusCycle(t *testing.T) { //nolint:gocyclo // one cycle after another
 	if keys := m.trackedKeys(); len(keys) != 0 {
 		t.Fatalf("tracked after forget: %v", keys)
 	}
-	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me --jobs=501,502,503") {
+	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me --states=all --jobs=501,502,503") {
 		t.Fatalf("squeue calls: %q", calls)
 	}
 }
@@ -352,5 +353,57 @@ func TestStatusWithoutAccounting(t *testing.T) {
 	}
 	if n := len(r.callsOf("sacct")); n != sacctTries {
 		t.Fatalf("sacct ran %d times", n)
+	}
+}
+
+// At a site with no accounting, sacct says so: the agent stops asking
+// and judges each job's end at once from the state squeue last showed
+// (with --states=all, an ended job stays listed for a while) and the
+// job's directory.
+func TestStatusNoAccountingStorage(t *testing.T) {
+	s := newJobsServer(t)
+	base := t.TempDir()
+	var mu sync.Mutex
+	squeue := "701|RUNNING|None|c001\n702|PENDING|Priority|\n"
+	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch name {
+		case "squeue":
+			return squeue, "", nil
+		case "sacct":
+			return "", "sacct: error: Slurm accounting storage is disabled\n", errors.New("exit status 1")
+		}
+		return "", "", nil
+	}}
+	m := testManager(s.client(), r, base)
+	m.track(&tracked{key: "job-key-0701", batchID: "701", generation: 1, walltime: 5})
+	m.track(&tracked{key: "job-key-0702", batchID: "702", generation: 1})
+	_ = os.MkdirAll(filepath.Join(base, "job-key-0702"), 0o700)
+	_ = os.WriteFile(filepath.Join(base, "job-key-0702", siteagent.ExitStatusName), []byte("0\n"), 0o600)
+	m.cycle(t.Context())
+
+	// 701 ran out of time and shows so; 702 ran and left the queue.
+	mu.Lock()
+	squeue = "701|TIMEOUT|TimeLimit|c001\n"
+	mu.Unlock()
+	m.cycle(t.Context())
+	m.cycle(t.Context())
+	byKey := map[string]siteagent.AgentJobUpdate{}
+	for _, u := range s.updates() {
+		byKey[u.Key] = u
+	}
+	if u := byKey["job-key-0701"]; u.State != siteagent.BatchStopped || u.Ad.HoldReasonCode != siteagent.HoldCodeJobExecuteExceeded ||
+		!strings.Contains(u.Ad.HoldReason, "batch_runtime of 5 minutes") {
+		t.Fatalf("701: %+v", u)
+	}
+	if u := byKey["job-key-0702"]; u.State != siteagent.BatchFinished || u.Ad.ExitCode == nil || *u.Ad.ExitCode != 0 {
+		t.Fatalf("702: %+v", u)
+	}
+	if n := len(r.callsOf("sacct")); n != 1 {
+		t.Fatalf("sacct ran %d times; once tells the agent there is no accounting", n)
+	}
+	if !m.noAccounting.Load() || len(m.trackedKeys()) != 0 {
+		t.Fatalf("no accounting %v, still tracking %v", m.noAccounting.Load(), m.trackedKeys())
 	}
 }

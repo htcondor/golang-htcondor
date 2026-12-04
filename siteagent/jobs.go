@@ -365,6 +365,13 @@ const (
 	HoldCodeTransferInputError  = 13
 	HoldCodeJobOutOfResources   = 34
 	HoldCodeJobExecuteExceeded  = 47
+	// HoldCodeAgentAway holds a job whose cluster's agent has been
+	// silent too long. HTCondor has no code for a grid resource that
+	// cannot be reached; 40 (EC2ConnectionProblem) is the gridmanager's
+	// code for a remote service it cannot contact, the nearest in
+	// meaning, so a periodic_release written for unreachable grid
+	// resources fits these holds too.
+	HoldCodeAgentAway = 40
 	// HoldSubCodeMemory goes with HoldCodeJobOutOfResources.
 	HoldSubCodeMemory = 102
 )

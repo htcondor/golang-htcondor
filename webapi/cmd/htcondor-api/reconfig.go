@@ -485,6 +485,8 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.SiteAgent.Knob),
 	fromKnob(knobs.SiteAgentDir.Knob),
 	fromKnob(knobs.SiteAgentGroups.Knob),
+	fromKnob(knobs.SiteAgentCacheLimit.Knob),
+	fromKnob(knobs.SiteAgentHoldAfter.Knob),
 	fromKnob(knobs.SiteAgentLease.Knob),
 	fromKnob(knobs.SiteAgentMaxClusters.Knob),
 	fromKnob(knobs.SiteAgentMaxClustersPerUser.Knob),

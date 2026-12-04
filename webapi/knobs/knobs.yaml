@@ -2768,6 +2768,33 @@ knobs:
       How many remote-job file transfers this server relays at once,
       across all users.
 
+  - name: HTTP_API_SITE_AGENT_HOLD_AFTER
+    type: duration
+    default: 24h
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How long a cluster's agent may be silent before its remote jobs are
+      held. The hold reason says when the agent was last seen and how to
+      start it again; a job submitted to such a cluster waits this long
+      for the agent, then is held too. An agent that comes back lifts
+      these holds, and releasing a job puts it back as it was.
+
+  - name: HTTP_API_SITE_AGENT_CACHE_LIMIT
+    type: bytes
+    default: "0"
+    scope: startup
+    default_doc: Unset leaves each agent its own limit, 2 GiB unless its user set less.
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      The most disk each agent's input cache may use on its cluster,
+      written as a byte count or a size -- 500M, 2G -- in powers of
+      1024. It can only lower an agent's own limit, never raise it.
+
   # Site apps: operator-deployed static bundles, served under /site/.
   - name: HTTP_API_SITE_APPS_DIR
     type: string

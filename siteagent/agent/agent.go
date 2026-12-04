@@ -59,6 +59,18 @@ type Config struct {
 	// SlurmRunner runs the batch commands for jobs; the real commands
 	// when nil.
 	SlurmRunner Runner
+	// CacheDir holds the input cache; CacheDir() when empty.
+	// CacheLimit bounds it on disk; DefaultCacheLimit when zero. The
+	// server may lower it, never raise it.
+	CacheDir   string
+	CacheLimit int64
+	// URLClient fetches URL inputs; one that honors HTTPS_PROXY when
+	// nil. URLLimits bound those fetches; DefaultURLLimits when nil.
+	URLClient *http.Client
+	URLLimits *URLLimits
+	// Executable is the agent's own program, which a self-update
+	// replaces; the running executable, symlinks resolved, when empty.
+	Executable string
 	// Logger logs operations, to stderr in the command.
 	Logger *slog.Logger
 	// Out is where messages for the person go: the enrollment code.
@@ -70,6 +82,10 @@ type Config struct {
 	// backoffMax overrides the reconnect backoff's ceiling. Only
 	// tests set it.
 	backoffMax time.Duration
+	// updatePlatform and updateRetry override the build a self-update
+	// asks for and how long a failed one waits. Only tests set them.
+	updatePlatform string
+	updateRetry    time.Duration
 }
 
 func (c *Config) defaults() {

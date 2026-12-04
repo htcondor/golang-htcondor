@@ -27,15 +27,18 @@ API=https://ap.example.edu/api/v1
 The description is the job, normalized: the wrapper script the batch
 job runs, the inputs with their sizes and SHA-256 digests, which outputs
 to bring back, and what to ask Slurm for. The wrapper runs the job,
-writes its exit code to `.htcondor_exit_status`, and exits 0.
+writes its exit code to `.htcondor_exit_status`, and exits 0. It starts
+in the job's directory (the agent submits with `--chdir`); `$0` is
+Slurm's copy of the script in its spool directory, not the job's.
 
 ```
 curl -s -X PUT "$API/clusters/anvil/jobs/hello-world-1?wait=60s" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
-  "wrapper": "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n./hello.sh </dev/null >_condor_stdout 2>_condor_stderr\necho $? > .htcondor_exit_status\nexit 0\n",
+  "wrapper": "#!/bin/sh\n./hello.sh </dev/null >_condor_stdout 2>_condor_stderr\necho $? > .htcondor_exit_status\nexit 0\n",
   "inputs": [
     {"name": "hello.sh", "size": 98, "sha256": "4c1d…", "mode": 493},
-    {"name": "data/input.txt", "size": 11, "sha256": "9b2e…"}
+    {"name": "data/input.txt", "size": 11, "sha256": "9b2e…"},
+    {"name": "ref.fa", "url": "https://example.org/ref.fa"}
   ],
   "outputs": {"stdout": "_condor_stdout", "stderr": "_condor_stderr", "files": ["output.txt"]},
   "batch": {"queue": "normal", "project": "abc123", "cpus_per_node": 1, "memory_mb": 1000, "walltime_minutes": 10}
@@ -54,12 +57,14 @@ for a key already used with another:
 ```
 
 A submit the agent or Slurm refuses is `"state": "refused"`, with
-`JobStatus` 5 and the reason in `HoldReason`.
+`JobStatus` 5 and the reason in `HoldReason`. A `url` input the agent
+cannot fetch is refused this way, with `HoldReasonCode` 13.
 
 ## 2. Send the inputs the agent asks for
 
-While it submits, the agent asks the server for each input, and the
-server tells you through one long-poll:
+While it submits, the agent asks the server for each input it does not
+have in its cache, and the server tells you through one long-poll. It
+fetches `url` inputs itself.
 
 ```
 curl -s -X POST "$API/clusters/transfers/wanted" \
@@ -138,6 +143,11 @@ For a job that has ended this removes its directory on the cluster
 (`cleaning`, then `cleaned`). For an active one it cancels the batch job
 first. `POST …/hold` and `POST …/release` hold and release it in Slurm;
 releasing a job Slurm ended, or a refused one, submits it again.
+
+A job whose agent has been silent for `HTTP_API_SITE_AGENT_HOLD_AFTER`
+(24 hours) is `held` with `HoldReasonCode` 40 and a reason saying when
+the agent was last seen. `POST …/release`, or the agent's return, puts
+it back as it was.
 
 ## Limits
 

@@ -1889,6 +1889,16 @@ naming this setting. A value that is not a boolean refuses to start.
 
 See [Site agents](site-agent.md).
 
+### `HTTP_API_SITE_AGENT_CACHE_LIMIT`
+
+**Size.** Unset leaves each agent its own limit, 2 GiB unless its user set less. Changing it needs a restart.
+
+The most disk each agent's input cache may use on its cluster, written
+as a byte count or a size -- 500M, 2G -- in powers of 1024. It can
+only lower an agent's own limit, never raise it.
+
+See [Site agents](site-agent.md).
+
 ### `HTTP_API_SITE_AGENT_DIR`
 
 **String.** Unset serves only builds compiled into this server and, for its own platform, this server's binary. Changing it needs a restart.
@@ -1907,6 +1917,18 @@ Group(s) whose members may enroll site agents. Comma-separated, or a
 JSON array to spell a group name containing a comma; "*" is every
 signed-in user. Unset means nobody, as for a connector's or a site
 app's GROUPS.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_HOLD_AFTER`
+
+**Duration.** Default `24h`. Changing it needs a restart.
+
+How long a cluster's agent may be silent before its remote jobs are
+held. The hold reason says when the agent was last seen and how to
+start it again; a job submitted to such a cluster waits this long for
+the agent, then is held too. An agent that comes back lifts these
+holds, and releasing a job puts it back as it was.
 
 See [Site agents](site-agent.md).
 
