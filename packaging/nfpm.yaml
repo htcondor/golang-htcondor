@@ -46,6 +46,13 @@ contents:
     file_info:
       mode: 0755
 
+  # The GAHP HTCondor's gridmanager runs for `grid_resource = batch site`
+  # jobs, which the config file below names as SITE_GAHP.
+  - src: packaging/staging/siteagent_gahp
+    dst: /usr/libexec/condor/siteagent_gahp
+    file_info:
+      mode: 0755
+
   - src: packaging/htcondor-api.conf
     dst: /etc/condor/config.d/50-htcondor-api.conf
     type: config|noreplace
@@ -254,6 +261,12 @@ contents:
 
   - src: docs/user/sftp-job-submit.md
     dst: /usr/share/doc/htcondor-api/user/sftp-job-submit.md
+    type: doc
+    file_info:
+      mode: 0644
+
+  - src: docs/user/site-jobs.md
+    dst: /usr/share/doc/htcondor-api/user/site-jobs.md
     type: doc
     file_info:
       mode: 0644
