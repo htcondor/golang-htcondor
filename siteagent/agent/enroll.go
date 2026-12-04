@@ -127,10 +127,6 @@ type ConflictError struct {
 
 func (e *ConflictError) Error() string {
 	c := e.Conflict
-	if c == nil {
-		return "another agent is serving this cluster: " + e.Err.Error() +
-			". Stop that agent, or wait for its lease to run out, and start this one again."
-	}
 	msg := "another agent is serving this cluster"
 	if c.Host != "" {
 		msg += ", on " + c.Host
@@ -147,10 +143,14 @@ func (e *ConflictError) Error() string {
 func (e *ConflictError) Unwrap() error { return e.Err }
 
 // classify turns the answers that end the agent into their errors; any
-// other error is returned as is, to be retried.
+// other error is returned as is, to be retried. Only a session answer
+// says who holds the cluster: any other 409 (a claim after this
+// session's lease lapsed, a result for a task no longer this session's)
+// ends at most the connection, and the reconnect either reopens the
+// session or meets the other agent's lease here.
 func classify(err error) error {
 	var ae *siteagent.APIError
-	if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+	if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Conflict != nil {
 		return &ConflictError{Conflict: ae.Conflict, Err: err}
 	}
 	return err
