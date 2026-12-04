@@ -106,8 +106,11 @@ func keepaliveBlocks(tab string) int { return strings.Count(tab, keepaliveMarker
 
 // With scrontab offered, the entry goes there, once however often
 // keepalive runs, after the user's entries, which stay as they were.
+//
+// scrontab is the fallback, for a login node with no crontab: here there
+// is none.
 func TestKeepaliveScrontab(t *testing.T) {
-	dir := cronFixture(t, "scrontab", "crontab")
+	dir := cronFixture(t, "scrontab")
 	if err := os.WriteFile(filepath.Join(dir, "scrontab.tab"), []byte(userTable), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +128,6 @@ func TestKeepaliveScrontab(t *testing.T) {
 	if !strings.Contains(tab, "#SCRON --job-name=htcondor-site-agent-keepalive") ||
 		!strings.Contains(tab, "*/10 * * * * /bin/sh "+k.ScriptPath()) {
 		t.Fatalf("entry:\n%s", tab)
-	}
-	if table(t, dir, "crontab") != "" {
-		t.Fatal("crontab was written too")
 	}
 	if !strings.Contains(out.String(), "Updated the scrontab entry") {
 		t.Fatalf("output: %s", out.String())
@@ -258,5 +258,19 @@ func TestWithoutEntry(t *testing.T) {
 	in = "a\n" + keepaliveMarker + ": x\n0 * * * * mine\n"
 	if got, _ := withoutEntry([]byte(in)); string(got) != "a\n0 * * * * mine\n" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// With both tables working, crontab: an scrontab entry is a batch job,
+// and the agent it starts would end with it.
+func TestKeepalivePrefersCrontab(t *testing.T) {
+	dir := cronFixture(t, "scrontab", "crontab")
+	var out bytes.Buffer
+	k := testKeepalive(t, &out)
+	if err := k.Add(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(table(t, dir, "crontab"), keepaliveMarker) || table(t, dir, "scrontab") != "" {
+		t.Fatalf("crontab:\n%s\nscrontab:\n%s", table(t, dir, "crontab"), table(t, dir, "scrontab"))
 	}
 }

@@ -217,12 +217,12 @@ Agent access tokens last 1 h; refresh tokens rotate on use and are revoked with 
 htcondor-site-agent run          # foreground
 htcondor-site-agent start        # background (setsid); log in ~/.local/state/htcondor-site-agent/
 htcondor-site-agent stop | status
-htcondor-site-agent keepalive    # scrontab entry if Slurm allows, else crontab, else print what to run
+htcondor-site-agent keepalive    # crontab entry, else scrontab, else print what to run
 ```
 
-The keepalive entry runs `start --if-not-running` every 10 minutes. "Slurm allows" is `scrontab -l` succeeding or answering "no crontab for"; `--use crontab|scrontab` overrides. The entry runs `~/.local/state/htcondor-site-agent/keepalive.sh`, which carries `PATH`, `$SCRATCH`, `SLURM_CONF`, the XDG directories and proxy settings from the shell that ran `keepalive`, since cron provides none of them; it logs only a failed start. The agent's lines are a marker comment, any `#SCRON` lines, and the entry; nothing else in the table is touched. The table is written through `crontab -` / `scrontab -`.
+The keepalive entry runs `start --if-not-running` every 10 minutes. A table "works" when its `-l` succeeds or answers "no crontab for"; `--use crontab|scrontab` overrides the order. The entry runs `~/.local/state/htcondor-site-agent/keepalive.sh`, which carries `PATH`, `$SCRATCH`, `SLURM_CONF`, the XDG directories and proxy settings from the shell that ran `keepalive`, since cron provides none of them; it logs only a failed start. The agent's lines are a marker comment, any `#SCRON` lines, and the entry; nothing else in the table is touched. The table is written through `crontab -` / `scrontab -`.
 
-A scrontab entry is a Slurm job. On a cluster that runs scrontab jobs on compute nodes, or kills a job's processes when it ends, the agent it starts does not survive; use `--use crontab` there.
+crontab comes first: a scrontab entry is a Slurm job, usually on a compute node, and the agent it starts ends with the job. scrontab is the fallback where crontab is off.
 
 One agent per (user, cluster) is active. A session holds a lease that it renews; another agent, for example on a second login node, is told the cluster is served and exits. When the lease runs out, the next agent to connect takes over. The agent keeps no state the server cannot give back: on start, it asks for its cluster's active jobs and resumes tracking them.
 

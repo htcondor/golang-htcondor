@@ -15,9 +15,8 @@
 package agent
 
 // keepalive: a cron entry that starts the agent every 10 minutes if it
-// is not running, so it comes back after a login node reboots. Slurm's
-// scrontab when the cluster offers it, else the login node's crontab,
-// else the line to add by hand.
+// is not running, so it comes back after a login node reboots. The login
+// node's crontab, else Slurm's scrontab, else the line to add by hand.
 //
 // The entry runs a small script in the state directory, which carries
 // the environment the agent needs and cron does not give: PATH (where
@@ -144,11 +143,13 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// pick finds the table to use: scrontab when Slurm offers it, else
-// crontab. It returns the table, its path and its current contents, or
-// "" when neither works.
+// pick finds the table to use: the login node's crontab, else Slurm's
+// scrontab. crontab comes first because an scrontab entry runs as a batch
+// job, usually on a compute node, and the agent it starts dies when that
+// job ends. scrontab is for sites that turn crontab off. It returns the
+// table, its path and its current contents, or "" when neither works.
 func (k *Keepalive) pick(ctx context.Context) (table, path string, current []byte, why []string) {
-	order := []string{tableScrontab, tableCrontab}
+	order := []string{tableCrontab, tableScrontab}
 	if k.Use != "" {
 		order = []string{k.Use}
 	}

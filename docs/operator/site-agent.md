@@ -88,17 +88,16 @@ htcondor-site-agent keepalive
 ```
 
 adds an entry that runs `htcondor-site-agent start --if-not-running`
-every 10 minutes: to `scrontab` where the cluster's Slurm offers it,
-otherwise to the login node's `crontab`, otherwise it prints the line to
-add by hand. `--use crontab` or `--use scrontab` chooses; `keepalive
+every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
+`scrontab`, otherwise it prints the line to add by hand. `--use crontab` or `--use scrontab` chooses; `keepalive
 --remove` takes it out. Running it again replaces the entry rather than
 adding another, and other entries are left as they were. The entry runs
 a script in `~/.local/state/htcondor-site-agent/` that carries the
 `PATH`, `$SCRATCH` and proxy settings of the shell that ran `keepalive`.
 
-A scrontab entry runs as a Slurm job. Where scrontab jobs run on compute
-nodes, or their processes are killed when the job ends, use `--use
-crontab`.
+A scrontab entry runs as a Slurm job, usually on a compute node, and
+the agent it starts ends with that job. It is the fallback for clusters
+that turn crontab off.
 
 ## Turning it on
 
