@@ -50,6 +50,7 @@ func epochMarkers(t *testing.T, srv http.Handler, target string) []string {
 }
 
 func TestMultiAPEpochsFromTheHub(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, epochsHub(t), multiaptest.NewRegistry(ap1, ap2)))
 	q := url.Values{"projection": {"Marker,EpochAdType"}}.Encode()
 	got := epochMarkers(t, srv, "/api/v1/jobs/epochs?"+q)
@@ -79,6 +80,7 @@ func TestMultiAPEpochsFromTheHub(t *testing.T) {
 // epoch_history, a read names one job or one AP and goes to that AP's
 // schedd alone; one naming neither is refused.
 func TestMultiAPEpochsRoutedWithoutFederation(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 
@@ -113,6 +115,7 @@ func TestMultiAPEpochsRoutedWithoutFederation(t *testing.T) {
 // TestMultiAPMatchAnalysisRoutes: the job ad is read from the AP its id
 // names, and from no other.
 func TestMultiAPMatchAnalysisRoutes(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	srv.collector = htcondor.NewCollector("<127.0.0.1:1>")
@@ -150,6 +153,7 @@ func TestMultiAPMatchAnalysisRoutes(t *testing.T) {
 // TestMultiAPEpochsMCPFromTheHub: the MCP tools read the hub when it
 // federates epoch_history.
 func TestMultiAPEpochsMCPFromTheHub(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, epochsHub(t), multiaptest.NewRegistry(ap1, ap2)))
 	sc, text := mcpCallAs(t, srv, "alice", "query_transfer_history", map[string]any{"projection": []any{"Marker"}})
 	if sc == nil {

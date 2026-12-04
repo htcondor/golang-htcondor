@@ -119,6 +119,7 @@ func listedOwners(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), pa
 // scope string other than "everyone", their own; and a non-administrator
 // sending "everyone" gets their own exactly as if they had not.
 func TestChatListingToolsFollowResolvedScope(t *testing.T) {
+	t.Parallel()
 	f := scopeFixture(t)
 	alice := f.session(t, "alice")
 
@@ -173,6 +174,7 @@ func TestChatListingToolsFollowResolvedScope(t *testing.T) {
 // problems for an administrator in the everyone view, their own in mine,
 // and a non-administrator's own whatever the page asked for.
 func TestChatAnalyzeIssuesFollowsResolvedScope(t *testing.T) {
+	t.Parallel()
 	f := issuesFixture(t)
 	for _, tc := range []struct {
 		who    string
@@ -206,6 +208,7 @@ func TestChatAnalyzeIssuesFollowsResolvedScope(t *testing.T) {
 
 // analyze_utilization follows the resolved scope the same way.
 func TestChatAnalyzeUtilizationFollowsResolvedScope(t *testing.T) {
+	t.Parallel()
 	f := utilizationFixture(t)
 	for _, tc := range []struct {
 		who       string
@@ -236,6 +239,7 @@ func TestChatAnalyzeUtilizationFollowsResolvedScope(t *testing.T) {
 // the everyone view; the read tier alone (an mcp:admin grant) may not,
 // nor may anyone in the mine view, nor a non-administrator ever.
 func TestChatSingleJobActionsFollowMutateScope(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		auth  func(*twoOwnerFixture, *testing.T) func(*http.Request)
@@ -293,6 +297,7 @@ func TestChatSingleJobActionsFollowMutateScope(t *testing.T) {
 // Bulk removal: an administrator in the everyone view removes every
 // match; a non-administrator asking for everyone removes only their own.
 func TestChatRemoveJobsFollowsMutateScope(t *testing.T) {
+	t.Parallel()
 	f := scopeFixture(t)
 	if _, err := runChatTool(t, f, f.session(t, "alice"), "jobs", "everyone", "remove_jobs", `{"constraint":"true"}`); err != nil {
 		t.Fatal(err)
@@ -324,6 +329,7 @@ func TestChatRemoveJobsFollowsMutateScope(t *testing.T) {
 // matches another user's job only for the mutate tier in the everyone
 // scope.
 func TestChatJobScopeMutateTier(t *testing.T) {
+	t.Parallel()
 	bobJob := func(constraint string) bool { return scopeAdmits(t, constraint, "bob") }
 	for _, tc := range []struct {
 		scope      chat.Scope
@@ -361,6 +367,7 @@ func TestChatJobScopeMutateTier(t *testing.T) {
 // The approval card names the owner of the job an action would touch when
 // that is not the caller -- and only then.
 func TestChatConfirmationNamesOwner(t *testing.T) {
+	t.Parallel()
 	f := scopeFixture(t)
 	hold := func(auth func(*http.Request), scope, job string) map[string]any {
 		return describeChatTool(t, f, auth, "jobs", scope, "hold_job", job)
@@ -394,6 +401,7 @@ func TestChatConfirmationNamesOwner(t *testing.T) {
 // resolveChatScope by page and caller, including a project lead, who gets
 // own-plus-projects only where the page's REST endpoint gives it.
 func TestResolveChatScope(t *testing.T) {
+	t.Parallel()
 	f := scopeFixture(t)
 	f.s.projectLeads = newProjectLeads("", "{project}-leads", "", nil)
 	resolve := func(auth func(*http.Request), page, scope string) chat.Scope {
@@ -529,6 +537,7 @@ func postChat(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), body m
 // The system prompt states the scope the server resolved, not the one the
 // page asked for.
 func TestChatSystemPromptStatesResolvedScope(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		auth  func(*twoOwnerFixture, *testing.T) func(*http.Request)
@@ -563,6 +572,7 @@ func TestChatSystemPromptStatesResolvedScope(t *testing.T) {
 // approval request names the job's owner; in the mine view the same
 // auto-approval runs it.
 func TestChatEveryoneScopeIgnoresAutoApprove(t *testing.T) {
+	t.Parallel()
 	f := scopeFixture(t)
 	llm := &fakeAnthropic{replies: []string{sseToolUse("tu_1", "hold_job", `{"cluster_id":2,"proc_id":0}`)}}
 	withChatEngine(t, f, llm)

@@ -10,6 +10,7 @@ import (
 // gateway makes a session for a user who has none, without touching any
 // of the REST routes the other two gates sit on.
 func TestSSHGatewayStartsNoTerminalWhereNoneAreOffered(t *testing.T) {
+	t.Parallel()
 	s := newInteractiveServer(t, "USER alice@d "+ap1+"\n", nil)
 	s.srv.interactive.set(appTerminal, false)
 
@@ -32,6 +33,7 @@ func TestSSHGatewayStartsNoTerminalWhereNoneAreOffered(t *testing.T) {
 // otherwise the test above would pass on a gateway that refuses
 // everything.
 func TestSSHGatewayStartsATerminalWhenTheyAreOffered(t *testing.T) {
+	t.Parallel()
 	s := newInteractiveServer(t, "USER alice@d "+ap1+"\n", nil)
 
 	before := s.aps.counts()

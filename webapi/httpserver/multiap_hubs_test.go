@@ -23,6 +23,7 @@ import (
 // its peer; reads report the hub they came from; when the active hub
 // stops answering, reads, the AP view and readiness move to the other.
 func TestMultiAPTwoHubs(t *testing.T) {
+	t.Parallel()
 	a, b := multiAPHub(t), multiaptest.NewHub(t)
 	b.PutJob(ap1, "alice@d", 1, 0, `Marker = "alice-ap1-1"`)
 	b.PutJob(ap2, "alice@d", 1, 0, `Marker = "alice-ap2-1"`)
@@ -112,6 +113,7 @@ func checkTwoHubReadyz(t *testing.T, srv *Server) {
 // TestNewHubSetFromConfig: HTTP_API_HUB_NAME names one hub or several;
 // an address goes with one; with neither, hubs are discovered.
 func TestNewHubSetFromConfig(t *testing.T) {
+	t.Parallel()
 	logger := newTestLogger(t)
 	for _, tc := range []struct {
 		name  string
@@ -152,6 +154,7 @@ func TestNewHubSetFromConfig(t *testing.T) {
 // reads. Between a switch and the feed reaching the new hub, the old
 // hub's departures are not added to the new hub's counts.
 func TestMultiAPDashboardDeparturesFollowTheirHub(t *testing.T) {
+	t.Parallel()
 	a, b := dashboardHub(t), dashboardHub(t)
 	var aDown atomic.Bool
 	hub := multiap.NewHubSet(multiap.HubOptions{Interval: time.Hour, Static: []multiap.HubSpec{
@@ -256,6 +259,7 @@ func twoHubServer(t *testing.T, a, b *multiaptest.DB) (*Server, *multiap.Hub, *a
 // TestMultiAPUtilizationCacheFollowsTheHub: an analysis of hub A's
 // history is not served from the cache once reads move to hub B.
 func TestMultiAPUtilizationCacheFollowsTheHub(t *testing.T) {
+	t.Parallel()
 	a, b := multiaptest.NewHub(t), multiaptest.NewHub(t)
 	putHubHistory(t, a, ap1, "alice@d", 10, "/home/alice/sim")
 	putHubHistory(t, a, ap1, "alice@d", 11, "/home/alice/sim")
@@ -289,6 +293,7 @@ func TestMultiAPUtilizationCacheFollowsTheHub(t *testing.T) {
 // hub that discovery has since dropped still reports that hub as its
 // own, not an empty one.
 func TestHubReportNamesAPinnedHubDiscoveryDropped(t *testing.T) {
+	t.Parallel()
 	a, b := multiaptest.NewMemoryHub(t), multiaptest.NewMemoryHub(t)
 	for _, db := range []*multiaptest.DB{a, b} {
 		db.PutSource(ap1, multiap.StateFresh, 2)

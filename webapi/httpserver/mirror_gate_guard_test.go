@@ -126,6 +126,7 @@ func locatorUses(f *ast.File, field string) []struct {
 // No file reaches the mirror through the handler's Locator except the
 // gate, and the few that only inspect or wire it.
 func TestMirrorReadsGoThroughTheGate(t *testing.T) {
+	t.Parallel()
 	files, fset := goSources(t, ".")
 	for name, f := range files {
 		for _, u := range locatorUses(f, "dbMirror") {
@@ -153,6 +154,7 @@ var locatorTypeAllowed = map[string]string{
 
 // Nothing else holds a Locator, so nothing else can dial one.
 func TestOnlyTheGateHoldsAMirrorLocator(t *testing.T) {
+	t.Parallel()
 	files, fset := goSources(t, ".")
 	for name, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -175,6 +177,7 @@ func TestOnlyTheGateHoldsAMirrorLocator(t *testing.T) {
 // A read's name labels metrics and spans, so it must come from a fixed
 // set: a string constant at the call site, or readName of one.
 func TestMirrorReadNamesAreConstants(t *testing.T) {
+	t.Parallel()
 	files, fset := goSources(t, ".")
 	found := 0
 	for _, f := range files {
@@ -230,6 +233,7 @@ func TestMirrorReadNamesAreConstants(t *testing.T) {
 // HTTP API server's metrics (recordMirror, recordMirrorResult), or is one
 // whose caller does.
 func TestMCPMirrorReadsAreRecorded(t *testing.T) {
+	t.Parallel()
 	files, fset := goSources(t, filepath.Join("..", "mcpserver"))
 	// The helpers themselves, and routers whose single caller records the
 	// Decision they return.

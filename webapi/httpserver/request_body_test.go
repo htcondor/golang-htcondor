@@ -51,6 +51,7 @@ func submitBody(n int) string {
 // that the request reaches the decode: the limit is what stands between
 // an authenticated client and the server's memory.
 func TestOversizedJSONBodyIsRefusedBeforeTheSchedd(t *testing.T) {
+	t.Parallel()
 	addr, accepted := fakeScheddListener(t)
 	cfg := newTestConfig(t)
 	cfg.ScheddAddr = addr
@@ -118,6 +119,7 @@ func TestOversizedJSONBodyIsRefusedBeforeTheSchedd(t *testing.T) {
 // Saved templates carry input files inline, so 2 MiB is an ordinary
 // request there.
 func TestRaisedBodyLimitTakesEffect(t *testing.T) {
+	t.Parallel()
 	cfg := newTestConfig(t)
 	cfg.UserHeader = "X-Test-User"
 	cfg.UserHeaderTrustAnyUnsafe = true // single-host test, no proxy in front
@@ -173,6 +175,7 @@ func TestRaisedBodyLimitTakesEffect(t *testing.T) {
 // Dynamic client registration is unauthenticated, so it gets less than the
 // default.
 func TestClientRegistrationBodyIsBounded(t *testing.T) {
+	t.Parallel()
 	srv := startDeviceVerifyServer(t)
 
 	register := func(body string) *httptest.ResponseRecorder {
@@ -216,6 +219,7 @@ func TestClientRegistrationBodyIsBounded(t *testing.T) {
 // The limit mechanics, below the routes: the default applies, a route can
 // raise or lower it, and a proxy can lift it.
 func TestSetBodyLimitReplacesTheDefault(t *testing.T) {
+	t.Parallel()
 	read := func(r *http.Request) (int, error) {
 		n, err := io.Copy(io.Discard, r.Body)
 		return int(n), err
@@ -267,6 +271,7 @@ func TestSetBodyLimitReplacesTheDefault(t *testing.T) {
 // default -- and an overflow it reports surfaces as 400 or 500 rather than
 // 413.
 func TestHandlersDoNotWrapTheBodyThemselves(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -31,6 +31,7 @@ func refuseOn(ap string) func(context.Context, apregistry.Member, string) error 
 // asked before anything is submitted there, and a refusal submits
 // nothing.
 func TestMultiAPSubmitAsksTheAPsVerdict(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(*multiap.Service)
@@ -62,6 +63,7 @@ func TestMultiAPSubmitAsksTheAPsVerdict(t *testing.T) {
 
 // A credential endpoint asks the AP's verdict too.
 func TestMultiAPCredentialsAskTheAPsVerdict(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+"\n")
 	s.svc.Admit = refuseOn(ap2)
 	rec := doAlice(t, s.srv, http.MethodGet, "/api/v1/creds/service", "")
@@ -76,6 +78,7 @@ func TestMultiAPCredentialsAskTheAPsVerdict(t *testing.T) {
 // A submission is a write: a bulk action must not skip the AP on the
 // hub's word until the hub has seen it.
 func TestMultiAPSubmitNotesTheWrite(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+"\n")
 	_ = doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs", submitJSON)
 	if !s.svc.WroteSince(ap2, time.Minute) {
@@ -89,6 +92,7 @@ func TestMultiAPSubmitNotesTheWrite(t *testing.T) {
 // An explicit alternate that cannot take work now is a 503 naming why,
 // and is not contacted.
 func TestMultiAPSubmitUnusableAlternateIs503(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		mod  func(*apregistry.Member)
@@ -114,6 +118,7 @@ func TestMultiAPSubmitUnusableAlternateIs503(t *testing.T) {
 // An AP that turns untrusted between the identity check and the submit
 // is reported as that, with its reason -- not as a failed submission.
 func TestMultiAPSubmitAPTurnsUntrustedMidway(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+"\n")
 	s.svc.Admit = nil // it asks the AP itself; this test counts connections
 	s.svc.VerifyCaller = func(context.Context, apregistry.Member, string) error {
@@ -133,6 +138,7 @@ func TestMultiAPSubmitAPTurnsUntrustedMidway(t *testing.T) {
 // A GROUP rule places a browser session by the groups its login
 // recorded.
 func TestMultiAPSubmitBySessionGroups(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "GROUP physics "+ap3+"\nUSER alice@d "+ap2+"\n")
 	sessID, _, err := s.srv.sessionStore.Create("alice", []string{"physics"})
 	if err != nil {
@@ -153,6 +159,7 @@ func TestMultiAPSubmitBySessionGroups(t *testing.T) {
 
 // A GROUP rule places an MCP call by the groups its OAuth2 grant carries.
 func TestMultiAPMCPSubmitByGrantGroups(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "GROUP physics "+ap3+"\nUSER alice@d "+ap2+"\n")
 	tok := mintGroupAccessToken(t, s.srv, "alice", []string{"physics"}, []string{"mcp:read", "mcp:write"})
 	// The schedd-verified identity of this bearer, as the first call
@@ -195,6 +202,7 @@ func mintGroupAccessToken(t *testing.T, s *Server, subject string, groups, scope
 
 // The per-AP credd follows the address the AP's schedd advertises.
 func TestAPCreddsFollowTheAdvertisedAddress(t *testing.T) {
+	t.Parallel()
 	c := &apCredds{}
 	m := apregistry.Member{Name: ap1, CreddAddress: "<10.0.0.1:9620>"}
 	first, scope1 := c.forMember(m)

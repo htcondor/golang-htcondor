@@ -40,7 +40,9 @@ type sweepFixture struct {
 
 func newSweepFixture(t *testing.T) *sweepFixture {
 	t.Helper()
-	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	seedMigratedAppDB(dbPath)
+	db, err := appdb.Open(dbPath)
 	if err != nil {
 		t.Fatalf("appdb.Open: %v", err)
 	}

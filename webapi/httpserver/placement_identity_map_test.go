@@ -45,6 +45,7 @@ func sessionOf(t *testing.T, s *onboardingServer, rec *httptest.ResponseRecorder
 }
 
 func TestPlacementdMappingSignsInAsTheAccount(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity, "name": "Alice"})
 	mapWith(s, idmap.StrategyPlacementd)
 	_, sd := sessionOf(t, s, s.ssoCallback(t, "/jobs"))
@@ -57,6 +58,7 @@ func TestPlacementdMappingSignsInAsTheAccount(t *testing.T) {
 }
 
 func TestPlacementdMappingFallsBackToPlacementOnly(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "nobody", "eppn": "stranger@idp.example"})
 	mapWith(s, idmap.StrategyPlacementd)
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -68,6 +70,7 @@ func TestPlacementdMappingFallsBackToPlacementOnly(t *testing.T) {
 // An account with no READ or WRITE grant cannot sign in as itself: it would
 // reach nothing, so it gets the placement page only.
 func TestPlacementdAccountWithoutLevelsIsPlacementOnly(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	s.fake.users[0].Authorizations = []string{"INSTRUCTOR"}
 	mapWith(s, idmap.StrategyPlacementd)
@@ -78,6 +81,7 @@ func TestPlacementdAccountWithoutLevelsIsPlacementOnly(t *testing.T) {
 }
 
 func TestPlacementdMappingOrder(t *testing.T) {
+	t.Parallel()
 	// tatannen is GECOS for the local tannenba, and also a placement
 	// identity mapped to an AP account.
 	identityFake := func(s *onboardingServer) {
@@ -120,6 +124,7 @@ func mintedClaims(t *testing.T, token string) map[string]any {
 // The request token of a placementd session: the account, its levels, its
 // project -- nothing more.
 func TestPlacementdSessionTokenIsBounded(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	mapWith(s, idmap.StrategyPlacementd)
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -149,6 +154,7 @@ func TestPlacementdSessionTokenIsBounded(t *testing.T) {
 }
 
 func TestPlacementdSessionReadOnlyAccount(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	s.fake.users[0].Authorizations = []string{"READ", "INSTRUCTOR", "WEBADMIN"}
 	mapWith(s, idmap.StrategyPlacementd)
@@ -163,6 +169,7 @@ func TestPlacementdSessionReadOnlyAccount(t *testing.T) {
 }
 
 func TestPlacementdSessionRevalidation(t *testing.T) {
+	t.Parallel()
 	stale := func(t *testing.T, s *onboardingServer, sid string) *SessionData {
 		t.Helper()
 		sd := s.sessionStore.Get(sid)
@@ -214,6 +221,7 @@ func TestPlacementdSessionRevalidation(t *testing.T) {
 }
 
 func TestPlacementdSessionNeverOutlivesItsMapping(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	soon := time.Now().Add(10 * time.Minute).Truncate(time.Second)
 	s.fake.users[0].MappingExpiration = soon
@@ -225,6 +233,7 @@ func TestPlacementdSessionNeverOutlivesItsMapping(t *testing.T) {
 }
 
 func TestPlacementdProjectSwitch(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	mapWith(s, idmap.StrategyPlacementd)
 	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -251,6 +260,7 @@ func TestPlacementdProjectSwitch(t *testing.T) {
 // An OAuth2 grant of a placementd account is held to the account's levels
 // and carries its project, whatever scopes the grant holds.
 func TestPlacementdOAuthSubjectIsBounded(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	s.fake.users[0].Authorizations = []string{"READ"}
 	mapWith(s, idmap.StrategyPlacementd)
@@ -284,6 +294,7 @@ func mustMint(t *testing.T, s *onboardingServer, user string, scopes []string) s
 
 // Features that need a local account refuse a placementd session cleanly.
 func TestPlacementdSessionRefusesLocalAccountFeatures(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	s.fake.users[0].APUserID = "alice@elsewhere.example"
 	mapWith(s, idmap.StrategyPlacementd)
@@ -308,6 +319,7 @@ func TestPlacementdSessionRefusesLocalAccountFeatures(t *testing.T) {
 // An OAuth2 grant of a placementd account is re-checked against the
 // placementd at refresh: re-pointed ends it and clears the account's bound.
 func TestPlacementdOAuthSubjectRefreshCheck(t *testing.T) {
+	t.Parallel()
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
 	mapWith(s, idmap.StrategyPlacementd)
 	sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -445,6 +457,7 @@ func refreshGrant(t *testing.T, s *onboardingServer, refresh string) (access str
 // signing in never widens or re-points the other's grants, and each is
 // re-checked against its own identity at refresh.
 func TestPlacementBoundIsPerIdentity(t *testing.T) {
+	t.Parallel()
 	s, signIn := sharedAccountServer(t)
 	aliceAccess, aliceRefresh := deviceGrant(t, s, signIn(aliceIdentity))
 
@@ -494,6 +507,7 @@ func TestPlacementBoundIsPerIdentity(t *testing.T) {
 // session authorized, is refused rather than minted unbounded or under
 // some other identity's bound.
 func TestPlacementBoundRefusesGrantWithoutIdentity(t *testing.T) {
+	t.Parallel()
 	s, signIn := sharedAccountServer(t)
 	signIn(aliceIdentity)
 
@@ -516,6 +530,7 @@ func TestPlacementBoundRefusesGrantWithoutIdentity(t *testing.T) {
 // too: a grant alice approved stays within alice's bound after carol, on
 // the same account, signs in.
 func TestPlacementBoundAuthorizationCodeGrant(t *testing.T) {
+	t.Parallel()
 	s, signIn := sharedAccountServer(t)
 	const clientID, redirect = "shared-code-client", "http://127.0.0.1/callback"
 	if err := s.oauth2Provider.GetStorage().CreateClient(context.Background(), &fosite.DefaultClient{
@@ -576,6 +591,7 @@ func TestPlacementBoundAuthorizationCodeGrant(t *testing.T) {
 // consent carries the placementd identity it mapped through to the consent
 // step, and only a placementd mapping does.
 func TestPlacementBoundSSOConsentCarriesIdentity(t *testing.T) {
+	t.Parallel()
 	s, _ := sharedAccountServer(t)
 	if err := s.oauth2Provider.GetStorage().CreateClient(context.Background(), &fosite.DefaultClient{
 		ID: "shared-code-client", RedirectURIs: []string{"http://127.0.0.1/callback"},

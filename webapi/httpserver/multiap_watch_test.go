@@ -27,6 +27,7 @@ import (
 // (watch_test.go) and webapi/jobwatch (multiap_absence_test.go).
 
 func TestMultiAPWatchRoutesAllowlist(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		method, path string
 		want         bool
@@ -78,6 +79,7 @@ func registerMultiAPWatch(t *testing.T, srv *Server, owner, constraint string) *
 // watch over every AP, tracking the same cluster.proc on two APs as two
 // jobs, and never another owner's.
 func TestMultiAPWatchEvaluatorReadsTheHub(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, multiAPHub(t), multiaptest.NewRegistry(ap1, ap2)))
 	w := registerMultiAPWatch(t, srv, "alice", "ClusterId == 1")
 	if _, err := srv.jobWatchEval.CheckOwner(context.Background(), "alice"); err != nil {
@@ -106,6 +108,7 @@ func TestMultiAPWatchEvaluatorReadsTheHub(t *testing.T) {
 // every AP inside its HMAC and is redeemed here; one that names none, or
 // one AP, is refused, and so is one whose payload was altered.
 func TestMultiAPWatchShareURL(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, multiAPHub(t), multiaptest.NewRegistry(ap1, ap2)))
 	w := registerMultiAPWatch(t, srv, "alice", "ClusterId == 1")
 
@@ -148,6 +151,7 @@ func TestMultiAPWatchShareURL(t *testing.T) {
 
 // TestSingleAPRefusesAMultiAPWatchURL: the other direction.
 func TestSingleAPRefusesAMultiAPWatchURL(t *testing.T) {
+	t.Parallel()
 	cfg := newTestConfig(t)
 	cfg.SigningKeyPath = writeTestSigningKey(t)
 	cfg.TrustDomain = "test.domain"
@@ -176,6 +180,7 @@ func redeemWatch(t *testing.T, srv *Server, tok string) *httptest.ResponseRecord
 // TestMultiAPJobsWatchStream: /api/v1/jobs/watch streams the caller's
 // own transitions from the hub's feed, each named by its complete id.
 func TestMultiAPJobsWatchStream(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, multiAPHub(t), multiaptest.NewRegistry(ap1, ap2)))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
@@ -236,6 +241,7 @@ func TestMultiAPJobsWatchStream(t *testing.T) {
 // registers a watch the hub evaluator follows across APs, reports jobs
 // with their AP, and refuses an identity in another domain.
 func TestMultiAPWatchMCPTools(t *testing.T) {
+	t.Parallel()
 	hub := multiAPHub(t)
 	srv, err := NewServer(Config{
 		MultiAP:                  MultiAPConfig{ScheddConstraint: `regexp("^ap", Name)`, service: multiAPService(t, hub, multiaptest.NewRegistry(ap1, ap2))},

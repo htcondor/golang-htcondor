@@ -82,6 +82,7 @@ func settingByName(t *testing.T, resp AdminSiteAppConfigResponse, name string) A
 // the same string into condor_config_val, so the key is the whole
 // parameter name rather than a word this server invented for it.
 func TestSiteAppConfigNamesTheConfigurationParameters(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	siteAppBundle(t, dir, "cryoem", "CryoEM", "smith_lab")
 	h := siteAppServer(t, dir)
@@ -121,6 +122,7 @@ func TestSiteAppConfigNamesTheConfigurationParameters(t *testing.T) {
 // the id into the string itself would show
 // HTTP_API_SITE_APP_MY-APP_GROUPS, which sets nothing.
 func TestSiteAppConfigUsesTheMacroSpellingOfAHyphenatedID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	siteAppBundle(t, dir, "my-app", "My App", "smith_lab")
 	h := siteAppServer(t, dir)
@@ -137,6 +139,7 @@ func TestSiteAppConfigUsesTheMacroSpellingOfAHyphenatedID(t *testing.T) {
 // An uploaded app's settings are this server's own record, and a
 // change to them takes effect on the rescan the write triggers.
 func TestSiteAppConfigChangeTakesEffectWithoutARestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 
@@ -191,6 +194,7 @@ func TestSiteAppConfigChangeTakesEffectWithoutARestart(t *testing.T) {
 // an app it publishes be typed over on this page would be the way
 // around the configuration that refusing the upload exists to prevent.
 func TestSiteAppConfigRefusesAConfiguredID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	siteAppBundle(t, dir, "cryoem", "CryoEM", "smith_lab")
 	h := uploadingServer(t, dir)
@@ -212,6 +216,7 @@ func TestSiteAppConfigRefusesAConfiguredID(t *testing.T) {
 // A parameter name that is not this app's is refused rather than
 // ignored. Ignoring it would read as a setting that does not work.
 func TestSiteAppConfigRefusesAForeignParameter(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()
@@ -241,6 +246,7 @@ func TestSiteAppConfigRefusesAForeignParameter(t *testing.T) {
 // order would leave the app half-changed and the page reporting a
 // failure.
 func TestSiteAppConfigAppliesNothingWhenOneParameterIsBad(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()
@@ -265,6 +271,7 @@ func TestSiteAppConfigAppliesNothingWhenOneParameterIsBad(t *testing.T) {
 // An empty GROUPS is a mistake, not a request to publish to nobody --
 // the same reading the configuration gives it.
 func TestSiteAppConfigRefusesEmptyGroups(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()
@@ -287,6 +294,7 @@ func TestSiteAppConfigRefusesEmptyGroups(t *testing.T) {
 // vanish with no way back; withdrawing is the operation that means
 // "stop serving this".
 func TestSiteAppConfigWillNotDisableAnApp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()
@@ -311,6 +319,7 @@ func TestSiteAppConfigWillNotDisableAnApp(t *testing.T) {
 // Settings cannot be changed from here when the server does not manage
 // site apps through the web interface at all.
 func TestSiteAppConfigRefusedWhenUploadsAreOff(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()
@@ -336,6 +345,7 @@ func TestSiteAppConfigRefusedWhenUploadsAreOff(t *testing.T) {
 // visible about the row, so without this there is no way to tell from
 // the page that the new bundle took.
 func TestSiteAppListingSaysWhenAnUploadWasPublished(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := uploadingServer(t, dir)
 	w := httptest.NewRecorder()

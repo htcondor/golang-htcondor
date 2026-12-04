@@ -55,6 +55,7 @@ func setScopes(t *testing.T, f *reauthFixture, kind, fingerprint string, scopes 
 // by a client that still holds a refresh token carrying the old set --
 // the same reason revocation applies to the whole grant.
 func TestNarrowingAGrantSurvivesTheRefresh(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, refreshToken, scope := f.grant(t, "alice", nil)
 	if !strings.Contains(scope, "mcp:write") {
@@ -101,6 +102,7 @@ func TestNarrowingAGrantSurvivesTheRefresh(t *testing.T) {
 // never approved, which is the escalation the unchecked consent box
 // exists to prevent.
 func TestNarrowingRefusesToWiden(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 	sig := signatureFor(t, f, "oauth2_access_tokens", "alice")
@@ -138,6 +140,7 @@ func TestNarrowingRefusesToWiden(t *testing.T) {
 // mcp:admin without being in the group for it. Reporting the request
 // made a refused privilege look granted.
 func TestListingReportsGrantedNotRequestedScopes(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 
@@ -172,6 +175,7 @@ func TestListingReportsGrantedNotRequestedScopes(t *testing.T) {
 // the user already agreed to it. Granting something they never agreed to is
 // still refused, which the next test covers.
 func TestARemovedScopeCanBePutBack(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, refreshToken, _ := f.grant(t, "alice", nil)
 	sig := signatureFor(t, f, "oauth2_access_tokens", "alice")
@@ -206,6 +210,7 @@ func TestARemovedScopeCanBePutBack(t *testing.T) {
 // user never agreed to is still refused -- including one they unticked at
 // the consent page, which never enters the authorized set.
 func TestRestoringCannotExceedTheAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 	sig := signatureFor(t, f, "oauth2_access_tokens", "alice")
@@ -223,6 +228,7 @@ func TestRestoringCannotExceedTheAuthorization(t *testing.T) {
 // The page cannot offer a toggle without knowing what to toggle back ON, so
 // the listing reports both sets.
 func TestListingReportsWhatCanBeRestored(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 	sig := signatureFor(t, f, "oauth2_access_tokens", "alice")
@@ -292,6 +298,7 @@ func stripAuthorizedScopes(t *testing.T, f *reauthFixture, subject string) {
 // The existing round-trip test could not catch it: its fixture creates a
 // fresh grant, which does carry the authorized set.
 func TestATokenIssuedBeforeThisFeatureCanStillBeRestored(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, refreshToken, _ := f.grant(t, "alice", nil)
 	stripAuthorizedScopes(t, f, "alice")

@@ -35,7 +35,9 @@ func newResEnv(t *testing.T) *resEnv {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	seedMigratedAppDB(dbPath)
+	db, err := appdb.Open(dbPath)
 	if err != nil {
 		t.Fatalf("appdb.Open: %v", err)
 	}
@@ -104,6 +106,7 @@ func goodReservation() reservationJSON {
 }
 
 func TestReservationsCRUD(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 
 	if w := env.do(t, http.MethodGet, "/api/v1/admin/reservations", env.admin, nil); w.Code != http.StatusOK {
@@ -147,6 +150,7 @@ func TestReservationsCRUD(t *testing.T) {
 // TestReservationsRejectBadInput: everything wrong with a reservation comes
 // back to the form as a 400 with a reason, not a 500 and not silence.
 func TestReservationsRejectBadInput(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	for _, tc := range []struct {
 		name string
@@ -184,6 +188,7 @@ func TestReservationsRejectBadInput(t *testing.T) {
 // evicting other people's jobs, so it does nothing until an operator
 // turns it on -- and says so rather than looking like an auth failure.
 func TestReservationsOffByDefault(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	env.h.reservationsEnabled = false
 	for _, tc := range []struct {
@@ -206,6 +211,7 @@ func TestReservationsOffByDefault(t *testing.T) {
 }
 
 func TestReservationsRequireAdmin(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	for _, tc := range []struct {
 		name, sid string
@@ -230,6 +236,7 @@ func TestReservationsRequireAdmin(t *testing.T) {
 // sees when the reservation will actually hold seats, and when the
 // controller starts holding cores back for it.
 func TestReservationWindowsPreview(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	if w := env.do(t, http.MethodPost, "/api/v1/admin/reservations", env.admin, goodReservation()); w.Code != http.StatusOK {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -271,6 +278,7 @@ func TestReservationWindowsPreview(t *testing.T) {
 // healthy. An admin page that said "fine" when nothing had been checked
 // would hide exactly the failure this endpoint exists for.
 func TestReservationHealthReportsNotRunning(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	w := env.do(t, http.MethodGet, "/api/v1/admin/reservations/health", env.admin, nil)
 	if w.Code != http.StatusOK {
@@ -288,6 +296,7 @@ func TestReservationHealthReportsNotRunning(t *testing.T) {
 // TestReservationHealthSurfacesADeniedWrite is the whole point: an
 // access point that may not update machine ads must say so here.
 func TestReservationHealthSurfacesADeniedWrite(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	p := &reservation.Prober{
 		Source: startsFor("ep1", `Owner =?= "alice"`),
@@ -321,6 +330,7 @@ func TestReservationHealthSurfacesADeniedWrite(t *testing.T) {
 
 // TestReservationHealthNeedsAdmin.
 func TestReservationHealthNeedsAdmin(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	if w := env.do(t, http.MethodGet, "/api/v1/admin/reservations/health", env.user, nil); w.Code != http.StatusForbidden {
 		t.Errorf("non-admin got %d, want 403", w.Code)
@@ -348,6 +358,7 @@ func (deniedWriter) Probe(context.Context, string) error {
 // and admits everything anyway. Nothing else in the system can tell, so
 // this endpoint is where an operator finds out -- with the line to add.
 func TestReservationHealthNamesUnprovisionedExecutePoints(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	p := &reservation.Prober{
 		Source: startsFor("ep1", `Owner =?= "alice"`),
@@ -392,6 +403,7 @@ func (acceptingWriter) Probe(context.Context, string) error { return nil }
 // capacity by evicting other people's jobs, so nothing starts because
 // somebody upgraded.
 func TestStartReservationsIsOffUnlessConfigured(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	env.h.reservationProber = nil
 	env.h.reservationsEnabled = false
@@ -416,6 +428,7 @@ func TestStartReservationsIsOffUnlessConfigured(t *testing.T) {
 // anyway would write nothing every five minutes while the admin page
 // reported a running stamper.
 func TestStampingNeedsTheEstimator(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	env.h.reservationStamper = nil
 	env.h.reservationsEnabled = true
@@ -437,6 +450,7 @@ func TestStampingNeedsTheEstimator(t *testing.T) {
 // it sent -- a term that quietly became "for ever" between the form and
 // the table is a class holding capacity after it finished.
 func TestReservationRecurrenceBoundsRoundTrip(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 
 	// Unbounded first: the fields are present and empty, not missing.
@@ -488,6 +502,7 @@ func TestReservationRecurrenceBoundsRoundTrip(t *testing.T) {
 // admin checks the term against, so it has to show the recurrence
 // stopping rather than the cron expression running on.
 func TestReservationWindowsPreviewHonoursTheBounds(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	windows := func(t *testing.T) []windowJSON {
 		t.Helper()
@@ -564,6 +579,7 @@ func decodeWindows(t *testing.T, body []byte) windowsJSON {
 // posted and a field quietly dropped would read as a field the operator
 // never set.
 func TestReservationRecurrenceRoundTripsThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	if w := env.do(t, http.MethodPost, "/api/v1/admin/reservations", env.admin, fortnightlyReservation()); w.Code != http.StatusOK {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -611,6 +627,7 @@ func TestReservationRecurrenceRoundTripsThroughTheAPI(t *testing.T) {
 // tell them apart would show "nothing upcoming" for a reservation
 // holding capacity right now.
 func TestReservationAlwaysKindHasNoWindows(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	body := goodReservation()
 	body.ScheduleKind = string(reservation.KindAlways)
@@ -636,6 +653,7 @@ func TestReservationAlwaysKindHasNoWindows(t *testing.T) {
 // other way is how a form comes to show an operator a schedule that is
 // not the one that will run.
 func TestDraftWindowsPreviewMatchesTheSavedOne(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	body := fortnightlyReservation()
 	if w := env.do(t, http.MethodPost, "/api/v1/admin/reservations", env.admin, body); w.Code != http.StatusOK {
@@ -663,6 +681,7 @@ func TestDraftWindowsPreviewMatchesTheSavedOne(t *testing.T) {
 // submit file would withhold it exactly when the recurrence is being
 // worked out.
 func TestDraftWindowsPreviewNeedsOnlyTheTiming(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	body := fortnightlyReservation()
 	body.ID, body.Owner, body.Project, body.Submit = "", "", "", ""
@@ -684,6 +703,7 @@ func TestDraftWindowsPreviewNeedsOnlyTheTiming(t *testing.T) {
 // TestDraftWindowsPreviewRefusesWhatItCannotEnumerate: the 400 text is
 // shown to the operator verbatim, so it has to name what is wrong.
 func TestDraftWindowsPreviewRefusesWhatItCannotEnumerate(t *testing.T) {
+	t.Parallel()
 	env := newResEnv(t)
 	for _, tc := range []struct {
 		name string

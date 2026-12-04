@@ -275,18 +275,26 @@ func TestSSOLoginKeepsClaimsOutOfInfoLogs(t *testing.T) {
 // The state store is filled by unauthenticated requests, so it holds at
 // most maxOAuth2StateEntries, evicting the oldest, and a return URL too
 // long to keep is dropped rather than stored.
+//
+// The cap is lowered so the test makes hundreds of logins rather than
+// twenty thousand; TestOAuth2StateStoreUsesTheRealCap pins the value a
+// server gets.
 func TestOAuth2StateStoreIsBounded(t *testing.T) {
 	server := newSSOBindingServer(t)
 	store := server.oauth2StateStore
+	store.mu.Lock()
+	store.maxEntries = 100
+	limit := store.maxEntries
+	store.mu.Unlock()
 
 	firstState, _ := startSSOLogin(t, server, "/login")
-	total := 2 * maxOAuth2StateEntries
+	total := 2 * limit
 	var last string
 	for i := 1; i < total; i++ {
 		last, _ = startSSOLogin(t, server, "/login")
 	}
-	if n := store.Len(); n > maxOAuth2StateEntries {
-		t.Errorf("%d states stored after %d logins, cap is %d", n, total, maxOAuth2StateEntries)
+	if n := store.Len(); n > limit {
+		t.Errorf("%d states stored after %d logins, cap is %d", n, total, limit)
 	}
 	if _, _, _, ok := store.GetWithUsername(firstState); ok {
 		t.Error("the oldest state survived past the cap")
@@ -306,6 +314,14 @@ func TestOAuth2StateStoreIsBounded(t *testing.T) {
 	}
 	if entry.BrowserBinding != binding.Value {
 		t.Error("stored binding does not match the cookie")
+	}
+}
+
+// The bound test runs against a lowered cap; a server's store has the
+// real one.
+func TestOAuth2StateStoreUsesTheRealCap(t *testing.T) {
+	if got := NewOAuth2StateStore().maxEntries; got != maxOAuth2StateEntries {
+		t.Errorf("NewOAuth2StateStore().maxEntries = %d, want maxOAuth2StateEntries (%d)", got, maxOAuth2StateEntries)
 	}
 }
 

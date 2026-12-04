@@ -31,6 +31,7 @@ func signatureFor(t *testing.T, f *reauthFixture, table, subject string) string 
 // exactly the case for a dynamically-registered client that cannot simply
 // be disabled.
 func TestRevokingOneTokenCutsOffTheRefresh(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, refreshToken, _ := f.grant(t, "alice", nil)
 
@@ -65,6 +66,7 @@ func TestRevokingOneTokenCutsOffTheRefresh(t *testing.T) {
 // principle match more than one row. Guessing would revoke somebody
 // else's access, so it refuses.
 func TestAnAmbiguousFingerprintIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 
@@ -89,6 +91,7 @@ func TestAnAmbiguousFingerprintIsRefused(t *testing.T) {
 }
 
 func TestAnUnknownFingerprintIsReported(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	storage := f.server.oauth2Provider.GetStorage()
 
@@ -101,6 +104,7 @@ func TestAnUnknownFingerprintIsReported(t *testing.T) {
 // A fingerprint short enough to match anything is refused outright rather
 // than resolved to whatever happens to sort first.
 func TestAShortFingerprintIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 	storage := f.server.oauth2Provider.GetStorage()
@@ -114,6 +118,7 @@ func TestAShortFingerprintIsRefused(t *testing.T) {
 
 // Revocation is scoped to one grant: another user's session is untouched.
 func TestRevokingOneGrantLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.grant(t, "alice", nil)
 	_, bobToken, _ := f.grant(t, "bob", nil)
@@ -136,6 +141,7 @@ func TestRevokingOneGrantLeavesOthersAlone(t *testing.T) {
 // The two token kinds live in different tables; asking for a nonsense kind
 // must not be silently resolved to one of them.
 func TestAnUnknownTokenKindIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	storage := f.server.oauth2Provider.GetStorage()
 

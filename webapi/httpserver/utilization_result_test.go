@@ -77,6 +77,7 @@ func serialCompress(tb testing.TB, ws []utilization.Workflow) [][]byte {
 // The details compressed on every core are the same bytes, in the same
 // order, as the serial loop's, and each decompresses to its workflow.
 func TestCompressWorkflowsMatchesSerial(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{3, compressWorkflowsSerialBelow + 1, 600} {
 		resp := manyWorkflows(t, n)
 		got, err := compressWorkflows(resp.Workflows)

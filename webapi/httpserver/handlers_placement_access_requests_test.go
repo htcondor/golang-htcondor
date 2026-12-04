@@ -213,6 +213,7 @@ func (s *requestsServer) fileRequest(t *testing.T, c *http.Cookie) placementMeRe
 }
 
 func TestAccessRequestLifecycle(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	newbie := srv.placementSession(t, requesterIdentity)
 
@@ -254,6 +255,7 @@ func TestAccessRequestLifecycle(t *testing.T) {
 }
 
 func TestAccessRequestListAndDeny(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t, func(c *Config) { c.PlacementPrefillDomains = []string{"idp.example"} })
 	newbie := srv.placementSession(t, requesterIdentity)
 	srv.fileRequest(t, newbie)
@@ -310,6 +312,7 @@ func TestAccessRequestListAndDeny(t *testing.T) {
 
 // Whose request it is comes from the session, never the request.
 func TestAccessRequestIdentityComesFromTheSession(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	newbie := srv.placementSession(t, requesterIdentity)
 
@@ -364,6 +367,7 @@ func TestAccessRequestIdentityComesFromTheSession(t *testing.T) {
 
 // Only an identity without access may ask for it.
 func TestAccessRequestOnlyForUnmappedIdentities(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 
 	rec := srv.do(t, srv.placementSession(t, aliceIdentity), "POST", "/api/v1/placement/me/request", `{"projects":["ProjA"]}`)
@@ -380,6 +384,7 @@ func TestAccessRequestOnlyForUnmappedIdentities(t *testing.T) {
 }
 
 func TestAccessRequestAdminOnly(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	newbie := srv.placementSession(t, requesterIdentity)
 	id := srv.fileRequest(t, newbie).Request.ID
@@ -422,6 +427,7 @@ func approvePath(id int64) string {
 // Approval is one PLACEMENT_EDIT batch for the request's identity, made on
 // behalf of the signed-in admin, and the request records it.
 func TestAccessRequestApproveBatch(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	srv.fake.modifications["uuid-1"] = &htcondor.PlacementModification{ID: 41, ChangesetID: 7, EntityID: "uuid-1"}
@@ -498,6 +504,7 @@ func TestAccessRequestApproveBatch(t *testing.T) {
 }
 
 func TestAccessRequestApproveDryRunChangesNothing(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	rec := srv.do(t, srv.admin(t), "POST", approvePath(id)+"?dry_run=1", `{"account":"newbie@ap.example","authorizations":["READ"]}`)
@@ -512,6 +519,7 @@ func TestAccessRequestApproveDryRunChangesNothing(t *testing.T) {
 
 // The request is approved only when the batch committed.
 func TestAccessRequestFailedBatchLeavesItPending(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	srv.fake.results = []htcondor.PlacementEditResult{
@@ -536,6 +544,7 @@ func TestAccessRequestFailedBatchLeavesItPending(t *testing.T) {
 }
 
 func TestAccessRequestApproveIdentityExists(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	admin := srv.admin(t)
@@ -585,6 +594,7 @@ func TestAccessRequestApproveIdentityExists(t *testing.T) {
 }
 
 func TestAccessRequestApproveNeedsTheDirectory(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	srv.fake.apiVersion = 1
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
@@ -605,6 +615,7 @@ func TestAccessRequestApproveNeedsTheDirectory(t *testing.T) {
 }
 
 func TestAccessRequestRateLimit(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	newbie := srv.placementSession(t, requesterIdentity)
 	for i := 0; i < accessRequestIdentityBurst; i++ {
@@ -630,6 +641,7 @@ func TestAccessRequestRateLimit(t *testing.T) {
 }
 
 func TestAccessRequestTextLimits(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	srv.placementOnboard.requestIdentityLimiter = NewLoginRateLimiter(1000, 1000)
 	srv.placementOnboard.requestAddressLimiter = NewLoginRateLimiter(1000, 1000)
@@ -664,6 +676,7 @@ func TestAccessRequestTextLimits(t *testing.T) {
 
 // What the requester typed reaches admins escaped.
 func TestAccessRequestTextIsEscapedForAdmins(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	sid, _, err := srv.sessionStore.CreateSession(SessionData{
 		PlacementIdentity: requesterIdentity, DisplayName: `<img src=x onerror=alert(1)>`,
@@ -692,6 +705,7 @@ func TestAccessRequestTextIsEscapedForAdmins(t *testing.T) {
 }
 
 func TestAccessRequestOnePendingPerIdentityInTheStore(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	store := srv.placementOnboard.requests
 	ctx := context.Background()
@@ -722,6 +736,7 @@ func TestAccessRequestOnePendingPerIdentityInTheStore(t *testing.T) {
 // From sign-in to access: an unmapped person signs in, asks for access, an
 // admin approves, and their existing session becomes the account.
 func TestAccessRequestApprovalUpgradesTheSession(t *testing.T) {
+	t.Parallel()
 	s, newbie := newbieServer(t, map[string]any{
 		"sub": newbieSubject, "eppn": newbieIdentity, "name": "Newbie",
 		"email": "newbie@example.edu", "email_verified": true,

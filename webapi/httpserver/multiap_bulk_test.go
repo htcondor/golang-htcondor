@@ -81,6 +81,7 @@ func (b *bulkLegs) get() map[string]string {
 // stale one is contacted whatever the hub says, and each AP's result is
 // reported. Each contacted AP is sent the caller-scoped constraint.
 func TestMultiAPBulkActionsFanOut(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/v1/jobs/hold", `{"constraint":"JobStatus == 1"}`},
 		{http.MethodPost, "/api/v1/jobs/release", `{"constraint":"JobStatus == 1"}`},
@@ -123,6 +124,7 @@ func TestMultiAPBulkActionsFanOut(t *testing.T) {
 
 // A crafted constraint is refused or confined, never widened.
 func TestMultiAPBulkScopeCannotWiden(t *testing.T) {
+	t.Parallel()
 	srv, aps, legs := newBulkServer(t, nil)
 	rec := doAlice(t, srv, http.MethodPost, "/api/v1/jobs/hold", `{"constraint":"true) || (true"}`)
 	if rec.Code != http.StatusBadRequest {
@@ -151,6 +153,7 @@ func TestMultiAPBulkScopeCannotWiden(t *testing.T) {
 // superuser, her own jobs elsewhere -- and the hub check follows, so ap3
 // (bob's job) is contacted only where she may act on it.
 func TestMultiAPBulkSuperuserPerAP(t *testing.T) {
+	t.Parallel()
 	srv, aps, legs := newBulkServer(t, map[string][]string{"ap3.example.org": {"alice@d"}})
 	sid, _, err := srv.sessionStore.Create("alice", []string{"admins"})
 	if err != nil {
@@ -188,6 +191,7 @@ func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 // "nothing there" for that AP: ap3 is fresh and holds none of alice's
 // jobs, but after alice acts on ap3 a bulk action must contact it.
 func TestMultiAPSingleActionVoidsTheBulkSkip(t *testing.T) {
+	t.Parallel()
 	srv, aps, _ := newBulkServer(t, nil)
 	doAlice(t, srv, http.MethodPost, "/api/v1/jobs/1.0@ap3.example.org/hold", "")
 	before := aps.counts()["ap3.example.org"]
@@ -199,6 +203,7 @@ func TestMultiAPSingleActionVoidsTheBulkSkip(t *testing.T) {
 
 // No access point known yet is a 503, not "nothing matched anywhere".
 func TestMultiAPBulkWithNoAPs(t *testing.T) {
+	t.Parallel()
 	svc := multiAPService(t, multiAPHub(t), multiaptest.NewRegistry())
 	srv := newMultiAPServer(t, svc)
 	rec := doAlice(t, srv, http.MethodPost, "/api/v1/jobs/hold", `{"constraint":"true"}`)

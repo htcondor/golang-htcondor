@@ -43,11 +43,17 @@ Marker = "%s-%d-%s-%d"`, cluster, owner, kind, run, written, written-60, 1024*(r
 	return ad
 }
 
+// epochFixtureStart is when the fixture's first record was written. It
+// is fixed for the run so that two fixtures built in one test -- one
+// served by the schedd, one by the mirror -- hold the same timestamps
+// even when building them crosses a second boundary.
+var epochFixtureStart = time.Now().Unix() - 3600
+
 // epochFixtureRecords are alice's and bob's records, in the order the
 // schedd wrote them: run attempts, their spawn records, and transfers.
 func epochFixtureRecords(t *testing.T) []*classad.ClassAd {
 	t.Helper()
-	at := time.Now().Unix() - 3600
+	at := epochFixtureStart
 	var out []*classad.ClassAd
 	add := func(cluster int, owner, kind string, run int) {
 		at += 10
@@ -147,6 +153,7 @@ var epochPaths = []string{
 // ads are the schedd's own -- the same records, in the same order, with
 // the same attributes -- for an owner and for an administrator.
 func TestEpochsFromAFreshMirrorAreTheSchedds(t *testing.T) {
+	t.Parallel()
 	want := epochFixture(t, false, fakemirror.Options{})
 	got := epochFixture(t, true, fakemirror.Options{})
 	callers := []struct {
@@ -185,6 +192,7 @@ func TestEpochsFromAFreshMirrorAreTheSchedds(t *testing.T) {
 // from the mirror, though the mirror holds them, whatever the constraint
 // asks for; an administrator sees both owners'.
 func TestEpochsFromTheMirrorAreConfined(t *testing.T) {
+	t.Parallel()
 	f := epochFixture(t, true, fakemirror.Options{})
 	for _, c := range []string{"ClusterId >= 100", "Owner == \"bob\"", "true) || (true"} {
 		path := "/api/v1/jobs/epochs?owned_by_me=false&projection=Marker,Owner&constraint=" + url.QueryEscape(c)
@@ -216,6 +224,7 @@ func TestEpochsFromTheMirrorAreConfined(t *testing.T) {
 // needs the schedd's scan semantics or more records than the mirror
 // returns, or the schedd has not accepted the caller -- is the schedd's.
 func TestEpochsFallBackToTheSchedd(t *testing.T) {
+	t.Parallel()
 	base := "/api/v1/jobs/epochs?projection=Marker&constraint=" + url.QueryEscape("ClusterId >= 100")
 	for _, c := range []struct {
 		name   string

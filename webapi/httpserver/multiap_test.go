@@ -328,8 +328,15 @@ func TestMultiAPRefusesEverythingElse(t *testing.T) {
 	for _, path := range paths {
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			// Bounded: an allowed stream (the jobs change stream, the
-			// activity ticker) would otherwise hold the walk open.
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			// activity ticker) would otherwise hold the walk open. Only
+			// the refused requests' answers are checked, so the allowed
+			// ones get a short bound and the streams do not each cost
+			// the long one.
+			timeout := 2 * time.Second
+			if multiAPAllowed(method, path) {
+				timeout = 250 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader([]byte("{}")))
 			req.Header.Set("X-Remote-User", "alice")
 			req.Header.Set("Origin", "http://example.com")

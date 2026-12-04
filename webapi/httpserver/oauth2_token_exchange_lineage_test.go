@@ -139,6 +139,7 @@ func backdateGrant(t *testing.T, server *Server, delta time.Duration) {
 // The operator's "revoke this grant" must reach tokens exchanged from it,
 // and only those.
 func TestExchangedTokenIsRevokedWithItsSubjectGrant(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	secret := insertConfidentialClient(t, f.server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read", "mcp:write"})
@@ -170,6 +171,7 @@ func TestExchangedTokenIsRevokedWithItsSubjectGrant(t *testing.T) {
 // Refresh rotation is not the end of a grant, so it must not end the
 // exchanged token; refresh-token reuse is, so it must.
 func TestExchangedTokenFollowsRefreshReuseRevocation(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	secret := insertConfidentialClient(t, f.server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read"})
@@ -196,6 +198,7 @@ func TestExchangedTokenFollowsRefreshReuseRevocation(t *testing.T) {
 
 // Narrowing the subject grant narrows what an exchanged token can do.
 func TestExchangedTokenNarrowsWithItsSubjectGrant(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	secret := insertConfidentialClient(t, f.server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read", "mcp:write"})
@@ -228,6 +231,7 @@ func TestExchangedTokenNarrowsWithItsSubjectGrant(t *testing.T) {
 // An exchanged token cannot be exchanged again: that would mint a fresh
 // lifetime from a token that is only meant to be as good as its grant.
 func TestExchangeOfExchangedTokenRefused(t *testing.T) {
+	t.Parallel()
 	server, _ := newProvenanceServer(t)
 	secret := insertConfidentialClient(t, server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read"})
@@ -244,6 +248,7 @@ func TestExchangeOfExchangedTokenRefused(t *testing.T) {
 // A grant past its absolute lifetime cannot be exchanged, and a grant within
 // it yields a token that expires at the cap rather than a full lifespan later.
 func TestExchangeHonoursGrantLifetimeCap(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{OAuth2MaxGrantLifetime: time.Hour})
 	secret := insertConfidentialClient(t, f.server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read"})
@@ -299,6 +304,7 @@ func mintGroupedSubjectToken(t *testing.T, server *Server, subject string, group
 
 // Exchange applies the current group policy to the subject, as refresh does.
 func TestExchangeNarrowsToCurrentGroupPolicy(t *testing.T) {
+	t.Parallel()
 	server, _ := newProvenanceServer(t)
 	server.anyUserRead = newPrincipalSet("condor-admins", "")
 	secret := insertConfidentialClient(t, server, "actor",
@@ -328,6 +334,7 @@ func TestExchangeNarrowsToCurrentGroupPolicy(t *testing.T) {
 
 // A revocation oracle's verdict applies at exchange as it does at refresh.
 func TestExchangeRefusedByOracle(t *testing.T) {
+	t.Parallel()
 	server, _ := newProvenanceServer(t)
 	secret := insertConfidentialClient(t, server, "actor",
 		[]string{tokenExchangeGrantType}, []string{"mcp:read"})
@@ -362,6 +369,7 @@ func registerClient(t *testing.T, server *Server, req map[string]any) (int, map[
 // Self-registration is limited to the interactive grants and the code
 // response type; the operator-only grants are refused outright.
 func TestDynamicRegistrationGrantAllowList(t *testing.T) {
+	t.Parallel()
 	server, _ := newProvenanceServer(t)
 	redirect := []string{"https://client.example/cb"}
 
@@ -406,6 +414,7 @@ func TestDynamicRegistrationGrantAllowList(t *testing.T) {
 // The supported way to obtain an actor client: register, then have an
 // operator enable the grant.
 func TestOperatorEnabledExchangeClientCanExchange(t *testing.T) {
+	t.Parallel()
 	server, req := newProvenanceServer(t)
 	status, body := registerClient(t, server, map[string]any{
 		"redirect_uris": []string{"https://gw.example/cb"}, "scope": "mcp:read",

@@ -26,6 +26,7 @@ import (
 // stored session on every refresh, so that regression would quietly disable
 // every check in reauthorizeRefreshGrant rather than failing loudly.
 func TestSessionCloneDeepPreservesFields(t *testing.T) {
+	t.Parallel()
 	authTime := time.Now().UTC().Add(-3 * time.Hour).Round(time.Second)
 	orig := DefaultOpenIDConnectSession("alice").WithGroups([]string{"condor-writers"})
 	orig.AuthTime = authTime
@@ -77,6 +78,7 @@ func TestSessionCloneDeepPreservesFields(t *testing.T) {
 // concrete type the caller hands storage. A caller passing a bare
 // openid.DefaultSession would decode the extra fields into nothing.
 func TestSessionSurvivesJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	authTime := time.Now().UTC().Add(-30 * time.Minute).Round(time.Second)
 	orig := DefaultOpenIDConnectSession("bob").WithGroups([]string{"g1", "g2"})
 	orig.AuthTime = authTime
@@ -271,6 +273,7 @@ func hasScope(scope, want string) bool {
 // user who loses write entitlement must stop receiving mcp:write on refresh,
 // while keeping the rest of their grant.
 func TestRefreshNarrowsScopesWhenGroupPolicyChanges(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{MCPWriteGroups: "condor-writers"})
 
 	_, refreshToken, scope := f.grant(t, "alice", []string{"condor-writers"})
@@ -312,6 +315,7 @@ func TestRefreshNarrowsScopesWhenGroupPolicyChanges(t *testing.T) {
 // TestRefreshRevokedWhenAccessGroupLost covers the harder denial: losing the
 // blanket access group kills the grant outright rather than narrowing it.
 func TestRefreshRevokedWhenAccessGroupLost(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{MCPAccessGroups: "condor-users"})
 
 	_, refreshToken, _ := f.grant(t, "alice", []string{"condor-users"})
@@ -337,6 +341,7 @@ func TestRefreshRevokedWhenAccessGroupLost(t *testing.T) {
 // policy changed and no oracle objected: a grant nobody has exercised for
 // longer than the cap has to be consented again.
 func TestRefreshRevokedPastIdleCap(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{OAuth2MaxGrantLifetime: time.Hour})
 
 	_, refreshToken, _ := f.grant(t, "alice", []string{"condor-users"})
@@ -371,6 +376,7 @@ func TestRefreshRevokedPastIdleCap(t *testing.T) {
 // The grant's consent is aged far past the cap while its last use is left
 // alone, which is exactly the state a client refreshing on a timer is in.
 func TestRefreshInUseOutlivesConsentAge(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{OAuth2MaxGrantLifetime: time.Hour})
 
 	_, refreshToken, _ := f.grant(t, "alice", []string{"condor-users"})
@@ -395,6 +401,7 @@ func TestRefreshInUseOutlivesConsentAge(t *testing.T) {
 // use it has. Without the fallback such a grant would be exempt from the cap
 // forever, which is the opposite of what an abandoned grant should get.
 func TestRefreshRevokedWhenNeverUsed(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{OAuth2MaxGrantLifetime: time.Hour})
 
 	_, refreshToken, _ := f.grant(t, "alice", []string{"condor-users"})
@@ -488,6 +495,7 @@ func (o *fakeOracle) Check(_ context.Context, _ string, _ []string) (ReauthDecis
 }
 
 func TestRefreshRevokedByOracle(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	oracle := &fakeOracle{
 		name:     "fake",
@@ -510,6 +518,7 @@ func TestRefreshRevokedByOracle(t *testing.T) {
 }
 
 func TestRefreshNarrowedByOracleDeniedScopes(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.server.revocationOracles = []RevocationOracle{&fakeOracle{
 		name: "fake",
@@ -542,6 +551,7 @@ func TestRefreshNarrowedByOracleDeniedScopes(t *testing.T) {
 // dependency from becoming an outage: an oracle that cannot answer is ignored,
 // and the lifetime cap remains the backstop.
 func TestRefreshFailsOpenWhenOracleErrors(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	oracle := &fakeOracle{name: "broken", err: errors.New("schedd unreachable")}
 	f.server.revocationOracles = []RevocationOracle{oracle}
@@ -561,6 +571,7 @@ func TestRefreshFailsOpenWhenOracleErrors(t *testing.T) {
 // "no record of this user" is not a denial. HTCondor creates a user record on
 // first submit, so a user who has never submitted has no record at all.
 func TestRefreshUnknownOracleVerdictDoesNotRevoke(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	f.server.revocationOracles = []RevocationOracle{&fakeOracle{
 		name:     "fake",
@@ -580,6 +591,7 @@ func TestRefreshUnknownOracleVerdictDoesNotRevoke(t *testing.T) {
 // though no policy changed, no oracle objected, and the lifetime cap has not
 // been reached.
 func TestAdminRevokeCutsOffRefresh(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, refreshToken, _ := f.grant(t, "alice", nil)
 
@@ -606,6 +618,7 @@ func TestAdminRevokeCutsOffRefresh(t *testing.T) {
 // TestAdminRevokeLeavesOtherSubjectsAlone pins that revocation is scoped to
 // the named subject.
 func TestAdminRevokeLeavesOtherSubjectsAlone(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, aliceToken, _ := f.grant(t, "alice", nil)
 	_, bobToken, _ := f.grant(t, "bob", nil)
@@ -648,6 +661,7 @@ func TestAdminRevokeLeavesOtherSubjectsAlone(t *testing.T) {
 // row only exists after a rotation. So the happy path was covered and the
 // reuse path — the entire reason the branch exists — never ran.
 func TestRefreshTokenReuseIsRejectedAndRevokesTheChain(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	_, firstToken, _ := f.grant(t, "alice", nil)
 

@@ -128,6 +128,7 @@ func errorReason(t *testing.T, rec *httptest.ResponseRecorder) string {
 // job_ids, schedd, jobs, assignment) is asserted end to end, in
 // e2eSubmitTwoStep.
 func TestMultiAPRESTSubmitLandsOnTheAssignedAP(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+" "+ap3+"\n", "scitokens")
 	before := s.aps.counts()
 	rec := doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs", submitJSON)
@@ -150,6 +151,7 @@ func TestMultiAPRESTSubmitLandsOnTheAssignedAP(t *testing.T) {
 
 // ?schedd= is honored for the home AP and its alternates only.
 func TestMultiAPRESTSubmitExplicitTarget(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+" "+ap3+"\n", "scitokens")
 	before := s.aps.counts()
 	_ = doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs?schedd="+ap3, submitJSON)
@@ -171,6 +173,7 @@ func TestMultiAPRESTSubmitExplicitTarget(t *testing.T) {
 // Required credentials are cached per credd: a submission to ap2 then to
 // ap3 asks both credds, and a second to ap2 asks ap2's no more.
 func TestMultiAPRequiredCredentialsPerCredd(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+" "+ap3+"\n", "scitokens")
 	_ = doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs", submitJSON)
 	st2, puts2 := s.credds[ap2].counts()
@@ -192,6 +195,7 @@ func TestMultiAPRequiredCredentialsPerCredd(t *testing.T) {
 
 // Assignment outside the AP set, no assignment, and an absent AP.
 func TestMultiAPRESTSubmitRefusals(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d elsewhere.example.org\nUSER bob@d "+ap1+"\n")
 	before := s.aps.counts()
 	rec := doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs", submitJSON)
@@ -230,6 +234,7 @@ func TestMultiAPRESTSubmitRefusals(t *testing.T) {
 // The second step of a two-step submit is routed by the job's id: a
 // change to the assignment between the steps does not move it.
 func TestMultiAPTwoStepInputIsNotReassigned(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+"\n")
 	before := s.aps.counts()
 	_ = doAlice(t, s.srv, http.MethodPost, "/api/v1/jobs", submitJSON)
@@ -261,6 +266,7 @@ func TestMultiAPTwoStepInputIsNotReassigned(t *testing.T) {
 
 // The credential endpoints act on the home AP's credd, or ?schedd='s.
 func TestMultiAPCredentialEndpointsFollowTheAP(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+"\n")
 	stores := map[string]*htcondor.InMemoryCredd{}
 	for _, n := range []string{ap1, ap2, ap3} {
@@ -304,6 +310,7 @@ func TestMultiAPCredentialEndpointsFollowTheAP(t *testing.T) {
 
 // /api/v1/aps marks where the caller may submit; whoami names the home AP.
 func TestMultiAPReportsTheAssignment(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "USER alice@d "+ap2+" "+ap3+"\n")
 	rec := doAlice(t, s.srv, http.MethodGet, "/api/v1/aps", "")
 	var aps APsResponse
@@ -341,6 +348,7 @@ func TestMultiAPReportsTheAssignment(t *testing.T) {
 
 // /api/v1/auth/me reports the browser session's home AP.
 func TestMultiAPAuthMeReportsTheAssignment(t *testing.T) {
+	t.Parallel()
 	s := newSubmitServer(t, "GROUP physics "+ap3+"\n")
 	sessID, _, err := s.srv.sessionStore.Create("alice", []string{"physics"})
 	if err != nil {
@@ -361,6 +369,7 @@ func TestMultiAPAuthMeReportsTheAssignment(t *testing.T) {
 
 // A chain that cannot be built, and a server-wide credd, refuse to start.
 func TestMultiAPAssignmentStartupRefusals(t *testing.T) {
+	t.Parallel()
 	svc := multiAPService(t, multiAPHub(t), newActionAPs(t, ap1).reg)
 	for _, tc := range []struct {
 		name string

@@ -288,3 +288,15 @@ func TestDeviceCodeStoredAsHash(t *testing.T) {
 		t.Fatal("device code redeemed twice")
 	}
 }
+
+// The tests run the device flow at a shortened interval (see
+// setup_seams_test.go); a server hands clients 5s and refuses polls
+// closer than 4s apart.
+func TestDeviceCodeProductionPacing(t *testing.T) {
+	if defaultDeviceCodePollInterval != 5*time.Second {
+		t.Errorf("defaultDeviceCodePollInterval = %s, want 5s", defaultDeviceCodePollInterval)
+	}
+	if got := deviceCodeMinPollGapFor(defaultDeviceCodePollInterval); got != 4*time.Second {
+		t.Errorf("enforced gap at the production interval = %s, want 4s", got)
+	}
+}

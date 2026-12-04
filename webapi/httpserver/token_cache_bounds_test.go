@@ -64,18 +64,24 @@ func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
 // A bearer nobody verified must not buy a cache entry that lasts as
 // long as the exp it claims, and enough of them must not grow the
 // cache without limit: each one is free to make.
+//
+// The cap is lowered to keep the test cheap: filling the real one under
+// -race takes seconds. TestTokenCacheUsesTheRealCap pins the value a
+// server gets.
 func TestTokenCacheBoundsUnvalidatedBearers(t *testing.T) {
 	tc := NewTokenCache()
+	tc.maxEntries = testTokenCacheCap
 	clock := &fakeClock{t: time.Now()}
 	tc.now = clock.now
 
-	for i := 0; i < 10000; i++ {
+	bearers := 2*tc.maxEntries + tc.maxEntries/2
+	for i := 0; i < bearers; i++ {
 		if _, err := tc.Add(tenYearJWT(t, "test.domain", i)); err != nil {
 			t.Fatalf("Add #%d: %v", i, err)
 		}
 	}
-	if got := tc.Size(); got > tokenCacheMaxEntries {
-		t.Errorf("Size = %d after 10000 distinct bearers, want at most %d", got, tokenCacheMaxEntries)
+	if got := tc.Size(); got > tc.maxEntries {
+		t.Errorf("Size = %d after %d distinct bearers, want at most %d", got, bearers, tc.maxEntries)
 	}
 	if got := tc.Size(); got == 0 {
 		t.Error("Size = 0: the cache kept nothing, so it is not caching at all")
@@ -92,6 +98,7 @@ func TestTokenCacheBoundsUnvalidatedBearers(t *testing.T) {
 // established.
 func TestTokenCacheValidatedSurvivesEvictionPressure(t *testing.T) {
 	tc := NewTokenCache()
+	tc.maxEntries = testTokenCacheCap
 	clock := &fakeClock{t: time.Now()}
 	tc.now = clock.now
 
@@ -100,7 +107,7 @@ func TestTokenCacheValidatedSurvivesEvictionPressure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddValidated: %v", err)
 	}
-	for i := 0; i < 2*tokenCacheMaxEntries; i++ {
+	for i := 0; i < 2*tc.maxEntries; i++ {
 		if _, err := tc.Add(tenYearJWT(t, "test.domain", i)); err != nil {
 			t.Fatalf("Add #%d: %v", i, err)
 		}
@@ -119,8 +126,20 @@ func TestTokenCacheValidatedSurvivesEvictionPressure(t *testing.T) {
 
 	// And the cache is still bounded: the verified entry is one of the
 	// cap, not in addition to it.
-	if size := tc.Size(); size > tokenCacheMaxEntries {
-		t.Errorf("Size = %d, want at most %d", size, tokenCacheMaxEntries)
+	if size := tc.Size(); size > tc.maxEntries {
+		t.Errorf("Size = %d, want at most %d", size, tc.maxEntries)
+	}
+}
+
+// testTokenCacheCap is the cap the eviction tests fill, well under the
+// real one.
+const testTokenCacheCap = 128
+
+// The bound tests run against a lowered cap; a server's cache has the
+// real one.
+func TestTokenCacheUsesTheRealCap(t *testing.T) {
+	if got := NewTokenCache().maxEntries; got != tokenCacheMaxEntries {
+		t.Errorf("NewTokenCache().maxEntries = %d, want tokenCacheMaxEntries (%d)", got, tokenCacheMaxEntries)
 	}
 }
 

@@ -290,6 +290,7 @@ func glideinArgs(t *testing.T, ad *classad.ClassAd) map[string]string {
 }
 
 func TestAnnexOffAnswers503NamingTheSetting(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, func(c *Config) { c.Annex = false })
 	for _, p := range []string{"/api/v1/annexes", "/api/v1/annexes/clusters", "/api/v1/annexes/test"} {
 		status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodGet, p, nil)
@@ -303,6 +304,7 @@ func TestAnnexOffAnswers503NamingTheSetting(t *testing.T) {
 // with her connection; bob sees TACC's and not alice's; a bearer
 // caller is not offered TACC's, and is told why.
 func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one listing, every fact about it
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	f.grantTACC(t, "alice")
 	if status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, "/api/v1/connect/site:tacc/credd", nil); status != http.StatusOK {
@@ -384,6 +386,7 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 // arguments; each gets the glidein script and its own IDTOKEN for
 // alice, spooled as alice.
 func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one launch, every fact about it
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath, AnnexLaunchRequest{
 		Cluster: "agent:anvil", Queue: "shared", Nodes: 2, Hours: 6, IdleMinutes: 15, Project: "xyz789", Cores: 64,
@@ -507,6 +510,7 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 // first, then submits batch tapis glideins with the site app's Tapis
 // attributes.
 func TestAnnexLaunchOnTACC(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	alice := f.session(t, "alice", "users")
 	status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "tapis:stampede3"})
@@ -565,6 +569,7 @@ func TestAnnexLaunchOnTACC(t *testing.T) {
 // When HTTP_API_JOB_IDTOKEN_* forbid the glidein's token, the launch is
 // refused naming the setting, and nothing is submitted.
 func TestAnnexLaunchRefusedByTheIDTokenPolicy(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		mutate  func(*Config)
@@ -605,6 +610,7 @@ func TestAnnexLaunchRefusedByTheIDTokenPolicy(t *testing.T) {
 // Launches outside the cluster's limits are refused before anything is
 // submitted.
 func TestAnnexLaunchValidatesAgainstTheClustersLimits(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	f.grantTACC(t, "alice")
 	for name, c := range map[string]struct {
@@ -655,6 +661,7 @@ func TestAnnexLaunchValidatesAgainstTheClustersLimits(t *testing.T) {
 
 // One user's annexes are invisible and untouchable to another.
 func TestAnnexIsolationBetweenUsers(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil"})
 	if status != http.StatusCreated {
@@ -697,6 +704,7 @@ func TestAnnexIsolationBetweenUsers(t *testing.T) {
 // The list says where each glidein is, the error a failed one wrote,
 // and includes the site app's glideins.
 func TestAnnexListStatusAndErrors(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath,
 		AnnexLaunchRequest{Cluster: "agent:anvil", Nodes: 3})
@@ -754,6 +762,7 @@ func TestAnnexListStatusAndErrors(t *testing.T) {
 // The test job runs only on the caller's annex on the cluster's Arch;
 // a second request follows the first; its output comes back.
 func TestAnnexTestJob(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	f.addAgentCluster(t, "alice", "grace", "arm64", anvilProbe)
 	alice := f.session(t, "alice", "users")
@@ -820,6 +829,7 @@ func TestAnnexTestJob(t *testing.T) {
 
 // A launch repeated with the same Idempotency-Key makes one annex.
 func TestAnnexLaunchIdempotencyKey(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	launch := func() (int, []byte) {
 		return f.do(t, func(r *http.Request) {
@@ -846,6 +856,7 @@ func TestAnnexLaunchIdempotencyKey(t *testing.T) {
 // A placementd account named like a local user shares that user's Owner;
 // it is refused rather than shown alice's clusters or glideins.
 func TestAnnexRefusesPlacementdAccounts(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	sid := placementdSession(t, f.s, "alice@remote.example")
 	placed := func(r *http.Request) {
@@ -872,6 +883,7 @@ func TestAnnexRefusesPlacementdAccounts(t *testing.T) {
 // A browser session's launch and removal must come from this site: the
 // cookie would ride along on another site's request.
 func TestAnnexSessionWritesMustBeSameOrigin(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	alice := f.session(t, "alice", "users")
 	elsewhere := func(r *http.Request) {
@@ -900,6 +912,7 @@ func TestAnnexSessionWritesMustBeSameOrigin(t *testing.T) {
 // No queue offers more hours than the job IDTOKEN lifetime limit can
 // cover, so a launch the listing allows is not then refused for its token.
 func TestAnnexHoursCappedByTheTokenLifetime(t *testing.T) {
+	t.Parallel()
 	f := newAnnexFixture(t, func(c *Config) { c.JobIDTokenMaxLifetime = 25 * time.Hour })
 	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodGet, annexClustersPath, nil)
 	if status != http.StatusOK {

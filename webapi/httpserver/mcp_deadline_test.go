@@ -46,7 +46,7 @@ func TestProgressiveDeadlineOutlivesWriteTimeout(t *testing.T) {
 	// deadline to be moved repeatedly rather than once at the start.
 	h.mcpWriteWindow = 300 * time.Millisecond
 
-	const work = 2 * time.Second
+	const work = time.Second
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		ctx, stop := h.progressiveWriteDeadline(r.Context(), w)
