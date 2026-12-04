@@ -305,11 +305,11 @@ func Collectors(collectorHost string) []string {
 
 var annexCollectorSock = regexp.MustCompile(`[?&]sock=ap_collector(&|>|$)`)
 
-// AnnexCollectorOf is the access point's annex collector among the
+// CollectorOf is the access point's annex collector among the
 // schedd's collectors, or "". HTCondor's feature:HPC_ANNEX adds it
 // (ANNEX_COLLECTOR) to the collectors its schedd reports to, and always
 // names it with ?sock=ap_collector.
-func AnnexCollectorOf(collectorHost string) string {
+func CollectorOf(collectorHost string) string {
 	for _, c := range Collectors(collectorHost) {
 		if annexCollectorSock.MatchString(c) {
 			return c
@@ -323,7 +323,7 @@ func AnnexCollectorOf(collectorHost string) string {
 // the glidein uses all of the schedd's collectors and no --ccb (it
 // defaults to the pool).
 func GlideinCollectors(collectorHost string) (pool, ccb string) {
-	if c := AnnexCollectorOf(collectorHost); c != "" {
+	if c := CollectorOf(collectorHost); c != "" {
 		return c, c
 	}
 	return strings.Join(Collectors(collectorHost), ","), ""

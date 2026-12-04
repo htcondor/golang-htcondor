@@ -91,7 +91,7 @@ func agentLaunch() Launch {
 }
 
 func tapisLaunch() Launch {
-	return Launch{
+	return Launch{ //nolint:gosec // G101: a credd service name, not a credential
 		Kind: KindTapis, Cluster: "vista", ClusterID: ClusterID(KindTapis, "vista"), Title: "Vista",
 		Queue: "gh", Nodes: 1, Hours: 4, IdleMinutes: 10, Cores: 72, RequireTarget: true,
 		AnnexName: "vista-alice", RequestID: "annex-abc",
@@ -175,7 +175,7 @@ func TestTapisGlideinJobAd(t *testing.T) {
 		t.Fatalf("%d procs, want 1", len(ads))
 	}
 	ad := ads[0]
-	for name, want := range map[string]string{
+	for name, want := range map[string]string{ //nolint:gosec // G101: names of attributes, not credentials
 		"GridResource": "batch tapis", "BatchQueue": "gh", "remote_TapisBaseUrl": "https://tacc.tapis.io",
 		"remote_TapisCreddService": "webapi-site-tacc", "remote_TapisSetupFrom": "vista-tapis",
 		"SiteAnnexCluster": "tapis:vista", "SiteAnnexKind": "tapis", "SiteAnnexName": "vista-alice",
@@ -304,8 +304,8 @@ func TestAnnexCollector(t *testing.T) {
 		{"<1.2.3.4:9618?addrs=x&sock=ap_collector>", "<1.2.3.4:9618?addrs=x&sock=ap_collector>", "<1.2.3.4:9618?addrs=x&sock=ap_collector>", "<1.2.3.4:9618?addrs=x&sock=ap_collector>"},
 		{"cm:9618?sock=ap_collector2", "", "cm:9618?sock=ap_collector2", ""},
 	} {
-		if got := AnnexCollectorOf(c.host); got != c.annex {
-			t.Errorf("AnnexCollectorOf(%q) = %q, want %q", c.host, got, c.annex)
+		if got := CollectorOf(c.host); got != c.annex {
+			t.Errorf("CollectorOf(%q) = %q, want %q", c.host, got, c.annex)
 		}
 		pool, ccb := GlideinCollectors(c.host)
 		if pool != c.pool || ccb != c.ccb {
@@ -367,7 +367,7 @@ func TestSlurmMinutes(t *testing.T) {
 }
 
 func TestTapisTenantOf(t *testing.T) {
-	for in, want := range map[string]string{
+	for in, want := range map[string]string{ //nolint:gosec // G101: token URLs, not tokens
 		"https://tacc.tapis.io/v3/oauth2/tokens":   "https://tacc.tapis.io",
 		"https://dev.develop.tapis.io:8443/v3/x":   "https://dev.develop.tapis.io:8443",
 		"http://insecure.example/v3/oauth2/tokens": DefaultTapisTenant,

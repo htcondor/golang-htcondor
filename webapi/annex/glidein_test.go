@@ -54,14 +54,14 @@ func TestGlideinSyntax(t *testing.T) {
 	if !bytes.Equal(Glidein, mustRead(t, "glidein.sh")) {
 		t.Fatal("the embedded glidein is not glidein.sh")
 	}
-	if out, err := exec.Command("bash", "-n", script(t)).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "bash", "-n", script(t)).CombinedOutput(); err != nil { //nolint:gosec // the test runs the glidein and HTCondor's tools
 		t.Fatalf("bash -n: %v\n%s", err, out)
 	}
 	if _, err := exec.LookPath("shellcheck"); err != nil {
 		t.Log("shellcheck not found; skipping it")
 		return
 	}
-	if out, err := exec.Command("shellcheck", "glidein.sh").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "shellcheck", "glidein.sh").CombinedOutput(); err != nil { //nolint:gosec // the test runs the glidein and HTCondor's tools
 		t.Fatalf("shellcheck: %v\n%s", err, out)
 	}
 }
@@ -80,7 +80,7 @@ func mustRead(t *testing.T, p string) []byte {
 // rather than holding it for a missing file.
 func TestGlideinFailureLeavesItsOutput(t *testing.T) {
 	dir := t.TempDir()
-	cmd := exec.Command("bash", script(t), "--schedd", "ap", "--pool", "cm", "--owner", "alice",
+	cmd := exec.CommandContext(t.Context(), "bash", script(t), "--schedd", "ap", "--pool", "cm", "--owner", "alice", //nolint:gosec // the test runs the glidein and HTCondor's tools
 		"--token", filepath.Join(dir, "none"))
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}
@@ -103,7 +103,7 @@ func dryRun(t *testing.T, env []string, args ...string) (string, string, error) 
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "out")
-	cmd := exec.Command("bash", append([]string{script(t), "--token", tok, "--dry-run", out,
+	cmd := exec.CommandContext(t.Context(), "bash", append([]string{script(t), "--token", tok, "--dry-run", out, //nolint:gosec // the test runs the glidein and HTCondor's tools
 		"--tarball-url", "https://example.org/condor.tar.gz"}, args...)...)
 	// No SLURM_* from the environment running the test.
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}, env...)
@@ -115,7 +115,7 @@ func dryRun(t *testing.T, env []string, args ...string) (string, string, error) 
 
 func read(t *testing.T, p string) string {
 	t.Helper()
-	b, err := os.ReadFile(p)
+	b, err := os.ReadFile(p) //nolint:gosec // a file the test wrote
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,11 +191,11 @@ func checkWithCondor(t *testing.T, dir string) {
 		return
 	}
 	cfg := filepath.Join(dir, "condor_config")
-	if err := os.WriteFile(cfg, []byte("LOCAL_DIR = "+dir+"\nLOCAL_CONFIG_DIR = "+dir+"/config.d\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte("LOCAL_DIR = "+dir+"\nLOCAL_CONFIG_DIR = "+dir+"/config.d\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	get := func(args ...string) string {
-		cmd := exec.Command(ccv, args...)
+		cmd := exec.CommandContext(t.Context(), ccv, args...) //nolint:gosec // the test runs the glidein and HTCondor's tools
 		cmd.Env = []string{"CONDOR_CONFIG=" + cfg, "PATH=" + os.Getenv("PATH")}
 		out, _ := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out))
@@ -247,10 +247,10 @@ func TestGlideinGPUs(t *testing.T) {
 	}
 	if ccv, err := exec.LookPath("condor_config_val"); err == nil {
 		cfg := filepath.Join(out, "condor_config")
-		if err := os.WriteFile(cfg, []byte("LOCAL_DIR = "+out+"\nLOCAL_CONFIG_DIR = "+out+"/config.d\n"), 0o644); err != nil {
+		if err := os.WriteFile(cfg, []byte("LOCAL_DIR = "+out+"\nLOCAL_CONFIG_DIR = "+out+"/config.d\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(ccv, "-subsystem", "startd", "MACHINE_RESOURCE_INVENTORY_GPUs")
+		cmd := exec.CommandContext(t.Context(), ccv, "-subsystem", "startd", "MACHINE_RESOURCE_INVENTORY_GPUs") //nolint:gosec // the test runs the glidein and HTCondor's tools
 		cmd.Env = []string{"CONDOR_CONFIG=" + cfg, "PATH=" + os.Getenv("PATH")}
 		got, _ := cmd.CombinedOutput()
 		if !strings.Contains(string(got), "condor_gpu_discovery") {
@@ -307,7 +307,7 @@ func TestGlideinRefuses(t *testing.T) {
 		}
 	}
 	// No token.
-	cmd := exec.Command("bash", script(t), "--schedd", "ap", "--pool", "cm", "--owner", "alice",
+	cmd := exec.CommandContext(t.Context(), "bash", script(t), "--schedd", "ap", "--pool", "cm", "--owner", "alice", //nolint:gosec // the test runs the glidein and HTCondor's tools
 		"--token", filepath.Join(t.TempDir(), "none"), "--dry-run", t.TempDir())
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "no IDTOKEN") {
 		t.Errorf("missing token: %v %s", err, out)
@@ -341,7 +341,7 @@ func TestGlideinTarballChecksum(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/sha256sum.txt":
-					fmt.Fprint(w, c.sums)
+					_, _ = fmt.Fprint(w, c.sums)
 				case "/" + alias:
 					_, _ = w.Write(tarball)
 				default:
@@ -354,7 +354,7 @@ func TestGlideinTarballChecksum(t *testing.T) {
 			if err := os.WriteFile(tok, []byte("header.payload.signature\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("bash", script(t), "--token", tok, "--schedd", "ap.example.edu", "--pool", "cm.example.edu",
+			cmd := exec.CommandContext(t.Context(), "bash", script(t), "--token", tok, "--schedd", "ap.example.edu", "--pool", "cm.example.edu", //nolint:gosec // the test runs the glidein and HTCondor's tools
 				"--owner", "alice", "--tarball-url", srv.URL+"/"+alias)
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir,
@@ -431,7 +431,7 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sha256sum.txt":
-			fmt.Fprintf(w, "%s  condor-25.15.15-x86_64_AlmaLinux9-stripped.tar.gz\n", hex.EncodeToString(sum[:]))
+			_, _ = fmt.Fprintf(w, "%s  condor-25.15.15-x86_64_AlmaLinux9-stripped.tar.gz\n", hex.EncodeToString(sum[:]))
 		case "/" + alias:
 			_, _ = w.Write(tarball)
 		default:
@@ -441,14 +441,14 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 	defer srv.Close()
 
 	job := filepath.Join(dir, "job")
-	if err := os.MkdirAll(job, 0o755); err != nil {
+	if err := os.MkdirAll(job, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	const token = "header.payload.signature\n"
 	if err := os.WriteFile(filepath.Join(job, "idtoken"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", script(t), "--token", "idtoken", "--schedd", "ap.example.edu", "--pool", "cm.example.edu",
+	cmd := exec.CommandContext(t.Context(), "bash", script(t), "--token", "idtoken", "--schedd", "ap.example.edu", "--pool", "cm.example.edu", //nolint:gosec // the test runs the glidein and HTCondor's tools
 		"--owner", "alice", "--lifetime", "3600", "--tarball-url", srv.URL+"/"+alias)
 	cmd.Dir = job
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "SEEN=" + seen,
