@@ -272,7 +272,7 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 	}
 	r.applySettings(sr.Settings)
 	if !siteagent.VersionAtLeast(ReportedVersion(), sr.Settings.MinAgentVersion) {
-		return true, r.serveOutdated(ctx, sr)
+		return true, classify(r.serveOutdated(ctx, sr))
 	}
 
 	cctx, cancel := context.WithCancel(ctx)
