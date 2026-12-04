@@ -54,6 +54,7 @@ var jobAccessRoutes = []struct{ method, path string }{
 // read-only grant used to pass the gate untouched -- it applied to API keys
 // alone -- and could open the user's notebook kernel with a GET.
 func TestReadOnlyOAuth2GrantCannotReachIntoAJob(t *testing.T) {
+	t.Parallel()
 	for _, grant := range [][]string{
 		{"openid", "condor:/READ"},
 		{"openid", "mcp:read"},
@@ -74,6 +75,7 @@ func TestReadOnlyOAuth2GrantCannotReachIntoAJob(t *testing.T) {
 // The other direction: a grant carrying WRITE gets past the gate on every
 // one of those routes, and a read-only grant still reads.
 func TestWriteOAuth2GrantReachesJobAccessRoutes(t *testing.T) {
+	t.Parallel()
 	for _, grant := range [][]string{
 		{"openid", "condor:/READ", "condor:/WRITE"},
 		{"openid", "mcp:read", "mcp:write"},
@@ -104,6 +106,7 @@ func TestWriteOAuth2GrantReachesJobAccessRoutes(t *testing.T) {
 // sees it and once the token cache knows it -- the cached path read the
 // grant's scope list by its length and lost the distinction.
 func TestEmptyOAuth2GrantIsRefusedOnREST(t *testing.T) {
+	t.Parallel()
 	for _, grant := range [][]string{{}, {"openid"}} {
 		t.Run("grant="+strings.Join(grant, "+"), func(t *testing.T) {
 			s := newMCPScopeServer(t, false)
@@ -130,6 +133,7 @@ func TestEmptyOAuth2GrantIsRefusedOnREST(t *testing.T) {
 // scoped too. The SSH certificate endpoint issued a 12-hour WRITE credential
 // to any bearer it thought unscoped.
 func TestEmptyOAuth2GrantGetsNoSSHCertificate(t *testing.T) {
+	t.Parallel()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +194,7 @@ func identityKeyServer(t *testing.T) *Server {
 // admin who minted it on every route that needs only an identity, and so
 // could read, overwrite and delete their templates.
 func TestMetricsKeyDoesNotActAsItsCreator(t *testing.T) {
+	t.Parallel()
 	s := identityKeyServer(t)
 	key := gateTestKey(t, s.Handler, []string{"metrics"})
 
@@ -229,6 +234,7 @@ func TestMetricsKeyDoesNotActAsItsCreator(t *testing.T) {
 // The other direction: a key with a condor:/* scope still is its creator,
 // and the metrics key still scrapes /metrics.
 func TestCondorScopedKeyActsAsItsCreator(t *testing.T) {
+	t.Parallel()
 	s := identityKeyServer(t)
 	key := gateTestKey(t, s.Handler, []string{condorScopeRead})
 	rec := restAs(t, s, http.MethodGet, "/api/v1/templates", key)
@@ -249,6 +255,7 @@ func TestCondorScopedKeyActsAsItsCreator(t *testing.T) {
 // /readyz answers anybody. What it tells anybody is a status per daemon,
 // not the mirror's name or address or the error text of a failed dial.
 func TestReadyzWithholdsDetailsFromAnonymousCallers(t *testing.T) {
+	t.Parallel()
 	s := identityKeyServer(t)
 	s.dbMirror = dbmirror.NewLocatorWithOptions(
 		htcondor.NewCollector("collector.invalid"), config.NewEmpty(),
@@ -279,6 +286,7 @@ func TestReadyzWithholdsDetailsFromAnonymousCallers(t *testing.T) {
 
 // The admin session sees the details too, as on /api/v1/dbmirror/status.
 func TestReadyzShowsDetailsToAnAdminSession(t *testing.T) {
+	t.Parallel()
 	s := identityKeyServer(t)
 	s.webuiAdminGroups = newGroupSet("condor-admins")
 	s.dbMirror = dbmirror.NewLocatorWithOptions(
@@ -303,6 +311,7 @@ func TestReadyzShowsDetailsToAnAdminSession(t *testing.T) {
 // carry. Anything else was accepted, rendered pre-ticked on the consent
 // page, and granted nothing.
 func TestRegistrationRefusesCondorLevelsNeverGranted(t *testing.T) {
+	t.Parallel()
 	s := newMCPScopeServer(t, false)
 	register := func(scopes ...string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(map[string]any{
@@ -335,6 +344,7 @@ func TestRegistrationRefusesCondorLevelsNeverGranted(t *testing.T) {
 // The consent page offers neither a level this server never grants nor
 // condor:/WRITE to a user the write group denies mcp:write.
 func TestConsentPageOffersOnlyGrantableCondorLevels(t *testing.T) {
+	t.Parallel()
 	render := func(h *Handler, groups []string) string {
 		rec := httptest.NewRecorder()
 		h.renderConsentPage(context.Background(), rec, groups, consentPageParams{
@@ -371,6 +381,7 @@ func TestConsentPageOffersOnlyGrantableCondorLevels(t *testing.T) {
 // condor:/WRITE mints the same authorization as mcp:write, so it follows the
 // same group policy -- in any spelling the mapping to a level accepts.
 func TestCondorWriteFollowsTheWriteGroup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		h      *Handler
@@ -408,6 +419,7 @@ func TestCondorWriteFollowsTheWriteGroup(t *testing.T) {
 // insufficient_scope rather than a 500 that reads as a broken server; a
 // grant that does map still gets in.
 func TestMCPRefusedMintIsForbidden(t *testing.T) {
+	t.Parallel()
 	for _, useSDK := range []bool{false, true} {
 		t.Run(transportName(useSDK), func(t *testing.T) {
 			s := newMCPScopeServer(t, useSDK)
@@ -437,6 +449,7 @@ func TestMCPRefusedMintIsForbidden(t *testing.T) {
 // spelling that was already gated, and the gap between it and the other two
 // is what this test exists to keep closed.
 func TestEmptyOAuth2GrantIsRefusedOnPing(t *testing.T) {
+	t.Parallel()
 	paths := []string{"/api/v1/ping", "/api/v1/schedd/ping", "/api/v1/collector/ping"}
 	for _, grant := range [][]string{{}, {"openid"}} {
 		for _, path := range paths {
@@ -456,6 +469,7 @@ func TestEmptyOAuth2GrantIsRefusedOnPing(t *testing.T) {
 // Without this the refusal above is satisfied by a gate that refuses
 // everyone.
 func TestReadScopedGrantStillPings(t *testing.T) {
+	t.Parallel()
 	s := newMCPScopeServer(t, false)
 	tok := mintMCPAccessToken(t, s, []string{"condor:/READ"})
 	for _, path := range []string{"/api/v1/ping", "/api/v1/schedd/ping"} {

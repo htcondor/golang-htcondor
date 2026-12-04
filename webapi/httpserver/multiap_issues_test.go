@@ -67,6 +67,7 @@ type issuesBody struct {
 }
 
 func TestMultiAPIssuesFromTheHub(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, issuesHub(t, true), multiaptest.NewRegistry(ap1, ap2)))
 	rec := doAs(t, srv, "alice", http.MethodGet, "/api/v1/issues")
 	var b issuesBody
@@ -118,6 +119,7 @@ func TestMultiAPIssuesFromTheHub(t *testing.T) {
 // TestMultiAPIssuesWithoutFederatedEpochs: with no epoch_history on the
 // hub the holds are still answered, and the answer says what is missing.
 func TestMultiAPIssuesWithoutFederatedEpochs(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, issuesHub(t, false), multiaptest.NewRegistry(ap1, ap2)))
 	rec := doAs(t, srv, "alice", http.MethodGet, "/api/v1/issues")
 	var b issuesBody
@@ -136,6 +138,7 @@ func TestMultiAPIssuesWithoutFederatedEpochs(t *testing.T) {
 // the hub read inside the caller's scope and cannot reach another user's
 // jobs; a malformed one is a 400.
 func TestMultiAPIssuesConstraintNarrowsOnly(t *testing.T) {
+	t.Parallel()
 	srv := newMultiAPServer(t, multiAPService(t, issuesHub(t, false), multiaptest.NewRegistry(ap1, ap2)))
 	total := func(constraint string) int {
 		t.Helper()

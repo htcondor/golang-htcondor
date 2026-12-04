@@ -17,6 +17,7 @@ import (
 // look of its value, shows everything else, and hides none of
 // HTCondor's own defaults for the look of them.
 func TestAdminCondorConfigRedactsKeyMaterial(t *testing.T) {
+	t.Parallel()
 	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLWJ5dGVz"
 	cfg, err := config.NewFromReader(strings.NewReader(strings.Join([]string{
 		"APP_DB_KEK = shown-only-by-its-name",

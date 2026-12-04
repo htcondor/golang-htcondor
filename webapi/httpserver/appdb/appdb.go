@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/glebarez/sqlite" // SQLite driver (pure Go, no CGO)
@@ -299,7 +300,14 @@ func restrictFileMode(path string, warn WarnFunc) error {
 // Goose's default logger writes to log.Default(). We route it through
 // a Writer that drops everything; the API server's structured logger
 // reports the migration outcome via its own log line in NewHandler.
+//
+// Goose keeps its configuration in package variables, so Migrate holds
+// migrateMu while it sets them and runs: two databases migrated at once
+// (two servers starting in one process, as parallel tests do) would
+// otherwise race on them.
 func Migrate(ctx context.Context, db *sql.DB) error {
+	migrateMu.Lock()
+	defer migrateMu.Unlock()
 	goose.SetBaseFS(migrationFS)
 	goose.SetTableName("htcondor_api_db_version")
 	goose.SetLogger(quietLogger{})
@@ -311,6 +319,9 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
+
+// migrateMu serializes Migrate; see there.
+var migrateMu sync.Mutex
 
 // quietLogger satisfies goose.Logger but drops everything. Keeps the
 // "goose: successfully migrated…" line off stderr in production where

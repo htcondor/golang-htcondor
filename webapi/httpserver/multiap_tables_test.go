@@ -32,6 +32,7 @@ func degradedFor(t *testing.T, body []byte, schedd string) *multiap.Degraded {
 }
 
 func TestMultiAPEpochsReportAnAPsEpochStream(t *testing.T) {
+	t.Parallel()
 	hub := epochsHub(t)
 	hub.PutSourceAd(ap2, fmt.Sprintf("ScheddName = %q\nState = \"fresh\"\nJobsConnected = true\nStalenessSeconds = 1\n"+
 		"HistoryConnected = true\nEpochHistoryConnected = false", ap2))
@@ -49,6 +50,7 @@ func TestMultiAPEpochsReportAnAPsEpochStream(t *testing.T) {
 }
 
 func TestMultiAPIssuesReportAnAPsEpochStream(t *testing.T) {
+	t.Parallel()
 	hub := issuesHub(t, true)
 	hub.PutSourceAd(ap1, fmt.Sprintf("ScheddName = %q\nState = \"fresh\"\nJobsConnected = true\nStalenessSeconds = 1\n"+
 		"HistoryConnected = true\nEpochHistoryConnected = true\nEpochHistoryLastError = \"EOF\"", ap1))
@@ -68,6 +70,7 @@ func TestMultiAPIssuesReportAnAPsEpochStream(t *testing.T) {
 }
 
 func TestMultiAPDashboardReportsAnAPsHistoryStream(t *testing.T) {
+	t.Parallel()
 	hub := dashboardHub(t)
 	hub.PutSourceAd(ap1, fmt.Sprintf("ScheddName = %q\nState = \"fresh\"\nJobsConnected = true\nStalenessSeconds = 1\n"+
 		"HistoryConnected = false", ap1))
@@ -91,6 +94,7 @@ func TestMultiAPDashboardReportsAnAPsHistoryStream(t *testing.T) {
 // TestMultiAPEpochsNameAnAPWithoutEpochHistory: a spoke that keeps no
 // epoch history is not a failing stream; the AP is listed in not_kept.
 func TestMultiAPEpochsNameAnAPWithoutEpochHistory(t *testing.T) {
+	t.Parallel()
 	hub := epochsHub(t)
 	hub.PutSourceAd(ap2, fmt.Sprintf("ScheddName = %q\nState = \"fresh\"\nJobsConnected = true\nStalenessSeconds = 1\n"+
 		"HistoryConnected = true\nEpochHistoryConnected = false\nEpochHistorySynced = false\nEpochHistoryMissing = true\n"+
@@ -119,6 +123,7 @@ func TestMultiAPEpochsNameAnAPWithoutEpochHistory(t *testing.T) {
 // not "not kept": jobs, history and syncstatus are tables every spoke
 // must have, and the dashboard would otherwise count that AP complete.
 func TestMultiAPDashboardJobsMissingIsDegraded(t *testing.T) {
+	t.Parallel()
 	hub := dashboardHub(t)
 	hub.PutSourceAd(ap1, fmt.Sprintf("ScheddName = %q\nState = \"fresh\"\nStalenessSeconds = 1\n"+
 		"JobsConnected = false\nJobsMissing = true\nJobsLastError = \"the spoke has no jobs table\"\nHistoryConnected = true", ap1))

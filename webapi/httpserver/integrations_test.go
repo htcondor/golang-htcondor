@@ -80,6 +80,7 @@ func listIntegrations(t *testing.T, server *Server, username string, groups []st
 // client, is shown its secret exactly once, and sees it in their own list and
 // in nobody else's.
 func TestUserCreatesAndListsIntegration(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	status, body := createIntegration(t, f.server, "alice", []string{"condor-users"},
@@ -137,6 +138,7 @@ func TestUserCreatesAndListsIntegration(t *testing.T) {
 // TestIntegrationRefusesServiceGrant covers the bound on what a user may mint
 // for themselves: not a credential that acts while they are not there.
 func TestIntegrationRefusesServiceGrant(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	for _, grant := range []string{"client_credentials", tokenExchangeGrantType} {
@@ -154,6 +156,7 @@ func TestIntegrationRefusesServiceGrant(t *testing.T) {
 // cannot be registered for a scope its creator has no claim to, so the list
 // it advertises is not a wish.
 func TestIntegrationScopesBoundedByCreator(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	// With an admin group configured and alice outside it, mcp:admin is a
 	// scope the policy will not grant her.
@@ -184,6 +187,7 @@ func TestIntegrationScopesBoundedByCreator(t *testing.T) {
 // TestIntegrationDeleteIsOwnerScoped checks that somebody else's client is
 // not found rather than refused -- a 403 would confirm the id exists.
 func TestIntegrationDeleteIsOwnerScoped(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	status, body := createIntegration(t, f.server, "alice", []string{"condor-users"},
@@ -216,6 +220,7 @@ func TestIntegrationDeleteIsOwnerScoped(t *testing.T) {
 // POST text/plain with no preflight; it cannot send application/json without
 // one.
 func TestIntegrationCreateRequiresJSON(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	sid, _, err := f.server.sessionStore.Create("alice", []string{"condor-users"})
@@ -239,6 +244,7 @@ func TestIntegrationCreateRequiresJSON(t *testing.T) {
 // TestIntegrationRefusesAnonymous covers the fail-closed half of the identity
 // model: no session, no client.
 func TestIntegrationRefusesAnonymous(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/integrations",
@@ -253,6 +259,7 @@ func TestIntegrationRefusesAnonymous(t *testing.T) {
 // TestIntegrationRejectsInsecureRedirect: an authorization code must not
 // travel to an http URL that is not loopback.
 func TestIntegrationRejectsInsecureRedirect(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	for _, tc := range []struct {
@@ -280,6 +287,7 @@ func TestIntegrationRejectsInsecureRedirect(t *testing.T) {
 
 // TestIntegrationQuota bounds how many clients one session can mint.
 func TestIntegrationQuota(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	for i := 0; i < maxClientsPerOwner; i++ {
@@ -299,6 +307,7 @@ func TestIntegrationQuota(t *testing.T) {
 // TestIntegrationPublicClientGetsNoSecret: a native or browser app that
 // cannot keep a secret is not given one.
 func TestIntegrationPublicClientGetsNoSecret(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	status, body := createIntegration(t, f.server, "alice", []string{"condor-users"},
@@ -319,6 +328,7 @@ func TestIntegrationPublicClientGetsNoSecret(t *testing.T) {
 // can provision a grant acting with no user, and it refuses to provision one
 // that would assert nobody.
 func TestAdminCreateClientServiceSubject(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	rec := httptest.NewRecorder()
@@ -354,6 +364,7 @@ func TestAdminCreateClientServiceSubject(t *testing.T) {
 // TestAdminCreateClientNeedsRedirectURI: a client with a browser flow and
 // nowhere to redirect cannot work, so it is refused at creation.
 func TestAdminCreateClientNeedsRedirectURI(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 
 	rec := httptest.NewRecorder()
@@ -374,6 +385,7 @@ func TestAdminCreateClientNeedsRedirectURI(t *testing.T) {
 // up -- and it would look like the app had broken, not like the server had
 // removed it.
 func TestPurgeUnusedClientsSparesCreated(t *testing.T) {
+	t.Parallel()
 	f := newReauthFixture(t, Config{})
 	ctx := context.Background()
 	db := f.server.oauth2Provider.GetStorage().GetDB()

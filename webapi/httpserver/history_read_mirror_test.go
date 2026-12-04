@@ -146,6 +146,7 @@ func nodeStates(m map[string]dagNodeState) map[string]string {
 var wantDagNodes = []string{"a", "b", "c"}
 
 func TestDagNodeStatesReadAFreshMirror(t *testing.T) {
+	t.Parallel()
 	want, _ := historyFixture(t, nil)
 	got, g := historyFixture(t, &fakemirror.Options{})
 
@@ -167,6 +168,7 @@ func TestDagNodeStatesReadAFreshMirror(t *testing.T) {
 }
 
 func TestDagNodeStatesFallBackToTheSchedd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		mirror  fakemirror.Options
@@ -241,6 +243,7 @@ func chatArchive(t *testing.T, f *twoOwnerFixture, auth func(*http.Request), sco
 }
 
 func TestChatArchiveToolReadsTheMirrorFirst(t *testing.T) {
+	t.Parallel()
 	f, g := historyFixture(t, &fakemirror.Options{})
 	alice := f.session(t, "alice")
 
@@ -278,6 +281,7 @@ func TestChatArchiveToolReadsTheMirrorFirst(t *testing.T) {
 }
 
 func TestChatArchiveToolFallsBackToTheSchedd(t *testing.T) {
+	t.Parallel()
 	f, _ := historyFixture(t, &fakemirror.Options{HistoryStale: true})
 	owners, scheddReads := chatArchive(t, f, f.session(t, "alice"), "", `{}`)
 	if scheddReads != 1 {
@@ -305,6 +309,7 @@ func matchAnalysisFixture(t *testing.T, mirror *fakemirror.Options) *twoOwnerFix
 }
 
 func TestArchivedMatchAnalysisReadsTheMirrorFirst(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mirror *fakemirror.Options

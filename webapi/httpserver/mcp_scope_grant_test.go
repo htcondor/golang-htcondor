@@ -93,6 +93,7 @@ func transportName(useSDK bool) string {
 // grant used to read as "no scope model" on the SDK transport and was served
 // the whole catalogue.
 func TestMCPTokenWithNoMCPScopeIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, useSDK := range []bool{false, true} {
 		for _, grant := range []struct {
 			name   string
@@ -122,6 +123,7 @@ func TestMCPTokenWithNoMCPScopeIsRefused(t *testing.T) {
 // A read-only token sees the read tools and cannot call a write tool on the
 // SDK transport.
 func TestSDKReadOnlyTokenCannotCallAWriteTool(t *testing.T) {
+	t.Parallel()
 	s := newMCPScopeServer(t, true)
 	tok := mintMCPAccessToken(t, s, []string{"mcp:read"})
 
@@ -155,6 +157,7 @@ func TestSDKReadOnlyTokenCannotCallAWriteTool(t *testing.T) {
 // token granted nothing sees nothing. Whichever arrives first must not decide
 // what the other gets -- both orders, on one server.
 func TestSDKForwardedAndEmptyGrantDoNotShareACatalogue(t *testing.T) {
+	t.Parallel()
 	for _, emptyFirst := range []bool{true, false} {
 		name := "forwarded first"
 		if emptyFirst {
@@ -196,6 +199,7 @@ func TestSDKForwardedAndEmptyGrantDoNotShareACatalogue(t *testing.T) {
 // is visible from outside -- both callers reach the same tools when the
 // scopes are dropped -- so the decision is read directly.
 func TestSDKIsToldWhatTheCallerWasGranted(t *testing.T) {
+	t.Parallel()
 	req := fosite.NewAccessRequest(&fosite.DefaultSession{})
 	req.GrantScope("mcp:read")
 

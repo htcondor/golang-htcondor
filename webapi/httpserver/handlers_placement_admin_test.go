@@ -92,6 +92,7 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder, v any) {
 }
 
 func TestPlacementAdminRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, _, user := newPlacementTestServer(t, fake)
 	for _, tc := range []struct{ method, path string }{
@@ -116,6 +117,7 @@ func TestPlacementAdminRequiresAdmin(t *testing.T) {
 }
 
 func TestPlacementAdminRequiresAPIVersion2(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	fake.apiVersion = 1
 	server, admin, _ := newPlacementTestServer(t, fake)
@@ -146,6 +148,7 @@ func TestPlacementAdminRequiresAPIVersion2(t *testing.T) {
 }
 
 func TestPlacementAdminUnavailable(t *testing.T) {
+	t.Parallel()
 	server, admin, _ := newPlacementTestServer(t, newFakeV2())
 	server.placementdAvailable.Store(false)
 	rec := serveAdmin(t, server, admin("GET", "/api/v1/placement/admin/accounts", ""))
@@ -155,6 +158,7 @@ func TestPlacementAdminUnavailable(t *testing.T) {
 }
 
 func TestPlacementAdminList(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	exp := time.Unix(1767225600, 0)
 	fake.objects = []htcondor.PlacementObject{{
@@ -218,6 +222,7 @@ func TestPlacementAdminList(t *testing.T) {
 }
 
 func TestPlacementAdminGet(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -242,6 +247,7 @@ func TestPlacementAdminGet(t *testing.T) {
 }
 
 func TestPlacementAdminCreate(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -308,6 +314,7 @@ func TestPlacementAdminCreate(t *testing.T) {
 }
 
 func TestPlacementAdminUpdate(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -343,6 +350,7 @@ func TestPlacementAdminUpdate(t *testing.T) {
 }
 
 func TestPlacementAdminDeleteAndAdopt(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -386,6 +394,7 @@ func TestPlacementAdminDeleteAndAdopt(t *testing.T) {
 }
 
 func TestPlacementAdminBatch(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -428,6 +437,7 @@ func TestPlacementAdminBatch(t *testing.T) {
 // and duplicate 409; invalid argument and unknown type 400. The hints are
 // what a UI acts on.
 func TestPlacementAdminErrorMapping(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		code            int
 		status          int
@@ -480,6 +490,7 @@ func TestPlacementAdminErrorMapping(t *testing.T) {
 }
 
 func TestPlacementAdminMapfileStatus(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	fake.objects = []htcondor.PlacementObject{{Type: "MapfileStatus", MapfileStatus: &htcondor.PlacementMapfileStatus{
 		LoadTime:    time.Unix(1760000000, 0),
@@ -506,6 +517,7 @@ func TestPlacementAdminMapfileStatus(t *testing.T) {
 }
 
 func TestPlacementAdminIsDocumented(t *testing.T) {
+	t.Parallel()
 	var doc struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
@@ -536,6 +548,7 @@ func TestPlacementAdminIsDocumented(t *testing.T) {
 }
 
 func TestPlacementAdminBatchSelectsIdentityByIdentity(t *testing.T) {
+	t.Parallel()
 	fake := newFakeV2()
 	server, admin, _ := newPlacementTestServer(t, fake)
 	rec := serveAdmin(t, server, admin("POST", "/api/v1/placement/admin/batch",

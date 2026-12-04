@@ -102,6 +102,7 @@ func (x *awayFixture) pendingSubmits(t *testing.T, key string) []siteagent.JobSu
 // releasing puts a job back as it was; the agent's return puts back
 // the rest.
 func TestSiteAgentAwayHolds(t *testing.T) { //nolint:gocyclo // one outage, step by step
+	t.Parallel()
 	x := newAwayFixture(t, nil)
 	h := x.f.server.Handler
 	ctx := t.Context()
@@ -216,6 +217,7 @@ func TestSiteAgentAwayHolds(t *testing.T) { //nolint:gocyclo // one outage, step
 // Removing a job held while its agent was away cancels its batch job
 // when the agent returns, rather than leaving it running unwatched.
 func TestSiteAgentAwayCancel(t *testing.T) {
+	t.Parallel()
 	x := newAwayFixture(t, nil)
 	h := x.f.server.Handler
 	now := time.Now()
@@ -252,6 +254,7 @@ func TestSiteAgentAwayCancel(t *testing.T) {
 // and cannot update counts as away: its jobs are held saying why, its
 // error shows on the cluster, and its sessions lift nothing.
 func TestSiteAgentAwayCannotUpdate(t *testing.T) {
+	t.Parallel()
 	x := newAwayFixture(t, func(c *SiteAgentConfig) { c.HoldAfter = time.Hour })
 	h := x.f.server.Handler
 	ctx := t.Context()
@@ -302,6 +305,7 @@ func TestSiteAgentAwayCannotUpdate(t *testing.T) {
 
 // The session's settings carry the cache limit and the input limit.
 func TestSiteAgentSessionSettings(t *testing.T) {
+	t.Parallel()
 	f := newSiteAgentFixture(t, func(c *SiteAgentConfig) {
 		c.CacheLimit = 512 << 20
 		c.MaxInputBytes = 100 << 20
@@ -316,6 +320,7 @@ func TestSiteAgentSessionSettings(t *testing.T) {
 }
 
 func TestSiteAwaySweepEvery(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[time.Duration]time.Duration{
 		24 * time.Hour: 10 * time.Minute, time.Hour: 75 * time.Second, time.Minute: 10 * time.Second,
 	} {

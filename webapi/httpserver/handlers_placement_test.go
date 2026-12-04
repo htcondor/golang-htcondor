@@ -92,6 +92,7 @@ func newPlacementTestServer(t *testing.T, fake htcondor.PlacementdClient) (*Serv
 }
 
 func TestPlacementUsersEndpoint(t *testing.T) {
+	t.Parallel()
 	tokenExp := time.Now().Add(6 * time.Hour).Truncate(time.Second)
 	fake := &fakePlacementd{users: []htcondor.PlacementUser{
 		{
@@ -142,6 +143,7 @@ func TestPlacementUsersEndpoint(t *testing.T) {
 }
 
 func TestPlacementTokensEndpoint(t *testing.T) {
+	t.Parallel()
 	past := time.Now().Add(-time.Hour).Truncate(time.Second)
 	future := time.Now().Add(time.Hour).Truncate(time.Second)
 	fake := &fakePlacementd{tokens: []htcondor.PlacementToken{
@@ -185,6 +187,7 @@ func TestPlacementTokensEndpoint(t *testing.T) {
 // valid_only is opt-in: anything that is not an affirmative value leaves
 // expired tokens in the result.
 func TestPlacementTokensValidOnlyParsing(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"true": true, "TRUE": true, "1": true, "yes": true,
 		"false": false, "0": false, "": false, "banana": false,
@@ -204,6 +207,7 @@ func TestPlacementTokensValidOnlyParsing(t *testing.T) {
 }
 
 func TestPlacementLoginEndpoint(t *testing.T) {
+	t.Parallel()
 	fake := &fakePlacementd{}
 	server, admin, _ := newPlacementTestServer(t, fake)
 
@@ -234,6 +238,7 @@ func TestPlacementLoginEndpoint(t *testing.T) {
 }
 
 func TestPlacementLoginRequiresUsername(t *testing.T) {
+	t.Parallel()
 	server, admin, _ := newPlacementTestServer(t, &fakePlacementd{})
 	rec := httptest.NewRecorder()
 	server.handlePlacementPath(rec, admin("POST", "/api/v1/placement/login", `{"project":"Chem101"}`))
@@ -246,6 +251,7 @@ func TestPlacementLoginRequiresUsername(t *testing.T) {
 // the AP's own identity, so a non-admin session reaching any placement
 // endpoint would be able to mint a token for any mapped identity.
 func TestPlacementEndpointsRequireAdmin(t *testing.T) {
+	t.Parallel()
 	fake := &fakePlacementd{}
 	server, _, nonAdmin := newPlacementTestServer(t, fake)
 
@@ -281,6 +287,7 @@ func TestPlacementEndpointsRequireAdmin(t *testing.T) {
 
 // An unauthenticated caller gets 401, not 403: they may simply need to sign in.
 func TestPlacementEndpointsRequireSession(t *testing.T) {
+	t.Parallel()
 	server, _, _ := newPlacementTestServer(t, &fakePlacementd{})
 	rec := httptest.NewRecorder()
 	server.handlePlacementPath(rec,
@@ -293,6 +300,7 @@ func TestPlacementEndpointsRequireSession(t *testing.T) {
 // With no placementd the endpoints must say so rather than 500, and status
 // must still answer — that is what a UI asks before deciding to show the page.
 func TestPlacementUnavailable(t *testing.T) {
+	t.Parallel()
 	server, admin, _ := newPlacementTestServer(t, &fakePlacementd{})
 	// Simulate discovery having found nothing.
 	server.placementd = nil
@@ -322,6 +330,7 @@ func TestPlacementUnavailable(t *testing.T) {
 }
 
 func TestPlacementUnknownPath(t *testing.T) {
+	t.Parallel()
 	server, admin, _ := newPlacementTestServer(t, &fakePlacementd{})
 	rec := httptest.NewRecorder()
 	server.handlePlacementPath(rec, admin("GET", "/api/v1/placement/nope", ""))
@@ -333,6 +342,7 @@ func TestPlacementUnknownPath(t *testing.T) {
 // The daemon's policy refusals must reach the caller as an actionable status,
 // not as a generic upstream failure.
 func TestPlacementErrorStatusMapping(t *testing.T) {
+	t.Parallel()
 	cases := map[int]int{
 		htcondor.PlacementErrMissingUserName:         http.StatusBadRequest,
 		htcondor.PlacementErrUserNotAuthorized:       http.StatusForbidden,
@@ -354,6 +364,7 @@ func TestPlacementErrorStatusMapping(t *testing.T) {
 }
 
 func TestPlacementLoginDaemonRefusal(t *testing.T) {
+	t.Parallel()
 	fake := &fakePlacementd{err: &htcondor.PlacementError{
 		Code:    htcondor.PlacementErrProjectNotAuthorized,
 		Message: "User not authorized for project",
@@ -377,6 +388,7 @@ func TestPlacementLoginDaemonRefusal(t *testing.T) {
 // placement calls said otherwise, each one was refused there for having no
 // caller credential and never reached the placementd.
 func TestPlacementCallsUseTheDaemonCredential(t *testing.T) {
+	t.Parallel()
 	server, admin, _ := newPlacementTestServer(t, htcondor.NewPlacementd("<127.0.0.1:1>"))
 	server.placementdAvailable.Store(true)
 	server.setupRoutes()

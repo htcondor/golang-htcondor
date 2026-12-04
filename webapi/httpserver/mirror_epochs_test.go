@@ -153,6 +153,7 @@ var epochPaths = []string{
 // ads are the schedd's own -- the same records, in the same order, with
 // the same attributes -- for an owner and for an administrator.
 func TestEpochsFromAFreshMirrorAreTheSchedds(t *testing.T) {
+	t.Parallel()
 	want := epochFixture(t, false, fakemirror.Options{})
 	got := epochFixture(t, true, fakemirror.Options{})
 	callers := []struct {
@@ -191,6 +192,7 @@ func TestEpochsFromAFreshMirrorAreTheSchedds(t *testing.T) {
 // from the mirror, though the mirror holds them, whatever the constraint
 // asks for; an administrator sees both owners'.
 func TestEpochsFromTheMirrorAreConfined(t *testing.T) {
+	t.Parallel()
 	f := epochFixture(t, true, fakemirror.Options{})
 	for _, c := range []string{"ClusterId >= 100", "Owner == \"bob\"", "true) || (true"} {
 		path := "/api/v1/jobs/epochs?owned_by_me=false&projection=Marker,Owner&constraint=" + url.QueryEscape(c)
@@ -222,6 +224,7 @@ func TestEpochsFromTheMirrorAreConfined(t *testing.T) {
 // needs the schedd's scan semantics or more records than the mirror
 // returns, or the schedd has not accepted the caller -- is the schedd's.
 func TestEpochsFallBackToTheSchedd(t *testing.T) {
+	t.Parallel()
 	base := "/api/v1/jobs/epochs?projection=Marker&constraint=" + url.QueryEscape("ClusterId >= 100")
 	for _, c := range []struct {
 		name   string

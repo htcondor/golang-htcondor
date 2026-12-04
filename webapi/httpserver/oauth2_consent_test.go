@@ -76,6 +76,7 @@ func setupTestOAuth2Server(t *testing.T) (*Server, *OAuth2Provider, string, cont
 }
 
 func TestOAuth2ConsentPage_GetConsentPage(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, clientID, ctx := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -175,6 +176,7 @@ func TestOAuth2ConsentPage_GetConsentPage(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_ApproveConsent(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, clientID, ctx := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -249,6 +251,7 @@ func TestOAuth2ConsentPage_ApproveConsent(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_DenyConsent(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, clientID, ctx := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -320,6 +323,7 @@ func TestOAuth2ConsentPage_DenyConsent(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_InvalidState(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, _, _ := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -350,6 +354,7 @@ func TestOAuth2ConsentPage_InvalidState(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_MissingState(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, _, _ := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -380,6 +385,7 @@ func TestOAuth2ConsentPage_MissingState(t *testing.T) {
 }
 
 func TestGetScopeDescription(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		scope       string
 		description string
@@ -425,6 +431,7 @@ func TestGetScopeDescription(t *testing.T) {
 }
 
 func TestGetScopesForGroups(t *testing.T) {
+	t.Parallel()
 	requested := []string{"openid", "profile", "email", "mcp:read", "mcp:write"}
 
 	tests := []struct {
@@ -503,6 +510,7 @@ func TestGetScopesForGroups(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_ScopeFiltering(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, clientID, ctx := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {
@@ -617,6 +625,7 @@ func TestOAuth2ConsentPage_ScopeFiltering(t *testing.T) {
 }
 
 func TestOAuth2ConsentPage_SessionGroupsPassedToStateStore(t *testing.T) {
+	t.Parallel()
 	// Test that groups stored in a session are passed through to the consent flow
 	server, oauth2Provider, _, _ := setupTestOAuth2Server(t)
 	defer func() {
@@ -653,6 +662,7 @@ func TestOAuth2ConsentPage_SessionGroupsPassedToStateStore(t *testing.T) {
 // it. The id stays on the page -- an administrator needs it when one name
 // has been used twice -- but it is no longer the only identification.
 func TestConsentPageNamesTheApplication(t *testing.T) {
+	t.Parallel()
 	server, oauth2Provider, _, _ := setupTestOAuth2Server(t)
 	defer func() {
 		if err := oauth2Provider.Close(); err != nil {

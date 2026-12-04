@@ -35,6 +35,7 @@ func disabledOn(aps ...string) *multiAPOracle {
 // to it for them -- single-job actions, sandbox reads, share URLs and
 // bulk legs -- while the other AP keeps serving them.
 func TestMultiAPDisabledUserIsRefusedPerAP(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	srv.revocationOracles = []RevocationOracle{disabledOn(ap2)}
@@ -87,6 +88,7 @@ func TestMultiAPDisabledUserIsRefusedPerAP(t *testing.T) {
 // Nothing about an AP is looked at, or recorded, for an unauthenticated
 // request.
 func TestMultiAPActionsAuthenticateFirst(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2, "ap3.example.org")
 	aps.reg.Update("ap3.example.org", func(m *apregistry.Member) {
 		m.Trust = apregistry.Trust{State: apregistry.TrustUntrusted, Reason: "trust domain secret.example"}
@@ -109,6 +111,7 @@ func TestMultiAPActionsAuthenticateFirst(t *testing.T) {
 // Only members that passed the trust probe identify callers; a request
 // routed to an AP is identified by that AP alone.
 func TestMultiAPIdentityComesFromTrustedOrRoutedAPs(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2, "ap3.example.org")
 	aps.reg.Update(ap2, func(m *apregistry.Member) { m.Trust = apregistry.Trust{State: apregistry.TrustTrusted} })
 	aps.reg.Update("ap3.example.org", func(m *apregistry.Member) { m.Trust = apregistry.Trust{State: apregistry.TrustTrusted} })

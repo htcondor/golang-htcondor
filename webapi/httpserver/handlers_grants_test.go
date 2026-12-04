@@ -96,6 +96,7 @@ func (f *grantFixture) revokeAs(t *testing.T, username, clientID string) (int, m
 // the client was never created through /api/v1/integrations and has no
 // owner, and the grant still shows up for the person it acts as.
 func TestGrantsShowAnAppTheUserNeverRegistered(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	f.issueToken(t, "oauth2_access_tokens", "self-registered", "alice", "req-1",
 		"openid mcp:read", time.Now().UTC().Add(-time.Minute))
@@ -132,6 +133,7 @@ func TestGrantsShowAnAppTheUserNeverRegistered(t *testing.T) {
 // The scoping. One client, two users, and each sees only their own hold on
 // it.
 func TestGrantsAreScopedToTheCaller(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	now := time.Now().UTC()
 	f.issueToken(t, "oauth2_access_tokens", "shared-app", "alice", "req-alice", "mcp:read", now)
@@ -151,6 +153,7 @@ func TestGrantsAreScopedToTheCaller(t *testing.T) {
 // real incident: alice withdrawing her own access to a shared client must
 // not take bob's with it.
 func TestRevokingAGrantLeavesOtherUsersAlone(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	now := time.Now().UTC()
 	f.issueToken(t, "oauth2_access_tokens", "shared-app", "alice", "req-alice", "mcp:read", now)
@@ -178,6 +181,7 @@ func TestRevokingAGrantLeavesOtherUsersAlone(t *testing.T) {
 // goes together -- and a test that only counted rows would pass while
 // leaving the refresh token live.
 func TestRevokingTakesTheRefreshTokenWithIt(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	now := time.Now().UTC()
 	f.issueToken(t, "oauth2_access_tokens", "app", "alice", "req-1", "mcp:read", now)
@@ -207,6 +211,7 @@ func TestRevokingTakesTheRefreshTokenWithIt(t *testing.T) {
 // somebody to withdraw access that is already gone and conclude the page
 // is lying when nothing changes.
 func TestGrantsLeaveOutWhatIsAlreadyDead(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	db := f.server.oauth2Provider.GetStorage().GetDB()
 	past := time.Now().UTC().Add(-2 * time.Hour)
@@ -234,6 +239,7 @@ func TestGrantsLeaveOutWhatIsAlreadyDead(t *testing.T) {
 // two need different sentences: one is theirs to delete on this page, the
 // other is somebody else's app to be shut out of.
 func TestGrantsMarkTheCallersOwnClients(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	status, created := createIntegration(t, f.server, "alice", []string{"condor-users"},
 		`{"name":"My script","redirect_uris":["http://localhost:9999/cb"]}`)
@@ -259,6 +265,7 @@ func TestGrantsMarkTheCallersOwnClients(t *testing.T) {
 // could enumerate and revoke its own siblings is a stolen token that locks
 // the owner out.
 func TestGrantsRefuseAnUnauthenticatedCaller(t *testing.T) {
+	t.Parallel()
 	f := newGrantFixture(t)
 	for _, tc := range []struct {
 		name    string
@@ -293,6 +300,7 @@ func TestGrantsRefuseAnUnauthenticatedCaller(t *testing.T) {
 // /webhooks are in the spec, so the third thing on the same page being
 // absent is a gap somebody integrating against this would hit.
 func TestGrantsAreDocumented(t *testing.T) {
+	t.Parallel()
 	var doc struct {
 		Paths      map[string]json.RawMessage `json:"paths"`
 		Components struct {
@@ -324,6 +332,7 @@ func TestGrantsAreDocumented(t *testing.T) {
 // written by an older fosite are space-separated, and dropping that path
 // would empty the column for anybody who has not re-authorized.
 func TestGrantScopesAreDecodedNotSplit(t *testing.T) {
+	t.Parallel()
 	for name, stored := range map[string]string{
 		"json":            `["openid","condor:/READ","condor:/WRITE"]`,
 		"space separated": "openid condor:/READ condor:/WRITE",

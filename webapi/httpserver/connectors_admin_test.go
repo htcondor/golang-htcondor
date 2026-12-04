@@ -66,6 +66,7 @@ func newAdminFixture(t *testing.T, groups string) *connectFixture {
 }
 
 func TestAdminConnectorsNeedsAdmin(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	// A signed-in user who is not an administrator.
 	f.h.webuiAdminGroups = newGroupSet("web-admins")
@@ -82,6 +83,7 @@ func TestAdminConnectorsNeedsAdmin(t *testing.T) {
 // difference between a change that takes effect now and one that needs
 // condor_reconfig.
 func TestAdminListingReportsProvenance(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -114,6 +116,7 @@ func TestAdminListingReportsProvenance(t *testing.T) {
 
 // The secret itself never comes back, in any form.
 func TestAdminNeverRendersTheSecret(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -150,6 +153,7 @@ func TestAdminNeverRendersTheSecret(t *testing.T) {
 // form that round-tripped an absent field as "" would wipe a working
 // connector's secret on an unrelated edit.
 func TestAdminEditWithoutASecretKeepsIt(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 	id := connectors.MustParse("site:cryoem")
@@ -184,6 +188,7 @@ func TestAdminEditWithoutASecretKeepsIt(t *testing.T) {
 // the stored row would lose, and writing one that never takes effect is
 // worse than saying no.
 func TestAdminRefusesToShadowAConfiguredConnector(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -200,6 +205,7 @@ func TestAdminRefusesToShadowAConfiguredConnector(t *testing.T) {
 }
 
 func TestAdminCannotDeleteAConfiguredConnector(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -213,6 +219,7 @@ func TestAdminCannotDeleteAConfiguredConnector(t *testing.T) {
 // Delete reports what it destroyed, so a confirmation can say it rather
 // than asking in the abstract.
 func TestAdminDeleteReportsTheCredentialsItDestroys(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 	id := connectors.MustParse("site:cryoem")
@@ -248,6 +255,7 @@ func TestAdminDeleteReportsTheCredentialsItDestroys(t *testing.T) {
 // server's own state, and an operator who cannot revoke them here has
 // to go and delete database rows by hand.
 func TestAdminCanRevokeAConfiguredConnector(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 	id := connectors.MustParse("builtin:gdrive")
@@ -276,6 +284,7 @@ func TestAdminCanRevokeAConfiguredConnector(t *testing.T) {
 // grant, so a wrong connector says so when it is configured rather than
 // at some user's first attempt.
 func TestAdminTestReportsProblems(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "")
 	c := f.admin(t)
 
@@ -299,6 +308,7 @@ func TestAdminTestReportsProblems(t *testing.T) {
 }
 
 func TestAdminTestPassesAWorkingConnector(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -318,6 +328,7 @@ func TestAdminTestPassesAWorkingConnector(t *testing.T) {
 }
 
 func TestAdminUsersListsWhoConnected(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 	id := connectors.MustParse("builtin:gdrive")
@@ -343,6 +354,7 @@ func TestAdminUsersListsWhoConnected(t *testing.T) {
 // shadowed rather than hidden: a row that silently loses is an operator
 // editing a form to no effect and finding out from a user.
 func TestAdminReportsAShadowedStoredConnector(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -383,6 +395,7 @@ func strPtr(s string) *string { return &s }
 // configuration can: the token format and whether tokens may be kept in
 // the credd, and an edit form gets the endpoints back to start from.
 func TestAdminStoresTokenFormatAndCredd(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -447,6 +460,7 @@ func TestAdminStoresTokenFormatAndCredd(t *testing.T) {
 }
 
 func TestAdminRefusesAnUnknownTokenFormat(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 
@@ -461,6 +475,7 @@ func TestAdminRefusesAnUnknownTokenFormat(t *testing.T) {
 // Direct transfer reads the token from the credd, so a connector that
 // asks for it without CREDD cannot work, and the test verb says so.
 func TestAdminTestReportsDirectWithoutCredd(t *testing.T) {
+	t.Parallel()
 	f := newAdminFixture(t, "smith_lab")
 	c := f.admin(t)
 

@@ -17,6 +17,7 @@ import (
 // separators or quoting characters, and never a name the schedd treats as
 // a super user.
 func TestAccessRequestApproveRefusesBadAccounts(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t, func(c *Config) {
 		cfg, err := config.NewFromReader(strings.NewReader("QUEUE_SUPER_USERS = root, condor, superjoe@ap.example, %wheel\n"))
 		if err != nil {
@@ -61,6 +62,7 @@ func existingAccount(srv *requestsServer, source string) {
 // choice: without it the approval is refused and shows who else is on the
 // account, and what it holds.
 func TestAccessRequestApproveExistingAccountNeedsAttach(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	existingAccount(srv, htcondor.PlacementSourceInternal)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
@@ -91,6 +93,7 @@ func TestAccessRequestApproveExistingAccountNeedsAttach(t *testing.T) {
 // An approval never changes an existing account: its grants are every
 // identity's on it, and the directory page is where they are changed.
 func TestAccessRequestApproveNeverUpdatesTheAccount(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{htcondor.PlacementSourceInternal, htcondor.PlacementSourceMapfile} {
 		t.Run(source, func(t *testing.T) {
 			srv := newRequestsServer(t)
@@ -117,6 +120,7 @@ func TestAccessRequestApproveNeverUpdatesTheAccount(t *testing.T) {
 // The account is suggested from the identity only for domains the operator
 // trusts to name people.
 func TestAccessRequestSuggestedAccountNeedsAPrefillDomain(t *testing.T) {
+	t.Parallel()
 	list := func(srv *requestsServer) map[string]string {
 		rec := srv.do(t, srv.admin(t), "GET", "/api/v1/placement/admin/requests", "")
 		var out placementAccessRequestList
@@ -148,6 +152,7 @@ func TestAccessRequestSuggestedAccountNeedsAPrefillDomain(t *testing.T) {
 // invisible characters, and the email is kept only when the provider says
 // it verified it.
 func TestPlacementSessionProfileFromTheProvider(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("n", 300)
 	s, c := newbieServer(t, map[string]any{
 		"sub": newbieSubject, "eppn": newbieIdentity,
@@ -180,6 +185,7 @@ func TestPlacementSessionProfileFromTheProvider(t *testing.T) {
 // directory, so the requester cannot withdraw it, nor another admin deny
 // it, while the change is being made.
 func TestAccessRequestApprovalHoldsTheRequest(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	newbie := srv.placementSession(t, requesterIdentity)
 	id := srv.fileRequest(t, newbie).Request.ID
@@ -223,6 +229,7 @@ func TestAccessRequestApprovalHoldsTheRequest(t *testing.T) {
 // An approval that never finished (the server stopped mid-way) does not
 // hold its request forever.
 func TestAccessRequestStaleApprovalIsReleased(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	store := srv.placementOnboard.requests
@@ -247,6 +254,7 @@ func TestAccessRequestStaleApprovalIsReleased(t *testing.T) {
 // Text from requesters may not carry bidirectional overrides or other
 // invisible formatting characters.
 func TestAccessRequestRefusesFormatCharacters(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	srv.placementOnboard.requestIdentityLimiter = NewLoginRateLimiter(1000, 1000)
 	srv.placementOnboard.requestAddressLimiter = NewLoginRateLimiter(1000, 1000)
@@ -271,6 +279,7 @@ func TestAccessRequestRefusesFormatCharacters(t *testing.T) {
 // the proxy's address; limiting by it would make every user share one
 // budget. The per-identity limit still applies.
 func TestAccessRequestAddressLimitNeedsARealAddress(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	from := func(c *http.Cookie, addr, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(context.Background(), "POST", "/api/v1/placement/me/request", strings.NewReader(body))
@@ -295,6 +304,7 @@ func TestAccessRequestAddressLimitNeedsARealAddress(t *testing.T) {
 }
 
 func TestAccessRequestApproveRefusesPastExpiry(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	for _, exp := range []string{`"2001-01-01T00:00:00Z"`, "978307200"} {
@@ -310,6 +320,7 @@ func TestAccessRequestApproveRefusesPastExpiry(t *testing.T) {
 // approval cannot create them again; they are told to ask for an
 // extension instead of filing a request nobody can approve.
 func TestAccessRequestExpiredIdentityAsksForAnExtension(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t)
 	srv.fake.users = append(srv.fake.users, htcondor.PlacementUser{
 		UserName: "lapsed@idp.example", APUserID: "lapsed@ap.example", Authorized: true,
@@ -328,6 +339,7 @@ func TestAccessRequestExpiredIdentityAsksForAnExtension(t *testing.T) {
 // Decided and withdrawn requests hold personal data; they are deleted
 // once older than the retention. Pending ones are kept.
 func TestAccessRequestRetention(t *testing.T) {
+	t.Parallel()
 	srv := newRequestsServer(t, func(c *Config) { c.PlacementRequestRetention = 48 * time.Hour })
 	store := srv.placementOnboard.requests
 	ctx := context.Background()

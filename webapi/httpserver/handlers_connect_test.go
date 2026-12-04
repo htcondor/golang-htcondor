@@ -257,6 +257,7 @@ func (f *connectFixture) get(t *testing.T, c *http.Client, path string, accept s
 // The whole reason the URL is safe to print: without a session it hands
 // out a login page, not a credential.
 func TestConnectEntryPointGivesNoCredentialWithoutASession(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 
 	resp := f.get(t, anonymous(), "/api/v1/connect/builtin:gdrive", "text/html")
@@ -282,6 +283,7 @@ func TestConnectEntryPointGivesNoCredentialWithoutASession(t *testing.T) {
 // to an HTML login page produces a 200 full of markup, which is the
 // least diagnosable failure available.
 func TestConnectRefusesANonBrowserWithAStatus(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 
 	resp := f.get(t, anonymous(), "/api/v1/connect/builtin:gdrive", "application/json")
@@ -295,6 +297,7 @@ func TestConnectRefusesANonBrowserWithAStatus(t *testing.T) {
 // --- groups -----------------------------------------------------------
 
 func TestConnectorOutsideYourGroupsIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "mallory", "other_lab")
 
@@ -309,6 +312,7 @@ func TestConnectorOutsideYourGroupsIsRefused(t *testing.T) {
 // A connector a caller may not use is not listed. Otherwise the page
 // offers a button that will refuse.
 func TestListingOmitsConnectorsYouMayNotUse(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 
 	in := f.login(t, "alice", "smith_lab")
@@ -338,6 +342,7 @@ func TestListingOmitsConnectorsYouMayNotUse(t *testing.T) {
 
 // Empty groups means nobody, not everyone.
 func TestNoGroupsConfiguredMeansNobody(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -353,6 +358,7 @@ func TestNoGroupsConfiguredMeansNobody(t *testing.T) {
 // The whole round trip: a signed-in user is sent to the provider,
 // consents, comes back, and a credential lands in the store.
 func TestWholeFlowStoresACredential(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -490,6 +496,7 @@ func (f *connectFixture) noCredentialFor(t *testing.T, who ...string) {
 // for the user who began the flow, and lands on the connectors page
 // rather than in sign-in.
 func TestCallbackCompletesWithoutTheSessionCookie(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	alice := f.login(t, "alice", "smith_lab")
 	back := f.beginAndReturn(t, alice)
@@ -517,6 +524,7 @@ func TestCallbackCompletesWithoutTheSessionCookie(t *testing.T) {
 // query string; this is what stops one produced by mallory's flow from
 // filing alice's provider account under mallory, or the reverse.
 func TestCallbackFromAnotherBrowserStoresNothing(t *testing.T) {
+	t.Parallel()
 	for name, other := range map[string]func(f *connectFixture) *http.Client{
 		"signed in as someone else": func(f *connectFixture) *http.Client {
 			return f.login(t, "mallory", "smith_lab")
@@ -545,6 +553,7 @@ func TestCallbackFromAnotherBrowserStoresNothing(t *testing.T) {
 // stops it: the grant would otherwise be stored for a user with no live
 // session, on the strength of a browser cookie alone.
 func TestCallbackAfterSignOutStoresNothing(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	alice := f.login(t, "alice", "smith_lab")
 	back := f.beginAndReturn(t, alice)
@@ -560,6 +569,7 @@ func TestCallbackAfterSignOutStoresNothing(t *testing.T) {
 }
 
 func TestProviderRefusalIsReportedNotStored(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	f.google.DenyAuthorization(true)
 	c := f.login(t, "alice", "smith_lab")
@@ -599,6 +609,7 @@ func TestProviderRefusalIsReportedNotStored(t *testing.T) {
 // redirect, and a fixed URL that is safe to print stops being safe the
 // moment a query string can steer it.
 func TestRedirectTargetCannotComeFromTheRequest(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -629,6 +640,7 @@ func TestRedirectTargetCannotComeFromTheRequest(t *testing.T) {
 // base URL, not from a caller-chosen header, because a redirect_uri
 // taken from Host is one a caller can pick.
 func TestCallbackURIIgnoresAForgedHost(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -666,6 +678,7 @@ func readBody(t *testing.T, resp *http.Response) string {
 // --- ids --------------------------------------------------------------
 
 func TestUnknownConnectorIsNotFound(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -686,6 +699,7 @@ func TestUnknownConnectorIsNotFound(t *testing.T) {
 // The connector is in the path; the user never is. A parameter naming
 // one must not be honoured, or this becomes privilege escalation.
 func TestAUserParameterIsNotHonoured(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -759,6 +773,7 @@ func (f *connectFixture) connectAs(t *testing.T, c *http.Client) {
 }
 
 func TestTokenEndpointServesAConnectedBrowser(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 	f.connectAs(t, c)
@@ -798,6 +813,7 @@ func TestTokenEndpointServesAConnectedBrowser(t *testing.T) {
 // browser tab", and the cost of being wrong the other way is handing a
 // user's Google token to whatever asked.
 func TestTokenEndpointRefusesACallerHoldingItsOwnCredential(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 	f.connectAs(t, c)
@@ -827,6 +843,7 @@ func TestTokenEndpointRefusesACallerHoldingItsOwnCredential(t *testing.T) {
 }
 
 func TestTokenEndpointRefusesWithoutASession(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	resp := f.get(t, anonymous(), "/api/v1/connect/builtin:gdrive/token", "application/json")
 	defer func() { _ = resp.Body.Close() }()
@@ -836,6 +853,7 @@ func TestTokenEndpointRefusesWithoutASession(t *testing.T) {
 }
 
 func TestTokenEndpointRefusesOutsideYourGroups(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "mallory", "other_lab")
 	resp := f.get(t, c, "/api/v1/connect/builtin:gdrive/token", "application/json")
@@ -848,6 +866,7 @@ func TestTokenEndpointRefusesOutsideYourGroups(t *testing.T) {
 // Not connected is an ordinary state, and the answer says where to go
 // rather than being an error the page has to interpret.
 func TestTokenEndpointTellsAnUnconnectedCallerWhereToGo(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 
@@ -873,6 +892,7 @@ func TestTokenEndpointTellsAnUnconnectedCallerWhereToGo(t *testing.T) {
 // LEFT ALONE: a lapse is often temporary, and destroying the token
 // forces a consent screen for what may be an afternoon's change.
 func TestTokenEndpointReportsARevokedGrantWithoutDestroyingIt(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 	f.connectAs(t, c)
@@ -908,6 +928,7 @@ func TestTokenEndpointReportsARevokedGrantWithoutDestroyingIt(t *testing.T) {
 // Issuing a token counts as use, which is what lets a connector report
 // whether anyone uses it and warn a user before a job holds.
 func TestIssuingATokenRecordsUse(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 	f.connectAs(t, c)
@@ -934,6 +955,7 @@ func TestIssuingATokenRecordsUse(t *testing.T) {
 
 // One user's token is never served to another.
 func TestTokenEndpointNeverCrossesUsers(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	alice := f.login(t, "alice", "smith_lab")
 	bob := f.login(t, "bob", "smith_lab")
@@ -963,6 +985,7 @@ func TestTokenEndpointNeverCrossesUsers(t *testing.T) {
 // connectorToken is built to refuse -- a program presenting a token to
 // collect somebody's third-party credential.
 func TestConnectRoutesAreDocumented(t *testing.T) {
+	t.Parallel()
 	var doc struct {
 		Components struct {
 			SecuritySchemes map[string]json.RawMessage `json:"securitySchemes"`
@@ -1033,6 +1056,7 @@ func TestConnectRoutesAreDocumented(t *testing.T) {
 //
 // Deliberately a fixed path: see TestRedirectTargetCannotComeFromTheRequest.
 func TestASuccessfulCallbackLandsOnTheConnectorsPage(t *testing.T) {
+	t.Parallel()
 	f := newConnectFixture(t, "smith_lab")
 	c := f.login(t, "alice", "smith_lab")
 

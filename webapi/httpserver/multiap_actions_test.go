@@ -119,6 +119,7 @@ var singleJobActions = []struct{ method, sub, body string }{
 // Every single-job action on 1.0@ap2 reaches ap2's schedd and never
 // ap1's -- though both have a 1.0, and alice owns both.
 func TestMultiAPActionsRouteToTheJobsAP(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 
@@ -149,6 +150,7 @@ func TestMultiAPActionsRouteToTheJobsAP(t *testing.T) {
 // A mutation naming only cluster.proc is a 400 that names the caller's
 // candidates, and reaches no schedd.
 func TestMultiAPActionsRefuseBareIDs(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	before := aps.counts()
@@ -183,6 +185,7 @@ func TestMultiAPActionsRefuseBareIDs(t *testing.T) {
 // An unknown, absent or untrusted AP is its own error, and fails fast:
 // no connection is attempted.
 func TestMultiAPActionsOnUnusableAPs(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2, "ap3.example.org")
 	aps.reg.Update(ap2, func(m *apregistry.Member) { m.Present = false })
 	aps.reg.Update("ap3.example.org", func(m *apregistry.Member) {
@@ -218,6 +221,7 @@ func TestMultiAPActionsOnUnusableAPs(t *testing.T) {
 // scheddFor answers from the routed AP only, and refuses a context that
 // carries no caller credential rather than act as this daemon.
 func TestScheddForFailsClosed(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	m, _ := aps.reg.Get(ap2)
@@ -246,6 +250,7 @@ func TestScheddForFailsClosed(t *testing.T) {
 // policy, is a queue superuser on ap1 only. She sees and acts on other
 // users' jobs on ap1, and only her own on ap2.
 func TestMultiAPSuperuserIsPerAP(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, map[string][]string{ap1: {"alice@d"}})
 	sid, _, err := srv.sessionStore.Create("alice", []string{"admins"})
@@ -291,6 +296,7 @@ func TestMultiAPSuperuserIsPerAP(t *testing.T) {
 // Two APs, the same cluster.proc, the same caller: every cache keyed on
 // a job keeps them apart.
 func TestMultiAPStateIsKeyedByAP(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	sec, err := htcondor.NewClientSecurityConfigWithConfig(context.Background(), nil, "x.y.z", "", 0, "CLIENT", nil)
@@ -355,6 +361,7 @@ func jobsshKeyNoAP(k jobssh.Key) jobssh.Key {
 // registry: a new address is used, and an AP that left the collector or
 // failed its trust probe is no longer reached.
 func TestScheddForFollowsTheRegistry(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	stale, _ := aps.reg.Get(ap2)
@@ -385,6 +392,7 @@ func TestScheddForFollowsTheRegistry(t *testing.T) {
 // An interactive terminal's disconnect removes its job on the AP the
 // terminal was routed to, never on another, and never as this daemon.
 func TestMultiAPDisconnectRemovesOnTheRoutedAP(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	sec, err := htcondor.NewClientSecurityConfigWithConfig(context.Background(), nil, "e30.e30.c2ln", "", 0, "CLIENT", nil)
@@ -417,6 +425,7 @@ func TestMultiAPDisconnectRemovesOnTheRoutedAP(t *testing.T) {
 // A proc-less id ("1@ap") is a whole cluster for an input upload, as a
 // bare cluster is in single-AP mode, and invalid everywhere else.
 func TestMultiAPProcLessIDs(t *testing.T) {
+	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
 	before := aps.counts()
