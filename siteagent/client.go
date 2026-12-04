@@ -339,6 +339,34 @@ func (c *Client) Session(ctx context.Context, req SessionRequest) (*SessionRespo
 	return &resp, nil
 }
 
+// Manifest reads the builds the server offers (no credential needed).
+func (c *Client) Manifest(ctx context.Context) (*Manifest, error) {
+	var m Manifest
+	err := c.sendRetrying(ctx, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+PathManifest, nil)
+	}, &m)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// DownloadBuild starts the download of platform's build ("linux-amd64")
+// and returns its body, unread. No credential is needed; the caller
+// checks the bytes against the manifest.
+func (c *Client) DownloadBuild(ctx context.Context, platform string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.BaseURL+PathDownload+"?platform="+url.QueryEscape(platform), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := doStream(c.httpClient(), c.UserAgent, req)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
 // PostProbe sends a probe report.
 func (c *Client) PostProbe(ctx context.Context, report ProbeReport) error {
 	return c.agentCall(ctx, PathAgentProbe, report, MaxProbeReportBytes, nil)

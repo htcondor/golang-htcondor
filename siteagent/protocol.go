@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -205,7 +206,16 @@ type SessionRequest struct {
 	// server's lease is held by one session at a time.
 	SessionID string   `json:"session_id"`
 	Platform  Platform `json:"platform"`
+	// UpdateError says why an agent older than the server's minimum
+	// version could not update itself (no build for its platform, a
+	// directory it cannot write, a failed download), so its user sees
+	// it on the cluster. At most MaxUpdateErrorBytes; empty once it
+	// has updated or no longer needs to.
+	UpdateError string `json:"update_error,omitempty"`
 }
+
+// MaxUpdateErrorBytes bounds SessionRequest.UpdateError.
+const MaxUpdateErrorBytes = 1024
 
 // SessionResponse is the server's answer: whose agent this is, how long
 // the lease lasts, and the settings to run with.
@@ -229,7 +239,18 @@ type Settings struct {
 	ClaimWaitSeconds int `json:"claim_wait_seconds"`
 	// ProbeRequested asks for a fresh probe report.
 	ProbeRequested bool `json:"probe_requested,omitempty"`
+	// CacheLimitBytes, when positive, lowers the agent's input cache
+	// limit to this many bytes on disk. It never raises it.
+	CacheLimitBytes int64 `json:"cache_limit_bytes,omitempty"`
+	// MaxInputBytes is the largest input file the server relays, and
+	// so the largest the agent fetches from a URL. Zero leaves the
+	// agent's own default (DefaultMaxInputBytes).
+	MaxInputBytes int64 `json:"max_input_bytes,omitempty"`
 }
+
+// DefaultMaxInputBytes is the largest URL input an agent fetches when
+// the server does not say (the server's own default limit).
+const DefaultMaxInputBytes = 1 << 30
 
 // SessionConflict is the body of a 409 answer to a session request:
 // another agent holds the cluster's lease.
@@ -293,6 +314,9 @@ type AgentStatus struct {
 	Host    string `json:"host,omitempty"`
 	User    string `json:"user,omitempty"`
 	Version string `json:"version,omitempty"`
+	// UpdateError is why the agent, older than the server's minimum
+	// version, could not update itself. It does no work until it does.
+	UpdateError string `json:"update_error,omitempty"`
 }
 
 // Cluster is the user's view of one of their clusters.
@@ -366,6 +390,54 @@ type Error struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`
 	Code    int    `json:"code"`
+}
+
+// VersionAtLeast compares dotted numeric versions ("1.2.10"), ignoring
+// a leading "v" and anything after a "-" or "+". An empty minimum
+// accepts anything; a version that is not numeric is older than any
+// minimum, so a development build is accepted only where no minimum is
+// set.
+func VersionAtLeast(have, minimum string) bool {
+	if minimum == "" {
+		return true
+	}
+	h, okH := parseVersion(have)
+	m, okM := parseVersion(minimum)
+	if !okM {
+		return true
+	}
+	if !okH {
+		return false
+	}
+	for i := 0; i < max(len(h), len(m)); i++ {
+		var a, b int
+		if i < len(h) {
+			a = h[i]
+		}
+		if i < len(m) {
+			b = m[i]
+		}
+		if a != b {
+			return a > b
+		}
+	}
+	return true
+}
+
+func parseVersion(v string) ([]int, bool) {
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	var out []int
+	for _, p := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return out, len(out) > 0
 }
 
 func contains(list []string, s string) bool {
