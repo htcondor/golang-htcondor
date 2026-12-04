@@ -695,3 +695,28 @@ func TestSiteAgentInstallScript(t *testing.T) {
 		t.Fatalf("a mismatched build: %v\n%s", err, out)
 	}
 }
+
+// TestSiteAgentsRefusePlacementdAccounts: a placementd account named like
+// a local user shares that user's Owner, under which clusters are filed;
+// it is refused rather than shown, or allowed to approve into, alice's.
+func TestSiteAgentsRefusePlacementdAccounts(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	f.enroll(t, "login1.example")
+	sid := placementdSession(t, f.server, "alice@remote.example")
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, siteagent.PathClusters},
+		{http.MethodGet, siteagent.PathClusters + "/anvil"},
+		{http.MethodDelete, siteagent.PathClusters + "/anvil"},
+	} {
+		req, _ := http.NewRequestWithContext(t.Context(), c.method, f.ts.URL+c.path, nil)
+		req.Header.Set("Origin", f.ts.URL)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
+		status, body := f.do(t, req)
+		if status != http.StatusForbidden || !strings.Contains(string(body), "placementd") {
+			t.Errorf("%s %s as a placementd account: %d %s", c.method, c.path, status, body)
+		}
+	}
+	if status, body := f.asUser(t, "alice", http.MethodGet, siteagent.PathClusters+"/anvil", nil); status != http.StatusOK {
+		t.Fatalf("alice's own cluster after the refusals: %d %s", status, body)
+	}
+}
