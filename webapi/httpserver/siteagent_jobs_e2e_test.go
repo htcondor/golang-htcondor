@@ -26,6 +26,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,9 @@ type jobsE2E struct {
 	logs    *lockedBuffer
 	store   *agent.CredStore
 	jobsDir string
-	gahp    *siteagent.UserClient
+	// cacheDir is the agents' input cache: login nodes share $HOME.
+	cacheDir string
+	gahp     *siteagent.UserClient
 
 	// files are the GAHP's manifests: what it will send for each
 	// input, by job key.
@@ -94,11 +97,12 @@ func newJobsE2E(t *testing.T, mutate func(*SiteAgentConfig)) *jobsE2E {
 	})
 	return &jobsE2E{
 		f: f, slurm: newFakeSlurm(t), logs: &lockedBuffer{},
-		store:   &agent.CredStore{Path: filepath.Join(t.TempDir(), "credentials.json")},
-		jobsDir: filepath.Join(t.TempDir(), "jobs"),
-		gahp:    gahp,
-		files:   map[string][][]byte{},
-		sent:    map[string]int{},
+		store:    &agent.CredStore{Path: filepath.Join(t.TempDir(), "credentials.json")},
+		jobsDir:  filepath.Join(t.TempDir(), "jobs"),
+		cacheDir: filepath.Join(t.TempDir(), "cache"),
+		gahp:     gahp,
+		files:    map[string][][]byte{},
+		sent:     map[string]int{},
 	}
 }
 
@@ -123,6 +127,7 @@ func (e *jobsE2E) agentConfig(t *testing.T, host string) agent.Config {
 		SlurmRunner: e.slurm,
 		Limiter:     agent.NewTestingLimiter(fastLimits()),
 		JobsDir:     e.jobsDir,
+		CacheDir:    e.cacheDir,
 		StateDir:    t.TempDir(),
 		Logger:      slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
@@ -395,6 +400,60 @@ func TestSiteAgentJobsEndToEnd(t *testing.T) { //nolint:gocyclo // one story, st
 		}
 	})
 
+	t.Run("cache and URL inputs", func(t *testing.T) {
+		var mu sync.Mutex
+		var agents []string
+		web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			agents = append(agents, r.UserAgent())
+			mu.Unlock()
+			_, _ = io.WriteString(w, "from the web\n")
+		}))
+		defer web.Close()
+		data := bytes.Repeat([]byte("a large reference file, the same for both jobs\n"), 2000)
+		for i, key := range []string{"cache-first", "cache-second"} {
+			inputs := []siteagent.InputFile{{Name: "data.txt"}}
+			contents := [][]byte{data}
+			command := "sh -c 'wc -l < data.txt > count.txt'"
+			if i == 1 {
+				// The second job also has a URL input, which the agent
+				// fetches itself.
+				inputs = append(inputs, siteagent.InputFile{Name: "web.txt", URL: web.URL + "/web.txt"})
+				contents = append(contents, nil)
+				command = "sh -c 'wc -l < data.txt > count.txt; cp web.txt copy.txt'"
+			}
+			desc := e.describe(key, wrapperFor(command), inputs[:1], contents[:1],
+				siteagent.OutputSpec{NewFiles: true}, siteagent.BatchDirectives{})
+			desc.Inputs = inputs
+			if _, err := e.gahp.CreateJob(ctx, "anvil", key, desc, 30*time.Second); err != nil {
+				t.Fatalf("create %s: %v", key, err)
+			}
+			v := e.waitFor(ctx, t, key, "finished", inState(siteagent.JobFinished))
+			got := e.fetchOutputs(ctx, t, v)
+			if strings.TrimSpace(got["count.txt"]) != "2000" {
+				t.Fatalf("%s outputs: %q", key, got)
+			}
+			if i == 1 && got["copy.txt"] != "from the web\n" {
+				t.Fatalf("the URL input: %q", got)
+			}
+			e.waitFor(ctx, t, key, "completed", inState(siteagent.JobCompleted))
+		}
+		e.mu.Lock()
+		first, second := e.sent["cache-first"], e.sent["cache-second"]
+		e.mu.Unlock()
+		if first != 1 || second != 0 {
+			t.Fatalf("inputs sent: %d for the first job, %d for the second; the second's comes from the cache", first, second)
+		}
+		if !strings.Contains(e.logs.String(), "input taken from the cache") {
+			t.Fatalf("no cache hit logged:\n%s", e.logs.String())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(agents) != 1 || !strings.HasPrefix(agents[0], "htcondor-site-agent/") {
+			t.Fatalf("URL requests: %q", agents)
+		}
+	})
+
 	t.Run("walltime", func(t *testing.T) {
 		desc := e.describe("too-slow-01", wrapperFor("sleep 30"), nil, nil,
 			siteagent.OutputSpec{Stdout: "_condor_stdout"},
@@ -461,8 +520,8 @@ func TestSiteAgentJobsEndToEnd(t *testing.T) { //nolint:gocyclo // one story, st
 		}
 	})
 
-	if e.slurm.callsOf("sbatch") != 4 {
-		t.Errorf("sbatch ran %d times for 4 jobs", e.slurm.callsOf("sbatch"))
+	if e.slurm.callsOf("sbatch") != 6 {
+		t.Errorf("sbatch ran %d times for 6 jobs", e.slurm.callsOf("sbatch"))
 	}
 	if strings.Contains(e.logs.String(), "eyJ") {
 		t.Error("the agent logged something token-shaped")
