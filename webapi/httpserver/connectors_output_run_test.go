@@ -218,7 +218,9 @@ func sweepStartHandler(t *testing.T) (*Handler, func() string) {
 // openTestAppDB is a migrated application database.
 func openTestAppDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	seedMigratedAppDB(dbPath)
+	db, err := appdb.Open(dbPath)
 	if err != nil {
 		t.Fatalf("appdb.Open: %v", err)
 	}

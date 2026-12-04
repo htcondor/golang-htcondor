@@ -121,7 +121,9 @@ func newConnectFixtureOpts(t *testing.T, groups string, picker bool) *connectFix
 func newConnectFixtureFull(t *testing.T, groups string, picker, enabled bool) *connectFixture {
 	t.Helper()
 
-	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	seedMigratedAppDB(dbPath)
+	db, err := appdb.Open(dbPath)
 	if err != nil {
 		t.Fatalf("appdb.Open: %v", err)
 	}

@@ -148,7 +148,9 @@ const taccService = "webapi-site-tacc"
 // HTTP_API_CONNECTOR_SITE_TACC_ settings, as "NAME = value".
 func newCreddFixture(t *testing.T, groups string, settings ...string) *creddFixture {
 	t.Helper()
-	db, err := appdb.Open(filepath.Join(t.TempDir(), "app.db"))
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	seedMigratedAppDB(dbPath)
+	db, err := appdb.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,6 +68,11 @@ func readsCreddField(line string) bool {
 	if strings.HasPrefix(line, "//") {
 		return false
 	}
+	// The expression needs this literal; checking for it first skips
+	// running it over every line of the package.
+	if !strings.Contains(line, ".credd") {
+		return false
+	}
 	for _, loc := range creddFieldUse.FindAllStringIndex(line, -1) {
 		if loc[1] < len(line) && line[loc[1]] == '(' {
 			continue // a call, not a field
