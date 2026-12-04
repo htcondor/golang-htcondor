@@ -76,6 +76,7 @@ import {
   chooseFiles,
   fetchPickers,
   fileReference,
+  isPublicPicker,
   partitionPicked,
   type Picker,
 } from '@/lib/picker';
@@ -3288,8 +3289,13 @@ function DriveSource({
         setConnect({ url: out.connectUrl, label: providerNames[p.provider] ?? p.name });
         return;
       }
-      const { usable, rejected } = partitionPicked(out.files);
-      setRefused(rejected.map((r) => ({ name: r.file.name, problem: r.problem })));
+      const { usable, rejected } = partitionPicked(out.files, p);
+      setRefused(
+        rejected.map((r) => ({
+          name: isPublicPicker(p) ? r.file.id : r.file.name,
+          problem: r.problem,
+        })),
+      );
       // Picking the same file twice would make two jobs reading one
       // file, which is never what the second pick meant.
       const have = new Set(files.map((f) => f.reference));
@@ -3448,7 +3454,9 @@ function SheetSource({
     };
   }, []);
 
-  const picker = pickers?.find((p) => p.provider === 'gdrive') ?? pickers?.[0] ?? null;
+  // A spreadsheet comes from a connected account, never a public chooser.
+  const accountPickers = pickers?.filter((p) => !isPublicPicker(p));
+  const picker = accountPickers?.find((p) => p.provider === 'gdrive') ?? accountPickers?.[0] ?? null;
 
   async function pick() {
     if (!picker) return;
@@ -4131,7 +4139,9 @@ function OutputSheetPicker({
     };
   }, []);
 
-  const picker = pickers?.find((p) => p.provider === 'gdrive') ?? pickers?.[0] ?? null;
+  // A spreadsheet comes from a connected account, never a public chooser.
+  const accountPickers = pickers?.filter((p) => !isPublicPicker(p));
+  const picker = accountPickers?.find((p) => p.provider === 'gdrive') ?? accountPickers?.[0] ?? null;
   const nameProblem = checkResultFileName(jobFile);
 
   // The tab is chosen separately from the file, and a chosen tab plus a
