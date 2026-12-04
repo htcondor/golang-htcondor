@@ -16,6 +16,7 @@ export function JobRelated({
   cluster,
   batchID,
   archived,
+  schedd,
   onSimilar,
 }: {
   jobID: string;
@@ -25,26 +26,35 @@ export function JobRelated({
   // resolves to the same batch.
   batchID?: number;
   archived: boolean;
-  // Opens and scrolls to the page's similar-jobs section.
-  onSimilar: () => void;
+  // The job's access point, in multi-AP mode.
+  schedd?: string;
+  // Opens and scrolls to the page's similar-jobs section; without it
+  // the row offers no similar jobs.
+  onSimilar?: () => void;
 }) {
+  // Batch pages serve a single access point; a multi-AP job id
+  // (cluster.proc@schedd) lists its cluster on its access point instead.
+  const multiAP = schedd !== undefined || jobID.includes('@');
   const { data: session } = useQuery({ queryKey: ['session'], queryFn: api.auth.me });
   // The workflow link is only offered when there is a workflow with
-  // finished jobs to show; any failure to find it hides it.
+  // finished jobs to show; any failure to find it hides it. A multi-AP
+  // server does not serve /utilization/for-job.
   const { data: workflow } = useQuery({
     queryKey: ['utilization-for-job', jobID],
     queryFn: () => api.jobs.utilizationWorkflow(jobID),
+    enabled: !multiAP,
     retry: false,
     staleTime: 300_000,
   });
   const utilHref = utilizationHrefForJob(workflow, session?.username);
   const linkCls = 'text-brand-700 hover:underline';
-  // Batch pages serve a single access point; a multi-AP job id
-  // (cluster.proc@schedd) lists its cluster instead.
-  const multiAP = jobID.includes('@');
   const batch = multiAP ? cluster : (batchID ?? cluster);
   const batchLink =
-    batch === undefined ? undefined : multiAP ? batchHref(batch, archived) : batchPagePath({ batchID: batch });
+    batch === undefined
+      ? undefined
+      : multiAP
+        ? batchHref(batch, archived, schedd)
+        : batchPagePath({ batchID: batch });
   return (
     <nav aria-label="Related" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="job-related">
       <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Related</span>
@@ -58,9 +68,11 @@ export function JobRelated({
           Workflow utilization{workflow.name ? ` (${workflow.name})` : ''}
         </Link>
       )}
-      <button type="button" onClick={onSimilar} className={linkCls}>
-        Similar jobs
-      </button>
+      {onSimilar && (
+        <button type="button" onClick={onSimilar} className={linkCls}>
+          Similar jobs
+        </button>
+      )}
     </nav>
   );
 }

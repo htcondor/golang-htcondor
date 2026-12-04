@@ -626,6 +626,17 @@ export async function installApiFixtures(page: Page, opts: { multiAP?: boolean }
       await route.fulfill({ json: table[path] as object });
       return;
     }
+    // A multi-AP server answers 501 for a job's Utilization workflow,
+    // similar jobs and runtime estimate (webapi/httpserver/multiap.go), so
+    // the fixtures below for them are single-AP only.
+    if (
+      opts.multiAP &&
+      (/^\/api\/v1\/utilization\/for-job\//.test(path) ||
+        /^\/api\/v1\/jobs\/[^/]+\/(similar|runtime-estimate)$/.test(path))
+    ) {
+      await route.fulfill({ status: 501, json: { error: `${path} is not available in multi-AP mode yet` } });
+      return;
+    }
     // The jobs listing asks for its jobs' runtime estimates in one
     // request. By default there are none to give, so each batch shows a
     // dash; a test that wants some routes this itself.

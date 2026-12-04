@@ -669,8 +669,11 @@ What a switch does to each consumer:
   that the new hub misses is answered by the access point itself.
 
 The web UI shows an access point column and filter on the job and
-archive lists, which access points are behind, and an Access Points page;
-it offers no actions yet.
+archive lists, which access points are behind, and an Access Points page.
+A queued job's page offers Hold, Release, Remove, Archive and attribute
+edits, and its output files, log, live tail, terminal, workflow graph and
+match analysis, all by the complete id; it has no runtime or memory
+estimate, similar jobs, Utilization workflow link or chat.
 
 `HTTP_API_SCHEDD_CONSTRAINT` together with `-schedd`, `-schedd-addr` or
 `SCHEDD_NAME` is a startup error. `UID_DOMAIN` and a collector are
