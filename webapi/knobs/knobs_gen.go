@@ -1717,6 +1717,14 @@ var SiteAgentGroups = config.DefineString("HTTP_API_SITE_AGENT_GROUPS", "", conf
 var SiteAgentLease = config.DefineDuration("HTTP_API_SITE_AGENT_LEASE", time.Duration(90000000000) /* 90s */, config.Startup,
 	"How long an agent's session holds its cluster without renewing. One agent serves a cluster at a time; another that connects while the lease holds is turned away, and takes over once it lapses. See \"Site agents\" in the operator guide.")
 
+// SiteAgentMaxActiveJobs is HTTP_API_SITE_AGENT_MAX_ACTIVE_JOBS.
+//
+// How many remote jobs one user may have that have not ended and been
+// cleaned up, across all of their clusters. Creating one past this is
+// refused with 429. See "Site agents" in the operator guide.
+var SiteAgentMaxActiveJobs = config.DefineInt("HTTP_API_SITE_AGENT_MAX_ACTIVE_JOBS", 10000, config.Startup,
+	"How many remote jobs one user may have that have not ended and been cleaned up, across all of their clusters. Creating one past this is refused with 429. See \"Site agents\" in the operator guide.")
+
 // SiteAgentMaxClusters is HTTP_API_SITE_AGENT_MAX_CLUSTERS.
 //
 // How many clusters this server holds in all. See "Site agents" in the
@@ -1730,6 +1738,17 @@ var SiteAgentMaxClusters = config.DefineInt("HTTP_API_SITE_AGENT_MAX_CLUSTERS", 
 // this is refused. See "Site agents" in the operator guide.
 var SiteAgentMaxClustersPerUser = config.DefineInt("HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER", 50, config.Startup,
 	"How many clusters one user may have. Approving an enrollment past this is refused. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxInputBytes is HTTP_API_SITE_AGENT_MAX_INPUT_BYTES.
+//
+// The largest input file this server relays to a site agent. Creating
+// a remote job that lists a bigger one is refused with 413. Written as
+// a byte count or a size -- 500M, 2G -- in powers of 1024. The server
+// streams files and stores none of them, so this bounds how long one
+// transfer holds a connection, not disk. See "Site agents" in the
+// operator guide.
+var SiteAgentMaxInputBytes = config.DefineBytes("HTTP_API_SITE_AGENT_MAX_INPUT_BYTES", 1073741824 /* 1G */, config.Startup,
+	"The largest input file this server relays to a site agent. Creating a remote job that lists a bigger one is refused with 413. Written as a byte count or a size -- 500M, 2G -- in powers of 1024. The server streams files and stores none of them, so this bounds how long one transfer holds a connection, not disk. See \"Site agents\" in the operator guide.")
 
 // SiteAgentMaxPendingEnrollments is HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS.
 //
@@ -1746,6 +1765,22 @@ var SiteAgentMaxPendingEnrollments = config.DefineInt("HTTP_API_SITE_AGENT_MAX_P
 // is refused with 429. See "Site agents" in the operator guide.
 var SiteAgentMaxPendingTasks = config.DefineInt("HTTP_API_SITE_AGENT_MAX_PENDING_TASKS", 1000, config.Startup,
 	"How many tasks may wait for one cluster's agent. Queuing past this is refused with 429. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxTransfers is HTTP_API_SITE_AGENT_MAX_TRANSFERS.
+//
+// How many remote-job file transfers this server relays at once,
+// across all users. See "Site agents" in the operator guide.
+var SiteAgentMaxTransfers = config.DefineInt("HTTP_API_SITE_AGENT_MAX_TRANSFERS", 512, config.Startup,
+	"How many remote-job file transfers this server relays at once, across all users. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxTransfersPerUser is HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER.
+//
+// How many file transfers one user's remote jobs may have under way at
+// once, inputs and outputs together. A transfer past this is refused
+// with 429 and asked for again. See "Site agents" in the operator
+// guide.
+var SiteAgentMaxTransfersPerUser = config.DefineInt("HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER", 16, config.Startup,
+	"How many file transfers one user's remote jobs may have under way at once, inputs and outputs together. A transfer past this is refused with 429 and asked for again. See \"Site agents\" in the operator guide.")
 
 // SiteAgentMinVersion is HTTP_API_SITE_AGENT_MIN_VERSION.
 //
@@ -2794,10 +2829,14 @@ var All = []config.Knob{
 	SiteAgentDir.Knob,
 	SiteAgentGroups.Knob,
 	SiteAgentLease.Knob,
+	SiteAgentMaxActiveJobs.Knob,
 	SiteAgentMaxClusters.Knob,
 	SiteAgentMaxClustersPerUser.Knob,
+	SiteAgentMaxInputBytes.Knob,
 	SiteAgentMaxPendingEnrollments.Knob,
 	SiteAgentMaxPendingTasks.Knob,
+	SiteAgentMaxTransfers.Knob,
+	SiteAgentMaxTransfersPerUser.Knob,
 	SiteAgentMinVersion.Knob,
 	SiteAppsDir.Knob,
 	SiteAppsGitHub.Knob,

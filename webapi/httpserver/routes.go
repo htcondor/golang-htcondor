@@ -224,6 +224,9 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc(siteagent.PathAgentProbe, h.handleSiteAgentProbe)
 	mux.HandleFunc(siteagent.PathAgentClaim, h.handleSiteAgentClaim)
 	mux.HandleFunc(siteagent.PathAgentTasks+"/", h.handleSiteAgentTask)
+	mux.HandleFunc(siteagent.PathAgentJobs, h.handleSiteAgentJobs)
+	mux.HandleFunc(siteagent.PathAgentJobsStatus, h.handleSiteAgentJobsStatus)
+	mux.HandleFunc(siteagent.PathAgentJobs+"/", h.handleSiteAgentJobFile)
 	mux.Handle(siteagent.PathClusters, cors(http.HandlerFunc(h.handleSiteClusters)))
 	mux.Handle(siteagent.PathClusters+"/", cors(http.HandlerFunc(h.handleSiteCluster)))
 	// The gateway's certificate authority, and certificates signed by

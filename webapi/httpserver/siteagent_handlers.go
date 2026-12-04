@@ -66,9 +66,23 @@ type SiteAgentConfig struct {
 	MaxPendingEnrollments int
 	MaxPendingTasks       int
 
+	// Remote jobs: active jobs per user, the largest input relayed,
+	// and concurrent transfers per user and in all.
+	MaxActiveJobs       int
+	MaxInputBytes       int64
+	MaxTransfersPerUser int
+	MaxTransfers        int
+
 	// ClaimWait is the longest a task claim waits for work. Tests
 	// shorten it.
 	ClaimWait time.Duration
+	// TransferPeerWait is how long one side of a transfer waits for the
+	// other. Tests shorten it.
+	TransferPeerWait time.Duration
+	// JobCreateRate and JobCreateBurst bound how fast one user creates
+	// remote jobs. Tests lower them.
+	JobCreateRate  float64
+	JobCreateBurst int
 	// SelfBuild says this server's binary runs as an agent
 	// (`htcondor-api site-agent`), so it may be served as the build for
 	// its own platform.
@@ -93,6 +107,27 @@ func (c SiteAgentConfig) withDefaults() SiteAgentConfig {
 	}
 	if c.ClaimWait <= 0 {
 		c.ClaimWait = siteAgentClaimWait
+	}
+	if c.MaxActiveJobs <= 0 {
+		c.MaxActiveJobs = int(knobs.SiteAgentMaxActiveJobs.Default())
+	}
+	if c.MaxInputBytes <= 0 {
+		c.MaxInputBytes = knobs.SiteAgentMaxInputBytes.Default()
+	}
+	if c.MaxTransfersPerUser <= 0 {
+		c.MaxTransfersPerUser = int(knobs.SiteAgentMaxTransfersPerUser.Default())
+	}
+	if c.MaxTransfers <= 0 {
+		c.MaxTransfers = int(knobs.SiteAgentMaxTransfers.Default())
+	}
+	if c.TransferPeerWait <= 0 {
+		c.TransferPeerWait = siteRelayPeerWait
+	}
+	if c.JobCreateRate <= 0 {
+		c.JobCreateRate = siteJobCreateRate
+	}
+	if c.JobCreateBurst <= 0 {
+		c.JobCreateBurst = siteJobCreateBurst
 	}
 	return c
 }
@@ -167,6 +202,9 @@ func (h *Handler) startSiteAgents(ctx context.Context) {
 		for {
 			if err := h.siteAgents().prune(ctx, siteAgentTaskKeep, time.Now()); err != nil && ctx.Err() == nil {
 				h.logger.Warn(logging.DestinationHTTP, "Pruning finished site agent tasks failed", "error", err)
+			}
+			if err := h.siteAgents().pruneJobs(ctx, siteJobKeep, time.Now()); err != nil && ctx.Err() == nil {
+				h.logger.Warn(logging.DestinationHTTP, "Pruning cleaned-up remote jobs failed", "error", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -370,12 +408,21 @@ func (h *Handler) handleSiteClusters(w http.ResponseWriter, r *http.Request) {
 // handleSiteCluster serves everything under /api/v1/clusters/:
 //
 //	GET, POST  /api/v1/clusters/enrollments/<user code>
+//	POST       /api/v1/clusters/jobs/status
+//	POST       /api/v1/clusters/transfers/wanted
 //	GET, DELETE /api/v1/clusters/<name>
 //	POST       /api/v1/clusters/<name>/probe
+//	...        /api/v1/clusters/<name>/jobs/<key>[/...] (siteagent_jobs_handlers.go)
 func (h *Handler) handleSiteCluster(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, siteagent.PathClusters+"/"), "/")
 	parts := strings.Split(rest, "/")
 	switch {
+	case r.URL.Path == siteagent.PathClusterJobsStatus:
+		h.handleSiteJobsStatus(w, r)
+	case r.URL.Path == siteagent.PathTransfersWanted:
+		h.handleSiteTransfersWanted(w, r)
+	case len(parts) >= 3 && parts[1] == "jobs":
+		h.handleSiteJobRequest(w, r, siteJobPath{cluster: parts[0], key: parts[2], rest: parts[3:]})
 	case len(parts) == 2 && parts[0] == "enrollments":
 		h.handleSiteEnrollment(w, r, parts[1])
 	case len(parts) == 1 && parts[0] != "" && parts[0] != "enrollments":
@@ -412,6 +459,16 @@ func (h *Handler) handleSiteClusterItem(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	if r.URL.Query().Get("force") != "true" {
+		if c, err := store.get(ctx, owner, name); err == nil && c != nil {
+			if n, err := store.activeJobs(ctx, c.ID); err == nil && n > 0 {
+				h.writeError(w, http.StatusConflict, fmt.Sprintf(
+					"Cluster %s has %d active remote jobs. Remove them first, or remove the cluster with ?force=true, "+
+						"which leaves its batch jobs running on the cluster unwatched.", name, n))
+				return
+			}
+		}
+	}
 	grant, found, err := store.remove(ctx, owner, name)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Removing a cluster failed", "owner", owner, "cluster", name, "error", err)
@@ -686,6 +743,14 @@ func (h *Handler) siteAgentLimiter() *LoginRateLimiter {
 	return h.siteAgentRequestLimiter
 }
 
+// siteJobCreateLimiter bounds how fast one user creates remote jobs.
+func (h *Handler) siteJobCreateLimiter() *LoginRateLimiter {
+	h.siteJobLimitOnce.Do(func() {
+		h.siteJobCreateLimit = NewLoginRateLimiter(rate.Limit(h.siteAgent.JobCreateRate), h.siteAgent.JobCreateBurst)
+	})
+	return h.siteJobCreateLimit
+}
+
 // readSiteAgentJSON decodes an agent's request body, refusing unknown
 // fields and anything over limit bytes.
 func (h *Handler) readSiteAgentJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
@@ -797,7 +862,7 @@ func (h *Handler) handleSiteAgentProbe(w http.ResponseWriter, r *http.Request) {
 }
 
 // siteAgentKinds are the task kinds this server queues.
-var siteAgentKinds = []string{siteagent.TaskProbe}
+var siteAgentKinds = append([]string{siteagent.TaskProbe}, siteagent.JobTaskKinds...)
 
 // handleSiteAgentClaim serves POST /api/v1/agent/tasks/claim: lease
 // tasks to the session, waiting up to the claim wait for one to appear.
@@ -841,6 +906,11 @@ func (h *Handler) handleSiteAgentClaim(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusTooManyRequests, "This cluster's agent already has claims waiting")
 		return
 	}
+	// Job tasks whose agent never answered fail here, and their jobs
+	// move on as if the agent had failed them.
+	h.failExhaustedJobTasks(ctx, c)
+	// The long-poll outlasts the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + 15*time.Second))
 	deadline := time.Now().Add(wait)
 	for {
 		// Registered before the read, so a task queued between the
@@ -857,6 +927,7 @@ func (h *Handler) handleSiteAgentClaim(w http.ResponseWriter, r *http.Request) {
 			if tasks == nil {
 				tasks = []siteagent.Task{}
 			}
+			h.markSubmitting(ctx, c, tasks)
 			h.writeJSON(w, http.StatusOK, siteagent.ClaimResponse{Tasks: tasks})
 			return
 		}
@@ -904,7 +975,68 @@ func (h *Handler) handleSiteAgentTask(w http.ResponseWriter, r *http.Request) {
 			"This task is not leased to this session; its lease ran out, or it was answered already")
 		return
 	}
+	if err := h.applyJobTaskResult(r.Context(), c, id, res); err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Moving a remote job on by its task's result failed",
+			"cluster", c.Name, "task", id, "error", err)
+		h.writeError(w, http.StatusInternalServerError, "Recorded the result, but could not update its job")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// applyJobTaskResult moves a job on by its task's result, and wakes
+// whatever waits on the job, and the agent for any task that queued.
+func (h *Handler) applyJobTaskResult(ctx context.Context, c *siteClusterRow, taskID string, res siteagent.TaskResult) error {
+	store := h.siteAgents()
+	t, err := store.taskForResult(ctx, c.ID, taskID)
+	if err != nil || t == nil || t.JobID == 0 {
+		return err
+	}
+	t.OK, t.Error, t.Data = res.OK, res.Error, res.Data
+	j, err := store.applyTaskOutcome(ctx, *t, h.siteAgent.MaxPendingTasks, time.Now())
+	if err != nil {
+		return err
+	}
+	if j != nil {
+		h.siteJobWake.wake(j.ID)
+		h.siteAgentWake.wake(c.ID)
+	}
+	return nil
+}
+
+// failExhaustedJobTasks applies the failure of job tasks whose leases
+// ran out with no attempts left.
+func (h *Handler) failExhaustedJobTasks(ctx context.Context, c *siteClusterRow) {
+	store := h.siteAgents()
+	failed, err := store.failExhausted(ctx, c.ID, time.Now())
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Failing expired tasks failed", "cluster", c.Name, "error", err)
+		return
+	}
+	for _, t := range failed {
+		if j, err := store.applyTaskOutcome(ctx, t, h.siteAgent.MaxPendingTasks, time.Now()); err != nil {
+			h.logger.Warn(logging.DestinationHTTP, "Moving a remote job on by its expired task failed",
+				"cluster", c.Name, "task", t.ID, "error", err)
+		} else if j != nil {
+			h.siteJobWake.wake(j.ID)
+		}
+	}
+}
+
+// markSubmitting records that the agent took the claimed submits.
+func (h *Handler) markSubmitting(ctx context.Context, c *siteClusterRow, tasks []siteagent.Task) {
+	var ids []string
+	for _, t := range tasks {
+		if t.Kind == siteagent.TaskJobSubmit {
+			ids = append(ids, t.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := h.siteAgents().markSubmitting(ctx, ids, time.Now()); err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Marking remote jobs submitting failed", "cluster", c.Name, "error", err)
+	}
 }
 
 // siteAgentVersionAtLeast compares dotted numeric versions ("1.2.10"),

@@ -1708,6 +1708,10 @@ func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
 		MaxClusters:           int(knobs.SiteAgentMaxClusters.Get(cfg)),
 		MaxPendingEnrollments: int(knobs.SiteAgentMaxPendingEnrollments.Get(cfg)),
 		MaxPendingTasks:       int(knobs.SiteAgentMaxPendingTasks.Get(cfg)),
+		MaxActiveJobs:         int(knobs.SiteAgentMaxActiveJobs.Get(cfg)),
+		MaxInputBytes:         knobs.SiteAgentMaxInputBytes.Get(cfg),
+		MaxTransfersPerUser:   int(knobs.SiteAgentMaxTransfersPerUser.Get(cfg)),
+		MaxTransfers:          int(knobs.SiteAgentMaxTransfers.Get(cfg)),
 	}
 }
 

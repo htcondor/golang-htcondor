@@ -1920,6 +1920,16 @@ lease holds is turned away, and takes over once it lapses.
 
 See [Site agents](site-agent.md).
 
+### `HTTP_API_SITE_AGENT_MAX_ACTIVE_JOBS`
+
+**Whole number.** Default `10000`. Changing it needs a restart.
+
+How many remote jobs one user may have that have not ended and been
+cleaned up, across all of their clusters. Creating one past this is
+refused with 429.
+
+See [Site agents](site-agent.md).
+
 ### `HTTP_API_SITE_AGENT_MAX_CLUSTERS`
 
 **Whole number.** Default `5000`. Changing it needs a restart.
@@ -1934,6 +1944,18 @@ See [Site agents](site-agent.md).
 
 How many clusters one user may have. Approving an enrollment past this
 is refused.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_INPUT_BYTES`
+
+**Size.** Default `1G`. Changing it needs a restart.
+
+The largest input file this server relays to a site agent. Creating a
+remote job that lists a bigger one is refused with 413. Written as a
+byte count or a size -- 500M, 2G -- in powers of 1024. The server
+streams files and stores none of them, so this bounds how long one
+transfer holds a connection, not disk.
 
 See [Site agents](site-agent.md).
 
@@ -1954,6 +1976,25 @@ See [Site agents](site-agent.md).
 
 How many tasks may wait for one cluster's agent. Queuing past this is
 refused with 429.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_TRANSFERS`
+
+**Whole number.** Default `512`. Changing it needs a restart.
+
+How many remote-job file transfers this server relays at once, across
+all users.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER`
+
+**Whole number.** Default `16`. Changing it needs a restart.
+
+How many file transfers one user's remote jobs may have under way at
+once, inputs and outputs together. A transfer past this is refused
+with 429 and asked for again.
 
 See [Site agents](site-agent.md).
 

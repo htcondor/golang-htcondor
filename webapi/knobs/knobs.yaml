@@ -2719,6 +2719,55 @@ knobs:
       How many tasks may wait for one cluster's agent. Queuing past
       this is refused with 429.
 
+  - name: HTTP_API_SITE_AGENT_MAX_ACTIVE_JOBS
+    type: int
+    default: "10000"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many remote jobs one user may have that have not ended and
+      been cleaned up, across all of their clusters. Creating one past
+      this is refused with 429.
+
+  - name: HTTP_API_SITE_AGENT_MAX_INPUT_BYTES
+    type: bytes
+    default: "1G"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      The largest input file this server relays to a site agent.
+      Creating a remote job that lists a bigger one is refused with
+      413. Written as a byte count or a size -- 500M, 2G -- in powers
+      of 1024. The server streams files and stores none of them, so
+      this bounds how long one transfer holds a connection, not disk.
+
+  - name: HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER
+    type: int
+    default: "16"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many file transfers one user's remote jobs may have under way
+      at once, inputs and outputs together. A transfer past this is
+      refused with 429 and asked for again.
+
+  - name: HTTP_API_SITE_AGENT_MAX_TRANSFERS
+    type: int
+    default: "512"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many remote-job file transfers this server relays at once,
+      across all users.
+
   # Site apps: operator-deployed static bundles, served under /site/.
   - name: HTTP_API_SITE_APPS_DIR
     type: string

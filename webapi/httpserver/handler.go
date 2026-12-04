@@ -749,6 +749,12 @@ type Handler struct {
 	siteAgentRequestLimiter *LoginRateLimiter
 	siteAgentDistLimiter    *LoginRateLimiter
 	siteAgentDigests        siteAgentBuildCache
+	// siteJobWake wakes requests waiting on a remote job; siteRelay
+	// pairs the two sides of each file transfer.
+	siteJobWake        siteAgentWaker
+	siteRelay          siteRelay
+	siteJobLimitOnce   sync.Once
+	siteJobCreateLimit *LoginRateLimiter
 	// jobSetCache holds one workflow's jobs at a time for paging.
 	jobSetCacheOnce sync.Once
 	jobSetCacheVal  *jobSetCache
