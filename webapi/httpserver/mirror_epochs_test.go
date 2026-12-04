@@ -43,11 +43,17 @@ Marker = "%s-%d-%s-%d"`, cluster, owner, kind, run, written, written-60, 1024*(r
 	return ad
 }
 
+// epochFixtureStart is when the fixture's first record was written. It
+// is fixed for the run so that two fixtures built in one test -- one
+// served by the schedd, one by the mirror -- hold the same timestamps
+// even when building them crosses a second boundary.
+var epochFixtureStart = time.Now().Unix() - 3600
+
 // epochFixtureRecords are alice's and bob's records, in the order the
 // schedd wrote them: run attempts, their spawn records, and transfers.
 func epochFixtureRecords(t *testing.T) []*classad.ClassAd {
 	t.Helper()
-	at := time.Now().Unix() - 3600
+	at := epochFixtureStart
 	var out []*classad.ClassAd
 	add := func(cluster int, owner, kind string, run int) {
 		at += 10
