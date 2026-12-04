@@ -1,0 +1,104 @@
+// Copyright 2026 Morgridge Institute for Research
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package siteagent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func validJob() JobDescription {
+	return JobDescription{
+		Wrapper: "#!/bin/sh\n./run.sh\n",
+		Inputs: []InputFile{
+			{Name: "run.sh", Size: 10, SHA256: strings.Repeat("a", 64), Mode: 0o755},
+			{Name: "data/ref.fa", URL: "https://example.org/ref.fa"},
+		},
+		Outputs: OutputSpec{Stdout: "_condor_stdout", Files: []string{"out/result.txt"}},
+		Batch: BatchDirectives{Queue: "shared", Project: "abc123", Nodes: 1, CPUsPerNode: 4, MemoryMB: 8000,
+			WalltimeMinutes: 60, ExtraArgs: []string{"--constraint=a100"}, JobName: "my-job"},
+	}
+}
+
+func TestJobDescriptionValidate(t *testing.T) {
+	if err := func() error { d := validJob(); return d.Validate() }(); err != nil {
+		t.Fatalf("a valid job: %v", err)
+	}
+	cases := map[string]func(*JobDescription){
+		"no wrapper":         func(d *JobDescription) { d.Wrapper = " \n" },
+		"absolute input":     func(d *JobDescription) { d.Inputs[0].Name = "/etc/passwd" },
+		"input up and out":   func(d *JobDescription) { d.Inputs[0].Name = "a/../../b" },
+		"reserved name":      func(d *JobDescription) { d.Inputs[0].Name = ".htcondor_job.sh" },
+		"duplicate input":    func(d *JobDescription) { d.Inputs[1] = d.Inputs[0] },
+		"bad digest":         func(d *JobDescription) { d.Inputs[0].SHA256 = "ABC" },
+		"setuid mode":        func(d *JobDescription) { d.Inputs[0].Mode = 0o4755 },
+		"file URL":           func(d *JobDescription) { d.Inputs[1].URL = "file:///etc/passwd" },
+		"output out":         func(d *JobDescription) { d.Outputs.Files = []string{"../x"} },
+		"stderr absolute":    func(d *JobDescription) { d.Outputs.Stderr = "/tmp/err" },
+		"queue with space":   func(d *JobDescription) { d.Batch.Queue = "a b" },
+		"both cpu forms":     func(d *JobDescription) { d.Batch.NTasks = 8 },
+		"negative memory":    func(d *JobDescription) { d.Batch.MemoryMB = -1 },
+		"extra not option":   func(d *JobDescription) { d.Batch.ExtraArgs = []string{"rm"} },
+		"extra with newline": func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--x\n--y"} },
+		"empty output name":  func(d *JobDescription) { d.Outputs.Files = []string{""} },
+	}
+	for name, mutate := range cases {
+		d := validJob()
+		mutate(&d)
+		if err := d.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestParseJobDescription(t *testing.T) {
+	d := validJob()
+	raw, _ := json.Marshal(d)
+	got, err := ParseJobDescription(raw)
+	if err != nil || got.Digest() != d.Digest() {
+		t.Fatalf("round trip: %v", err)
+	}
+	if _, err := ParseJobDescription([]byte(`{"wrapper":"x","outputs":{},"batch":{},"extra":1}`)); err == nil {
+		t.Fatal("an unknown field was accepted")
+	}
+	big := `{"wrapper":"` + strings.Repeat("x", MaxJobDescriptionBytes) + `"}`
+	if _, err := ParseJobDescription([]byte(big)); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("an oversize description: %v", err)
+	}
+	other := validJob()
+	other.Batch.WalltimeMinutes++
+	if other.Digest() == d.Digest() {
+		t.Fatal("different descriptions share a digest")
+	}
+}
+
+func TestJobIDs(t *testing.T) {
+	if id := JobID("anvil", "abcdefgh-123"); id != "site/anvil/abcdefgh-123" {
+		t.Fatalf("JobID = %s", id)
+	}
+	if c, k, ok := ParseJobID("site/anvil/abcdefgh-123"); !ok || c != "anvil" || k != "abcdefgh-123" {
+		t.Fatalf("ParseJobID: %s %s %v", c, k, ok)
+	}
+	for _, bad := range []string{"anvil/abcdefgh", "site/Anvil/abcdefgh", "site/anvil/short", "site/anvil/abc/defghijk",
+		"batch/anvil/abcdefgh", "site/anvil/abcdefgh;rm"} {
+		if _, _, ok := ParseJobID(bad); ok {
+			t.Errorf("ParseJobID(%q) accepted", bad)
+		}
+	}
+	if JobPath("anvil", "abcdefgh") != "/api/v1/clusters/anvil/jobs/abcdefgh" {
+		t.Fatalf("JobPath = %s", JobPath("anvil", "abcdefgh"))
+	}
+}

@@ -365,9 +365,6 @@ func (c *Client) PostResult(ctx context.Context, taskID string, result TaskResul
 // bearer token and decodes the answer into out. A 401 refreshes the
 // token once and tries again; a second 401 is ErrReauthRequired.
 func (c *Client) agentCall(ctx context.Context, path string, in any, limit int, out any) error {
-	if c.Tokens == nil {
-		return errors.New("the client has no token source")
-	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -375,17 +372,32 @@ func (c *Client) agentCall(ctx context.Context, path string, in any, limit int, 
 	if limit > 0 && len(body) > limit {
 		return fmt.Errorf("the request is %d bytes; the server takes at most %d", len(body), limit)
 	}
+	return c.agentDo(ctx, http.MethodPost, path, body, out)
+}
+
+// agentDo sends body (JSON, or nothing when nil) to an agent endpoint
+// with the agent's bearer token and decodes the answer into out.
+func (c *Client) agentDo(ctx context.Context, method, path string, body []byte, out any) error {
+	if c.Tokens == nil {
+		return errors.New("the client has no token source")
+	}
 	for attempt := 0; ; attempt++ {
 		tok, err := c.Tokens.Token(ctx)
 		if err != nil {
 			return err
 		}
 		err = c.sendRetrying(ctx, func() (*http.Request, error) {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
+			var rd io.Reader
+			if body != nil {
+				rd = bytes.NewReader(body)
+			}
+			req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, rd)
 			if err != nil {
 				return nil, err
 			}
-			req.Header.Set("Content-Type", "application/json")
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
 			req.Header.Set("Authorization", "Bearer "+tok)
 			return req, nil
 		}, out)
@@ -452,11 +464,17 @@ func (c *Client) sendRetrying(ctx context.Context, build func() (*http.Request, 
 // send sends req and decodes a 2xx JSON answer into out, or returns an
 // *APIError.
 func (c *Client) send(req *http.Request, out any) error {
+	return sendJSON(c.httpClient(), c.UserAgent, req, out)
+}
+
+// sendJSON sends req with hc and decodes a 2xx JSON answer into out, or
+// returns an *APIError.
+func sendJSON(hc *http.Client, userAgent string, req *http.Request, out any) error {
 	req.Header.Set("Accept", "application/json")
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
