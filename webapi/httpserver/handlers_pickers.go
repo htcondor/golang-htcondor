@@ -2,13 +2,17 @@ package httpserver
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
+	"github.com/htcondor/golang-htcondor/webapi/pelican"
 )
 
 // The browser file choosers this access point offers.
@@ -39,6 +43,13 @@ type Picker struct {
 	// this server holds on anybody's behalf.
 	APIKey string `json:"api_key,omitempty"`
 	AppID  string `json:"app_id,omitempty"`
+
+	// A public chooser has no connector, service, method or script.
+	// The page lists through List, opens at Root, and names a chosen
+	// object by appending its path to ReferencePrefix.
+	List            string `json:"list,omitempty"`
+	Root            string `json:"root,omitempty"`
+	ReferencePrefix string `json:"reference_prefix,omitempty"`
 }
 
 // handlePickers answers GET /api/v1/pickers.
@@ -65,6 +76,18 @@ func (s *Handler) handlePickers(w http.ResponseWriter, r *http.Request) {
 		}
 		def, ok := p.Def()
 		if !ok {
+			continue
+		}
+		if def.Public {
+			// Public data borrows no connector, so there is no
+			// connector's group list to gate it on.
+			out = append(out, Picker{
+				Name:            p.Name,
+				Provider:        p.Provider,
+				List:            "/api/v1/pickers/" + url.PathEscape(p.Name) + "/list",
+				Root:            p.Root,
+				ReferencePrefix: p.ReferencePrefix(),
+			})
 			continue
 		}
 		conn, found := s.connectorDefinition(p.Connector)
@@ -141,4 +164,85 @@ func (s *Handler) handlePickerScript(w http.ResponseWriter, r *http.Request) {
 // the page cannot drift from what SplitSpoolInputs parses.
 func (p Picker) FileReference(fileID, name string) string {
 	return fmt.Sprintf("%s+%s://%s/%s", p.Service, p.Method, fileID, name)
+}
+
+// pelicanListTimeout bounds each request a listing makes. A listing is
+// three requests to hosts this server does not run, made while somebody
+// waits with a chooser open.
+const pelicanListTimeout = 15 * time.Second
+
+func (s *Handler) publicLister() *pelican.Lister {
+	s.pelicanListerOnce.Do(func() {
+		if s.pelicanLister == nil {
+			s.pelicanLister = pelican.New(pelicanListTimeout)
+		}
+	})
+	return s.pelicanLister
+}
+
+// handlePickerItem answers GET /api/v1/pickers/{name}/list?path=...,
+// a public chooser's listing of one collection.
+//
+// This server lists rather than the page, so the page's
+// Content-Security-Policy names no federation host, and a listing never
+// carries a credential: the federation is asked anonymously, which is
+// what restricts the chooser to public data. The path must lie under
+// the chooser's root, so the endpoint cannot be used to browse the rest
+// of the federation.
+func (s *Handler) handlePickerItem(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/pickers/")
+	name, verb, _ := strings.Cut(rest, "/")
+	if verb != "list" || name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	if _, ok := s.requireConnectSession(w, r); !ok {
+		return
+	}
+
+	var picker connectors.Picker
+	found := false
+	for _, p := range s.connectorConfig.Pickers() {
+		def, ok := p.Def()
+		if p.Name == name && ok && def.Public && len(p.Problems()) == 0 {
+			picker, found = p, true
+			break
+		}
+	}
+	if !found {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("no public chooser named %q", name))
+		return
+	}
+
+	objectPath := r.URL.Query().Get("path")
+	if objectPath == "" {
+		objectPath = picker.Root
+	}
+	if !pelican.CleanPath(objectPath) || !pelican.Within(picker.Root, objectPath) {
+		s.writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("path must be a collection under %s, written without '.', '..', empty segments or a trailing slash", picker.Root))
+		return
+	}
+
+	entries, err := s.publicLister().List(r.Context(), picker.Federation, objectPath)
+	switch {
+	case errors.Is(err, pelican.ErrNotFound):
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("%s does not exist in %s", objectPath, picker.Federation))
+		return
+	case errors.Is(err, pelican.ErrNotPublic):
+		s.writeError(w, http.StatusForbidden,
+			fmt.Sprintf("%s is not public; this chooser lists only collections anybody may read", objectPath))
+		return
+	case err != nil:
+		s.logger.Info(logging.DestinationHTTP, "a pelican chooser could not list a collection",
+			"picker", name, "path", objectPath, "error", err)
+		s.writeError(w, http.StatusBadGateway, "could not list "+objectPath+": "+err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.writeJSON(w, http.StatusOK, entries)
 }

@@ -3148,6 +3148,20 @@ families:
         doc: >
           The origin the chooser is loaded from, when it is not the
           provider's default.
+      - name: FEDERATION
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          For a pelican chooser, the discovery host of the federation
+          it browses, such as osg-htc.org for the OSDF.
+      - name: ROOT
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          For a pelican chooser, the collection it opens at, such as
+          /ospool/uc-shared/public. The chooser does not go above it.
 
   - family: Connector
     prefix: HTTP_API_CONNECTOR_

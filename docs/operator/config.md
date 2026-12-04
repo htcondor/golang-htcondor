@@ -1522,6 +1522,13 @@ the developer key.
 The connector whose credential the chooser shows files with. Without
 one the chooser is not offered.
 
+#### `HTTP_API_PICKER_<instance>_FEDERATION`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+For a pelican chooser, the discovery host of the federation it
+browses, such as osg-htc.org for the OSDF.
+
 #### `HTTP_API_PICKER_<instance>_ORIGIN`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
@@ -1535,6 +1542,13 @@ default.
 
 Which shipped chooser to run. Defaults to the chooser's own name, so
 the common case needs one line.
+
+#### `HTTP_API_PICKER_<instance>_ROOT`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+For a pelican chooser, the collection it opens at, such as
+/ospool/uc-shared/public. The chooser does not go above it.
 
 ### `HTTP_API_PING_INTERVAL`
 

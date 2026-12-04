@@ -256,6 +256,7 @@ var routesWithNoDocumentation = []string{
 	"/api/v1/dashboard/activity",
 	"/api/v1/dashboard/activity/stream",
 	"/api/v1/pickers",
+	"/api/v1/pickers/",
 	"/api/v1/watches/",
 }
 

@@ -183,6 +183,7 @@ func (h *Handler) setupRoutes() {
 	// the only thing that can complete the flow, and a bearer-token
 	// gate here would be the wrong gate rather than a stricter one.
 	mux.HandleFunc("/api/v1/pickers", h.handlePickers)
+	mux.HandleFunc("/api/v1/pickers/", h.handlePickerItem)
 	// The adapter is served from THIS origin, which is what lets the
 	// page's script-src stay 'self' for it; the adapter is what loads
 	// the provider's script, and that is the origin the policy names.
