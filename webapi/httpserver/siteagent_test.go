@@ -44,11 +44,20 @@ type siteAgentFixture struct {
 
 func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgentFixture {
 	t.Helper()
+	return newSiteAgentFixtureWith(t, mutate, nil, nil)
+}
+
+// newSiteAgentFixtureWith is newSiteAgentFixture with changes to the
+// server's Config, served on ts when it is given (unstarted; it is
+// started here, so its URL can be known first).
+func newSiteAgentFixtureWith(t *testing.T, mutate func(*SiteAgentConfig), mutateCfg func(*Config),
+	ts *httptest.Server) *siteAgentFixture {
+	t.Helper()
 	sa := SiteAgentConfig{Enabled: true, Groups: "*", ClaimWait: 2 * time.Second, Lease: 30 * time.Second}
 	if mutate != nil {
 		mutate(&sa)
 	}
-	srv, err := NewServer(Config{
+	cfg := Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
 		ScheddAddr:     "127.0.0.1:1",
@@ -60,7 +69,11 @@ func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgent
 		UIDDomain:      "d",
 		SessionTTL:     time.Hour,
 		SiteAgent:      sa,
-	})
+	}
+	if mutateCfg != nil {
+		mutateCfg(&cfg)
+	}
+	srv, err := NewServer(cfg)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -71,7 +84,12 @@ func newSiteAgentFixture(t *testing.T, mutate func(*SiteAgentConfig)) *siteAgent
 			t.Fatalf("seeding the agent client: %v", err)
 		}
 	}
-	ts := httptest.NewServer(srv)
+	if ts == nil {
+		ts = httptest.NewServer(srv)
+	} else {
+		ts.Config.Handler = srv
+		ts.Start()
+	}
 	t.Cleanup(ts.Close)
 	return &siteAgentFixture{server: srv, ts: ts}
 }
