@@ -241,6 +241,11 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 		}
 		rec := newRecord(spec, hash, gen)
 		b.mu.Lock()
+		if old := b.records[rec.id()]; old != nil && !old.Cancelled {
+			// The same job submitted again: keep what was done for it.
+			rec.Created, rec.Fetched, rec.OutputsDone, rec.Final = old.Created, old.Fetched, old.OutputsDone, old.Final
+			rec.CleanupRequested, rec.OutputError, rec.FetchFailures = old.CleanupRequested, old.OutputError, old.FetchFailures
+		}
 		b.records[rec.id()] = rec
 		b.saveLocked(rec)
 		b.mu.Unlock()
