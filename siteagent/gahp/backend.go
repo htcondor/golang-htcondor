@@ -15,7 +15,7 @@
 // Package gahp is the site agent's GAHP: a golang-gahp blah.Backend
 // that runs the gridmanager's `grid_resource = batch site` jobs on the
 // clusters its user's site agents serve, through the HTCondor API
-// server (design_notes/SITE_AGENT.md, "The GAHP").
+// server.
 //
 // Submit translates the job (jobspec.go), records its manifest in the
 // state directory and creates the remote job, waiting up to a minute

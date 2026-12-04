@@ -92,6 +92,71 @@ Approving a new enrollment for an existing cluster replaces its agent.
 
 The generic device approval page does not approve an agent's code.
 
+## Jobs from the access point
+
+HTCondor's gridmanager runs `grid_resource = batch site` jobs through
+`siteagent_gahp`, which calls this server as each job's owner; see
+[Running jobs on your own cluster](../user/site-jobs.md) for the submit
+file. The package installs it and names it:
+
+```
+SITE_GAHP            = /usr/libexec/condor/siteagent_gahp
+SITE_GAHP_SERVER_URL = https://ap.example.edu
+```
+
+`SITE_GAHP_SERVER_URL` is this server's URL. Unset, every such job is
+held with `The site GAHP is not set up: SITE_GAHP_SERVER_URL is not set`.
+
+The gridmanager runs one GAHP per user, as that user. To authenticate,
+the GAHP asks the local schedd for an IDTOKEN naming its user, as
+`condor_token_fetch` does, over FS, and presents it as a bearer token;
+it fetches the next one before each expires. That needs:
+
+- `SEC_ENABLE_TOKEN_FETCH` true on the schedd (the default);
+- the schedd able to sign tokens: a signing key, `POOL` by default, in
+  `SEC_PASSWORD_DIRECTORY`;
+- this server accepting them: it checks a bearer IDTOKEN with its schedd,
+  so its `TRUST_DOMAIN` must be the schedd's. A server running under
+  this access point's `condor_master` has both.
+
+On an access point whose schedd issues users no tokens, the GAHP can read
+one the credd keeps for the user instead:
+
+```
+SITE_GAHP_USE_CREDD     = true
+SITE_GAHP_CREDD_SERVICE = siteagent
+```
+
+The GAHP keeps a record of each job (where its inputs are, where its
+outputs go) in `SITE_GAHP_STATE_DIR`, by default `~/.siteagent_gahp` in
+the user's home directory, and logs warnings to its stderr, which the
+gridmanager copies into its own log.
+
+| Setting | Default | |
+|---|---|---|
+| `SITE_GAHP_SERVER_URL` | | this server |
+| `SITE_GAHP_STATE_DIR` | `~/.siteagent_gahp` | job records and the input digest cache |
+| `SITE_GAHP_LOG` | stderr | a log file instead |
+| `SITE_GAHP_LOG_LEVEL` | `warn` on stderr, `info` to a file | `debug`, `info`, `warn`, `error` |
+| `SITE_GAHP_STATUS_CACHE_TTL` | 30 | seconds a job's status is reused; one request refreshes every job's |
+| `SITE_GAHP_SUBMIT_WAIT` | 60 | seconds a submit waits for the agent's answer, at most 60 |
+| `SITE_GAHP_MAX_TRANSFERS` | 4 | files sent or fetched at once |
+| `SITE_GAHP_MAX_REQUESTS_PER_SECOND` | 10 | requests to this server |
+| `SITE_GAHP_MAX_REQUESTS_IN_FLIGHT` | 32 | |
+| `SITE_GAHP_TOKEN_LIFETIME` | 3600 | seconds each IDTOKEN lasts |
+| `SITE_GAHP_TOKEN_AUTHZ` | | authorization levels each IDTOKEN is limited to, such as `READ, WRITE` |
+| `SITE_GAHP_USE_CREDD` | false | read the token from the credd |
+| `SITE_GAHP_CREDD_SERVICE`, `SITE_GAHP_CREDD_HANDLE` | `siteagent`, none | which credd credential |
+| `SITE_GAHP_TOKEN_FILE` | | read the token from this file |
+| `SITE_GAHP_CA_FILE` | | certificates to trust for this server, besides the system's |
+
+Each is also read from the environment, and from a flag of the same name
+without the prefix (`siteagent_gahp -server-url ...`).
+
+The GAHP sends only the files each job's record lists, and writes
+outputs only to the paths the job declares, inside its initial
+directory. A request for anything else is refused and logged.
+
 ## What an agent's token can do
 
 An agent's token works only on `/api/v1/agent/`, for the one cluster it
