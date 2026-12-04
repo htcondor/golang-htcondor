@@ -63,7 +63,17 @@ var siteJobAgentStates = []string{siteagent.JobSubmitting, siteagent.JobQueued, 
 const (
 	siteHoldBatch = "batch" // held in the batch system; released there
 	siteHoldEnded = "ended" // the batch job ended; releasing submits again
+	// siteHoldAway is held because the cluster's agent was away too
+	// long (HTTP_API_SITE_AGENT_HOLD_AFTER). HeldFrom is the state to go
+	// back to, when the job is released or the agent returns.
+	siteHoldAway = "away"
 )
+
+// siteJobAwayStates are the states a job is held from when its agent
+// is away: it waits on the agent in each. A job already held stays as
+// it is, and one whose cancel is queued goes on being cancelled.
+var siteJobAwayStates = []string{siteagent.JobCreated, siteagent.JobSubmitting, siteagent.JobQueued,
+	siteagent.JobRunning, siteagent.JobFinished}
 
 var (
 	errSiteJobConflict = errors.New("a job with this key exists with another description")
@@ -80,6 +90,7 @@ type siteJobRow struct {
 	Key         string
 	State       string
 	HoldKind    string
+	HeldFrom    string
 	Generation  int
 	Description string
 	Digest      string
@@ -92,7 +103,7 @@ type siteJobRow struct {
 	ReportedAt  *time.Time
 }
 
-const siteJobColumns = `j.id, j.cluster_id, c.name, j.owner, j.job_key, j.state, j.hold_kind, j.generation,
+const siteJobColumns = `j.id, j.cluster_id, c.name, j.owner, j.job_key, j.state, j.hold_kind, j.held_from, j.generation,
 	j.description, j.description_digest, j.batch_job_id, j.ad, j.outputs, j.error,
 	j.created_at, j.updated_at, j.reported_at`
 
@@ -104,7 +115,7 @@ func scanSiteJob(s rowScanner) (*siteJobRow, error) {
 		ad, outs string
 		reported sql.NullTime
 	)
-	if err := s.Scan(&j.ID, &j.ClusterID, &j.Cluster, &j.Owner, &j.Key, &j.State, &j.HoldKind, &j.Generation,
+	if err := s.Scan(&j.ID, &j.ClusterID, &j.Cluster, &j.Owner, &j.Key, &j.State, &j.HoldKind, &j.HeldFrom, &j.Generation,
 		&j.Description, &j.Digest, &j.BatchJobID, &ad, &outs, &j.Error,
 		&j.CreatedAt, &j.UpdatedAt, &reported); err != nil {
 		return nil, err
@@ -265,10 +276,10 @@ func saveJobTx(ctx context.Context, tx *sql.Tx, j *siteJobRow) error {
 		reported = dbTime(*j.ReportedAt)
 	}
 	_, err := tx.ExecContext(ctx,
-		`UPDATE site_jobs SET state = ?, hold_kind = ?, generation = ?, batch_job_id = ?, ad = ?, outputs = ?,
+		`UPDATE site_jobs SET state = ?, hold_kind = ?, held_from = ?, generation = ?, batch_job_id = ?, ad = ?, outputs = ?,
 		        error = ?, updated_at = ?, reported_at = ?
 		  WHERE id = ?`,
-		j.State, j.HoldKind, j.Generation, j.BatchJobID, marshalString(j.Ad), outs,
+		j.State, j.HoldKind, j.HeldFrom, j.Generation, j.BatchJobID, marshalString(j.Ad), outs,
 		j.Error, dbTime(j.UpdatedAt), reported, j.ID)
 	return err
 }
@@ -755,7 +766,10 @@ func (s *siteAgentStore) requestCancel(ctx context.Context, id int64, maxPending
 		case siteagent.JobSubmitting, siteagent.JobQueued, siteagent.JobRunning:
 			return true, queueCancelTx(ctx, tx, j, maxPending, now)
 		case siteagent.JobHeld:
-			if j.HoldKind == siteHoldBatch {
+			// A job held while its agent was away may still have a batch
+			// job, or a submit that reached Slurm without saying so: the
+			// agent cancels it, or finds there is none, when it returns.
+			if j.HoldKind == siteHoldBatch || (j.HoldKind == siteHoldAway && j.HeldFrom != siteagent.JobFinished) {
 				return true, queueCancelTx(ctx, tx, j, maxPending, now)
 			}
 			return true, startCleanupTx(ctx, tx, j, siteagent.StatusRemoved, maxPending, now)
@@ -772,7 +786,7 @@ func (s *siteAgentStore) requestCancel(ctx context.Context, id int64, maxPending
 }
 
 func queueCancelTx(ctx context.Context, tx *sql.Tx, j *siteJobRow, maxPending int, now time.Time) error {
-	j.State, j.HoldKind, j.Error = siteagent.JobCancelRequested, "", ""
+	j.State, j.HoldKind, j.HeldFrom, j.Error = siteagent.JobCancelRequested, "", "", ""
 	_, err := queueJobTask(ctx, tx, j, siteagent.TaskJobCancel, siteagent.JobTask{Key: j.Key, BatchJobID: j.BatchJobID}, maxPending, now)
 	return err
 }
@@ -797,6 +811,8 @@ func (s *siteAgentStore) requestHold(ctx context.Context, id int64, maxPending i
 func (s *siteAgentStore) requestRelease(ctx context.Context, id int64, maxPending int, now time.Time) (*siteJobRow, error) {
 	return s.jobTx(ctx, id, now, func(tx *sql.Tx, j *siteJobRow) (bool, error) {
 		switch {
+		case j.State == siteagent.JobHeld && j.HoldKind == siteHoldAway:
+			return true, restoreAwayTx(ctx, tx, j, maxPending, now)
 		case j.State == siteagent.JobHeld && j.HoldKind == siteHoldBatch:
 			j.Error = ""
 			_, err := queueJobTask(ctx, tx, j, siteagent.TaskJobRelease, siteagent.JobTask{Key: j.Key, BatchJobID: j.BatchJobID}, maxPending, now)

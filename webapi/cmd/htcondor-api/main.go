@@ -104,6 +104,13 @@ func main() {
 		agent.Version = version.Version
 		os.Exit(agent.Main(os.Args[2:]))
 	}
+	// Installed under the agent's own name, as a self-update leaves it
+	// when this binary is the build a server serves for its platform,
+	// it is the agent too.
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "htcondor-site-agent") {
+		agent.Version = version.Version
+		os.Exit(agent.Main(os.Args[1:]))
+	}
 
 	// Capture every stdlib log.* line emitted before the structured
 	// logger is built. The buffer tees writes to stderr (preserving
@@ -1712,6 +1719,8 @@ func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
 		MaxInputBytes:         knobs.SiteAgentMaxInputBytes.Get(cfg),
 		MaxTransfersPerUser:   int(knobs.SiteAgentMaxTransfersPerUser.Get(cfg)),
 		MaxTransfers:          int(knobs.SiteAgentMaxTransfers.Get(cfg)),
+		HoldAfter:             knobs.SiteAgentHoldAfter.Get(cfg),
+		CacheLimit:            knobs.SiteAgentCacheLimit.Get(cfg),
 	}
 }
 

@@ -575,8 +575,8 @@ func TestSiteAgentVersionAtLeast(t *testing.T) {
 		{"1.2.3", "1.2.3", true}, {"1.2.10", "1.2.9", true}, {"1.2", "1.2.1", false},
 		{"v2.0.0-rc1", "1.9", true}, {"1.0.0+abc", "1.0.0", true}, {"0.9.9", "1.0.0", false},
 	} {
-		if got := siteAgentVersionAtLeast(c.have, c.min); got != c.want {
-			t.Errorf("siteAgentVersionAtLeast(%q, %q) = %v, want %v", c.have, c.min, got, c.want)
+		if got := siteagent.VersionAtLeast(c.have, c.min); got != c.want {
+			t.Errorf("VersionAtLeast(%q, %q) = %v, want %v", c.have, c.min, got, c.want)
 		}
 	}
 }

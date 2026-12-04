@@ -309,7 +309,9 @@ func (h *Handler) handleSiteJobAction(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	store := h.siteAgents()
-	resubmit := action == "release" && (j.State == siteagent.JobRefused || (j.State == siteagent.JobHeld && j.HoldKind != siteHoldBatch))
+	resubmit := action == "release" && (j.State == siteagent.JobRefused ||
+		(j.State == siteagent.JobHeld && j.HoldKind != siteHoldBatch && j.HoldKind != siteHoldAway) ||
+		(j.State == siteagent.JobHeld && j.HoldKind == siteHoldAway && j.BatchJobID == "" && j.HeldFrom != siteagent.JobFinished))
 	if action == "hold" {
 		j, err = store.requestHold(ctx, j.ID, h.siteAgent.MaxPendingTasks, time.Now())
 	} else {
