@@ -165,6 +165,13 @@
           "order": 80
         },
         {
+          "path": "operator/site-agent.md",
+          "url": "/docs/operator/site-agent",
+          "title": "Site agents",
+          "audience": "operator",
+          "order": 81
+        },
+        {
           "path": "operator/branding.md",
           "url": "/docs/operator/branding",
           "title": "Web UI branding",

@@ -14,10 +14,11 @@ LDFLAGS := -X github.com/htcondor/golang-htcondor/version.Version=$(VERSION) \
 #   .            -> github.com/htcondor/golang-htcondor         (core library + daemon framework)
 #   ./webapi     -> github.com/htcondor/golang-htcondor/webapi  (web server, OAuth2 issuer, MCP, UI)
 #   ./localcredmon -> .../golang-htcondor/localcredmon          (local credential monitor daemon)
+#   ./siteagent    -> .../golang-htcondor/siteagent             (site agent protocol, agent and GAHP)
 # Each nested module carries a `replace ... => ../`, so it builds standalone. The
 # build/test targets fan out over the modules, running go in each directory with
 # GOWORK=off so a developer's local go.work never changes the result.
-APP_MODULE_DIRS := . webapi localcredmon
+APP_MODULE_DIRS := . webapi localcredmon siteagent
 
 .PHONY: build
 build: build-jupyter-helper ## Build all modules with embedded version info + embedded JupyterLab helper
@@ -254,7 +255,7 @@ imports: ## Organize imports with goimports
 	goimports -w .
 
 .PHONY: tidy
-tidy: ## Run go mod tidy on the application modules (core, webapi, localcredmon)
+tidy: ## Run go mod tidy on the application modules (core, webapi, localcredmon, siteagent)
 	@echo "Tidying application modules..."
 	@for dir in $(APP_MODULE_DIRS); do \
 		echo "  ==> go mod tidy in $$dir"; \
@@ -345,7 +346,7 @@ docker-test: ## Run tests inside Docker container
 	@echo "Running tests inside Docker container..."
 	docker build -t $(DOCKER_IMAGE) .
 	docker run --rm -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE) \
-		/bin/sh -c 'for d in . webapi localcredmon; do (cd $$d && GOWORK=off go test -v ./...) || exit 1; done'
+		/bin/sh -c 'for d in . webapi localcredmon siteagent; do (cd $$d && GOWORK=off go test -v ./...) || exit 1; done'
 
 .PHONY: docker-test-integration
 docker-test-integration: ## Run integration tests inside Docker container with HTCondor

@@ -104,3 +104,6 @@ examples/classadlog_reader/classadlog_reader
 # grammar (see config/README.md); it is a debug listing, not a build input.
 config/y.output
 __pycache__/
+
+# Agent builds for -tags embedagent (make embed-site-agent).
+webapi/httpserver/siteagent_builds/*.gz

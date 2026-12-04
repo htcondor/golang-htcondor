@@ -64,10 +64,10 @@ jobs:
     # ./localcredmon, each building standalone via its `replace ... => ../`.
     # GOWORK=off keeps the result independent of any local workspace.
     - name: Download dependencies
-      run: for d in . webapi localcredmon; do (cd "$d" && GOWORK=off go mod download) || exit 1; done
+      run: for d in . webapi localcredmon siteagent; do (cd "$d" && GOWORK=off go mod download) || exit 1; done
 
     - name: Verify dependencies
-      run: for d in . webapi localcredmon; do (cd "$d" && GOWORK=off go mod verify) || exit 1; done
+      run: for d in . webapi localcredmon siteagent; do (cd "$d" && GOWORK=off go mod verify) || exit 1; done
 
     # Built from .github/tools, where the version is pinned and recorded
     # in that module's go.sum. `go install ...@latest` resolved to
@@ -92,6 +92,7 @@ jobs:
         gotestsum --junitfile=test-results.xml -- -race -coverprofile=coverage.out -covermode=atomic ./...
         (cd webapi && gotestsum --junitfile="$GITHUB_WORKSPACE/test-results-webapi.xml" -- -race ./...)
         (cd localcredmon && gotestsum --junitfile="$GITHUB_WORKSPACE/test-results-localcredmon.xml" -- -race ./...)
+        (cd siteagent && gotestsum --junitfile="$GITHUB_WORKSPACE/test-results-siteagent.xml" -- -race ./...)
 
     - name: Upload coverage to Codecov
       if: matrix.label == 'build'
@@ -156,6 +157,8 @@ jobs:
           - {module: '.', cgo: '1', label: '.'}
           - {module: 'webapi', cgo: '1', label: 'webapi'}
           - {module: 'localcredmon', cgo: '1', label: 'localcredmon'}
+          # The agent ships as a static binary, so it is linted as one.
+          - {module: 'siteagent', cgo: '0', label: 'siteagent'}
           # droppriv compiles a DIFFERENT implementation without cgo: the
           # SSSD client and the nsswitch-ordered chains are `!cgo` only, so
           # a cgo-only lint never sees them. That is not hypothetical --

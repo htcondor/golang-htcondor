@@ -1878,6 +1878,94 @@ set this only where the server reads a different copy of it.
 
 See [Sealed secrets](index.md#sealed-secrets).
 
+### `HTTP_API_SITE_AGENT`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Let users enroll site agents: a program run on a cluster's login node
+that connects back to this server and does work there for its user.
+Off by default. With it off the agent and cluster endpoints answer 503
+naming this setting. A value that is not a boolean refuses to start.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_DIR`
+
+**String.** Unset serves only builds compiled into this server and, for its own platform, this server's binary. Changing it needs a restart.
+
+A directory of agent builds, htcondor-site-agent-<os>-<arch>, as the
+release ships them. A build found here is served before one compiled
+into this server.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_GROUPS`
+
+**String.** Unset lets nobody enroll an agent, whatever HTTP_API_SITE_AGENT says. Changing it needs a restart.
+
+Group(s) whose members may enroll site agents. Comma-separated, or a
+JSON array to spell a group name containing a comma; "*" is every
+signed-in user. Unset means nobody, as for a connector's or a site
+app's GROUPS.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_LEASE`
+
+**Duration.** Default `90s`. Changing it needs a restart.
+
+How long an agent's session holds its cluster without renewing. One
+agent serves a cluster at a time; another that connects while the
+lease holds is turned away, and takes over once it lapses.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_CLUSTERS`
+
+**Whole number.** Default `5000`. Changing it needs a restart.
+
+How many clusters this server holds in all.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER`
+
+**Whole number.** Default `50`. Changing it needs a restart.
+
+How many clusters one user may have. Approving an enrollment past this
+is refused.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS`
+
+**Whole number.** Default `500`. Changing it needs a restart.
+
+How many enrollments may wait for approval at once, across all users.
+A new one past this is refused with 429; anyone can start an
+enrollment, so this bounds what an anonymous caller can make the
+server hold.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MAX_PENDING_TASKS`
+
+**Whole number.** Default `1000`. Changing it needs a restart.
+
+How many tasks may wait for one cluster's agent. Queuing past this is
+refused with 429.
+
+See [Site agents](site-agent.md).
+
+### `HTTP_API_SITE_AGENT_MIN_VERSION`
+
+**String.** Unset accepts any agent version. Changing it needs a restart.
+
+The oldest agent version this server accepts. An older agent is told
+to update itself before it is given work.
+
+See [Site agents](site-agent.md).
+
 ### `HTTP_API_SITE_APPS_DIR`
 
 **String.** Unset leaves site apps out of the server entirely; no /site/ routes are registered. Changing it needs a restart.

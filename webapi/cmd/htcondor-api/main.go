@@ -1671,6 +1671,32 @@ func reservationsEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// loadSiteAgentConfig reads HTTP_API_SITE_AGENT*. Like
+// HTTP_API_RESERVATIONS, a value of HTTP_API_SITE_AGENT that is not a
+// boolean is fatal: the two ways to misread it are "offered" and "not
+// offered".
+func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
+	enabled := false
+	if raw, ok := cfg.Get(knobs.SiteAgent.Name()); ok && strings.TrimSpace(raw) != "" {
+		v, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			log.Fatalf("invalid %s=%q: must be a boolean", knobs.SiteAgent.Name(), raw)
+		}
+		enabled = v
+	}
+	return httpserver.SiteAgentConfig{
+		Enabled:               enabled,
+		Groups:                knobs.SiteAgentGroups.Get(cfg),
+		Dir:                   knobs.SiteAgentDir.Get(cfg),
+		MinVersion:            knobs.SiteAgentMinVersion.Get(cfg),
+		Lease:                 knobs.SiteAgentLease.Get(cfg),
+		MaxClustersPerUser:    int(knobs.SiteAgentMaxClustersPerUser.Get(cfg)),
+		MaxClusters:           int(knobs.SiteAgentMaxClusters.Get(cfg)),
+		MaxPendingEnrollments: int(knobs.SiteAgentMaxPendingEnrollments.Get(cfg)),
+		MaxPendingTasks:       int(knobs.SiteAgentMaxPendingTasks.Get(cfg)),
+	}
+}
+
 // featureOffered reports whether a feature this access point has always
 // had is still offered.
 //
@@ -3019,6 +3045,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenScopes:            loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
+		SiteAgent:                   loadSiteAgentConfig(cfg),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
 		RuntimeEstimateBackfill:     runtimeEstimateBackfill,
@@ -3480,6 +3507,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		JobIDTokenScopes:       loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
+		SiteAgent:              loadSiteAgentConfig(cfg),
 		SSHGatewayAddress:      demoGatewayAddr,
 		SSHGatewayPublicHost:   demoGatewayHost,
 		SSHHostKeyFile:         demoSSHHostKey,

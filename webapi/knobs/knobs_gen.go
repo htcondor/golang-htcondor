@@ -1681,6 +1681,80 @@ var SharedPortAddress = config.DefineString("HTTP_API_SHARED_PORT_ADDRESS", "", 
 var SigningKey = config.DefineString("HTTP_API_SIGNING_KEY", "", config.Startup,
 	"The pool signing key this server mints per-request tokens with. It is the pool's own key, so the default is the one HTCondor already names; set this only where the server reads a different copy of it. See \"Sealed secrets\" in the operator guide.")
 
+// SiteAgent is HTTP_API_SITE_AGENT.
+//
+// Let users enroll site agents: a program run on a cluster's login
+// node that connects back to this server and does work there for its
+// user. Off by default. With it off the agent and cluster endpoints
+// answer 503 naming this setting. A value that is not a boolean
+// refuses to start. See "Site agents" in the operator guide.
+var SiteAgent = config.DefineBool("HTTP_API_SITE_AGENT", false, config.Startup,
+	"Let users enroll site agents: a program run on a cluster's login node that connects back to this server and does work there for its user. Off by default. With it off the agent and cluster endpoints answer 503 naming this setting. A value that is not a boolean refuses to start. See \"Site agents\" in the operator guide.")
+
+// SiteAgentDir is HTTP_API_SITE_AGENT_DIR.
+//
+// A directory of agent builds, htcondor-site-agent-<os>-<arch>, as the
+// release ships them. A build found here is served before one compiled
+// into this server. See "Site agents" in the operator guide.
+var SiteAgentDir = config.DefineString("HTTP_API_SITE_AGENT_DIR", "", config.Startup,
+	"A directory of agent builds, htcondor-site-agent-<os>-<arch>, as the release ships them. A build found here is served before one compiled into this server. See \"Site agents\" in the operator guide.")
+
+// SiteAgentGroups is HTTP_API_SITE_AGENT_GROUPS.
+//
+// Group(s) whose members may enroll site agents. Comma-separated, or a
+// JSON array to spell a group name containing a comma; "*" is every
+// signed-in user. Unset means nobody, as for a connector's or a site
+// app's GROUPS. See "Site agents" in the operator guide.
+var SiteAgentGroups = config.DefineString("HTTP_API_SITE_AGENT_GROUPS", "", config.Startup,
+	"Group(s) whose members may enroll site agents. Comma-separated, or a JSON array to spell a group name containing a comma; \"*\" is every signed-in user. Unset means nobody, as for a connector's or a site app's GROUPS. See \"Site agents\" in the operator guide.")
+
+// SiteAgentLease is HTTP_API_SITE_AGENT_LEASE.
+//
+// How long an agent's session holds its cluster without renewing. One
+// agent serves a cluster at a time; another that connects while the
+// lease holds is turned away, and takes over once it lapses. See "Site
+// agents" in the operator guide.
+var SiteAgentLease = config.DefineDuration("HTTP_API_SITE_AGENT_LEASE", time.Duration(90000000000) /* 90s */, config.Startup,
+	"How long an agent's session holds its cluster without renewing. One agent serves a cluster at a time; another that connects while the lease holds is turned away, and takes over once it lapses. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxClusters is HTTP_API_SITE_AGENT_MAX_CLUSTERS.
+//
+// How many clusters this server holds in all. See "Site agents" in the
+// operator guide.
+var SiteAgentMaxClusters = config.DefineInt("HTTP_API_SITE_AGENT_MAX_CLUSTERS", 5000, config.Startup,
+	"How many clusters this server holds in all. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxClustersPerUser is HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER.
+//
+// How many clusters one user may have. Approving an enrollment past
+// this is refused. See "Site agents" in the operator guide.
+var SiteAgentMaxClustersPerUser = config.DefineInt("HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER", 50, config.Startup,
+	"How many clusters one user may have. Approving an enrollment past this is refused. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxPendingEnrollments is HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS.
+//
+// How many enrollments may wait for approval at once, across all
+// users. A new one past this is refused with 429; anyone can start an
+// enrollment, so this bounds what an anonymous caller can make the
+// server hold. See "Site agents" in the operator guide.
+var SiteAgentMaxPendingEnrollments = config.DefineInt("HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS", 500, config.Startup,
+	"How many enrollments may wait for approval at once, across all users. A new one past this is refused with 429; anyone can start an enrollment, so this bounds what an anonymous caller can make the server hold. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMaxPendingTasks is HTTP_API_SITE_AGENT_MAX_PENDING_TASKS.
+//
+// How many tasks may wait for one cluster's agent. Queuing past this
+// is refused with 429. See "Site agents" in the operator guide.
+var SiteAgentMaxPendingTasks = config.DefineInt("HTTP_API_SITE_AGENT_MAX_PENDING_TASKS", 1000, config.Startup,
+	"How many tasks may wait for one cluster's agent. Queuing past this is refused with 429. See \"Site agents\" in the operator guide.")
+
+// SiteAgentMinVersion is HTTP_API_SITE_AGENT_MIN_VERSION.
+//
+// The oldest agent version this server accepts. An older agent is told
+// to update itself before it is given work. See "Site agents" in the
+// operator guide.
+var SiteAgentMinVersion = config.DefineString("HTTP_API_SITE_AGENT_MIN_VERSION", "", config.Startup,
+	"The oldest agent version this server accepts. An older agent is told to update itself before it is given work. See \"Site agents\" in the operator guide.")
+
 // SiteAppsDir is HTTP_API_SITE_APPS_DIR.
 //
 // A directory of <id>.zip bundles, each with an <id>.yaml policy file
@@ -2716,6 +2790,15 @@ var All = []config.Knob{
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
 	SigningKey.Knob,
+	SiteAgent.Knob,
+	SiteAgentDir.Knob,
+	SiteAgentGroups.Knob,
+	SiteAgentLease.Knob,
+	SiteAgentMaxClusters.Knob,
+	SiteAgentMaxClustersPerUser.Knob,
+	SiteAgentMaxPendingEnrollments.Knob,
+	SiteAgentMaxPendingTasks.Knob,
+	SiteAgentMinVersion.Knob,
 	SiteAppsDir.Knob,
 	SiteAppsGitHub.Knob,
 	SiteAppsReloadInterval.Knob,

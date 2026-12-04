@@ -186,7 +186,7 @@ The server finds the build for a platform the way golang-ccb's `remotebin` does:
 ### Enroll
 
 1. The agent runs its probes.
-2. It starts the server's device-authorization grant (RFC 8628, `/oauth2/device/authorize`) as the built-in public client `htcondor-site-agent`, asking for scope `site-agent`. The request carries its report: login host, remote user, platform, batch system, and a suggested cluster name (`anvil` from `login03.anvil.rcac.purdue.edu`).
+2. It starts the server's device-authorization grant (RFC 8628, `/oauth2/device/authorize`) as the built-in public client `htcondor-site-agent`, asking for scopes `site-agent` and `offline_access` (without the second, the grant cannot be refreshed). The request carries its report: login host, remote user, platform, batch system, and a suggested cluster name (`anvil` from `login03.anvil.rcac.purdue.edu`).
 3. It prints the user code and verification URL, and polls.
 4. The approval page shows what the agent reported. The person approving confirms or changes the cluster name; approving binds the agent to them.
 5. The token response carries an access token and a refresh token. The agent keeps the refresh token in `~/.config/htcondor-site-agent/credentials.json` (directory 0700, file 0600).
@@ -196,7 +196,7 @@ The server finds the build for a platform the way golang-ccb's `remotebin` does:
 
 | Caller | Credential | Reaches |
 |---|---|---|
-| Agent | OAuth token with scope `site-agent`, recording (user, cluster) | Only `/api/v1/agent/*`, for its own cluster. Every other endpoint refuses it, with a test over all routes, as the OpenAPI route tests do. The built-in client can ask for no other scope. |
+| Agent | OAuth token with scopes `site-agent` and `offline_access`; the cluster is recorded against the grant | Only `/api/v1/agent/*`, for its own cluster. Every other endpoint refuses it, with a test over all routes, as the OpenAPI route tests do. The built-in client can ask for nothing else. Without this, a grant with no `condor:` scope would be minted READ as its user by the legacy MCP mapping. |
 | GAHP | IDTOKEN from the schedd, as the user | The cluster and job endpoints, for the user's own clusters and jobs. |
 | User | Browser session, OAuth token or IDTOKEN | The cluster endpoints. An OAuth client can be given `site:read` / `site:write` instead of `condor:` scopes, for automation that should manage remote jobs and nothing else. |
 
@@ -257,8 +257,7 @@ Migration `0049_site_agent`:
 
 | Table | Holds |
 |---|---|
-| `site_clusters` | owner, name, kind (`agent`; `tapis` later), last probe report, revoked |
-| `site_agent_sessions` | cluster, agent version, login host, remote user, lease expiry, last seen |
+| `site_clusters` | owner, name, kind (`agent`; `tapis` later), the agent's grant, the enrollment and last probe reports; and the session: its id, lease expiry, last seen, login host, remote user, agent version |
 | `site_agent_tasks` | cluster, kind, payload, state (`pending`/`leased`/`done`/`failed`), lease expiry, attempts, result |
 | `site_jobs` | cluster, key, owner, state, batch id, exit and accounting attributes, manifests, timestamps |
 

@@ -35,14 +35,21 @@ const (
 	// grant as. The server creates it; it has no secret.
 	ClientID = "htcondor-site-agent"
 
-	// Scope is the only scope ClientID may ask for. A token with it
-	// works on the agent endpoints and nowhere else.
+	// Scope is the agent's scope. A token with it works on the agent
+	// endpoints and nowhere else.
 	Scope = "site-agent"
+
+	// OfflineScope is asked for alongside Scope: without it, the
+	// authorization server will not refresh the grant.
+	OfflineScope = "offline_access"
 
 	// ReportFormField carries the agent's EnrollmentReport, as JSON, in
 	// the device authorization request. The approval screen shows it.
 	ReportFormField = "site_agent_report"
 )
+
+// Scopes are what the agent asks for, and all it may be granted.
+var Scopes = []string{Scope, OfflineScope}
 
 // Paths the agent and the user call. The server routes these; clients
 // join them to the server's base URL.

@@ -2606,6 +2606,119 @@ knobs:
       lead that project. A pattern rather than a list, which is why it
       is one setting and not a groups-and-users pair.
 
+  # Site agents: a user's agent on a cluster's login node, connecting back.
+  - name: HTTP_API_SITE_AGENT
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      Let users enroll site agents: a program run on a cluster's login
+      node that connects back to this server and does work there for its
+      user. Off by default. With it off the agent and cluster endpoints
+      answer 503 naming this setting. A value that is not a boolean
+      refuses to start.
+
+  - name: HTTP_API_SITE_AGENT_GROUPS
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset lets nobody enroll an agent, whatever HTTP_API_SITE_AGENT says.
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      Group(s) whose members may enroll site agents. Comma-separated, or
+      a JSON array to spell a group name containing a comma; "*" is
+      every signed-in user. Unset means nobody, as for a connector's or
+      a site app's GROUPS.
+
+  - name: HTTP_API_SITE_AGENT_DIR
+    type: string
+    default: ""
+    scope: startup
+    default_doc: >
+      Unset serves only builds compiled into this server and, for its
+      own platform, this server's binary.
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      A directory of agent builds, htcondor-site-agent-<os>-<arch>, as
+      the release ships them. A build found here is served before one
+      compiled into this server.
+
+  - name: HTTP_API_SITE_AGENT_MIN_VERSION
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset accepts any agent version.
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      The oldest agent version this server accepts. An older agent is
+      told to update itself before it is given work.
+
+  - name: HTTP_API_SITE_AGENT_LEASE
+    type: duration
+    default: 90s
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How long an agent's session holds its cluster without renewing.
+      One agent serves a cluster at a time; another that connects while
+      the lease holds is turned away, and takes over once it lapses.
+
+  - name: HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER
+    type: int
+    default: "50"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many clusters one user may have. Approving an enrollment past
+      this is refused.
+
+  - name: HTTP_API_SITE_AGENT_MAX_CLUSTERS
+    type: int
+    default: "5000"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many clusters this server holds in all.
+
+  - name: HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS
+    type: int
+    default: "500"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many enrollments may wait for approval at once, across all
+      users. A new one past this is refused with 429; anyone can start
+      an enrollment, so this bounds what an anonymous caller can make
+      the server hold.
+
+  - name: HTTP_API_SITE_AGENT_MAX_PENDING_TASKS
+    type: int
+    default: "1000"
+    scope: startup
+    see:
+      - text: Site agents
+        url: site-agent.md
+    doc: >
+      How many tasks may wait for one cluster's agent. Queuing past
+      this is refused with 429.
+
   # Site apps: operator-deployed static bundles, served under /site/.
   - name: HTTP_API_SITE_APPS_DIR
     type: string

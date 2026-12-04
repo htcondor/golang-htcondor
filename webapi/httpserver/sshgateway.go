@@ -501,6 +501,9 @@ func (h *Handler) sshGatewayIdentity(ctx context.Context, g *sshgateway.Grant) (
 	if err != nil {
 		return "", fmt.Errorf("introspecting the access token: %w", err)
 	}
+	if isSiteAgentGrant(ar) {
+		return "", errSiteAgentToken
+	}
 	// ownerFromActor, the same truncation the certificate endpoint
 	// applies, so the two paths cannot disagree about who somebody is.
 	//
