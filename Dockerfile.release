@@ -60,13 +60,15 @@ RUN apk --no-cache add ca-certificates make
 WORKDIR /build
 
 # Copy go mod files first for better caching. This is a multi-module repo (no
-# committed go.work): the core library at the root plus the webapi and
-# localcredmon modules, each building standalone via its `replace ... => ../`.
+# committed go.work): the core library at the root plus the webapi,
+# localcredmon and siteagent modules, each building standalone via its
+# `replace ... => ../`.
 # Download each module's dependencies for the layer cache.
 COPY go.mod go.sum ./
 COPY webapi/go.mod webapi/go.sum ./webapi/
 COPY localcredmon/go.mod localcredmon/go.sum ./localcredmon/
-RUN for d in . webapi localcredmon; do (cd "$d" && GOWORK=off go mod download) || exit 1; done
+COPY siteagent/go.mod siteagent/go.sum ./siteagent/
+RUN for d in . webapi localcredmon siteagent; do (cd "$d" && GOWORK=off go mod download) || exit 1; done
 
 # Copy source code
 COPY . .
@@ -106,8 +108,14 @@ RUN make build-jupyter-helper
 ARG VERSION=dev
 ARG COMMIT=unknown
 
+# Site agent builds for the login nodes, gzipped under
+# httpserver/siteagent_builds/ for -tags embed_site_agent. The server
+# serves them to `install.sh`; VERSION is what agents compare when the
+# server asks them to update.
+RUN VERSION=${VERSION} make embed-site-agent
+
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} VERSION=${VERSION} COMMIT=${COMMIT} \
-    sh -c 'cd webapi && GOWORK=off go build -v -tags "embed_frontend embed_jupyter_helper embed_condor_docs" \
+    sh -c 'cd webapi && GOWORK=off go build -v -tags "embed_frontend embed_jupyter_helper embed_condor_docs embed_site_agent" \
       -ldflags="-w -s \
         -X github.com/htcondor/golang-htcondor/version.Version=${VERSION} \
         -X github.com/htcondor/golang-htcondor/version.Commit=${COMMIT}" \
