@@ -66,6 +66,796 @@
       }
     },
     "schemas": {
+      "SitePlatform": {
+        "type": "object",
+        "required": [
+          "host",
+          "user",
+          "os",
+          "arch",
+          "agent_version"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "distro": {
+            "type": "string"
+          },
+          "kernel": {
+            "type": "string"
+          },
+          "batch_system": {
+            "type": "string",
+            "enum": [
+              "slurm",
+              "pbs",
+              "lsf",
+              "sge",
+              "htcondor"
+            ]
+          },
+          "agent_version": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteAgentStatus": {
+        "type": "object",
+        "properties": {
+          "online": {
+            "type": "boolean"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "host": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteCluster": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "batch_system": {
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/SiteAgentStatus"
+          },
+          "probed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "probe": {
+            "$ref": "#/components/schemas/SiteProbeReport"
+          }
+        }
+      },
+      "SiteJobDescription": {
+        "type": "object",
+        "description": "A remote job, normalized from its ClassAd by the GAHP.",
+        "required": [
+          "wrapper",
+          "outputs",
+          "batch"
+        ],
+        "properties": {
+          "wrapper": {
+            "type": "string",
+            "description": "The script the batch job runs from the job's directory. It writes the job's exit code to .htcondor_exit_status and exits 0."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteJobInput"
+            }
+          },
+          "outputs": {
+            "$ref": "#/components/schemas/SiteJobOutputSpec"
+          },
+          "batch": {
+            "$ref": "#/components/schemas/SiteJobBatch"
+          }
+        }
+      },
+      "SiteJobInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "size"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Path relative to the job's directory"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "64 lowercase hex digits"
+          },
+          "mode": {
+            "type": "integer",
+            "description": "Permission bits; 0 is 0644"
+          },
+          "url": {
+            "type": "string",
+            "description": "An http(s) URL the agent fetches the file from itself"
+          }
+        }
+      },
+      "SiteJobOutputSpec": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "new_files": {
+            "type": "boolean",
+            "description": "Bring back every new regular file at the top of the job's directory"
+          }
+        }
+      },
+      "SiteJobBatch": {
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "description": "Slurm partition"
+          },
+          "project": {
+            "type": "string",
+            "description": "Slurm account"
+          },
+          "nodes": {
+            "type": "integer"
+          },
+          "cpus_per_node": {
+            "type": "integer"
+          },
+          "ntasks": {
+            "type": "integer"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gpus": {
+            "type": "integer"
+          },
+          "walltime_minutes": {
+            "type": "integer"
+          },
+          "extra_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "job_name": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteJobStatusAd": {
+        "type": "object",
+        "description": "The job's status in the attributes the GAHP reports, by their HTCondor names.",
+        "required": [
+          "JobStatus"
+        ],
+        "properties": {
+          "JobStatus": {
+            "type": "integer",
+            "description": "1 queued, 2 running (or finished with outputs not yet fetched), 3 removed, 4 completed with outputs fetched, 5 held"
+          },
+          "BatchJobId": {
+            "type": "string"
+          },
+          "ExitCode": {
+            "type": "integer"
+          },
+          "ExitBySignal": {
+            "type": "boolean"
+          },
+          "ExitSignal": {
+            "type": "integer"
+          },
+          "ExitReason": {
+            "type": "string"
+          },
+          "HoldReason": {
+            "type": "string"
+          },
+          "HoldReasonCode": {
+            "type": "integer"
+          },
+          "HoldReasonSubCode": {
+            "type": "integer"
+          },
+          "RemoteWallClockTime": {
+            "type": "number"
+          },
+          "RemoteUserCpu": {
+            "type": "number"
+          },
+          "RemoteSysCpu": {
+            "type": "number"
+          },
+          "CpusProvisioned": {
+            "type": "integer"
+          },
+          "MemoryProvisioned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ResidentSetSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ImageSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "WorkerNode": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteJobOutput": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "fetched": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SiteJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "site/<cluster>/<key>"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "created",
+              "submitting",
+              "queued",
+              "running",
+              "held",
+              "refused",
+              "finished",
+              "completed",
+              "cancel_requested",
+              "cancelled",
+              "removed",
+              "cleaning",
+              "cleaned"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "ad": {
+            "$ref": "#/components/schemas/SiteJobStatusAd"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteJobOutput"
+            }
+          }
+        }
+      },
+      "SiteJobsStatusRequest": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SiteJobsStatusResponse": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteJob"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SiteWantedRequest": {
+        "type": "object",
+        "properties": {
+          "wait_seconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "SiteWantedInput": {
+        "type": "object",
+        "properties": {
+          "transfer": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SiteWantedResponse": {
+        "type": "object",
+        "properties": {
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteWantedInput"
+            }
+          }
+        }
+      },
+      "SiteAgentJob": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "batch_job_id": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outputs": {
+            "$ref": "#/components/schemas/SiteJobOutputSpec"
+          },
+          "walltime_minutes": {
+            "type": "integer"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cancel_requested": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SiteAgentJobList": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAgentJob"
+            }
+          },
+          "next": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteAgentJobUpdate": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "held",
+              "stopped",
+              "finished",
+              "removed",
+              "cancelled"
+            ]
+          },
+          "ad": {
+            "$ref": "#/components/schemas/SiteJobStatusAd"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteJobOutput"
+            }
+          }
+        }
+      },
+      "SiteJobStatusReport": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "jobs"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAgentJobUpdate"
+            }
+          }
+        }
+      },
+      "SiteJobStatusReportResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "integer"
+          },
+          "forget": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SiteClusterList": {
+        "type": "object",
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteCluster"
+            }
+          }
+        }
+      },
+      "SiteProbeReport": {
+        "type": "object",
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/SitePlatform"
+          },
+          "probes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "type": "integer"
+                },
+                "data": {},
+                "raw": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SiteEnrollment": {
+        "type": "object",
+        "properties": {
+          "user_code": {
+            "type": "string"
+          },
+          "report": {
+            "type": "object",
+            "properties": {
+              "platform": {
+                "$ref": "#/components/schemas/SitePlatform"
+              },
+              "suggested_cluster": {
+                "type": "string"
+              }
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "existing": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SiteEnrollmentDecision": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny"
+            ]
+          },
+          "cluster": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteEnrollmentResult": {
+        "type": "object",
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "replaced": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SiteSessionRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "platform"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/SitePlatform"
+          }
+        }
+      },
+      "SiteSessionResponse": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "lease_seconds": {
+            "type": "integer"
+          },
+          "renew_seconds": {
+            "type": "integer"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "min_agent_version": {
+                "type": "string"
+              },
+              "claim_wait_seconds": {
+                "type": "integer"
+              },
+              "probe_requested": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "SiteSessionConflict": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SiteClaimRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "kinds"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max": {
+            "type": "integer"
+          },
+          "wait_seconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "SiteTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "payload": {},
+          "attempt": {
+            "type": "integer"
+          },
+          "lease_expires": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SiteClaimResponse": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteTask"
+            }
+          }
+        }
+      },
+      "SiteTaskResult": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "ok"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "data": {}
+        }
+      },
       "ConnectorStatus": {
         "type": "object",
         "description": "One connector as the listing reports it. A connector this caller may not use is not listed at all, so the list is what the caller can act on rather than everything the operator has configured -- a page that offered a button which will refuse is a worse answer than one that does not offer it.",
@@ -1459,6 +2249,2349 @@
     }
   },
   "paths": {
+    "/clusters": {
+      "get": {
+        "summary": "List your clusters",
+        "operationId": "listSiteClusters",
+        "tags": [
+          "clusters"
+        ],
+        "description": "The clusters your site agents serve: each one's agent (online, last seen, host, version), its batch system, and when it last reported. The probe report itself is left out; read one cluster for it.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your clusters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteClusterList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clusters/{cluster}": {
+      "get": {
+        "summary": "Read one of your clusters",
+        "operationId": "getSiteCluster",
+        "tags": [
+          "clusters"
+        ],
+        "description": "One cluster, with its agent's full probe report.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteCluster"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no cluster by that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove one of your clusters",
+        "operationId": "deleteSiteCluster",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Forgets the cluster and signs its agent out: the agent's tokens are revoked and refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no cluster by that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/probe": {
+      "post": {
+        "summary": "Ask a cluster's agent for a fresh probe report",
+        "operationId": "probeSiteCluster",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Queues a probe task for the agent. The agent runs its probes at most once every ten minutes, whatever is asked of it.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no cluster by that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many tasks are waiting for this cluster's agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          }
+        ]
+      }
+    },
+    "/clusters/enrollments/{user_code}": {
+      "get": {
+        "summary": "See what an agent enrollment reports",
+        "operationId": "getSiteEnrollment",
+        "tags": [
+          "clusters"
+        ],
+        "description": "What the agent waiting on this code says about itself: the login host, the account it runs as, its platform and batch system, and the cluster name it suggests. Check these are yours before approving.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The enrollment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteEnrollment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No enrollment is waiting with that code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "user_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The code the agent printed"
+          }
+        ]
+      },
+      "post": {
+        "summary": "Approve or deny an agent enrollment",
+        "operationId": "decideSiteEnrollment",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Approving makes the agent yours, serving the cluster you name (or the one it suggests). Approving for a cluster you already have replaces that cluster's agent, which is signed out.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteEnrollmentDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteEnrollmentResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid decision or cluster name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Enrolling agents is not available to you (HTTP_API_SITE_AGENT_GROUPS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No enrollment is waiting with that code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You have as many clusters as this server allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or the server holds as many clusters as it allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "user_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The code the agent printed"
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/jobs/{key}": {
+      "put": {
+        "summary": "Create a remote job",
+        "operationId": "createSiteJob",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Called by the GAHP as the job's owner. Creates the job on the cluster and queues its submit for the cluster's agent. Repeating the request with the same description returns the existing job; another description under the same key is 409. With ?wait=, waits up to 60 seconds for the agent's submit result: a refusal in that time comes back as state refused, with the reason in the ad's HoldReason. Inputs listed without a URL are asked for through /clusters/transfers/wanted while the agent submits. At most 256 KiB.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteJobDescription"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job existed with this description",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The description is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no cluster by that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A job with this key exists with another description",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The description, or one of its inputs, is over this server's limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the creation rate, the active-job limit or the cluster's pending tasks; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "How long to wait for the agent, as seconds or a duration (\"60s\"); at most 60 seconds."
+          }
+        ]
+      },
+      "get": {
+        "summary": "Read a remote job",
+        "operationId": "getSiteJob",
+        "tags": [
+          "clusters"
+        ],
+        "description": "The job's state, batch job id, status ad (the attributes the GAHP reports, by their HTCondor names) and, once it has finished, its outputs.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster or job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Cancel or clean up a remote job",
+        "operationId": "deleteSiteJob",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Cancels an active job in the batch system, or removes the directory of one that has ended. With ?wait=, waits up to 60 seconds for the agent's cancel. 202 while the cancel or the clean-up is under way.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Under way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster or job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many tasks are waiting for the cluster's agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "How long to wait for the agent, as seconds or a duration (\"60s\"); at most 60 seconds."
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/jobs/{key}/hold": {
+      "post": {
+        "summary": "Hold a remote job in the batch system",
+        "operationId": "holdSiteJob",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Queues scontrol hold of a queued job's batch job. With ?wait=, waits up to 60 seconds for it. 409 unless the job is queued or running.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Held, or the hold failed (see error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster or job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job cannot be held now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "How long to wait for the agent, as seconds or a duration (\"60s\"); at most 60 seconds."
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/jobs/{key}/release": {
+      "post": {
+        "summary": "Release a held remote job",
+        "operationId": "releaseSiteJob",
+        "tags": [
+          "clusters"
+        ],
+        "description": "A job held in the batch system is released there. A job whose batch job ended without finishing (walltime, memory, node failure) or whose submit was refused is submitted again. With ?wait=, waits up to 60 seconds. 409 unless the job is held or refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Released, or the release failed (see error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster or job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "How long to wait for the agent, as seconds or a duration (\"60s\"); at most 60 seconds."
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/jobs/{key}/inputs/{n}": {
+      "put": {
+        "summary": "Send a wanted input",
+        "operationId": "putSiteJobInput",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Called by the GAHP for an input /clusters/transfers/wanted listed, naming its transfer. The server streams the body to the waiting agent and stores none of it. The body must be exactly the listed size.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The agent received the whole file"
+          },
+          "400": {
+            "description": "The body is not the listed size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No agent is waiting for this input now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another request is already sending it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The transfer failed; send it again when it is wanted again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The input's place in the job's input list, from 0"
+          },
+          {
+            "name": "transfer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer id the receiver's request was given"
+          }
+        ]
+      }
+    },
+    "/clusters/{cluster}/jobs/{key}/outputs/{n}": {
+      "get": {
+        "summary": "Read an output of a finished remote job",
+        "operationId": "getSiteJobOutput",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Asks the cluster's agent for the output and streams it through; the server stores none of it. Once every output has been read through, the job is completed (JobStatus 4). 504 when the agent did not start sending within 120 seconds: ask again.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, exactly the size and SHA-256 its listing gives (also in X-Content-Sha256). The server checks the digest before the last bytes go out; a body that ends short is a failed transfer, to ask for again.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster or job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job has not finished, or was cleaned up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many transfers are under way; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The transfer failed; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The agent did not start sending in time; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The cluster's name"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The output's place in the job's output list, from 0"
+          }
+        ]
+      }
+    },
+    "/clusters/jobs/status": {
+      "post": {
+        "summary": "Read many remote jobs",
+        "operationId": "siteJobsStatus",
+        "tags": [
+          "clusters"
+        ],
+        "description": "Up to 1,000 jobs by id (site/<cluster>/<key>), across clusters. Ids that name no job of yours are listed as missing.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteJobsStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJobsStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 1,000 ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clusters/transfers/wanted": {
+      "post": {
+        "summary": "Wait for inputs agents want",
+        "operationId": "siteTransfersWanted",
+        "tags": [
+          "clusters"
+        ],
+        "description": "The GAHP's long-poll: waits up to wait_seconds (at most 60) for agents to ask for inputs of your jobs, and lists them. Send each with PUT .../inputs/{n}?transfer=, only if it is in the job's own manifest. An input not sent within 30 seconds is listed again. Two of these may wait at once per user.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteWantedRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The wanted inputs; empty when the wait ran out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWantedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "You already have two of these waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/jobs": {
+      "get": {
+        "summary": "List the cluster's active jobs",
+        "operationId": "siteAgentJobs",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent when it starts: the jobs whose batch jobs it tracks, 500 at a time by key. Pass next as ?after= for the next page.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteAgentJobList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "after is not a job key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "List jobs whose keys sort after this one"
+          }
+        ]
+      }
+    },
+    "/agent/jobs/status": {
+      "post": {
+        "summary": "Report the cluster's jobs' status",
+        "operationId": "siteAgentJobsStatus",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent each status cycle with what changed, up to 1,000 jobs. The answer names jobs the server no longer counts as active, which the agent stops tracking.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteJobStatusReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteJobStatusReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This session does not hold the cluster's lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 1,000 updates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/jobs/{key}/inputs/{n}": {
+      "get": {
+        "summary": "Receive an input",
+        "operationId": "siteAgentJobInput",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent while it submits a job. The server tells the owner's GAHP the input is wanted and streams it through. 504 when the access point did not start sending within 120 seconds: ask again.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, exactly the size and SHA-256 its listing gives (also in X-Content-Sha256). The server checks the digest before the last bytes go out; a body that ends short is a failed transfer, to ask for again.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cluster has no such job or input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not being submitted, or this session does not hold the lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The input is over this server's per-file limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many transfers are under way; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The transfer failed; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The access point did not start sending in time; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The input's place in the job's input list, from 0"
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's session id, which must hold the cluster's lease"
+          }
+        ]
+      }
+    },
+    "/agent/jobs/{key}/outputs/{n}": {
+      "put": {
+        "summary": "Send an output",
+        "operationId": "siteAgentJobOutput",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent for a job.send_output task, naming its transfer. The server streams the body to the waiting reader. The body must be exactly the listed size.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The reader received the whole file"
+          },
+          "400": {
+            "description": "The body is not the listed size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No one is waiting for this output now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another request is already sending it, or this session does not hold the lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The transfer failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The output's place in the job's output list, from 0"
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's session id, which must hold the cluster's lease"
+          },
+          {
+            "name": "transfer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer id the receiver's request was given"
+          }
+        ]
+      }
+    },
+    "/agent/session": {
+      "post": {
+        "summary": "Open or renew an agent's session",
+        "operationId": "siteAgentSession",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent. Takes or renews the cluster's lease: one agent serves a cluster at a time. Returns the settings to run with.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another agent holds the cluster's lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSessionConflict"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/probe": {
+      "post": {
+        "summary": "Send an agent's probe report",
+        "operationId": "siteAgentProbe",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent: what its probes found (batch system, partitions, accounts, filesystems). At most 4 MiB.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteProbeReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "description": "Not a valid report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/tasks/claim": {
+      "post": {
+        "summary": "Claim tasks for an agent",
+        "operationId": "siteAgentClaim",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent. Leases up to max tasks to the session, waiting up to wait_seconds (at most 60) for one. A task whose lease runs out without a result is offered again, up to its attempts.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteClaimRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tasks claimed; none when the wait ran out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteClaimResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This session does not hold the cluster's lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "This server needs a newer agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/tasks/{task_id}/result": {
+      "post": {
+        "summary": "Answer a task",
+        "operationId": "siteAgentTaskResult",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by the site agent with a task's result. Only the session the task is leased to may answer it, and only while it is leased.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteTaskResult"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded"
+          },
+          "404": {
+            "description": "No such task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task is not leased to this session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The agent's token is missing or not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is not a site agent's, or its agent no longer serves a cluster: enroll it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this cluster's agent; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Site agents are not enabled on this server (HTTP_API_SITE_AGENT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/admin/oauth2/clients": {
       "get": {
         "summary": "List OAuth2 clients",

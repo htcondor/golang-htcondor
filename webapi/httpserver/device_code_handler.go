@@ -14,6 +14,7 @@ import (
 
 	"github.com/ory/fosite"
 
+	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/sshgateway"
 )
 
@@ -77,6 +78,26 @@ func NewDeviceCodeHandler(storage *OAuth2Storage, config *fosite.Config) *Device
 // verification page can read it back and show that workspace rather
 // than a generic consent form; see sshSessionFromRequester.
 func (h *DeviceCodeHandler) HandleDeviceAuthorizationRequest(ctx context.Context, client fosite.Client, scopes []string, sshSession string) (*DeviceAuthorizationResponse, error) {
+	var form url.Values
+	// Only this one field, never the caller's whole HTTP form. The
+	// form is persisted verbatim in the device code row, so passing
+	// everything through would turn an endpoint that authenticates no
+	// client into a place anybody can write arbitrary key/value pairs
+	// to this server's database.
+	if sshSession != "" {
+		form = url.Values{sshgateway.SessionFormField: []string{sshSession}}
+	}
+	return h.handleDeviceAuthorization(ctx, client, scopes, form)
+}
+
+// HandleSiteAgentAuthorizationRequest is HandleDeviceAuthorizationRequest
+// for a site agent: the code carries the agent's report, already
+// validated and re-encoded by the caller, for the approval screen.
+func (h *DeviceCodeHandler) HandleSiteAgentAuthorizationRequest(ctx context.Context, client fosite.Client, scopes []string, report string) (*DeviceAuthorizationResponse, error) {
+	return h.handleDeviceAuthorization(ctx, client, scopes, url.Values{siteagent.ReportFormField: []string{report}})
+}
+
+func (h *DeviceCodeHandler) handleDeviceAuthorization(ctx context.Context, client fosite.Client, scopes []string, form url.Values) (*DeviceAuthorizationResponse, error) {
 	// Validate client
 	if client == nil {
 		return nil, fosite.ErrInvalidClient
@@ -101,13 +122,8 @@ func (h *DeviceCodeHandler) HandleDeviceAuthorizationRequest(ctx context.Context
 	request.RequestedScope = scopes
 	request.GrantedScope = scopes // Initially grant requested scopes
 
-	// Only this one field, never the caller's whole HTTP form. The
-	// form is persisted verbatim in the device code row, so passing
-	// everything through would turn an endpoint that authenticates no
-	// client into a place anybody can write arbitrary key/value pairs
-	// to this server's database.
-	if sshSession != "" {
-		request.Form = url.Values{sshgateway.SessionFormField: []string{sshSession}}
+	if form != nil {
+		request.Form = form
 	}
 
 	// Calculate expiration

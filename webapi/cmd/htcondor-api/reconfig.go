@@ -480,6 +480,23 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.ReservationClaims.Knob),
 	fromKnob(knobs.ReservationEPConstraint.Knob),
 	fromKnob(knobs.ReservationStampBudget.Knob),
+	// Site agents: read once at startup, so a reconfigure reports that
+	// a change needs a restart.
+	fromKnob(knobs.SiteAgent.Knob),
+	fromKnob(knobs.SiteAgentDir.Knob),
+	fromKnob(knobs.SiteAgentGroups.Knob),
+	fromKnob(knobs.SiteAgentCacheLimit.Knob),
+	fromKnob(knobs.SiteAgentHoldAfter.Knob),
+	fromKnob(knobs.SiteAgentLease.Knob),
+	fromKnob(knobs.SiteAgentMaxClusters.Knob),
+	fromKnob(knobs.SiteAgentMaxClustersPerUser.Knob),
+	fromKnob(knobs.SiteAgentMaxActiveJobs.Knob),
+	fromKnob(knobs.SiteAgentMaxInputBytes.Knob),
+	fromKnob(knobs.SiteAgentMaxTransfers.Knob),
+	fromKnob(knobs.SiteAgentMaxTransfersPerUser.Knob),
+	fromKnob(knobs.SiteAgentMaxPendingEnrollments.Knob),
+	fromKnob(knobs.SiteAgentMaxPendingTasks.Knob),
+	fromKnob(knobs.SiteAgentMinVersion.Knob),
 
 	// How an MCP client registers and connects. All restart-required:
 	// the transport is chosen when /mcp is routed, and the two

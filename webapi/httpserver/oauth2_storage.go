@@ -893,6 +893,34 @@ func (s *OAuth2Storage) DeviceCodeIsPending(ctx context.Context, userCode string
 	return status == "pending" && time.Now().Before(expiresAt)
 }
 
+// CountPendingDeviceCodes counts one client's device codes that are
+// waiting for a person and have not expired. It bounds what an anonymous
+// caller can make this server hold for a client anyone may start a
+// device grant as.
+func (s *OAuth2Storage) CountPendingDeviceCodes(ctx context.Context, clientID string, now time.Time) (int, error) {
+	// Expiry is compared here rather than in SQL: rows are written with
+	// whatever zone the caller's time carried, and SQLite compares the
+	// stored text, not the instant.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT expires_at FROM oauth2_device_codes WHERE client_id = ? AND status = 'pending'
+	`, clientID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	n := 0
+	for rows.Next() {
+		var expiresAt time.Time
+		if err := rows.Scan(&expiresAt); err != nil {
+			return 0, err
+		}
+		if now.Before(expiresAt) {
+			n++
+		}
+	}
+	return n, rows.Err()
+}
+
 // ApproveDeviceCodeSession approves a device code (user authorized the device)
 func (s *OAuth2Storage) ApproveDeviceCodeSession(ctx context.Context, userCode string, subject string, session fosite.Session) error {
 	return s.approveDeviceCodeSessionInternal(ctx, userCode, subject, session, nil)

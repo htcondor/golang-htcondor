@@ -116,6 +116,7 @@ require (
 	github.com/hashicorp/yamux v0.1.2
 	github.com/htcondor/cedar v0.7.19
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
+	github.com/htcondor/golang-htcondor/siteagent v0.0.0-00010101000000-000000000000
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/ory/fosite v0.49.0
 	github.com/pkg/sftp v1.13.12
@@ -138,3 +139,5 @@ require (
 )
 
 replace github.com/htcondor/golang-htcondor => ../
+
+replace github.com/htcondor/golang-htcondor/siteagent => ../siteagent

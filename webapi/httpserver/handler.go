@@ -738,6 +738,23 @@ type Handler struct {
 	// jobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME; zero
 	// means DefaultJobIDTokenMaxLifetime.
 	jobIDTokenMaxLifetime time.Duration
+	// siteAgent is HTTP_API_SITE_AGENT* and siteAgentGroups its GROUPS,
+	// parsed; siteAgentWake wakes agents' task claims.
+	siteAgent       SiteAgentConfig
+	siteAgentGroups []string
+	siteAgentWake   siteAgentWaker
+	// The agents' request limit, the anonymous install limit, and the
+	// builds' digests; see siteAgentLimiter and siteAgentBuilds.
+	siteAgentLimitOnce      sync.Once
+	siteAgentRequestLimiter *LoginRateLimiter
+	siteAgentDistLimiter    *LoginRateLimiter
+	siteAgentDigests        siteAgentBuildCache
+	// siteJobWake wakes requests waiting on a remote job; siteRelay
+	// pairs the two sides of each file transfer.
+	siteJobWake        siteAgentWaker
+	siteRelay          siteRelay
+	siteJobLimitOnce   sync.Once
+	siteJobCreateLimit *LoginRateLimiter
 	// jobSetCache holds one workflow's jobs at a time for paging.
 	jobSetCacheOnce sync.Once
 	jobSetCacheVal  *jobSetCache
@@ -1056,6 +1073,8 @@ type HandlerConfig struct {
 	// longest such a token may be valid. Zero means
 	// DefaultJobIDTokenMaxLifetime.
 	JobIDTokenMaxLifetime time.Duration
+	// SiteAgent configures site agents (HTTP_API_SITE_AGENT*).
+	SiteAgent SiteAgentConfig
 	// RuntimeEstimateInterval is how often the runtime estimator reads
 	// newly finished jobs from the htcondordb mirror
 	// (HTTP_API_RUNTIME_ESTIMATE_INTERVAL). Zero or negative disables
@@ -2164,6 +2183,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.jobIDTokenScopes = append([]string(nil), cfg.JobIDTokenScopes...)
 	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
+	h.siteAgent = cfg.SiteAgent.withDefaults()
+	h.siteAgentGroups = parseGroupList(cfg.SiteAgent.Groups)
 	// The mirror's own state is exported at scrape time from whatever
 	// discovery last saw, so /metrics answers "is the htcondordb
 	// integration working?" without a request having to exercise it.
@@ -3649,6 +3670,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	h.startReservations(h.ctx)
 	h.startReservationStamping(h.ctx)
 	h.startReservationClaims(h.ctx)
+	h.startSiteAgents(h.ctx)
 
 	return nil
 }

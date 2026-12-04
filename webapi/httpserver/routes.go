@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/webui"
 	"github.com/htcondor/golang-htcondor/webapi/siteapps"
 )
@@ -210,6 +211,24 @@ func (h *Handler) setupRoutes() {
 
 	// Authentication endpoint
 	mux.Handle("/api/v1/whoami", cors(http.HandlerFunc(h.handleWhoAmI)))
+
+	// Site agents (siteagent_*.go). Registered whether or not the
+	// feature is on: off, they answer 503 naming HTTP_API_SITE_AGENT.
+	// The install script, manifest and builds are for a shell on a
+	// login node, and the agent endpoints for the agent; neither is a
+	// browser, so neither gets CORS.
+	mux.HandleFunc(siteagent.PathInstallScript, h.handleSiteAgentInstallScript)
+	mux.HandleFunc(siteagent.PathManifest, h.handleSiteAgentManifest)
+	mux.HandleFunc(siteagent.PathDownload, h.handleSiteAgentDownload)
+	mux.HandleFunc(siteagent.PathAgentSession, h.handleSiteAgentSession)
+	mux.HandleFunc(siteagent.PathAgentProbe, h.handleSiteAgentProbe)
+	mux.HandleFunc(siteagent.PathAgentClaim, h.handleSiteAgentClaim)
+	mux.HandleFunc(siteagent.PathAgentTasks+"/", h.handleSiteAgentTask)
+	mux.HandleFunc(siteagent.PathAgentJobs, h.handleSiteAgentJobs)
+	mux.HandleFunc(siteagent.PathAgentJobsStatus, h.handleSiteAgentJobsStatus)
+	mux.HandleFunc(siteagent.PathAgentJobs+"/", h.handleSiteAgentJobFile)
+	mux.Handle(siteagent.PathClusters, cors(http.HandlerFunc(h.handleSiteClusters)))
+	mux.Handle(siteagent.PathClusters+"/", cors(http.HandlerFunc(h.handleSiteCluster)))
 	// The gateway's certificate authority, and certificates signed by
 	// it. Registered whether or not the gateway listens: the endpoints
 	// answer 503 without a CA, which is a clearer answer than a 404

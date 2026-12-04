@@ -284,21 +284,45 @@ func (p *OAuth2Provider) AuthenticateClient(ctx context.Context, r *http.Request
 // error if the token is unknown/expired/revoked. Used by token exchange to bind
 // a subject_token to its authorization. Unlike IntrospectToken it keeps the
 // requester, which is where the granted scopes live.
+//
+// A site agent's token is refused here; see IntrospectSiteAgentToken.
 func (p *OAuth2Provider) IntrospectAccessToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
 	session := newEmptySession()
 	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session)
 	if err != nil {
 		return nil, err
 	}
+	if isSiteAgentGrant(ar) {
+		return nil, errSiteAgentToken
+	}
 	return ar, nil
 }
 
-// IntrospectToken validates an access token and returns the session
-func (p *OAuth2Provider) IntrospectToken(ctx context.Context, token string) (fosite.Session, error) {
+// IntrospectSiteAgentToken is IntrospectAccessToken for the agent
+// endpoints, and the only way a site agent's token is accepted: it
+// returns the requester only when the token IS one.
+func (p *OAuth2Provider) IntrospectSiteAgentToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
 	session := newEmptySession()
-	_, _, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session, []string{}...)
+	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session)
 	if err != nil {
 		return nil, err
+	}
+	if !isSiteAgentGrant(ar) {
+		return nil, errNotSiteAgentToken
+	}
+	return ar, nil
+}
+
+// IntrospectToken validates an access token and returns the session.
+// A site agent's token is refused, as by IntrospectAccessToken.
+func (p *OAuth2Provider) IntrospectToken(ctx context.Context, token string) (fosite.Session, error) {
+	session := newEmptySession()
+	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session, []string{}...)
+	if err != nil {
+		return nil, err
+	}
+	if isSiteAgentGrant(ar) {
+		return nil, errSiteAgentToken
 	}
 	return session, nil
 }

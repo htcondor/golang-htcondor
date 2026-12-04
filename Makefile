@@ -14,10 +14,11 @@ LDFLAGS := -X github.com/htcondor/golang-htcondor/version.Version=$(VERSION) \
 #   .            -> github.com/htcondor/golang-htcondor         (core library + daemon framework)
 #   ./webapi     -> github.com/htcondor/golang-htcondor/webapi  (web server, OAuth2 issuer, MCP, UI)
 #   ./localcredmon -> .../golang-htcondor/localcredmon          (local credential monitor daemon)
+#   ./siteagent    -> .../golang-htcondor/siteagent             (site agent protocol, agent and GAHP)
 # Each nested module carries a `replace ... => ../`, so it builds standalone. The
 # build/test targets fan out over the modules, running go in each directory with
 # GOWORK=off so a developer's local go.work never changes the result.
-APP_MODULE_DIRS := . webapi localcredmon
+APP_MODULE_DIRS := . webapi localcredmon siteagent
 
 .PHONY: build
 build: build-jupyter-helper ## Build all modules with embedded version info + embedded JupyterLab helper
@@ -133,6 +134,36 @@ build-jupyter-helper: ## Cross-compile the JupyterLab tunnel helper for every ta
 	done
 	@echo "Embed-staged helpers in $(JUPYTER_HELPER_EMBED_DIR):"
 	@ls -1 $(JUPYTER_HELPER_EMBED_DIR)/htcondor-jupyter-helper-* 2>/dev/null | sed 's|^|  |' || true
+
+# Site agent builds: static, stripped, one per target, named as the API
+# server looks for them (htcondor-site-agent-<os>-<arch>). Copy them to
+# HTTP_API_SITE_AGENT_DIR, or `make embed-site-agent` and build the
+# server with -tags embed_site_agent.
+SITE_AGENT_TARGETS := \
+	linux/amd64 \
+	linux/arm64
+SITE_AGENT_DIST := bin/site-agent
+SITE_AGENT_EMBED_DIR := webapi/httpserver/siteagent_builds
+
+.PHONY: build-site-agent
+build-site-agent: ## Cross-compile the site agent for every target in SITE_AGENT_TARGETS into bin/site-agent
+	@mkdir -p $(SITE_AGENT_DIST)
+	@for target in $(SITE_AGENT_TARGETS); do \
+		goos=$${target%/*}; \
+		goarch=$${target#*/}; \
+		out="$(CURDIR)/$(SITE_AGENT_DIST)/htcondor-site-agent-$$goos-$$goarch"; \
+		echo "Building $$out..."; \
+		(cd siteagent && GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 GOWORK=off go build -trimpath \
+			-ldflags "-s -w -X github.com/htcondor/golang-htcondor/siteagent/agent.Version=$(VERSION)" \
+			-o "$$out" ./cmd/htcondor-site-agent) || exit 1; \
+	done
+
+.PHONY: embed-site-agent
+embed-site-agent: build-site-agent ## Stage gzipped site agent builds for a server built with -tags embed_site_agent
+	@for f in $(SITE_AGENT_DIST)/htcondor-site-agent-*; do \
+		gzip -9 -n -c "$$f" > "$(SITE_AGENT_EMBED_DIR)/$$(basename $$f).gz" || exit 1; \
+	done
+	@ls -l $(SITE_AGENT_EMBED_DIR)/*.gz
 
 .PHONY: build-frontend
 build-frontend: ## Build Next.js static export into frontend/out
@@ -254,7 +285,7 @@ imports: ## Organize imports with goimports
 	goimports -w .
 
 .PHONY: tidy
-tidy: ## Run go mod tidy on the application modules (core, webapi, localcredmon)
+tidy: ## Run go mod tidy on the application modules (core, webapi, localcredmon, siteagent)
 	@echo "Tidying application modules..."
 	@for dir in $(APP_MODULE_DIRS); do \
 		echo "  ==> go mod tidy in $$dir"; \
@@ -345,7 +376,7 @@ docker-test: ## Run tests inside Docker container
 	@echo "Running tests inside Docker container..."
 	docker build -t $(DOCKER_IMAGE) .
 	docker run --rm -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE) \
-		/bin/sh -c 'for d in . webapi localcredmon; do (cd $$d && GOWORK=off go test -v ./...) || exit 1; done'
+		/bin/sh -c 'for d in . webapi localcredmon siteagent; do (cd $$d && GOWORK=off go test -v ./...) || exit 1; done'
 
 .PHONY: docker-test-integration
 docker-test-integration: ## Run integration tests inside Docker container with HTCondor
@@ -389,9 +420,14 @@ PKG_ARCH   ?= $(shell go env GOARCH)
 PKG_DIR    ?= dist
 PKG_MAINTAINER ?= Brian Bockelman <bbockelman@morgridge.org>
 PKG_VENDOR     ?= HTCondor / PATh
+# The site agent builds the RPM ships as files in its own directory, one per
+# SITE_AGENT_TARGETS entry, whatever the package's own architecture: a login
+# node of either kind may ask for one. Release tarballs carry them embedded
+# in the binary instead (-tags embed_site_agent).
+PKG_SITE_AGENT_DIR ?= $(SITE_AGENT_DIST)
 
 .PHONY: rpm
-rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
+rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64) and the site agent builds (PKG_SITE_AGENT_DIR)
 	@command -v $(NFPM) >/dev/null 2>&1 || { \
 		echo "nfpm not found. Build the pinned version:"; \
 		echo "  (cd .github/tools && GOWORK=off go build -o \"$$HOME/go/bin/nfpm\" github.com/goreleaser/nfpm/v2/cmd/nfpm)"; \
@@ -401,8 +437,16 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
 		echo "No binary at $(PKG_BINARY)."; \
 		echo "Build one first (make build-prod for a release binary), or set PKG_BINARY."; \
 		exit 1; }
-	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)
+	@for target in $(SITE_AGENT_TARGETS); do \
+		f="$(PKG_SITE_AGENT_DIR)/htcondor-site-agent-$${target%/*}-$${target#*/}"; \
+		test -f "$$f" || { \
+			echo "No site agent build at $$f."; \
+			echo "Build them first (make build-site-agent), or set PKG_SITE_AGENT_DIR."; \
+			exit 1; }; \
+	done
+	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)/site-agent
 	@cp $(PKG_BINARY) $(PKG_STAGE)/htcondor-api
+	@cp $(PKG_SITE_AGENT_DIR)/htcondor-site-agent-* $(PKG_STAGE)/site-agent/
 	# nfpm writes to --target as a FILE unless the path is an existing
 	# directory, so this has to exist before it runs rather than be left to
 	# whoever ran make.
@@ -418,5 +462,5 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64)
 	@ls -1 $(PKG_DIR)/*.rpm
 
 .PHONY: rpm-prod
-rpm-prod: build-prod ## Build the production binary, then package it
+rpm-prod: build-prod build-site-agent ## Build the production binary and the site agents, then package them
 	@$(MAKE) rpm PKG_BINARY=bin/htcondor-api

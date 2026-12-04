@@ -4,6 +4,11 @@ name: Release Binaries
 # tunnel helper, packages each target as a tar.gz with a SHA-256
 # checksum, and uploads the bundle to the GitHub Release for the tag.
 #
+# The site agent builds go two ways. The tarball's binary embeds them
+# (-tags embed_site_agent), since a tarball is a single file. The RPM
+# installs them as files under /usr/share/htcondor-api/site-agent, which
+# its config names, and its binary is built without them.
+#
 # Mirrors the release-container.yml trigger so a `git tag vX.Y.Z` push
 # (or a UI-created release) produces both the multi-arch container
 # image and downloadable binaries on the same release page.
@@ -56,16 +61,44 @@ jobs:
         # execute slot's platform.
         run: make build-jupyter-helper
 
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="dev-$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build the site agents
+        # SITE_AGENT_TARGETS in the Makefile (linux/amd64, linux/arm64):
+        # the builds into bin/site-agent for the RPM, and gzipped copies
+        # into webapi/httpserver/siteagent_builds for the tarball's binary.
+        run: make embed-site-agent VERSION="${{ steps.ver.outputs.version }}"
+
       - name: Upload prepared assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: prepared-assets
-          # Both paths share webapi/ as their least-common-ancestor, so the
-          # uploaded artifact strips that prefix: it contains frontend/out and
-          # httpserver/jupyterhelperbin/dist (see the staging step below).
+          # All three paths share webapi/ as their least-common-ancestor, so
+          # the uploaded artifact strips that prefix: it contains
+          # frontend/out, httpserver/jupyterhelperbin/dist and
+          # httpserver/siteagent_builds (see the staging step below).
           path: |
             webapi/frontend/out
             webapi/httpserver/jupyterhelperbin/dist
+            webapi/httpserver/siteagent_builds/*.gz
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload site agent builds
+        # A separate artifact: in the one above, bin/ would move the
+        # common ancestor to the repository root and change every path.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-agent-builds
+          path: bin/site-agent
           if-no-files-found: error
           retention-days: 1
 
@@ -113,6 +146,15 @@ jobs:
           mkdir -p webapi/httpserver/jupyterhelperbin/dist
           cp -r prepared-assets/httpserver/jupyterhelperbin/dist/. webapi/httpserver/jupyterhelperbin/dist/
           ls webapi/httpserver/jupyterhelperbin/dist
+          cp prepared-assets/httpserver/siteagent_builds/*.gz webapi/httpserver/siteagent_builds/
+          ls -l webapi/httpserver/siteagent_builds
+
+      - name: Download site agent builds
+        if: matrix.goos == 'linux'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-agent-builds
+          path: bin/site-agent
 
       - name: Determine version
         id: ver
@@ -142,16 +184,26 @@ jobs:
         # Built from the webapi module (no committed go.work; the module resolves
         # core via its `replace ... => ../`). GOWORK=off makes it independent of
         # any local workspace.
+        # Built twice on Linux: with the site agents embedded for the
+        # tarball (dist/), and without them for the RPM (dist/rpm/), which
+        # ships them as files instead.
         run: |
-          mkdir -p dist
-          cd webapi && GOWORK=off go build \
-            -trimpath \
-            -tags "embed_frontend embed_jupyter_helper" \
-            -ldflags "-s -w \
-              -X github.com/htcondor/golang-htcondor/version.Version=${VERSION} \
-              -X github.com/htcondor/golang-htcondor/version.Commit=${COMMIT}" \
-            -o "$GITHUB_WORKSPACE/dist/htcondor-api" \
-            ./cmd/htcondor-api
+          mkdir -p dist dist/rpm
+          build() {
+            (cd webapi && GOWORK=off go build \
+              -trimpath \
+              -tags "$1" \
+              -ldflags "-s -w \
+                -X github.com/htcondor/golang-htcondor/version.Version=${VERSION} \
+                -X github.com/htcondor/golang-htcondor/version.Commit=${COMMIT}" \
+              -o "$2" \
+              ./cmd/htcondor-api)
+          }
+          build "embed_frontend embed_jupyter_helper embed_site_agent" "$GITHUB_WORKSPACE/dist/htcondor-api"
+          if [ "$GOOS" = linux ]; then
+            build "embed_frontend embed_jupyter_helper" "$GITHUB_WORKSPACE/dist/rpm/htcondor-api"
+          fi
+          ls -l dist dist/rpm
 
       - name: Package
         id: package
@@ -184,7 +236,8 @@ jobs:
         run: |
           make rpm \
             NFPM="$RUNNER_TEMP/bin/nfpm" \
-            PKG_BINARY=dist/htcondor-api \
+            PKG_BINARY=dist/rpm/htcondor-api \
+            PKG_SITE_AGENT_DIR=bin/site-agent \
             PKG_ARCH="${GOARCH}" \
             PKG_DIR=artifacts \
             VERSION="${VERSION}"

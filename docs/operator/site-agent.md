@@ -1,0 +1,201 @@
+---
+title: Site agents
+audience: operator
+order: 81
+---
+
+# Site agents
+
+Letting users reach clusters that only they can log in to. Part of the
+[HTTP API + MCP server](index.md) documentation.
+
+A **site agent** is a program a user runs on the login node of a
+cluster: a university's Slurm cluster, a national facility, anything
+they reach by SSH. It connects out to this server over HTTPS and does
+work there on the user's behalf. Nothing connects in to the cluster, so
+SSH with multi-factor authentication is no obstacle.
+
+An agent signs in, reports what it finds on the cluster (batch system,
+partitions, accounts, filesystems, GPUs), and runs jobs in the
+cluster's Slurm for its user: the server queues each job's submit,
+cancel, hold and release for the agent, and relays the job's files
+between the access point and the agent without storing them. See
+[Remote jobs through a site agent](../developer/site-agent-jobs.md) for
+the endpoints, and `design_notes/SITE_AGENT.md` in the source tree for
+the design.
+
+The agent keeps each job in its own directory,
+`$SCRATCH/htcondor-site-agent/<key>` (or under `$HOME` where there is no
+`$SCRATCH`), and limits what it asks of Slurm whatever the server asks:
+one `squeue` a minute for all its jobs, `sacct` every two minutes for
+those that left the queue, a submit every two seconds, and a pause of
+every Slurm command, from 30 seconds doubling to 10 minutes, when Slurm
+times out or says it is busy. On a cluster without Slurm accounting
+(no `slurmdbd`), it judges how a job ended from `squeue` and the job's
+exit status file.
+
+## Inputs: the agent's cache and URLs
+
+The agent keeps the inputs it receives in a cache in the user's home
+directory, `~/.cache/htcondor-site-agent/files` (`$XDG_CACHE_HOME` if
+set), so a file sent for one job is not sent again for the next. Entries
+are named by the file's SHA-256 and compressed with zstd when that saves
+5% or more. The cache holds 2 GiB on disk, least recently used out, and
+takes no file that would fill more than a quarter of it. Each entry is
+checked against its digest when it is used; a damaged one is removed and
+the file is sent again. Agents on several login nodes may share it.
+
+`HTTP_API_SITE_AGENT_CACHE_LIMIT` lowers every agent's limit; a user can
+lower their own with `--cache-limit` (`htcondor-site-agent start
+--cache-limit 500M`). Neither can raise it.
+
+`http://` and `https://` inputs are fetched by the agent itself, from the
+login node, and are not cached. It fetches two at once and one per host,
+at most 30 requests a minute to a host and 25 MiB/s in all, tries three
+more times with backoff (longer when the server sends `Retry-After`),
+and refuses a file larger than `HTTP_API_SITE_AGENT_MAX_INPUT_BYTES`. It
+sends `User-Agent: htcondor-site-agent/<version>`. A URL it cannot fetch
+holds the job, naming the URL and the error.
+
+## When an agent is away
+
+The server keeps each job's last reported state while its agent is away:
+a running job stays running. Once the agent has been silent for
+`HTTP_API_SITE_AGENT_HOLD_AFTER` (24 hours), its jobs are held with
+`HoldReasonCode` 40, saying when and where the agent was last seen and
+how to start it again. A job submitted to the cluster meanwhile waits as
+long, then is held too.
+
+When the agent comes back, its jobs go back to where they were.
+Releasing a job does the same: one already in Slurm resumes; one that
+never reached it is submitted again. An agent too old to work that
+cannot update itself counts as away.
+
+## Agent updates
+
+`HTTP_API_SITE_AGENT_MIN_VERSION` is the oldest agent the server gives
+work to. An older agent downloads its platform's build from
+`/agent/manifest`, checks its SHA-256, puts it in place of its own
+binary and restarts. If it cannot (no build for its platform, a
+directory it cannot write, a failed download), it does no work, tries
+again every 30 minutes, and reports why: `GET /api/v1/clusters/<name>`
+shows it as the agent's `update_error`.
+
+## Keeping the agent running
+
+```
+htcondor-site-agent keepalive
+```
+
+adds an entry that runs `htcondor-site-agent start --if-not-running`
+every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
+`scrontab`, otherwise it prints the line to add by hand. `--use crontab` or `--use scrontab` chooses; `keepalive
+--remove` takes it out. Running it again replaces the entry rather than
+adding another, and other entries are left as they were. The entry runs
+a script in `~/.local/state/htcondor-site-agent/` that carries the
+`PATH`, `$SCRATCH` and proxy settings of the shell that ran `keepalive`.
+
+A scrontab entry runs as a Slurm job, usually on a compute node, and
+the agent it starts ends with that job. It is the fallback for clusters
+that turn crontab off.
+
+## Turning it on
+
+```
+HTTP_API_SITE_AGENT = true
+HTTP_API_SITE_AGENT_GROUPS = *
+```
+
+`HTTP_API_SITE_AGENT_GROUPS` names who may enroll agents: groups,
+comma-separated, or `*` for every signed-in user. Unset, nobody may.
+
+Agents sign in with this server's OAuth2 device grant, so OAuth2 must be
+configured (`HTTP_API_OAUTH2_ISSUER`); agents reach the server at the
+issuer URL. The server creates the agent's OAuth2 client,
+`htcondor-site-agent`, at startup.
+
+## Agent builds
+
+The server hands out the agent. For each platform it serves the first
+build it finds:
+
+1. a file `htcondor-site-agent-<os>-<arch>` in
+   `HTTP_API_SITE_AGENT_DIR`, as the release ships them;
+2. a build compiled into the server (`-tags embed_site_agent`);
+3. for its own platform, the server's own binary, which runs as
+   `htcondor-api site-agent`.
+
+The RPM installs the linux/amd64 and linux/arm64 builds in
+`/usr/share/htcondor-api/site-agent`, and its configuration names that
+directory. A release tarball's binary carries the same two builds
+compiled in. `make build-site-agent` builds them from source.
+
+`GET /agent/manifest` lists what is available, with each build's
+SHA-256.
+
+## What a user does
+
+On the cluster's login node:
+
+```
+curl -fsSL https://ap.example.edu/agent/install.sh | sh
+```
+
+The script picks the build for the node's platform, checks it against
+the manifest's SHA-256, installs it in `~/.local/bin`, and starts
+enrollment. The agent prints a code. The user approves it as
+themselves, naming the cluster; the approval shows the login host,
+account and platform the agent reported, so the user can tell it is
+theirs:
+
+```
+GET  /api/v1/clusters/enrollments/<code>
+POST /api/v1/clusters/enrollments/<code>   {"action": "approve", "cluster": "anvil"}
+```
+
+`GET /api/v1/clusters` then lists the cluster and its agent.
+`DELETE /api/v1/clusters/<name>` removes it and signs the agent out.
+Approving a new enrollment for an existing cluster replaces its agent.
+
+The generic device approval page does not approve an agent's code.
+
+## What an agent's token can do
+
+An agent's token works only on `/api/v1/agent/`, for the one cluster it
+was approved for. Every other endpoint refuses it, and it cannot be
+exchanged for another token. Removing the cluster, or replacing its
+agent, revokes it.
+
+One agent serves a cluster at a time. It holds a lease that it renews;
+a second agent for the same cluster is turned away until the lease
+lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds).
+
+## Limits
+
+| Setting | Default | |
+|---|---|---|
+| `HTTP_API_SITE_AGENT_MAX_CLUSTERS_PER_USER` | 50 | clusters one user may have |
+| `HTTP_API_SITE_AGENT_MAX_CLUSTERS` | 5000 | clusters in all |
+| `HTTP_API_SITE_AGENT_MAX_PENDING_ENROLLMENTS` | 500 | enrollments waiting for approval, across all users |
+| `HTTP_API_SITE_AGENT_MAX_PENDING_TASKS` | 1000 | tasks waiting for one cluster's agent |
+| `HTTP_API_SITE_AGENT_MAX_ACTIVE_JOBS` | 10000 | remote jobs one user may have active |
+| `HTTP_API_SITE_AGENT_MAX_INPUT_BYTES` | 1 GiB | the largest input relayed to an agent |
+| `HTTP_API_SITE_AGENT_MAX_TRANSFERS_PER_USER` | 16 | one user's file transfers under way |
+| `HTTP_API_SITE_AGENT_MAX_TRANSFERS` | 512 | file transfers under way in all |
+| `HTTP_API_SITE_AGENT_HOLD_AFTER` | 24h | agent silence before its jobs are held |
+| `HTTP_API_SITE_AGENT_CACHE_LIMIT` | unset | lowers every agent's input cache below 2 GiB |
+
+Fixed limits: each cluster's agent may make 10 requests a second
+(bursts of 50) and hold two task claims open; the install script,
+manifest and builds are limited to 30 requests a minute per address.
+`HTTP_API_SITE_AGENT_MIN_VERSION` turns away agents older than a
+version. Each user may create 20 remote jobs a second (bursts of 200)
+and hold two `wanted` long-polls; a transfer waits 120 seconds for its
+other side and is cut after 60 seconds without a byte.
+`DELETE /api/v1/clusters/<name>` is refused while the cluster has
+active jobs, unless `?force=true`.
+
+Enrollments, approvals, denials, removals, each agent session that
+starts, each remote job's submit, cancel, hold and release, holds for an
+agent's absence, and agents that cannot update are logged to the
+security log.

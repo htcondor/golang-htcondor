@@ -22,6 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/webui"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
@@ -433,6 +434,9 @@ func (h *Handler) validateOAuth2Token(r *http.Request) (fosite.AccessRequester, 
 	_ = tokenType // Not used but returned by IntrospectToken
 
 	if err == nil {
+		if isSiteAgentGrant(accessRequest) {
+			return nil, errSiteAgentToken
+		}
 		// Successfully validated as OAuth2 token
 		return accessRequest, nil
 	}
@@ -2086,6 +2090,26 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 	deviceHandler := NewDeviceCodeHandler(h.oauth2Provider.GetStorage(), h.oauth2Provider.config)
 	deviceHandler.verifyPath = h.deviceVerifyPath()
 
+	// A site agent enrolling. Its report is required and checked rather
+	// than dropped when bad, unlike the SSH session above: this client
+	// exists for nothing else, and a code with no report could only be
+	// approved blind.
+	if clientID == siteagent.ClientID {
+		report, status, oauthErr, msg := h.siteAgentEnrollmentReport(ctx, r, scopes)
+		if msg != "" {
+			h.writeOAuthError(w, status, oauthErr, msg)
+			return
+		}
+		resp, err := deviceHandler.HandleSiteAgentAuthorizationRequest(ctx, client, scopes, report)
+		if err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Site agent device authorization failed", "error", err)
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Device authorization failed")
+			return
+		}
+		h.writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
 	// Handle device authorization
 	resp, err := deviceHandler.HandleDeviceAuthorizationRequest(ctx, client, scopes, sshSession)
 	if err != nil {
@@ -2302,6 +2326,9 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 		if h.refusePlacementdDeviceClient(w, r, request) {
 			return
 		}
+		if h.refuseSiteAgentDeviceCode(w, request) {
+			return
+		}
 
 		// An SSH login gets the workspace screen instead, where
 		// the person can consent to what the session will ask
@@ -2441,6 +2468,9 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.refusePlacementdDeviceClient(w, r, request) {
+		return
+	}
+	if h.refuseSiteAgentDeviceCode(w, request) {
 		return
 	}
 

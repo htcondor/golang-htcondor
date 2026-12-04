@@ -34,6 +34,7 @@ import (
 	"github.com/htcondor/golang-htcondor/droppriv"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/siteagent/agent"
 	"github.com/htcondor/golang-htcondor/version"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apiad"
@@ -94,6 +95,23 @@ var (
 )
 
 func main() {
+	// `htcondor-api site-agent ...` is the site agent itself, which this
+	// binary is so that it can be served to a login node of its own
+	// platform (see siteagent_dist.go). It is a different program with
+	// its own flags, so it is dispatched before any of the server's
+	// setup or flag parsing.
+	if len(os.Args) > 1 && os.Args[1] == "site-agent" {
+		agent.Version = version.Version
+		os.Exit(agent.Main(os.Args[2:]))
+	}
+	// Installed under the agent's own name, as a self-update leaves it
+	// when this binary is the build a server serves for its platform,
+	// it is the agent too.
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "htcondor-site-agent") {
+		agent.Version = version.Version
+		os.Exit(agent.Main(os.Args[1:]))
+	}
+
 	// Capture every stdlib log.* line emitted before the structured
 	// logger is built. The buffer tees writes to stderr (preserving
 	// the operator-visible startup trace) and accumulates an in-
@@ -1671,6 +1689,41 @@ func reservationsEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// loadSiteAgentConfig reads HTTP_API_SITE_AGENT*. Like
+// HTTP_API_RESERVATIONS, a value of HTTP_API_SITE_AGENT that is not a
+// boolean is fatal: the two ways to misread it are "offered" and "not
+// offered".
+func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
+	enabled := false
+	if raw, ok := cfg.Get(knobs.SiteAgent.Name()); ok && strings.TrimSpace(raw) != "" {
+		v, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			log.Fatalf("invalid %s=%q: must be a boolean", knobs.SiteAgent.Name(), raw)
+		}
+		enabled = v
+	}
+	return httpserver.SiteAgentConfig{
+		// This binary runs as the agent (main above), so it can be
+		// served as the build for its own platform.
+		SelfBuild:             true,
+		Enabled:               enabled,
+		Groups:                knobs.SiteAgentGroups.Get(cfg),
+		Dir:                   knobs.SiteAgentDir.Get(cfg),
+		MinVersion:            knobs.SiteAgentMinVersion.Get(cfg),
+		Lease:                 knobs.SiteAgentLease.Get(cfg),
+		MaxClustersPerUser:    int(knobs.SiteAgentMaxClustersPerUser.Get(cfg)),
+		MaxClusters:           int(knobs.SiteAgentMaxClusters.Get(cfg)),
+		MaxPendingEnrollments: int(knobs.SiteAgentMaxPendingEnrollments.Get(cfg)),
+		MaxPendingTasks:       int(knobs.SiteAgentMaxPendingTasks.Get(cfg)),
+		MaxActiveJobs:         int(knobs.SiteAgentMaxActiveJobs.Get(cfg)),
+		MaxInputBytes:         knobs.SiteAgentMaxInputBytes.Get(cfg),
+		MaxTransfersPerUser:   int(knobs.SiteAgentMaxTransfersPerUser.Get(cfg)),
+		MaxTransfers:          int(knobs.SiteAgentMaxTransfers.Get(cfg)),
+		HoldAfter:             knobs.SiteAgentHoldAfter.Get(cfg),
+		CacheLimit:            knobs.SiteAgentCacheLimit.Get(cfg),
+	}
+}
+
 // featureOffered reports whether a feature this access point has always
 // had is still offered.
 //
@@ -3019,6 +3072,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenScopes:            loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
+		SiteAgent:                   loadSiteAgentConfig(cfg),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
 		RuntimeEstimateBackfill:     runtimeEstimateBackfill,
@@ -3480,6 +3534,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		JobIDTokenScopes:       loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
+		SiteAgent:              loadSiteAgentConfig(cfg),
 		SSHGatewayAddress:      demoGatewayAddr,
 		SSHGatewayPublicHost:   demoGatewayHost,
 		SSHHostKeyFile:         demoSSHHostKey,

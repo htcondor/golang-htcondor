@@ -163,10 +163,10 @@ jobs:
             # where the lock does not carry; either way, downloading up
             # front costs nothing when the restored cache is warm and
             # removes the race entirely.
-            for d in . webapi localcredmon; do (cd \$d && GOWORK=off go mod download); done
+            for d in . webapi localcredmon siteagent; do (cd \$d && GOWORK=off go mod download); done
 
             pids=\"\"
-            for d in . webapi localcredmon; do
+            for d in . webapi localcredmon siteagent; do
               ( cd \$d && GOWORK=off gotestsum -- -v ./... ) > /tmp/test-\$(echo \$d | tr / _).log 2>&1 &
               pids=\"\$pids \$!\"
             done
@@ -175,7 +175,7 @@ jobs:
             for f in /tmp/test-*.log; do echo \"===== \$f =====\"; cat \$f; done
             [ \$rc -eq 0 ] || exit 1
 
-            for d in . webapi localcredmon; do (cd \$d && GOWORK=off go build -v ./...); done
+            for d in . webapi localcredmon siteagent; do (cd \$d && GOWORK=off go build -v ./...); done
           "
 
 

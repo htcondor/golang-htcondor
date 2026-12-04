@@ -164,6 +164,8 @@ type Config struct {
 	JobIDTokenScopes      []string
 	JobIDTokenGroups      string
 	JobIDTokenMaxLifetime time.Duration
+	// SiteAgent is HTTP_API_SITE_AGENT and its related settings.
+	SiteAgent SiteAgentConfig
 	// RuntimeEstimateInterval and RuntimeEstimateBackfill are
 	// HTTP_API_RUNTIME_ESTIMATE_INTERVAL and _BACKFILL. See the
 	// HandlerConfig fields of the same names.
@@ -646,6 +648,7 @@ func NewServer(cfg Config) (*Server, error) {
 		JobIDTokenScopes:            cfg.JobIDTokenScopes,
 		JobIDTokenGroups:            cfg.JobIDTokenGroups,
 		JobIDTokenMaxLifetime:       cfg.JobIDTokenMaxLifetime,
+		SiteAgent:                   cfg.SiteAgent,
 		RuntimeEstimateInterval:     cfg.RuntimeEstimateInterval,
 		RuntimeEstimateBackfill:     cfg.RuntimeEstimateBackfill,
 		DBMirrorName:                cfg.DBMirrorName,
