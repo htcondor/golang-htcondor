@@ -842,3 +842,89 @@ func TestAnnexLaunchIdempotencyKey(t *testing.T) {
 		t.Errorf("%d clusters and %d spools, want one launch", len(clusters), len(f.schedd.Spools()))
 	}
 }
+
+// A placementd account named like a local user shares that user's Owner;
+// it is refused rather than shown alice's clusters or glideins.
+func TestAnnexRefusesPlacementdAccounts(t *testing.T) {
+	f := newAnnexFixture(t, nil)
+	sid := placementdSession(t, f.s, "alice@remote.example")
+	placed := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
+	}
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, annexClustersPath, nil},
+		{http.MethodGet, annexPath, nil},
+		{http.MethodPost, annexPath + "/test", map[string]any{"cluster": "agent:anvil"}},
+	} {
+		status, raw := f.do(t, placed, c.method, c.path, c.body)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), "placementd") {
+			t.Errorf("%s %s as a placementd account: %d %s", c.method, c.path, status, raw)
+		}
+	}
+	if n := len(f.schedd.SubmittedJobs()); n != 0 {
+		t.Errorf("%d jobs submitted for a placementd account", n)
+	}
+}
+
+// A browser session's launch and removal must come from this site: the
+// cookie would ride along on another site's request.
+func TestAnnexSessionWritesMustBeSameOrigin(t *testing.T) {
+	f := newAnnexFixture(t, nil)
+	alice := f.session(t, "alice", "users")
+	elsewhere := func(r *http.Request) {
+		alice(r)
+		r.Header.Set("Origin", "https://elsewhere.example")
+	}
+	if status, raw := f.do(t, elsewhere, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil"}); status != http.StatusForbidden {
+		t.Errorf("a launch from another site: %d %s", status, raw)
+	}
+	if n := len(f.schedd.SubmittedJobs()); n != 0 {
+		t.Fatalf("%d jobs submitted by a request from another site", n)
+	}
+	status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil"})
+	if status != http.StatusCreated {
+		t.Fatalf("launch: %d %s", status, raw)
+	}
+	job := decodeAs[AnnexLaunchResponse](t, raw).JobIDs[0]
+	if status, raw := f.do(t, elsewhere, http.MethodDelete, annexPath+"/"+job, nil); status != http.StatusForbidden {
+		t.Errorf("a removal from another site: %d %s", status, raw)
+	}
+	if status, raw := f.do(t, alice, http.MethodDelete, annexPath+"/"+job, nil); status != http.StatusNoContent {
+		t.Errorf("alice's own removal: %d %s", status, raw)
+	}
+}
+
+// No queue offers more hours than the job IDTOKEN lifetime limit can
+// cover, so a launch the listing allows is not then refused for its token.
+func TestAnnexHoursCappedByTheTokenLifetime(t *testing.T) {
+	f := newAnnexFixture(t, func(c *Config) { c.JobIDTokenMaxLifetime = 25 * time.Hour })
+	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodGet, annexClustersPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, raw)
+	}
+	list := decodeAs[AnnexClusterList](t, raw)
+	if list.Limits.MaxHours != 24 {
+		t.Errorf("limits.max_hours %d, want 24", list.Limits.MaxHours)
+	}
+	for _, c := range list.Clusters {
+		for _, q := range c.Queues {
+			want := min(q.MaxHours, 24)
+			if q.Name == "shared" {
+				want = 24 // 48 on the cluster
+			}
+			if q.MaxHours != want {
+				t.Errorf("%s %s: max_hours %d, want %d", c.ID, q.Name, q.MaxHours, want)
+			}
+		}
+	}
+	alice := f.session(t, "alice", "users")
+	if status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "shared", Hours: 24}); status != http.StatusCreated {
+		t.Errorf("24 hours: %d %s", status, raw)
+	}
+	if status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "shared", Hours: 25}); status != http.StatusBadRequest || !strings.Contains(string(raw), "HTTP_API_JOB_IDTOKEN_MAX_LIFETIME") {
+		t.Errorf("25 hours: %d %s", status, raw)
+	}
+}

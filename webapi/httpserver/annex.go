@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"regexp"
 	"slices"
@@ -51,6 +52,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // Paths.
@@ -284,6 +286,12 @@ func (h *Handler) annexUser(w http.ResponseWriter, r *http.Request) (*annexCalle
 	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
 	if actor == "" {
 		h.writeError(w, http.StatusUnauthorized, "Authentication required")
+		return nil, false
+	}
+	// A condor_placementd account's Owner can be a local user's, and its
+	// glideins could have no token minted for them in any case.
+	if ownerscope.UserScoped(ctx) {
+		h.writeError(w, http.StatusForbidden, "Annexes are not available to an account assigned by condor_placementd")
 		return nil, false
 	}
 	c := &annexCaller{ctx: ctx, actor: actor, owner: ownerFromActor(actor)}
@@ -605,12 +613,29 @@ func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector st
 	default:
 		notes = append(notes, "This access point has no Tapis connector open to you, so TACC's clusters are not offered.")
 	}
+	// No queue offers more hours than a glidein's token can cover.
+	limit := h.annexMaxHours()
+	for _, t := range out {
+		queues := make([]annex.Queue, len(t.view.Queues))
+		copy(queues, t.view.Queues)
+		for i := range queues {
+			queues[i].MaxHours = min(queues[i].MaxHours, limit)
+		}
+		t.view.Queues = queues
+	}
 	return out, notes, nil
+}
+
+// annexMaxHours is the most hours a launch may ask for: annex.MaxHours,
+// or less where the job IDTOKEN lifetime limit cannot cover the hours
+// plus the hour annexTokenPlan requires beyond them.
+func (h *Handler) annexMaxHours() int {
+	return max(0, min(annex.MaxHours, int(h.jobIDTokenMaxLifetimeOrDefault()/time.Hour)-1))
 }
 
 func (h *Handler) annexLimits() AnnexLimits {
 	return AnnexLimits{
-		MaxNodes: annex.MaxNodes, MaxIdleMinutes: annex.MaxIdleMinutes, MaxHours: annex.MaxHours,
+		MaxNodes: annex.MaxNodes, MaxIdleMinutes: annex.MaxIdleMinutes, MaxHours: h.annexMaxHours(),
 		MaxTokenLifetimeSeconds: int64(h.jobIDTokenMaxLifetimeOrDefault() / time.Second),
 	}
 }
@@ -814,15 +839,21 @@ func nodeMemoryFor(nodes []annex.NodeSize, cores int) int64 {
 	return best.MemoryMB * int64(cores) / int64(best.CPUs)
 }
 
+// annexLifetimeRefusal refuses a launch of hours the job IDTOKEN
+// lifetime limit cannot cover, with an hour to spare.
+func (h *Handler) annexLifetimeRefusal(hours int) *annexError {
+	maxLifetime := int64(h.jobIDTokenMaxLifetimeOrDefault() / time.Second)
+	return annexRefusal(http.StatusBadRequest,
+		"A glidein of %d hours needs an IDTOKEN valid for at least %d seconds, and this access point's limit "+
+			"is %d seconds (%s); ask for fewer hours", hours, hours*3600+3600, maxLifetime, knobs.JobIDTokenMaxLifetime.Name())
+}
+
 // annexTokenPlan is the glideins' IDTOKEN, refused as the job IDTOKEN
 // feature refuses it, with the setting that refused it named.
 func (h *Handler) annexTokenPlan(c *annexCaller, r *http.Request, hours int) (*jobIDTokenPlan, *annexError) {
 	maxLifetime := int64(h.jobIDTokenMaxLifetimeOrDefault() / time.Second)
-	need := int64(hours*3600 + 3600)
-	if maxLifetime < need {
-		return nil, annexRefusal(http.StatusBadRequest,
-			"A glidein of %d hours needs an IDTOKEN valid for at least %d seconds, and this access point's limit "+
-				"is %d seconds (%s); ask for fewer hours", hours, need, maxLifetime, knobs.JobIDTokenMaxLifetime.Name())
+	if maxLifetime < int64(hours*3600+3600) {
+		return nil, h.annexLifetimeRefusal(hours)
 	}
 	lifetime := min(int64(hours*3600+annex.QueueWaitSeconds), maxLifetime)
 	refusal := h.jobIDTokenPolicy(c.ctx, r)
@@ -918,6 +949,13 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
+	// The queues' hours are capped by the token lifetime limit; a launch
+	// over that cap is refused naming the setting, not the queue.
+	if hours := max(req.Hours, 1); hours > h.annexMaxHours() {
+		refusal := h.annexLifetimeRefusal(hours)
+		h.writeError(w, refusal.status, refusal.msg)
+		return
+	}
 	launch, refusal := planLaunch(target, req, c.owner)
 	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)
@@ -933,7 +971,7 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
-	launch.RequestID = "annex-" + strconv.FormatInt(time.Now().UnixMilli(), 36)
+	launch.RequestID = "annex-" + strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatUint(uint64(rand.Uint32()), 36) //nolint:gosec // tells launches apart; not a secret
 	if target.def != nil {
 		launch.TapisTenant = target.view.Tapis.Tenant
 		launch.CreddService = target.def.Service
@@ -1068,6 +1106,9 @@ func tarOf(entries ...spoolTarEntry) ([]byte, error) {
 
 // removeAnnexCluster removes the caller's jobs of a job cluster.
 func (h *Handler) removeAnnexCluster(ctx context.Context, c *annexCaller, clusterID int, why string) {
+	// A launch that failed because its client went away still has to
+	// take back what it submitted.
+	ctx = context.WithoutCancel(ctx)
 	constraint, err := scopeToActor(ctx, c.actor, fmt.Sprintf("ClusterId == %d", clusterID))
 	if err != nil {
 		return
