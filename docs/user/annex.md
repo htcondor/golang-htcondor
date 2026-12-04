@@ -1,0 +1,171 @@
+---
+title: Adding nodes to this access point (annexes)
+audience: user
+order: 39
+---
+
+# Adding nodes to this access point (annexes)
+
+Running your own jobs on nodes of a cluster where you have an
+allocation, as if they were part of this access point. Part of the
+[User guide](index.md).
+
+An **annex** is a set of glideins: batch jobs on the cluster, one per
+node, each of which starts HTCondor on its node and attaches it to your
+schedd on this access point. Only your jobs run there. Each node is
+charged to your allocation from the moment it starts until its glidein
+exits: after it has been idle for the idle time you chose, five minutes
+before its hours are up, or when you remove it.
+
+Two kinds of cluster can take an annex:
+
+| Kind | Cluster | How the glidein gets there |
+|---|---|---|
+| `agent` | any Slurm cluster where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
+| `tapis` | TACC's Stampede3 and Vista | `grid_resource = batch tapis`, through TACC's Tapis with your TACC account |
+
+## Which clusters you can use
+
+```
+curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clusters
+```
+
+```json
+{
+  "clusters": [
+    {
+      "id": "agent:anvil", "kind": "agent", "name": "anvil", "title": "anvil",
+      "arch": "X86_64", "ready": true,
+      "queues": [
+        {"name": "shared", "label": "shared: 1000 nodes, 128 cores each, 250 GB, at most 96 hours",
+         "max_hours": 96, "max_nodes": 32, "cores": 128, "max_cores": 128, "memory_mb": 256000,
+         "default": true, "available": "up",
+         "nodes": [{"count": 1000, "cpus": 128, "memory_mb": 256000}]}
+      ],
+      "default_queue": "shared",
+      "accounts": ["abc123", "xyz789"], "default_account": "abc123",
+      "default_annex_name": "anvil-alice",
+      "agent": {"online": true, "host": "login03.anvil.rcac.purdue.edu"}
+    }
+  ],
+  "notes": ["TACC's clusters are offered to a browser session only: ..."],
+  "limits": {"max_nodes": 32, "max_idle_minutes": 1440, "max_hours": 168,
+             "max_token_lifetime_seconds": 604800}
+}
+```
+
+- Your own clusters come with the partitions, node sizes and accounts
+  your agent last reported. A cluster whose agent has reported no
+  partitions is listed with `ready: false` and how to probe it
+  (`POST /api/v1/clusters/<name>/probe`).
+- TACC's clusters are listed when this access point has a Tapis
+  connector open to you, and only to a signed-in browser: a launch there
+  stores your TACC token in the access point's credential store, which
+  this server does only for a browser session. `tapis.connected` says
+  whether you have connected your TACC account
+  ([Connecting an account](connectors.md)); `tapis.connect_url` is where
+  to do it.
+- `arch` is HTCondor's `Arch` of the nodes. For your own cluster it is
+  the login node's.
+
+## Launch
+
+```
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     https://ap.example.edu/api/v1/annexes \
+     -d '{"cluster": "agent:anvil", "queue": "shared", "nodes": 2, "hours": 6}'
+```
+
+```json
+{"cluster_id": 1234, "job_ids": ["1234.0", "1234.1"], "cluster": "agent:anvil",
+ "annex_name": "anvil-alice", "queue": "shared", "nodes": 2, "hours": 6, "cores": 128,
+ "token_expires_at": "2026-12-10T18:00:00Z", "token_scopes": ["READ", "WRITE", "ADVERTISE_STARTD"]}
+```
+
+| Field | Default | |
+|---|---|---|
+| `cluster` | required | An `id` from the listing. A bare name works when only one cluster has it. |
+| `queue` | the cluster's default | A partition (or TACC queue) from the listing. |
+| `nodes` | 1 | One glidein job per node, at most the queue's `max_nodes`. |
+| `hours` | 4 | How long each node runs, at most the queue's `max_hours`. |
+| `idle_minutes` | 10 | A node with no job for this long exits. At most 1440. |
+| `project` | your default account | The allocation charged (Slurm `--account`). On your own cluster it must be one of `accounts`. |
+| `annex_name` | `<cluster>-<you>` | The slots' `AnnexName`. |
+| `require_target` | false | Run only jobs that name this annex (below). |
+| `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
+| `tarball_url` | the current HTCondor release for the node's OS | The HTCondor tarball the glidein runs. |
+| `connector` | the TACC connector | Which Tapis connector, where there are several. |
+
+Each glidein is a grid job in your queue, with the glidein script and
+an HTCondor token for you, valid for its hours plus up to three days of
+waiting in the cluster's queue, in its sandbox. An `Idempotency-Key`
+header works as it does for `POST /api/v1/jobs`: the same key again
+answers 409 rather than launching a second annex.
+
+A launch is refused, and nothing is submitted, when it is outside the
+queue's limits, when your cluster's agent has reported no partitions,
+when your TACC account is not connected, or when this access point does
+not mint glidein tokens for you; the message says which, and names the
+setting an administrator would change.
+
+## Your jobs on the annex
+
+Your idle jobs that fit run on the annex's nodes, alongside the rest of
+the pool. To keep a job on the annex, or off other annexes:
+
+```
++TargetAnnexName = "anvil-alice"
+```
+
+With `require_target`, only such jobs run there.
+
+A job runs only on nodes of its `Arch`. Without one in its
+requirements, submit asks for this access point's own, so a job meant
+for Vista's Arm nodes says so:
+
+```
+requirements = (Arch == "aarch64")
+```
+
+## Your glideins
+
+```
+curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes
+```
+
+Each glidein has its job id, annex, cluster, queue, `job_status` and a
+`message`:
+
+| Message | Meaning |
+|---|---|
+| Submitting to *cluster* / Setting up TACC and submitting | the GAHP is passing the glidein to the cluster |
+| In *cluster*'s queue | waiting in Slurm |
+| Running on *cluster* | the node is up; run a test job to check it takes jobs |
+| Glidein failed (exit N): *error* | the glidein stopped; `error` is its last error, from `glidein.err` |
+| Uploading the glidein | the glidein's files are being sent to the cluster |
+| Stopped: *reason* | the job is held; see [the site job holds](site-jobs.md#holds), or for TACC the reason Tapis gave |
+| Finished | the glidein exited normally |
+
+Glideins launched from the TACC Annex site app are listed too
+(`launcher: "site-app"`).
+
+`DELETE /api/v1/annexes/<job id>` removes a glidein: a running one
+stops and its batch job is cancelled, and a finished one leaves the
+list. The glidein's output is `glidein.out` and `glidein.err`, and
+HTCondor's logs come back as `glidein-logs.tar.gz`, through
+`GET /api/v1/jobs/<job id>/output`.
+
+## A test job
+
+```
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     https://ap.example.edu/api/v1/annexes/test -d '{"cluster": "agent:anvil"}'
+curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/test
+```
+
+The test job asks for one core, and only a slot of your annex
+(`annex_name`, default `<cluster>-<you>`) on the cluster's `Arch` can
+run it. It prints where it ran and the slot it had. `GET` answers its
+state, and once it has finished, `done` and its `output`. A second
+`POST` while one is waiting or running answers that one
+(`existing: true`); one that finished is cleared by the next.

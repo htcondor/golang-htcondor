@@ -42,6 +42,8 @@ configured server. Each larger feature has a page of its own:
 | [Idempotent submission](idempotency.md) | Making a retried submission safe, and what bounds that |
 | [Site submit policy](submit-policy.md) | Adding submit-file lines to every submission, and what that is equivalent to |
 | [Site apps](site-apps.md) | Serving a lab's own web interface, to the people it belongs to |
+| [Site agents](site-agent.md) | Letting users reach clusters that only they can log in to |
+| [Annexes](annex.md) | Letting users add nodes of their own clusters, or TACC's, for their own jobs |
 | [Outbound webhooks](webhooks.md) | Posting to a service when a user's jobs change state |
 | [Reservations](reservations.md) | Holding pool capacity for a class or other scheduled work |
 | [Placement](placement.md) | Onboarding users through `condor_placementd` |
