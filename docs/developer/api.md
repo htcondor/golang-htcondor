@@ -114,6 +114,11 @@ Estimating:
 
 **Placement** — see [Placement](../operator/placement.md#api-endpoints).
 
+**Remote jobs** — HTCondor jobs a site agent runs on a cluster's batch
+system, created and watched under `/api/v1/clusters/{cluster}/jobs/`;
+see [Remote jobs through a site agent](site-agent-jobs.md), a `curl`
+walkthrough.
+
 **Chat assistant** — see
 [Agents](../operator/agents.md#chat-assistant).
 

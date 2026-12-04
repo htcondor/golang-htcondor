@@ -246,6 +246,13 @@
           "title": "API surface",
           "audience": "developer",
           "order": 20
+        },
+        {
+          "path": "developer/site-agent-jobs.md",
+          "url": "/docs/developer/site-agent-jobs",
+          "title": "Remote jobs through a site agent",
+          "audience": "developer",
+          "order": 25
         }
       ]
     }
