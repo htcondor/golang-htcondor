@@ -93,7 +93,7 @@ The GAHP behaves like blahpd for a batch system, with the differences noted.
 
 **Status ad.** JobStatus (1 queued, 2 running, 3 removed outside HTCondor, 4 completed with outputs in place, 5 held), and from the batch system's accounting where it has them: `ExitCode`, `ExitBySignal`, `ExitSignal`, `ExitReason`, `RemoteWallClockTime`, `RemoteUserCpu`, `RemoteSysCpu`, `CpusProvisioned`, `MemoryProvisioned`, `NumRestarts`, plus `HoldReason` and `HoldReasonCode` with status 5. These are the attributes `ProcessRemoteAd` copies into the job.
 
-- The gridmanager propagates a remote hold only from the second status reply on, so a failed submit reaches the user one status cycle later.
+- The gridmanager propagates a remote hold on the first status reply for a job it submitted. A job it reloads after a restart ignores a first HELD, taking it for an old hold already reflected in the job, and propagates one from the second reply on.
 - A job cancelled at the site (`scancel` by hand) is reported as 3, which the gridmanager holds as "removed from batch queue manually".
 - Batch-system holds (Slurm `JobHeldUser`, `JobHeldAdmin`) are reported as 5 with the batch system's reason.
 - A job that never ran (refused, or failed before the wrapper started) is held with the batch system's reason.
