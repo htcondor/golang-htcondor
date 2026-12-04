@@ -15,6 +15,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
+	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
@@ -124,6 +125,19 @@ type AuthMeResponse struct {
 	// SPA has to tell them apart -- one hides a working feature and the
 	// other offers a broken one.
 	SSHToJob bool `json:"ssh_to_job"`
+	// Annexes reports that this server launches annexes for this
+	// session (HTTP_API_ANNEX, and not multi-AP mode), so the SPA
+	// offers the Annexes page. Advisory: the endpoints refuse
+	// regardless when it is off.
+	Annexes bool `json:"annexes,omitempty"`
+	// SiteAgentInstallURL is the site agent's install script, present
+	// when this server offers site agents and this session may enroll
+	// one (HTTP_API_SITE_AGENT_GROUPS). The SPA shows the one-line
+	// install with it, and offers the Annexes page, where an agent's
+	// code is approved, even with annexes off. It is the URL agents
+	// reach this server at (the OAuth2 issuer), which need not be the
+	// one the browser used.
+	SiteAgentInstallURL string `json:"site_agent_install_url,omitempty"`
 }
 
 // PlacementSessionInfo is the placement identity of a session.
@@ -184,6 +198,9 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 			resp.IsAdmin = s.webuiAdminGroups.allows(session.Groups)
 		}
 		resp.SiteApps = s.siteAppsFor(session.Groups)
+		if s.siteAgentsOffered() && s.siteAgentGroupsAllow(session.Groups) {
+			resp.SiteAgentInstallURL = s.siteAgentServerURL() + siteagent.PathInstallScript
+		}
 		resp.AppOnly = s.isAppOnly(session.Groups)
 		resp.ExpertActive = resp.AppOnly && expertModeArmed(r)
 		resp.ProjectLeadOf = s.projectLeads.LedProjects(session.Username, session.Groups)
@@ -212,6 +229,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	// the same policy the collector reads go through, so the page and
 	// the data it renders cannot disagree about what is withheld.
 	resp.Reservations = s.reservationsEnabled
+	resp.Annexes = resp.Authenticated && !resp.PlacementOnly && s.annexEnabled && s.multi == nil
 	resp.Interactive = s.interactive.offered()
 	resp.SSHToJob = s.sshToJobEnabled()
 	resp.PoolIdentityRestricted = s.poolQueryPolicy.Restricts(s.seesAllJobs(r.Context(), r, jobScopeRead))

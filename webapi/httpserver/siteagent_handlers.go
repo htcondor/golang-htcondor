@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -324,17 +325,49 @@ func siteAgentReport(request fosite.Requester) (siteagent.EnrollmentReport, bool
 	return report, true
 }
 
+// siteAgentApprovePath is the web UI page that approves a site agent's
+// code: it shows what the agent reported and asks for the cluster's name.
+const siteAgentApprovePath = "/annexes"
+
+func isSiteAgentRequest(request fosite.Requester) bool {
+	return request != nil && request.GetClient() != nil && request.GetClient().GetID() == siteagent.ClientID
+}
+
+// siteAgentApproveRedirect is where the device verification page sends
+// a site agent's code: the web UI's approval, when the UI is compiled in
+// (embedded), and "" otherwise. The agent prints the verification URL
+// this server advertises, so this is what makes that link work.
+func siteAgentApproveRedirect(request fosite.Requester, userCode string, embedded bool) string {
+	if !embedded || !isSiteAgentRequest(request) {
+		return ""
+	}
+	return siteAgentApprovePath + "?user_code=" + url.QueryEscape(userCode)
+}
+
 // refuseSiteAgentDeviceCode keeps the generic consent page away from a
 // site agent's code: approving there would skip naming the cluster, and
 // the grant would serve none. The agent endpoints refuse such a grant
-// anyway; this says why up front.
+// anyway; this says why up front. A server with the web UI redirects
+// such a code to its approval page first (siteAgentApproveRedirect).
 func (h *Handler) refuseSiteAgentDeviceCode(w http.ResponseWriter, request fosite.Requester) bool {
-	if request == nil || request.GetClient() == nil || request.GetClient().GetID() != siteagent.ClientID {
+	if !isSiteAgentRequest(request) {
 		return false
 	}
-	h.writeHTMLError(w, "This code signs in a site agent. Approve it from this server's clusters page, "+
-		"or as yourself with POST "+siteagent.PathEnrollments+"/<code>.")
+	h.writeHTMLError(w, "This code signs in a site agent. Approve it as yourself with POST "+
+		siteagent.PathEnrollments+"/<code>.")
 	return true
+}
+
+// siteAgentsOffered is whether the cluster endpoints serve users: site
+// agents are on, and this server can sign them in.
+func (h *Handler) siteAgentsOffered() bool {
+	return h.siteAgent.Enabled && h.oauth2Provider != nil && h.db != nil
+}
+
+// siteAgentGroupsAllow is whether a session's groups may enroll agents,
+// as siteAgentGroupRefusal decides for a request.
+func (h *Handler) siteAgentGroupsAllow(groups []string) bool {
+	return slices.Contains(h.siteAgentGroups, jobIDTokenEveryone) || groupListMatches(h.siteAgentGroups, groups)
 }
 
 // requireSiteAgents answers 503 naming the setting when site agents are

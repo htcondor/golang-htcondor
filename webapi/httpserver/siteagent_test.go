@@ -32,6 +32,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ory/fosite"
+
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
@@ -582,6 +584,77 @@ func TestSiteAgentCodeRefusedByGenericConsent(t *testing.T) {
 	if !strings.Contains(string(body), "signs in a site agent") {
 		t.Fatalf("consent page for an agent's code: %d %.300s", status, body)
 	}
+}
+
+// With the web UI compiled in, the verification link an agent prints
+// lands on the UI's approval for its code; any other client's code is
+// left to the generic page, and without the UI nothing redirects.
+func TestSiteAgentApproveRedirect(t *testing.T) {
+	agent := fosite.NewRequest()
+	agent.Client = &fosite.DefaultClient{ID: siteagent.ClientID}
+	other := fosite.NewRequest()
+	other.Client = &fosite.DefaultClient{ID: "some-app"}
+	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", true); got != "/annexes?user_code=BCDF-GHJK" {
+		t.Errorf("agent code, UI embedded: %q", got)
+	}
+	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", false); got != "" {
+		t.Errorf("agent code, no UI: %q", got)
+	}
+	if got := siteAgentApproveRedirect(other, "BCDF-GHJK", true); got != "" {
+		t.Errorf("another client's code: %q", got)
+	}
+	if got := siteAgentApproveRedirect(nil, "BCDF-GHJK", true); got != "" {
+		t.Errorf("no request: %q", got)
+	}
+}
+
+// The session tells the web UI whether to offer the Annexes page and
+// the agent's install line: the line only to someone who may enroll an
+// agent, and always with the URL agents reach this server at.
+func TestSiteAgentSessionAdvertisement(t *testing.T) {
+	me := func(t *testing.T, f *siteAgentFixture) AuthMeResponse {
+		t.Helper()
+		status, body := f.asUser(t, "alice", http.MethodGet, "/api/v1/auth/me", nil)
+		if status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", status, body)
+		}
+		var resp AuthMeResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("auth/me: %v", err)
+		}
+		return resp
+	}
+	t.Run("everyone may enroll", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, nil))
+		if resp.SiteAgentInstallURL != "http://localhost:8080"+siteagent.PathInstallScript {
+			t.Errorf("install URL: %q", resp.SiteAgentInstallURL)
+		}
+		if resp.Annexes {
+			t.Error("annexes advertised with HTTP_API_ANNEX off")
+		}
+	})
+	t.Run("not in the groups", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.Groups = "admins" }))
+		if resp.SiteAgentInstallURL != "" {
+			t.Errorf("install URL for someone who may not enroll: %q", resp.SiteAgentInstallURL)
+		}
+	})
+	t.Run("in the groups", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.Groups = "admins, users" }))
+		if resp.SiteAgentInstallURL == "" {
+			t.Error("no install URL for a member of the groups")
+		}
+	})
+	t.Run("site agents off, annexes on", func(t *testing.T) {
+		resp := me(t, newSiteAgentFixtureWith(t, func(c *SiteAgentConfig) { c.Enabled = false },
+			func(c *Config) { c.Annex = true }, nil))
+		if resp.SiteAgentInstallURL != "" {
+			t.Errorf("install URL with site agents off: %q", resp.SiteAgentInstallURL)
+		}
+		if !resp.Annexes {
+			t.Error("annexes not advertised with HTTP_API_ANNEX on")
+		}
+	})
 }
 
 func TestSiteAgentVersionAtLeast(t *testing.T) {
