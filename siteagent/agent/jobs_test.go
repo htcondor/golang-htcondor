@@ -172,8 +172,8 @@ func TestSubmitIdempotentByMarker(t *testing.T) {
 	}
 }
 
-// The agent checks the job itself: a URL input is refused plainly, and
-// a bad path never reaches the filesystem.
+// The agent checks the job itself: a URL that is not http or https is
+// refused plainly, and a bad path never reaches the filesystem.
 func TestSubmitRefusals(t *testing.T) {
 	base := t.TempDir()
 	r := sbatchRunner()
@@ -182,8 +182,8 @@ func TestSubmitRefusals(t *testing.T) {
 		d    siteagent.JobDescription
 		want string
 	}{
-		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "ref.fa", URL: "https://example.org/ref.fa"}}},
-			"cannot fetch URL inputs yet"},
+		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "ref.fa", URL: "ftp://example.org/ref.fa"}}},
+			"not an http or https URL"},
 		{siteagent.JobDescription{Wrapper: "x", Inputs: []siteagent.InputFile{{Name: "../../.bashrc", Size: 1, SHA256: sum([]byte("x"))}}},
 			"leaves the job's directory"},
 		{siteagent.JobDescription{Wrapper: "x", Batch: siteagent.BatchDirectives{Queue: "a b"}}, "queue"},

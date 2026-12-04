@@ -262,3 +262,8 @@ func (d *Daemon) waitStopped(pid int, timeout time.Duration) bool {
 	}
 	return false
 }
+
+// execSelf replaces this process with the program at path.
+func execSelf(path string, argv, env []string) error {
+	return syscall.Exec(path, argv, env) //nolint:gosec // our own new build, checked against the manifest
+}

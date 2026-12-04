@@ -254,12 +254,19 @@ func (s *Slurm) Accounting(ctx context.Context, ids []string) (map[string]Accoun
 	if len(ids) == 0 {
 		return map[string]Accounting{}, nil
 	}
-	out, _, err := s.run(ctx, "sacct", "--noconvert", "-P", "-n", "--jobs="+strings.Join(ids, ","), "-o", sacctFields)
+	out, stderr, err := s.run(ctx, "sacct", "--noconvert", "-P", "-n", "--jobs="+strings.Join(ids, ","), "-o", sacctFields)
 	if err != nil {
+		if strings.Contains(stderr, "accounting storage is disabled") {
+			return nil, errNoAccounting
+		}
 		return nil, err
 	}
 	return parseSacct(out), nil
 }
+
+// errNoAccounting is a site that keeps no job accounting (no slurmdbd):
+// sacct will never know how a job ended.
+var errNoAccounting = errors.New("Slurm keeps no job accounting here (sacct: accounting storage is disabled)")
 
 func parseSacct(out string) map[string]Accounting {
 	m := map[string]Accounting{}
@@ -559,6 +566,9 @@ type EndFacts struct {
 	// ExitStatus is the wrapper's record of the job's exit code; nil
 	// when there is none, or it is not a number.
 	ExitStatus *int
+	// QueueState is the end squeue showed before the job left the
+	// queue (COMPLETED, TIMEOUT, ...), for when sacct has no record.
+	QueueState string
 	// CancelRequested says HTCondor asked for the cancel.
 	CancelRequested bool
 	WalltimeMinutes int
@@ -574,7 +584,7 @@ func ptr[T any](v T) *T { return &v }
 // make it held.
 func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 	var ad siteagent.StatusAd
-	state := ""
+	state := f.QueueState
 	if a := f.Acct; a != nil {
 		state = a.State
 		if a.Elapsed > 0 {
@@ -648,10 +658,14 @@ func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 		ad.JobStatus = siteagent.StatusRemoved
 		return siteagent.BatchCancelled, ad
 	}
-	if f.Acct == nil {
-		return hold("The batch job left the queue, and Slurm has no accounting record of it and the job wrapper recorded no exit status. "+
-			"Releasing the job submits it again.", 0, 0)
+	switch {
+	case f.Acct != nil:
+		return hold(fmt.Sprintf("The batch job ended (%s, exit code %d) without the job wrapper recording an exit status, "+
+			"so the job may not have started. Releasing the job submits it again.", state, f.Acct.ExitCode), 0, 0)
+	case state != "":
+		return hold(fmt.Sprintf("The batch job ended (%s) without the job wrapper recording an exit status, "+
+			"so the job may not have started. Releasing the job submits it again.", state), 0, 0)
 	}
-	return hold(fmt.Sprintf("The batch job ended (%s, exit code %d) without the job wrapper recording an exit status, "+
-		"so the job may not have started. Releasing the job submits it again.", state, f.Acct.ExitCode), 0, 0)
+	return hold("The batch job left the queue, and Slurm has no accounting record of it and the job wrapper recorded no exit status. "+
+		"Releasing the job submits it again.", 0, 0)
 }

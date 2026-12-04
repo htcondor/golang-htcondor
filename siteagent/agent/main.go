@@ -51,7 +51,13 @@ Commands:
                         (--if-not-running: succeed if it already runs)
   stop                  stop the background agent on this host
   status                show the enrollment and whether the agent runs
+  keepalive             add a scrontab or crontab entry that starts the
+                        agent every 10 minutes if it is not running
+                        (--remove: take it out; --use crontab: pick one)
   version               print the agent's version
+
+run, start and enroll take --cache-limit SIZE (2G, 500M) to keep the
+input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB.
 
 After enroll, the other commands remember the server; --server picks
 another.
@@ -84,6 +90,12 @@ func argPrefix(args []string) []string {
 // (["site-agent"] for "htcondor-api site-agent start") and the output
 // streams chosen.
 func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
+	// "site-agent" before the command is the server binary's way in;
+	// accepted here too, so the same command line runs whichever build
+	// a self-update left in place.
+	if len(args) > 0 && args[0] == "site-agent" {
+		prefix, args = append(slices.Clone(prefix), args[0]), args[1:]
+	}
 	commandName = strings.Join(append([]string{filepath.Base(os.Args[0])}, prefix...), " ")
 	usage := strings.ReplaceAll(usageText, "htcondor-site-agent", commandName)
 	if len(args) == 0 {
@@ -91,34 +103,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	cmd, args := args[0], args[1:]
-	fs := flag.NewFlagSet(commandName+" "+cmd, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	server := fs.String("server", "", "the HTCondor API server's URL (remembered after enroll)")
-	var noStart, ifNotRunning, debug *bool
-	switch cmd {
-	case "enroll":
-		noStart = fs.Bool("no-start", false, "do not start the agent after enrolling")
-	case "start":
-		ifNotRunning = fs.Bool("if-not-running", false, "succeed without starting another if the agent already runs")
-	case "run":
-		debug = fs.Bool("debug", false, "log more")
-	case "stop", "status":
-	case "version", "--version", "-version":
-		_, _ = fmt.Fprintf(stdout, "htcondor-site-agent %s\n", ReportedVersion())
-		return exitOK
-	case "help", "-h", "--help":
-		_, _ = fmt.Fprint(stdout, usage)
-		return exitOK
-	default:
-		_, _ = fmt.Fprintf(stderr, "%s: unknown command %q\n\n%s", commandName, cmd, usage)
-		return exitUsage
-	}
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(stderr, "%s %s: unexpected argument %q\n", commandName, cmd, fs.Arg(0))
-		return exitUsage
+	fl, code, done := parseCommand(cmd, args, usage, stdout, stderr)
+	if done {
+		return code
 	}
 
 	store, err := NewCredStore()
@@ -135,7 +122,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	}
 	d := &Daemon{Dir: stateDir, Exe: exe}
 
-	srv := *server
+	srv := fl.server
 	if srv == "" {
 		srv, err = store.Current()
 		if err != nil {
@@ -146,6 +133,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		if cmd == "stop" || cmd == "status" {
 			return daemonCommand(cmd, d, store, "", stdout, stderr)
 		}
+		if cmd == "keepalive" && fl.remove {
+			return fail(stderr, NewKeepalive(stateDir, nil, stdout).Remove(context.Background()))
+		}
 		_, _ = fmt.Fprintf(stderr, "%s: no server given, and none remembered. Enroll first:\n\n    %s enroll --server https://your-access-point\n", commandName, commandName)
 		return exitUsage
 	}
@@ -154,20 +144,24 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	d.Args = append(slices.Clone(prefix), "run", "--server", srv)
+	if fl.cacheLimit != "" {
+		d.Args = append(d.Args, "--cache-limit", fl.cacheLimit)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	level := slog.LevelInfo
-	if debug != nil && *debug {
+	if fl.debug {
 		level = slog.LevelDebug
 	}
 	cfg := Config{
-		Server:   srv,
-		Store:    store,
-		Prober:   NewProber(),
-		StateDir: stateDir,
-		Logger:   slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
-		Out:      stdout,
+		Server:     srv,
+		Store:      store,
+		Prober:     NewProber(),
+		StateDir:   stateDir,
+		CacheLimit: fl.limitBytes,
+		Logger:     slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
+		Out:        stdout,
 	}
 
 	switch cmd {
@@ -179,7 +173,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(stderr, err)
 		}
-		if *noStart {
+		if fl.noStart {
 			_, _ = fmt.Fprintf(stdout, "Start the agent with: %s start\n", commandName)
 			return exitOK
 		}
@@ -188,20 +182,108 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		}
 		return exitOK
 	case "run":
-		lock, err := d.Lock()
-		if err != nil {
-			return fail(stderr, err)
-		}
-		defer lock.Release()
-		return fail(stderr, Run(ctx, cfg, InheritedSessionID()))
+		return fail(stderr, runCommand(ctx, d, cfg))
 	case "start":
-		if err := d.Start(*ifNotRunning, nil, stdout); err != nil {
+		if err := d.Start(fl.ifNotRunning, nil, stdout); err != nil {
 			return fail(stderr, err)
 		}
 		return exitOK
+	case "keepalive":
+		command := append(append([]string{exe}, prefix...), "start", "--if-not-running", "--server", srv)
+		if fl.cacheLimit != "" {
+			command = append(command, "--cache-limit", fl.cacheLimit)
+		}
+		k := NewKeepalive(stateDir, command, stdout)
+		k.Use = fl.use
+		if fl.remove {
+			return fail(stderr, k.Remove(ctx))
+		}
+		return fail(stderr, k.Add(ctx))
 	default:
 		return daemonCommand(cmd, d, store, srv, stdout, stderr)
 	}
+}
+
+// cmdFlags are a command's flags.
+type cmdFlags struct {
+	server, cacheLimit, use              string
+	noStart, ifNotRunning, debug, remove bool
+	limitBytes                           int64
+}
+
+// parseCommand reads cmd's flags. done says the command line is
+// answered already (version, help, a usage error), with code.
+func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Writer) (cmdFlags, int, bool) {
+	var fl cmdFlags
+	fs := flag.NewFlagSet(commandName+" "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&fl.server, "server", "", "the HTCondor API server's URL (remembered after enroll)")
+	cacheFlag := func() {
+		fs.StringVar(&fl.cacheLimit, "cache-limit", "", "the input cache's limit on disk, as 2G or 500M (default 2G)")
+	}
+	switch cmd {
+	case "enroll":
+		fs.BoolVar(&fl.noStart, "no-start", false, "do not start the agent after enrolling")
+		cacheFlag()
+	case "start":
+		fs.BoolVar(&fl.ifNotRunning, "if-not-running", false, "succeed without starting another if the agent already runs")
+		cacheFlag()
+	case "run":
+		fs.BoolVar(&fl.debug, "debug", false, "log more")
+		cacheFlag()
+	case "keepalive":
+		fs.BoolVar(&fl.remove, "remove", false, "take the entry out")
+		fs.StringVar(&fl.use, "use", "", "the table to use: scrontab or crontab (default: scrontab if Slurm offers it)")
+		cacheFlag()
+	case "stop", "status":
+	case "version", "--version", "-version":
+		_, _ = fmt.Fprintf(stdout, "htcondor-site-agent %s\n", ReportedVersion())
+		return fl, exitOK, true
+	case "help", "-h", "--help":
+		_, _ = fmt.Fprint(stdout, usage)
+		return fl, exitOK, true
+	default:
+		_, _ = fmt.Fprintf(stderr, "%s: unknown command %q\n\n%s", commandName, cmd, usage)
+		return fl, exitUsage, true
+	}
+	if err := fs.Parse(args); err != nil {
+		return fl, exitUsage, true
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "%s %s: unexpected argument %q\n", commandName, cmd, fs.Arg(0))
+		return fl, exitUsage, true
+	}
+	if fl.cacheLimit != "" {
+		n, err := ParseSize(fl.cacheLimit)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "%s %s: --cache-limit: %v\n", commandName, cmd, err)
+			return fl, exitUsage, true
+		}
+		fl.limitBytes = n
+	}
+	if fl.use != "" && fl.use != tableCrontab && fl.use != tableScrontab {
+		_, _ = fmt.Fprintf(stderr, "%s keepalive: --use is scrontab or crontab, not %q\n", commandName, fl.use)
+		return fl, exitUsage, true
+	}
+	return fl, 0, false
+}
+
+// runCommand runs the agent in the foreground, holding this host's pid
+// file, and runs its new build in its place after a self-update.
+func runCommand(ctx context.Context, d *Daemon, cfg Config) error {
+	lock, err := d.Lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	err = Run(ctx, cfg, InheritedSessionID())
+	var re *RestartError
+	if errors.As(err, &re) {
+		// The new build takes the pid file as it starts.
+		lock.Release()
+		err = Restart(re, nil)
+	}
+	return err
 }
 
 func daemonCommand(cmd string, d *Daemon, store *CredStore, srv string, stdout, stderr io.Writer) int {

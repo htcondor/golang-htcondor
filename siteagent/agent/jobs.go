@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -66,9 +67,12 @@ type tracked struct {
 	node       string
 	maxRSS     int64
 	// leftAt is when squeue stopped showing the job; misses counts the
-	// sacct calls that had no record of it.
-	leftAt time.Time
-	misses int
+	// sacct calls that had no record of it. queueEnd is the end state
+	// squeue showed before the job left (COMPLETED, TIMEOUT, ...), which
+	// is all a site without accounting says of it.
+	leftAt   time.Time
+	misses   int
+	queueEnd string
 	// final is the update for a job that has ended; sent is the last
 	// update the server accepted.
 	final *siteagent.AgentJobUpdate
@@ -117,9 +121,17 @@ type jobManager struct {
 	slurm     *Slurm
 	dirs      jobDirs
 	limiter   *Limiter
+	// cache keeps inputs for the next job that has them; nil keeps
+	// none. urls fetches URL inputs; nil refuses them.
+	cache *Cache
+	urls  *URLFetcher
 	// memoryUnrecorded reports whether the probe found the queue's
 	// nodes recorded with 1 MB of memory.
 	memoryUnrecorded func(queue string) bool
+
+	// noAccounting is set once sacct says the site keeps no
+	// accounting, so it is not asked again.
+	noAccounting atomic.Bool
 
 	mu    sync.Mutex
 	jobs  map[string]*tracked
@@ -331,12 +343,6 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		return failed("the job description is not valid: %v", err)
 	}
 	d := &p.Description
-	for _, in := range d.Inputs {
-		if in.URL != "" {
-			return failed("Input %q comes from a URL (%s), and this agent cannot fetch URL inputs yet. "+
-				"Transfer the file from the access point instead.", in.Name, in.URL)
-		}
-	}
 
 	kl, unlock := m.lockKey(p.Key, false)
 	defer unlock()
@@ -372,9 +378,15 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	}
 
 	for i, in := range d.Inputs {
-		if err := m.fetchInput(ctx, root, p.Key, i, in); err != nil {
+		var err error
+		if in.URL != "" {
+			err = m.fetchURL(ctx, root, i, in)
+		} else {
+			err = m.fetchInput(ctx, root, p.Key, i, in)
+		}
+		if err != nil {
 			res := failed("%v", err)
-			if errors.Is(err, errInputChanged) {
+			if errors.Is(err, errInputChanged) || errors.Is(err, errURLFetch) {
 				res.Data, _ = json.Marshal(siteagent.JobSubmitResult{HoldReasonCode: siteagent.HoldCodeTransferInputError})
 			}
 			return res
@@ -416,38 +428,64 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	return okResult(siteagent.JobSubmitResult{BatchJobID: id, Generation: p.Generation})
 }
 
-// fetchInput brings one input from the server into the job's
-// directory, unless it is there already. The server relays it from the
-// access point; when the access point is slow to answer, it is asked
-// again until the task's time runs out.
-func (m *jobManager) fetchInput(ctx context.Context, root *os.Root, key string, n int, in siteagent.InputFile) error {
+// fetchURL fetches a URL input itself. URL inputs are fetched again
+// for each submission: a URL names no fixed bytes, so neither the job's
+// directory nor the cache can stand in for it.
+func (m *jobManager) fetchURL(ctx context.Context, root *os.Root, n int, in siteagent.InputFile) error {
+	if m.urls == nil {
+		return fmt.Errorf("%w: input %q comes from a URL (%s), and this agent fetches no URL inputs", errURLFetch, in.Name, in.URL)
+	}
+	if err := m.urls.Fetch(ctx, root, n, in); err != nil {
+		return err
+	}
+	m.log.Info("URL input fetched", "input", in.Name)
+	return nil
+}
+
+// fetchInput brings one input into the job's directory, unless it is
+// there already: from the cache, or from the server, which relays it
+// from the access point. When the access point is slow to answer, it
+// is asked again until the task's time runs out. An input that came
+// from the server is added to the cache.
+func (m *jobManager) fetchInput(ctx context.Context, root *os.Root, key string, n int, in siteagent.InputFile) (err error) {
 	if inputMatches(root, in) {
 		return nil
+	}
+	if m.cache != nil {
+		if m.cache.Get(root, n, in) {
+			m.log.Info("input taken from the cache", "job", key, "input", in.Name)
+			return nil
+		}
+		defer func() {
+			if err == nil {
+				m.cache.Put(root, in)
+			}
+		}()
 	}
 	bo := backoff{max: 30 * time.Second}
 	var last error
 	for attempt := 1; ; attempt++ {
-		err := m.fetchInputOnce(ctx, root, key, n, in)
-		if err == nil {
+		ferr := m.fetchInputOnce(ctx, root, key, n, in)
+		if ferr == nil {
 			return nil
 		}
-		if errors.Is(err, errInputChanged) || ctx.Err() != nil {
+		if errors.Is(ferr, errInputChanged) || ctx.Err() != nil {
 			if ctx.Err() != nil && last != nil {
 				return fmt.Errorf("input %q did not arrive: %w", in.Name, last)
 			}
-			return err
+			return ferr
 		}
-		last = err
-		st := siteagent.StatusOf(err)
+		last = ferr
+		st := siteagent.StatusOf(ferr)
 		if st >= 400 && st < 500 && st != http.StatusRequestTimeout && st != http.StatusTooManyRequests {
-			return fmt.Errorf("input %q: %w", in.Name, err)
+			return fmt.Errorf("input %q: %w", in.Name, ferr)
 		}
 		wait := bo.next()
-		if ra := siteagent.RetryAfterOf(err); ra > wait {
+		if ra := siteagent.RetryAfterOf(ferr); ra > wait {
 			wait = ra
 		}
 		m.log.Info("input not received; asking again", "job", key, "input", in.Name, "attempt", attempt,
-			"error", err, "retry_in", wait.Round(time.Millisecond))
+			"error", ferr, "retry_in", wait.Round(time.Millisecond))
 		if siteagent.Sleep(ctx, wait) != nil {
 			return fmt.Errorf("input %q did not arrive before the submit's time ran out: %w", in.Name, last)
 		}
@@ -637,6 +675,9 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 		st, why := "", ""
 		if in {
 			st, why = queueState(e)
+			if st == "" {
+				t.queueEnd = firstWord(e.State)
+			}
 		}
 		if st == "" {
 			if t.leftAt.IsZero() {
@@ -652,7 +693,12 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 	}
 	m.mu.Unlock()
 
-	if len(left) > 0 && m.limiter.Paused() == 0 {
+	switch {
+	case len(left) > 0 && m.noAccounting.Load():
+		// sacct has said it will never know: decide from what squeue
+		// showed and the jobs' directories.
+		m.decideWithout(left)
+	case len(left) > 0 && m.limiter.Paused() == 0:
 		sort.Slice(left, func(i, j int) bool { return left[i].leftAt.Before(left[j].leftAt) })
 		if len(left) > lim.SacctMaxJobs {
 			left = left[:lim.SacctMaxJobs]
@@ -692,6 +738,14 @@ func (m *jobManager) accountCycle(ctx context.Context, left []*tracked) {
 		ids = append(ids, t.batchID)
 	}
 	acct, err := m.slurm.Accounting(ctx, ids)
+	if errors.Is(err, errNoAccounting) {
+		if !m.noAccounting.Swap(true) {
+			m.log.Info("this Slurm keeps no accounting; jobs that leave the queue are judged by squeue and their directories",
+				"error", err)
+		}
+		m.decideWithout(left)
+		return
+	}
 	if err != nil {
 		m.log.Warn("sacct failed; finished jobs wait for the next try", "error", err)
 		return
@@ -706,24 +760,46 @@ func (m *jobManager) accountCycle(ctx context.Context, left []*tracked) {
 			t.misses++
 		}
 		give := ok || t.misses >= sacctTries
-		f := EndFacts{CancelRequested: t.cancelRequested, WalltimeMinutes: t.walltime, MemoryMB: t.memoryMB}
 		m.mu.Unlock()
 		if !give {
 			continue
 		}
+		var rec *Accounting
 		if ok {
 			if a.MaxRSS < t.maxRSS {
 				a.MaxRSS = t.maxRSS
 			}
-			f.Acct = &a
+			rec = &a
 		}
-		u := m.finish(t, f)
-		m.mu.Lock()
-		t.final = &u
-		m.mu.Unlock()
-		m.log.Info("batch job ended", "job", t.key, "batch_job_id", t.batchID, "state", u.State,
-			"slurm_state", a.State, "hold_reason", u.Ad.HoldReason)
+		m.decide(t, rec)
 	}
+}
+
+// decideWithout decides the end of jobs that left the queue with no
+// accounting record to go on.
+func (m *jobManager) decideWithout(left []*tracked) {
+	for _, t := range left {
+		m.decide(t, nil)
+	}
+}
+
+// decide records a job's end from sacct's record (nil when there is
+// none), what squeue last showed, and its directory.
+func (m *jobManager) decide(t *tracked, rec *Accounting) {
+	m.mu.Lock()
+	f := EndFacts{Acct: rec, QueueState: t.queueEnd, CancelRequested: t.cancelRequested,
+		WalltimeMinutes: t.walltime, MemoryMB: t.memoryMB}
+	m.mu.Unlock()
+	u := m.finish(t, f)
+	m.mu.Lock()
+	t.final = &u
+	m.mu.Unlock()
+	slurmState := t.queueEnd
+	if rec != nil {
+		slurmState = rec.State
+	}
+	m.log.Info("batch job ended", "job", t.key, "batch_job_id", t.batchID, "state", u.State,
+		"slurm_state", slurmState, "hold_reason", u.Ad.HoldReason)
 }
 
 // endedState reports whether sacct's state is a batch job's end.
