@@ -43,7 +43,7 @@ import (
 //  1. HTTP_API_SITE_AGENT_DIR, holding htcondor-site-agent-<os>-<arch>
 //     files as the release ships them -- what a package install gives
 //     for free, and what an operator controls;
-//  2. builds compiled into this server with the embedagent build tag,
+//  2. builds compiled into this server with the embed_site_agent build tag,
 //     for a server shipped as a single file;
 //  3. this server's own binary, for its own platform, run as
 //     `htcondor-api site-agent`. It is several times the size of the
@@ -319,7 +319,6 @@ esac
 case "$arch" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
-    ppc64le) arch=ppc64le ;;
     *) die "no build for this processor ($arch)" ;;
 esac
 platform="$os-$arch"

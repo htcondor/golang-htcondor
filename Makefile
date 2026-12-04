@@ -135,6 +135,36 @@ build-jupyter-helper: ## Cross-compile the JupyterLab tunnel helper for every ta
 	@echo "Embed-staged helpers in $(JUPYTER_HELPER_EMBED_DIR):"
 	@ls -1 $(JUPYTER_HELPER_EMBED_DIR)/htcondor-jupyter-helper-* 2>/dev/null | sed 's|^|  |' || true
 
+# Site agent builds: static, stripped, one per target, named as the API
+# server looks for them (htcondor-site-agent-<os>-<arch>). Copy them to
+# HTTP_API_SITE_AGENT_DIR, or `make embed-site-agent` and build the
+# server with -tags embed_site_agent.
+SITE_AGENT_TARGETS := \
+	linux/amd64 \
+	linux/arm64
+SITE_AGENT_DIST := bin/site-agent
+SITE_AGENT_EMBED_DIR := webapi/httpserver/siteagent_builds
+
+.PHONY: build-site-agent
+build-site-agent: ## Cross-compile the site agent for every target in SITE_AGENT_TARGETS into bin/site-agent
+	@mkdir -p $(SITE_AGENT_DIST)
+	@for target in $(SITE_AGENT_TARGETS); do \
+		goos=$${target%/*}; \
+		goarch=$${target#*/}; \
+		out="$(CURDIR)/$(SITE_AGENT_DIST)/htcondor-site-agent-$$goos-$$goarch"; \
+		echo "Building $$out..."; \
+		(cd siteagent && GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 GOWORK=off go build -trimpath \
+			-ldflags "-s -w -X github.com/htcondor/golang-htcondor/siteagent/agent.Version=$(VERSION)" \
+			-o "$$out" ./cmd/htcondor-site-agent) || exit 1; \
+	done
+
+.PHONY: embed-site-agent
+embed-site-agent: build-site-agent ## Stage gzipped site agent builds for a server built with -tags embed_site_agent
+	@for f in $(SITE_AGENT_DIST)/htcondor-site-agent-*; do \
+		gzip -9 -n -c "$$f" > "$(SITE_AGENT_EMBED_DIR)/$$(basename $$f).gz" || exit 1; \
+	done
+	@ls -l $(SITE_AGENT_EMBED_DIR)/*.gz
+
 .PHONY: build-frontend
 build-frontend: ## Build Next.js static export into frontend/out
 	cd $(FRONTEND_DIR) && NODE_ENV=production npm run build

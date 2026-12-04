@@ -34,6 +34,7 @@ import (
 	"github.com/htcondor/golang-htcondor/droppriv"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/siteagent/agent"
 	"github.com/htcondor/golang-htcondor/version"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apiad"
@@ -94,6 +95,16 @@ var (
 )
 
 func main() {
+	// `htcondor-api site-agent ...` is the site agent itself, which this
+	// binary is so that it can be served to a login node of its own
+	// platform (see siteagent_dist.go). It is a different program with
+	// its own flags, so it is dispatched before any of the server's
+	// setup or flag parsing.
+	if len(os.Args) > 1 && os.Args[1] == "site-agent" {
+		agent.Version = version.Version
+		os.Exit(agent.Main(os.Args[2:]))
+	}
+
 	// Capture every stdlib log.* line emitted before the structured
 	// logger is built. The buffer tees writes to stderr (preserving
 	// the operator-visible startup trace) and accumulates an in-
@@ -1685,6 +1696,9 @@ func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
 		enabled = v
 	}
 	return httpserver.SiteAgentConfig{
+		// This binary runs as the agent (main above), so it can be
+		// served as the build for its own platform.
+		SelfBuild:             true,
 		Enabled:               enabled,
 		Groups:                knobs.SiteAgentGroups.Get(cfg),
 		Dir:                   knobs.SiteAgentDir.Get(cfg),

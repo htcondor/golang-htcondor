@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build embedagent
+//go:build embed_site_agent
 
 package httpserver
 
@@ -28,7 +28,7 @@ import (
 
 // siteAgentEmbedded holds htcondor-site-agent-<os>-<arch>.gz files,
 // gzipped to halve what each platform costs. `make embed-site-agent`
-// puts them there before a build with -tags embedagent.
+// puts them there before a build with -tags embed_site_agent.
 //
 //go:embed siteagent_builds
 var siteAgentEmbedded embed.FS

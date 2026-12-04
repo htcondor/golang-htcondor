@@ -105,5 +105,5 @@ examples/classadlog_reader/classadlog_reader
 config/y.output
 __pycache__/
 
-# Agent builds for -tags embedagent (make embed-site-agent).
+# Agent builds for -tags embed_site_agent (make embed-site-agent).
 webapi/httpserver/siteagent_builds/*.gz

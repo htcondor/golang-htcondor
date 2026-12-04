@@ -42,7 +42,7 @@ build it finds:
 
 1. a file `htcondor-site-agent-<os>-<arch>` in
    `HTTP_API_SITE_AGENT_DIR`, as the release ships them;
-2. a build compiled into the server (`-tags embedagent`);
+2. a build compiled into the server (`-tags embed_site_agent`);
 3. for its own platform, the server's own binary, which runs as
    `htcondor-api site-agent`.
 

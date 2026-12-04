@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !embedagent
+//go:build !embed_site_agent
 
 package httpserver
 
-// embeddedSiteAgentBuilds has none without the embedagent build tag:
+// embeddedSiteAgentBuilds has none without the embed_site_agent build tag:
 // carrying every platform's agent roughly doubles this binary for every
 // site that never serves one.
 func embeddedSiteAgentBuilds() map[string][]byte { return nil }

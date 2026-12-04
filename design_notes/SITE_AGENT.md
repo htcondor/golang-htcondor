@@ -166,7 +166,7 @@ The limit and location are agent settings; the server can lower the limit in the
 The server finds the build for a platform the way golang-ccb's `remotebin` does:
 
 1. `HTTP_API_SITE_AGENT_DIR`, holding `htcondor-site-agent-<os>-<arch>` files from the release.
-2. Gzipped builds compiled into the server with the `embedagent` build tag.
+2. Gzipped builds compiled into the server with the `embed_site_agent` build tag.
 3. The server binary itself, for its own platform, run as `htcondor-api site-agent`. It is larger than the dedicated build, so it comes last.
 
 `GET /agent/manifest` lists, per platform: version, size, SHA-256, and how to run it (`htcondor-site-agent …` or `htcondor-api site-agent …`).
@@ -175,7 +175,7 @@ The server finds the build for a platform the way golang-ccb's `remotebin` does:
 
 `GET /agent/install.sh` (no authentication) serves a POSIX `sh` script with the server's external URL written into it. The script:
 
-1. Maps `uname -s` and `uname -m` to a platform (`linux-amd64`, `linux-arm64`, `linux-ppc64le`). Anything else stops with a message naming what it found.
+1. Maps `uname -s` and `uname -m` to a platform (`linux-amd64`, `linux-arm64`). Anything else stops with a message naming what it found.
 2. Uses `curl`, else `wget`.
 3. Reads `/agent/manifest` and fetches `/agent/download?platform=…`.
 4. Checks the SHA-256 with `sha256sum` or `shasum -a 256`, and stops on a mismatch.
