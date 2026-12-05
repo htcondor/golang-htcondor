@@ -57,8 +57,9 @@ type Config struct {
 	// JobsDir holds the job directories; DefaultJobsDir when empty.
 	JobsDir string
 	// SlurmRunner runs the batch commands for jobs; the real commands
-	// when nil.
+	// when nil, from SlurmBinDir when that is set.
 	SlurmRunner Runner
+	SlurmBinDir string
 	// CacheDir holds the input cache; CacheDir() when empty.
 	// CacheLimit bounds it on disk; DefaultCacheLimit when zero. The
 	// server may lower it, never raise it.

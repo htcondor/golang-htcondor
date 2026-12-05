@@ -34,6 +34,47 @@ times out or says it is busy. On a cluster without Slurm accounting
 (no `slurmdbd`), it judges how a job ended from `squeue` and the job's
 exit status file.
 
+## Slurm commands
+
+The agent runs `sbatch`, `squeue`, `sacct`, `sstat`, `scontrol`,
+`scancel` and `sinfo` from `PATH`. It reads jobs and partitions in
+hidden partitions too (`squeue -a`, `sinfo -a`).
+
+Its queries run without the variables that change what those commands
+print (`SQUEUE_*`, `SACCT_*`, `SINFO_*`, `SSTAT_*`, `SCONTROL_*`,
+`SCANCEL_*`, `SLURM_CLUSTERS`, `SLURM_TIME_FORMAT`). `sbatch` runs
+without what Slurm sets inside a job or an `salloc` shell
+(`SLURM_JOB_*`, `SLURM_STEP_*`, `SLURM_MEM_PER_*`, `SLURM_NTASKS`,
+`SLURM_NODELIST` and the like) and without `SBATCH_CLUSTERS`,
+`SBATCH_ARRAY_INX` and `SBATCH_WAIT`. The user's other `SBATCH_*`
+defaults, such as `SBATCH_ACCOUNT`, apply.
+
+`sbatch` output is read for the `--parsable` job id or `Submitted batch
+job N` on any line, so a site's wrapper that prints more is fine. When
+`sbatch` prints no single id, times out, or finds Slurm busy, the agent
+looks for a pending or running job of its name in the job's directory,
+submitted since `sbatch` began, and takes a single match. A failed
+command is reported by its first `error:` line.
+
+`--slurm-bin-dir DIR` runs the Slurm commands from `DIR` instead,
+bypassing a wrapper that breaks the agent:
+
+```
+htcondor-site-agent start --slurm-bin-dir /usr/bin
+```
+
+`run`, `start`, `enroll` and `keepalive` take it, as they take
+`--cache-limit`; `keepalive` also finds `scrontab` there.
+
+GPUs go to `sbatch` as `--gpus=[type:]N`. Where Slurm's select plugin is
+not `select/cons_tres` (`scontrol show config`, asked once), they go as
+`--gres=gpu[:type]:N`, `N` per node. A whole-node job gets
+`--exclusive`. A hold of a job that has started uses `scontrol
+requeuehold`.
+
+Each job's directory keeps `.htcondor_site_agent.json`, which records
+the `sbatch` command line it ran.
+
 ## Inputs: the agent's cache and URLs
 
 The agent keeps the inputs it receives in a cache in the user's home
@@ -93,7 +134,8 @@ every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
 --remove` takes it out. Running it again replaces the entry rather than
 adding another, and other entries are left as they were. The entry runs
 a script in `~/.local/state/htcondor-site-agent/` that carries the
-`PATH`, `$SCRATCH` and proxy settings of the shell that ran `keepalive`.
+`PATH`, `$SCRATCH`, proxy settings and `SBATCH_*` variables of the shell
+that ran `keepalive`.
 
 A scrontab entry runs as a Slurm job, usually on a compute node, and
 the agent it starts ends with that job. It is the fallback for clusters

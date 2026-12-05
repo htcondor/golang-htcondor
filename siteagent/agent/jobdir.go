@@ -150,7 +150,9 @@ func writeMarker(root *os.Root, m marker) error {
 }
 
 // jobRecord is what the agent keeps of a job's description, so another
-// agent of the cluster can tell its outputs from its inputs.
+// agent of the cluster can tell its outputs from its inputs, and of its
+// submit: the sbatch command line (not its environment), for a person
+// finding out why a job did what it did.
 type jobRecord struct {
 	Key             string               `json:"key"`
 	Generation      int                  `json:"generation"`
@@ -158,6 +160,7 @@ type jobRecord struct {
 	Outputs         siteagent.OutputSpec `json:"outputs"`
 	WalltimeMinutes int                  `json:"walltime_minutes,omitempty"`
 	MemoryMB        int64                `json:"memory_mb,omitempty"`
+	SubmitCommand   []string             `json:"submit_command,omitempty"`
 }
 
 func writeRecord(root *os.Root, r jobRecord) error {

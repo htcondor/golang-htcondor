@@ -423,27 +423,26 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	if err := writeRootFile(root, siteagent.WrapperName, []byte(d.Wrapper), 0o700); err != nil {
 		return failed("writing the job's wrapper: %v", err)
 	}
+	if err := m.limiter.WaitUnpaused(ctx); err != nil {
+		return failed("Slurm was paused, and the submit's time ran out waiting: %v", err)
+	}
+	opts := submitOptions{memoryUnrecorded: m.memoryUnrecorded != nil && m.memoryUnrecorded(d.Batch.Queue)}
+	if d.Batch.GPUs > 0 {
+		opts.gresGPUs = m.slurm.gresGPUs(ctx)
+	}
+	args := submitArgs(m.dirs.path(p.Key), p.Key, d.Batch, opts)
 	if err := writeRecord(root, jobRecord{Key: p.Key, Generation: p.Generation, Inputs: inputs, Outputs: d.Outputs,
-		WalltimeMinutes: d.Batch.WalltimeMinutes, MemoryMB: d.Batch.MemoryMB}); err != nil {
+		WalltimeMinutes: d.Batch.WalltimeMinutes, MemoryMB: d.Batch.MemoryMB,
+		SubmitCommand: append([]string{"sbatch"}, args...)}); err != nil {
 		return failed("writing the job's record: %v", err)
 	}
 	for _, stale := range []string{siteagent.ExitStatusName, slurmOutName, slurmErrName} {
 		_ = root.Remove(stale)
 	}
-
-	args := SubmitArgs(m.dirs.path(p.Key), p.Key, d.Batch, m.memoryUnrecorded != nil && m.memoryUnrecorded(d.Batch.Queue))
-	if err := m.limiter.WaitUnpaused(ctx); err != nil {
-		return failed("Slurm was paused, and the submit's time ran out waiting: %v", err)
-	}
 	id, err := m.slurm.Submit(ctx, args)
 	if err != nil {
-		msg := err.Error()
-		if errors.Is(err, errSlurmBusy) {
-			msg += ". The job may or may not have been submitted: look for a job named " +
-				strings.TrimPrefix(args[1], "--job-name=") + " in squeue, cancel it if it is there, and release this job."
-		}
-		m.log.Warn("submit failed", "job", p.Key, "error", msg)
-		return failed("%s", msg)
+		m.log.Warn("submit failed", "job", p.Key, "error", err)
+		return failed("%v", err)
 	}
 	if err := writeMarker(root, marker{BatchJobID: id, Generation: p.Generation, SubmittedAt: time.Now().UTC()}); err != nil {
 		// The batch job exists; not recording it only costs a repeated

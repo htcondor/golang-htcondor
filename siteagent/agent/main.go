@@ -57,7 +57,9 @@ Commands:
   version               print the agent's version
 
 run, start and enroll take --cache-limit SIZE (2G, 500M) to keep the
-input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB.
+input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB, and
+--slurm-bin-dir DIR to run sbatch and the other Slurm commands from DIR
+instead of from PATH. keepalive takes both, for the agent it starts.
 
 After enroll, the other commands remember the server; --server picks
 another.
@@ -134,7 +136,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 			return daemonCommand(cmd, d, store, "", stdout, stderr)
 		}
 		if cmd == "keepalive" && fl.remove {
-			return fail(stderr, NewKeepalive(stateDir, nil, stdout).Remove(context.Background()))
+			k := NewKeepalive(stateDir, nil, stdout)
+			k.SlurmBinDir = fl.slurmBinDir
+			return fail(stderr, k.Remove(context.Background()))
 		}
 		_, _ = fmt.Fprintf(stderr, "%s: no server given, and none remembered. Enroll first:\n\n    %s enroll --server https://your-access-point\n", commandName, commandName)
 		return exitUsage
@@ -144,9 +148,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	d.Args = append(slices.Clone(prefix), "run", "--server", srv)
-	if fl.cacheLimit != "" {
-		d.Args = append(d.Args, "--cache-limit", fl.cacheLimit)
-	}
+	d.Args = append(d.Args, fl.carried()...)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -154,14 +156,17 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	if fl.debug {
 		level = slog.LevelDebug
 	}
+	prober := NewProber()
+	prober.Runner = ExecRunner{SlurmBinDir: fl.slurmBinDir}
 	cfg := Config{
-		Server:     srv,
-		Store:      store,
-		Prober:     NewProber(),
-		StateDir:   stateDir,
-		CacheLimit: fl.limitBytes,
-		Logger:     slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
-		Out:        stdout,
+		Server:      srv,
+		Store:       store,
+		Prober:      prober,
+		StateDir:    stateDir,
+		CacheLimit:  fl.limitBytes,
+		SlurmBinDir: fl.slurmBinDir,
+		Logger:      slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
+		Out:         stdout,
 	}
 
 	switch cmd {
@@ -190,11 +195,10 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case "keepalive":
 		command := append(append([]string{exe}, prefix...), "start", "--if-not-running", "--server", srv)
-		if fl.cacheLimit != "" {
-			command = append(command, "--cache-limit", fl.cacheLimit)
-		}
+		command = append(command, fl.carried()...)
 		k := NewKeepalive(stateDir, command, stdout)
 		k.Use = fl.use
+		k.SlurmBinDir = fl.slurmBinDir
 		if fl.remove {
 			return fail(stderr, k.Remove(ctx))
 		}
@@ -206,9 +210,22 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 
 // cmdFlags are a command's flags.
 type cmdFlags struct {
-	server, cacheLimit, use              string
+	server, cacheLimit, use, slurmBinDir string
 	noStart, ifNotRunning, debug, remove bool
 	limitBytes                           int64
+}
+
+// carried are the flags the agent started in the background, or by
+// keepalive, is given.
+func (fl cmdFlags) carried() []string {
+	var args []string
+	if fl.cacheLimit != "" {
+		args = append(args, "--cache-limit", fl.cacheLimit)
+	}
+	if fl.slurmBinDir != "" {
+		args = append(args, "--slurm-bin-dir", fl.slurmBinDir)
+	}
+	return args
 }
 
 // parseCommand reads cmd's flags. done says the command line is
@@ -220,6 +237,7 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	fs.StringVar(&fl.server, "server", "", "the HTCondor API server's URL (remembered after enroll)")
 	cacheFlag := func() {
 		fs.StringVar(&fl.cacheLimit, "cache-limit", "", "the input cache's limit on disk, as 2G or 500M (default 2G)")
+		fs.StringVar(&fl.slurmBinDir, "slurm-bin-dir", "", "the directory to run sbatch and the other Slurm commands from (default: PATH)")
 	}
 	switch cmd {
 	case "enroll":
@@ -260,6 +278,10 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 			return fl, exitUsage, true
 		}
 		fl.limitBytes = n
+	}
+	if fl.slurmBinDir != "" && !filepath.IsAbs(fl.slurmBinDir) {
+		_, _ = fmt.Fprintf(stderr, "%s %s: --slurm-bin-dir must be an absolute path, not %q\n", commandName, cmd, fl.slurmBinDir)
+		return fl, exitUsage, true
 	}
 	if fl.use != "" && fl.use != tableCrontab && fl.use != tableScrontab {
 		_, _ = fmt.Fprintf(stderr, "%s keepalive: --use is scrontab or crontab, not %q\n", commandName, fl.use)

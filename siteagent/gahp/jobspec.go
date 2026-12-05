@@ -452,7 +452,14 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 	if gpus == 0 {
 		gpus = integer(ad, "RequestGPUs")
 	}
+	// GPUModel and WholeNodes as the blahp reads them; a model alone
+	// is one GPU of it, as the blahp asks.
+	b.GPUType = strings.TrimSpace(str(ad, "GPUModel"))
+	if b.GPUType != "" && gpus == 0 {
+		gpus = 1
+	}
 	b.GPUs = int(gpus)
+	b.WholeNode = boolean(ad, "WholeNodes", false)
 	if rt := integer(ad, "BatchRuntime"); rt > 0 { // seconds
 		b.WalltimeMinutes = int((rt + 59) / 60)
 	}
@@ -467,10 +474,27 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 	return nil
 }
 
-// ExtraArgs splits batch_extra_submit_args into sbatch options, one
-// argument each: "--opt value" becomes "--opt=value" and "-o value"
-// "-ovalue", which sbatch reads the same.
+// ExtraArgs splits batch_extra_submit_args into sbatch options
+// (SplitExtraArgs) and refuses those that would break the agent's
+// tracking of the batch job (siteagent.RefusedExtraArg).
 func ExtraArgs(raw string) ([]string, error) {
+	args, err := SplitExtraArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range args {
+		if err := siteagent.RefusedExtraArg(a); err != nil {
+			return nil, submitError("batch_extra_submit_args: %v", err)
+		}
+	}
+	return args, nil
+}
+
+// SplitExtraArgs splits batch_extra_submit_args into sbatch options, one
+// argument each: "--opt value" becomes "--opt=value" and "-o value"
+// "-ovalue", which sbatch reads the same. It refuses words that are not
+// options, and nothing else.
+func SplitExtraArgs(raw string) ([]string, error) {
 	words, err := blah.SplitArgsV2(raw)
 	if err != nil {
 		return nil, submitError("batch_extra_submit_args: %v", err)
@@ -515,7 +539,7 @@ func validEnvName(n string) bool {
 }
 
 // Wrapper renders the script the batch job runs: it runs exe with args,
-// env and the redirections, writes the job's exit code to
+// env (a PATH in env comes before the node's PATH) and the redirections, writes the job's exit code to
 // siteagent.ExitStatusName, and exits 0, so that the batch system's
 // verdict says only whether the job could run.
 //
@@ -537,6 +561,16 @@ func Wrapper(exe string, args []string, env []blah.EnvVar, stdin, stdout, stderr
 			}
 			if strings.ContainsRune(e.Value, 0) {
 				return "", submitError("The job's environment: %s has a NUL byte", e.Name)
+			}
+			if e.Name == "PATH" {
+				// The job's PATH goes before the node's, as the blahp
+				// merges them, so the node's commands are still found.
+				// An empty one leaves the node's alone; an empty node's
+				// adds no trailing ":", which would be the job's directory.
+				if e.Value != "" {
+					cmd.WriteString(" " + shellQuote("PATH="+e.Value) + `"${PATH:+:$PATH}"`)
+				}
+				continue
 			}
 			cmd.WriteString(" " + shellQuote(e.Name+"="+e.Value))
 		}

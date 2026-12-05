@@ -194,11 +194,17 @@ type BatchDirectives struct {
 	Nodes   int    `json:"nodes,omitempty"`
 	// CPUsPerNode is the cores the job uses on each node, as one task;
 	// NTasks asks for that many tasks instead. Give one or neither.
-	CPUsPerNode     int   `json:"cpus_per_node,omitempty"`
-	NTasks          int   `json:"ntasks,omitempty"`
-	MemoryMB        int64 `json:"memory_mb,omitempty"`
-	GPUs            int   `json:"gpus,omitempty"`
-	WalltimeMinutes int   `json:"walltime_minutes,omitempty"`
+	CPUsPerNode int   `json:"cpus_per_node,omitempty"`
+	NTasks      int   `json:"ntasks,omitempty"`
+	MemoryMB    int64 `json:"memory_mb,omitempty"`
+	// GPUs are the job's in all. GPUType, when set, is the GPU model
+	// to ask for, as the cluster names it (a100); it needs GPUs.
+	GPUs            int    `json:"gpus,omitempty"`
+	GPUType         string `json:"gpu_type,omitempty"`
+	WalltimeMinutes int    `json:"walltime_minutes,omitempty"`
+	// WholeNode asks for the job's nodes to itself, shared with no
+	// other job.
+	WholeNode bool `json:"whole_node,omitempty"`
 	// ExtraArgs are appended to the submit command as given, each one
 	// a separate argument (batch_extra_submit_args).
 	ExtraArgs []string `json:"extra_args,omitempty"`
@@ -294,7 +300,8 @@ func (d *JobDescription) Validate() error {
 
 // Validate checks batch directives.
 func (b *BatchDirectives) Validate() error {
-	for _, f := range []struct{ name, v string }{{"queue", b.Queue}, {"project", b.Project}, {"job_name", b.JobName}} {
+	for _, f := range []struct{ name, v string }{{"queue", b.Queue}, {"project", b.Project}, {"job_name", b.JobName},
+		{"gpu_type", b.GPUType}} {
 		if f.v != "" && !batchWordRegexp.MatchString(f.v) {
 			return fmt.Errorf("%s %q: use 1 to 64 letters, digits, '.', '_', '+' or '-'", f.name, f.v)
 		}
@@ -317,16 +324,96 @@ func (b *BatchDirectives) Validate() error {
 	if b.CPUsPerNode > 0 && b.NTasks > 0 {
 		return errors.New("give cpus_per_node or ntasks, not both")
 	}
+	if b.GPUType != "" && b.GPUs == 0 {
+		return fmt.Errorf("gpu_type %q without gpus", b.GPUType)
+	}
 	if len(b.ExtraArgs) > MaxExtraArgs {
 		return fmt.Errorf("%d extra arguments; at most %d", len(b.ExtraArgs), MaxExtraArgs)
 	}
 	for _, a := range b.ExtraArgs {
-		if !strings.HasPrefix(a, "-") || len(a) > 256 ||
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || len(a) > 256 ||
 			strings.ContainsFunc(a, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 			return fmt.Errorf("extra argument %q: each must be an option (starting with -), printable, at most 256 bytes", a)
 		}
+		if err := RefusedExtraArg(a); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// refusedOption is an sbatch option the agent does not pass on, and
+// why.
+type refusedOption struct {
+	long  string
+	short byte
+	why   string
+}
+
+// refusedOptions break the agent's tracking of the batch job, or set
+// what the agent sets itself.
+var refusedOptions = []refusedOption{
+	{"clusters", 'M', "it sends the job to another Slurm cluster, where the agent cannot follow it"},
+	{"array", 'a', "it makes many batch jobs of one, and the agent tracks one"},
+	{"wait", 'W', "it makes sbatch wait for the job to end"},
+	{"chdir", 'D', "the agent runs the job in its own directory"},
+	{"workdir", 0, "the agent runs the job in its own directory"},
+	{"output", 'o', "the agent sets where the batch job's output goes"},
+	{"error", 'e', "the agent sets where the batch job's output goes"},
+	{"job-name", 'J', "the agent names the batch job, to find it again"},
+	{"wrap", 0, "it replaces the job's script"},
+	{"test-only", 0, "it submits nothing"},
+	{"quiet", 'Q', "sbatch then prints no job id"},
+	{"help", 'h', "it submits nothing"},
+	{"usage", 'u', "it submits nothing"},
+	{"version", 'V', "it submits nothing"},
+}
+
+// sbatchShortWithValue are sbatch's short options that take a value,
+// so that what follows one in the same argument is its value, not more
+// options. k takes an optional value, attached.
+const sbatchShortWithValue = "aAbBcCdDeFGiJkLmMnNopqStwx"
+
+// RefusedExtraArg says why an extra argument (batch_extra_submit_args)
+// is not passed to sbatch, or returns nil. It reads the argument as
+// sbatch's getopt does: a long option by any prefix of its name, with
+// "=value" or without; short options bundled ("-HM foo") or with their
+// value attached ("-Mfoo").
+func RefusedExtraArg(a string) error {
+	if long, ok := strings.CutPrefix(a, "--"); ok {
+		name, _, _ := strings.Cut(long, "=")
+		if name == "" {
+			return nil
+		}
+		for _, o := range refusedOptions {
+			// getopt takes any unambiguous prefix: --clust is --clusters.
+			// A prefix that is ambiguous sbatch refuses itself.
+			if strings.HasPrefix(o.long, name) {
+				return refusal(a, o)
+			}
+		}
+		return nil
+	}
+	for i := 1; i < len(a); i++ {
+		c := a[i]
+		for _, o := range refusedOptions {
+			if o.short != 0 && o.short == c {
+				return refusal(a, o)
+			}
+		}
+		if strings.IndexByte(sbatchShortWithValue, c) >= 0 {
+			return nil // the rest is c's value
+		}
+	}
+	return nil
+}
+
+func refusal(a string, o refusedOption) error {
+	opt := "--" + o.long
+	if o.short != 0 {
+		opt = "-" + string(o.short) + "/" + opt
+	}
+	return fmt.Errorf("extra argument %q: sbatch option %s is not allowed: %s", a, opt, o.why)
 }
 
 // Digest is the SHA-256 of the description's canonical JSON. Two

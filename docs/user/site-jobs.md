@@ -60,14 +60,19 @@ queue
 | `+remote_RequestCpus` | Cores for the job, on one node (`--cpus-per-task`). `request_cpus` does not reach the cluster: HTCondor does not pass it to a batch GAHP. |
 | `request_memory` | MB of memory (`--mem`). |
 | `request_gpus` | GPUs (`--gpus`). |
+| `+remote_GPUModel` | GPU model, as the cluster names it (`a100`): `--gpus=a100:N`. Alone, one GPU of it. |
+| `+remote_WholeNodes` | `true`: whole nodes, shared with no other job (`--exclusive`). |
 | `batch_queue` | Slurm partition (`--partition`). |
 | `batch_project` | Slurm account (`--account`). |
 | `batch_runtime` | Seconds of walltime, as whole minutes rounded up (`--time`). |
-| `batch_extra_submit_args` | More `sbatch` options, such as `--qos debug`. Each must start with `-`. |
+| `batch_extra_submit_args` | More `sbatch` options, such as `--qos debug`. Each must start with `-`. Not allowed: `-M`/`--clusters`, `-a`/`--array`, `-W`/`--wait`, `-D`/`--chdir`, `-o`/`--output`, `-e`/`--error`, `-J`/`--job-name`, `-Q`/`--quiet`, `--wrap`, `--test-only`. |
 | `+remote_NodeNumber`, `+remote_HostNumber`, `+remote_SMPGranularity` | Cores in all, nodes, and cores per node, for a job on more than one node. |
 
 Without `batch_queue`, `batch_project` or `batch_runtime`, Slurm's
-defaults for your account apply.
+defaults for your account apply, including `SBATCH_*` variables set
+where the agent was started.
+
+A `PATH` in the job's `environment` comes before the node's `PATH`.
 
 ### Files
 
@@ -120,6 +125,7 @@ job's directory on the cluster.
 | any | `Cluster "anvil" refused the job:` | Slurm or the agent refused the submit: a partition, account or limit it does not accept. The rest is Slurm's message. |
 | any | `Creating the job on cluster "anvil": server answered 404: You have no cluster named "anvil"` | No cluster of yours has that name. |
 | any | `The job does not say which cluster to run on` | `+remote_SiteCluster` is missing. |
+| any | (contains) `batch_extra_submit_args: ... is not allowed` | An option the agent cannot pass on; the message says why. |
 | any | `SiteServer "..." is not one of this access point's site servers` | `+remote_SiteServer` names a server the access point does not list. The message lists the ones it does. |
 | any | `Input ... is outside the job's directory`, `output ... is outside the job's directory` | See Files above. |
 | any | `Job removed from batch queue manually` | Someone ran `scancel` on the batch job at the site. |
@@ -132,6 +138,10 @@ Slurm's state and reason.
 `condor_release` submits a held job again, as a new batch job: holding a
 job cancels its batch job and removes its directory on the cluster.
 `condor_rm` does the same.
+
+A hold through the API server holds the batch job in Slurm instead. A
+job already running is stopped and requeued held; when released, it
+runs again from the start.
 
 While the cluster's agent is away, the job keeps the state the agent
 last reported. Start the agent again on the login node
