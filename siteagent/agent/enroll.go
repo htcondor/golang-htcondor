@@ -29,8 +29,11 @@ type EnrollResult struct {
 	Cluster string
 	Owner   string
 	// SessionID is the session enrollment opened; the agent started
-	// next continues it.
+	// next continues it. Empty when an agent running on this host was
+	// left to open it.
 	SessionID string
+	// Saved is when the credentials were saved.
+	Saved time.Time
 }
 
 // Enroll signs the agent in: it runs the probes, starts the server's
@@ -79,8 +82,10 @@ func Enroll(ctx context.Context, cfg Config) (*EnrollResult, error) {
 	if err := cfg.Store.Save(cfg.Server, CredEntry{RefreshToken: tok.RefreshToken}); err != nil {
 		return nil, fmt.Errorf("the sign-in was approved, but saving it failed: %w", err)
 	}
+	res.Saved = time.Now()
 	log.Info("enrolled; credentials saved", "server", cfg.Server, "file", cfg.Store.Path)
-	if cfg.noSession {
+	if cfg.noSession || (cfg.agentRunning != nil && cfg.agentRunning()) {
+		res.SessionID = ""
 		return res, nil
 	}
 

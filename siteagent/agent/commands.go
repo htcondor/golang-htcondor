@@ -20,6 +20,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -73,17 +74,25 @@ func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out
 	legacyJobsServer(cfg.StateDir, cfg.Store)
 	srv := cfg.Server
 	pid, running := d.Running()
-	var st *serveStatus
-	if running {
-		st = runningStatus(ctx, d, pid)
-		// The running agent opens the session; one opened here would
-		// hold the cluster against it.
-		cfg.noSession = true
-	}
-	enrolled := time.Now()
+	// A running agent opens the session; one opened here would hold
+	// the cluster against it. One may start while the person approves
+	// (keepalive), so this is asked again once the credentials are
+	// saved.
+	cfg.noSession = running
+	cfg.agentRunning = func() bool { _, ok := d.Running(); return ok }
 	res, err := Enroll(ctx, cfg)
 	if err != nil {
 		return err
+	}
+	// States the agent reported before the save are from before these
+	// credentials.
+	enrolled := res.Saved
+	if res.SessionID == "" && !running {
+		pid, running = d.Running()
+	}
+	var st *serveStatus
+	if running {
+		st = runningStatus(ctx, d, pid)
 	}
 	switch {
 	case running && st != nil && (st.Only == "" || st.Only == srv):
@@ -122,7 +131,13 @@ func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out
 		_, _ = fmt.Fprintf(out, "Start the agent with: %s start\n", commandName)
 		return nil
 	default:
-		return d.Start(false, []string{SessionsEnv(map[string]string{srv: res.SessionID})}, out)
+		err := d.Start(false, []string{SessionsEnv(map[string]string{srv: res.SessionID})}, out)
+		if errors.Is(err, ErrAlreadyRunning) {
+			// Started since the credentials were saved.
+			_, _ = fmt.Fprintf(out, "\nEnrolled with %s. An agent started on this host meanwhile; it serves it too.\n", srv)
+			return waitServing(ctx, d, cfg.Store, srv, enrolled, out)
+		}
+		return err
 	}
 }
 
@@ -141,7 +156,7 @@ func waitServing(ctx context.Context, d *Daemon, store *CredStore, srv string, s
 		}
 		if st, err := readStatus(d.StatusPath()); err == nil && st.PID == pid {
 			ss, ok := st.Servers[srv]
-			fresh := ok && !ss.Since.Before(since.Add(-time.Second))
+			fresh := ok && !ss.Since.Before(since)
 			switch {
 			case ok && (ss.State == stateUp || ss.State == stateOutdated):
 				msg := "It is serving " + srv

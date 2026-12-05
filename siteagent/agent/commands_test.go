@@ -164,3 +164,82 @@ func TestCommandsNotEnrolled(t *testing.T) {
 		}
 	}
 }
+
+// Re-enrolling a server the running agent was refused by while the
+// person approves: the refusal, reported during the approval, is not
+// taken for the outcome; the agent serves the new credentials.
+func TestEnrollIgnoresStatesFromBeforeTheSave(t *testing.T) {
+	f := newServeFixture(t)
+	fa, fb := newFakeServer(t), newFakeServer(t)
+	f.enroll(fa, "rt-a") // keeps the agent running when b is refused
+	b := f.enroll(fb, "rt-b")
+	fb.get(func() { fb.accessTTL = 61 }) // every call refreshes
+	d := &Daemon{Dir: f.cfg.StateDir, Exe: "/usr/bin/htcondor-site-agent"}
+	lock, err := d.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	f.serve(ServeOptions{})
+	eventually(t, "the session", f.logs, f.done, func() bool { return f.state(b) == stateUp })
+
+	// At the first poll the server revokes the agent; the approval
+	// waits for the agent to report it stopped.
+	fb.get(func() {
+		fb.approveAfter = 2
+		fb.onDevicePoll = func() {
+			fb.get(func() {
+				fb.onDevicePoll = nil
+				fb.refresh, fb.access = "revoked", map[string]bool{}
+			})
+			eventually(t, "the refusal", f.logs, f.done, func() bool { return f.state(b) == stateStopped })
+		}
+	})
+	cfg := f.cfg
+	cfg.Server, cfg.HTTPClient, cfg.pollInterval = b, fb.srv.Client(), 10*time.Millisecond
+	var out syncBuffer
+	cfg.Out = &out
+	if err := enrollCommand(t.Context(), d, cfg, false, &out); err != nil {
+		t.Fatalf("enroll: %v\n%s\nlog:\n%s", err, out.String(), f.logs.String())
+	}
+	if !strings.Contains(out.String(), `It serves cluster "anvil" for alice at `+b) {
+		t.Fatalf("enroll said:\n%s\nlog:\n%s", out.String(), f.logs.String())
+	}
+}
+
+// An agent started while the person approves (by keepalive, say): enroll
+// leaves the session to it rather than opening one that holds the
+// cluster against it, and does not try to start another.
+func TestEnrollWithAgentStartedDuringApproval(t *testing.T) {
+	f := newServeFixture(t)
+	fa, fb := newFakeServer(t), newFakeServer(t)
+	f.enroll(fa, "rt-a")
+	d := &Daemon{Dir: f.cfg.StateDir, Exe: "/usr/bin/htcondor-site-agent"}
+	var lock *PIDLock
+	defer func() { lock.Release() }()
+	fb.get(func() {
+		fb.onDevicePoll = func() {
+			fb.get(func() { fb.onDevicePoll = nil })
+			var err error
+			if lock, err = d.Lock(); err != nil {
+				t.Error(err)
+				return
+			}
+			f.serve(ServeOptions{})
+		}
+	})
+	b, _ := NormalizeServer(fb.srv.URL)
+	cfg := f.cfg
+	cfg.Server, cfg.HTTPClient, cfg.pollInterval = b, fb.srv.Client(), 10*time.Millisecond
+	var out syncBuffer
+	cfg.Out = &out
+	if err := enrollCommand(t.Context(), d, cfg, false, &out); err != nil {
+		t.Fatalf("enroll: %v\n%s\nlog:\n%s", err, out.String(), f.logs.String())
+	}
+	if s := out.String(); !strings.Contains(s, "serves it too") || !strings.Contains(s, `It serves cluster "anvil" for alice at `+b) {
+		t.Fatalf("enroll said:\n%s", s)
+	}
+	if ids := sessionIDs(fb); len(ids) != 1 || !ids[holder(fb)] {
+		t.Fatalf("the server saw sessions %v; enroll should have left the session to the agent", ids)
+	}
+}

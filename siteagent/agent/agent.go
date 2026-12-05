@@ -102,8 +102,10 @@ type Config struct {
 	probes  *probeShare
 	cache   *Cache
 	// noSession ends Enroll once the credentials are saved, for the
-	// agent already running to open the session.
-	noSession bool
+	// agent already running to open the session; so does agentRunning
+	// reporting, then, that one has started meanwhile.
+	noSession    bool
+	agentRunning func() bool
 }
 
 // state tells Serve the runner's state, when it listens.

@@ -71,6 +71,9 @@ type fakeServer struct {
 	// job status reports.
 	jobTasks   []siteagent.Task
 	jobReports []siteagent.AgentJobUpdate
+	// onDevicePoll, when set, runs at each device-code poll before it
+	// is answered, without the lock: the person approving, slowly.
+	onDevicePoll func()
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -159,6 +162,14 @@ func (f *fakeServer) issueLocked(w http.ResponseWriter) {
 
 func (f *fakeServer) token(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	if r.PostForm.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" {
+		f.mu.Lock()
+		hook := f.onDevicePoll
+		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.PostForm.Get("client_id") != siteagent.ClientID {
