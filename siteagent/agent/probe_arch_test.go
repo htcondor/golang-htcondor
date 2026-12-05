@@ -43,7 +43,7 @@ func TestHostlistFirsts(t *testing.T) {
 // partition of both, and the login node itself x86.
 func archHost() *fakeRunner {
 	r := newFakeRunner("sinfo", "scontrol")
-	r.set("sinfo -h -o %P|%N", strings.Join([]string{
+	r.set("sinfo -a -h -o %P|%N", strings.Join([]string{
 		"shared*|c[001-750]",
 		"gh|g[001-552]",
 		"mixed|c[001-010],g[001-004]",
@@ -88,7 +88,7 @@ func TestSlurmArchProbeSamplesABoundedNumberOfNodes(t *testing.T) {
 			show = append(show, fmt.Sprintf("NodeName=k%d1 Arch=x86_64", i))
 		}
 	}
-	r.set("sinfo -h -o %P|%N", "big|"+strings.Join(ranges, ",")+"\n")
+	r.set("sinfo -a -h -o %P|%N", "big|"+strings.Join(ranges, ",")+"\n")
 	r.set("scontrol show node -o "+strings.Join(want, ","), strings.Join(show, "\n")+"\n")
 	rep := testProber(r, nil).Run(context.Background(), []string{"batch.slurm.arch"})
 	if res := rep.Probes["batch.slurm.arch"]; !res.OK || !strings.Contains(string(res.Data), `"archs":["x86_64"]`) {

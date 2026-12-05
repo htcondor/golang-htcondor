@@ -111,7 +111,7 @@ func slurmHost() *fakeRunner {
 	r.set("uname -r", "5.14.0-427.13.1.el9_4.x86_64\n")
 	r.set("uname -srm", "Linux 5.14.0-427.13.1.el9_4.x86_64 x86_64\n")
 	r.set("sinfo --version", "slurm 23.11.4\n")
-	r.set("sinfo -h -o "+sinfoFormat, strings.Join([]string{
+	r.set("sinfo -a -h -o "+sinfoFormat, strings.Join([]string{
 		"shared*|up|4-00:00:00|750|128|257000|(null)",
 		"shared*|up|4-00:00:00|10|128|1031000+|(null)",
 		"gpu|up|2-00:00:00|16|128|515000|gpu:a100:4",
@@ -177,7 +177,7 @@ func TestSlurmProbes(t *testing.T) {
 	}
 
 	// Slurm commands get the Slurm timeout, not the 5 s probe default.
-	for _, cmd := range []string{"sinfo -h -o " + sinfoFormat, "sacctmgr -P -n show user x-alice format=User,DefaultAccount"} {
+	for _, cmd := range []string{"sinfo -a -h -o " + sinfoFormat, "sacctmgr -P -n show user x-alice format=User,DefaultAccount"} {
 		d := r.deadlines[cmd]
 		if d < SlurmCommandTimeout-5*time.Second || d > SlurmCommandTimeout {
 			t.Errorf("%s ran with %v left, want about %v", cmd, d, SlurmCommandTimeout)
@@ -279,7 +279,7 @@ func toStrings(v any) []string {
 func TestRawTruncated(t *testing.T) {
 	r := slurmHost()
 	line := "shared|up|1:00:00|1|128|257000|gpu:é\n" // a two-byte rune
-	r.set("sinfo -h -o "+sinfoFormat, strings.Repeat(line, 3*siteagent.MaxProbeRawBytes/len(line)))
+	r.set("sinfo -a -h -o "+sinfoFormat, strings.Repeat(line, 3*siteagent.MaxProbeRawBytes/len(line)))
 	rep := testProber(r, nil).Run(context.Background(), []string{"batch.slurm"})
 	raw := rep.Probes["batch.slurm"].Raw
 	if len(raw) > siteagent.MaxProbeRawBytes || !strings.HasSuffix(raw, truncMark) {

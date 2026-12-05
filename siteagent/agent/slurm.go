@@ -210,8 +210,9 @@ func (s *Slurm) Queue(ctx context.Context, ids []string) (map[string]QueueEntry,
 	}
 	// All states: a job that has ended stays in slurmctld's memory for
 	// MinJobAge (300 s by default) and squeue shows how it ended, which
-	// is all a site without accounting will say of it.
-	out, stderr, err := s.run(ctx, "squeue", "--me", "--states=all", "--jobs="+strings.Join(ids, ","), "-h", "-o", squeueFormat)
+	// is all a site without accounting will say of it. -a: without it
+	// squeue leaves out jobs in hidden partitions.
+	out, stderr, err := s.run(ctx, "squeue", "--me", "-a", "--states=all", "--jobs="+strings.Join(ids, ","), "-h", "-o", squeueFormat)
 	if err != nil {
 		// squeue refuses a job id it no longer knows when it is asked
 		// for that one alone: the job has left the queue.

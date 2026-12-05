@@ -674,7 +674,8 @@ func probeSlurm(ctx context.Context, r *probeRun) (any, string, error) {
 	if _, ok := r.has("sinfo"); !ok {
 		return map[string]any{"present": false}, "", nil
 	}
-	out, _, err := r.run(ctx, "sinfo", "-h", "-o", sinfoFormat)
+	// -a: hidden partitions too, where a site may put its users' queues.
+	out, _, err := r.run(ctx, "sinfo", "-a", "-h", "-o", sinfoFormat)
 	if err != nil {
 		return map[string]any{"present": true}, out, err
 	}

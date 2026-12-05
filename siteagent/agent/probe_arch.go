@@ -43,7 +43,7 @@ func probeSlurmArch(ctx context.Context, r *probeRun) (any, string, error) {
 	if _, ok := r.has("scontrol"); !ok {
 		return map[string]any{"present": true}, "", nil
 	}
-	list, _, err := r.run(ctx, "sinfo", "-h", "-o", "%P|%N")
+	list, _, err := r.run(ctx, "sinfo", "-a", "-h", "-o", "%P|%N")
 	if err != nil {
 		return map[string]any{"present": true}, list, err
 	}
