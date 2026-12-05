@@ -431,10 +431,14 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		_ = root.Remove(stale)
 	}
 
-	args := SubmitArgs(m.dirs.path(p.Key), p.Key, d.Batch, m.memoryUnrecorded != nil && m.memoryUnrecorded(d.Batch.Queue))
 	if err := m.limiter.WaitUnpaused(ctx); err != nil {
 		return failed("Slurm was paused, and the submit's time ran out waiting: %v", err)
 	}
+	opts := submitOptions{memoryUnrecorded: m.memoryUnrecorded != nil && m.memoryUnrecorded(d.Batch.Queue)}
+	if d.Batch.GPUs > 0 {
+		opts.gresGPUs = m.slurm.gresGPUs(ctx)
+	}
+	args := submitArgs(m.dirs.path(p.Key), p.Key, d.Batch, opts)
 	id, err := m.slurm.Submit(ctx, args)
 	if err != nil {
 		m.log.Warn("submit failed", "job", p.Key, "error", err)

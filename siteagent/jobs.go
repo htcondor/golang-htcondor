@@ -194,11 +194,17 @@ type BatchDirectives struct {
 	Nodes   int    `json:"nodes,omitempty"`
 	// CPUsPerNode is the cores the job uses on each node, as one task;
 	// NTasks asks for that many tasks instead. Give one or neither.
-	CPUsPerNode     int   `json:"cpus_per_node,omitempty"`
-	NTasks          int   `json:"ntasks,omitempty"`
-	MemoryMB        int64 `json:"memory_mb,omitempty"`
-	GPUs            int   `json:"gpus,omitempty"`
-	WalltimeMinutes int   `json:"walltime_minutes,omitempty"`
+	CPUsPerNode int   `json:"cpus_per_node,omitempty"`
+	NTasks      int   `json:"ntasks,omitempty"`
+	MemoryMB    int64 `json:"memory_mb,omitempty"`
+	// GPUs are the job's in all. GPUType, when set, is the GPU model
+	// to ask for, as the cluster names it (a100); it needs GPUs.
+	GPUs            int    `json:"gpus,omitempty"`
+	GPUType         string `json:"gpu_type,omitempty"`
+	WalltimeMinutes int    `json:"walltime_minutes,omitempty"`
+	// WholeNode asks for the job's nodes to itself, shared with no
+	// other job.
+	WholeNode bool `json:"whole_node,omitempty"`
 	// ExtraArgs are appended to the submit command as given, each one
 	// a separate argument (batch_extra_submit_args).
 	ExtraArgs []string `json:"extra_args,omitempty"`
@@ -294,7 +300,8 @@ func (d *JobDescription) Validate() error {
 
 // Validate checks batch directives.
 func (b *BatchDirectives) Validate() error {
-	for _, f := range []struct{ name, v string }{{"queue", b.Queue}, {"project", b.Project}, {"job_name", b.JobName}} {
+	for _, f := range []struct{ name, v string }{{"queue", b.Queue}, {"project", b.Project}, {"job_name", b.JobName},
+		{"gpu_type", b.GPUType}} {
 		if f.v != "" && !batchWordRegexp.MatchString(f.v) {
 			return fmt.Errorf("%s %q: use 1 to 64 letters, digits, '.', '_', '+' or '-'", f.name, f.v)
 		}
@@ -316,6 +323,9 @@ func (b *BatchDirectives) Validate() error {
 	}
 	if b.CPUsPerNode > 0 && b.NTasks > 0 {
 		return errors.New("give cpus_per_node or ntasks, not both")
+	}
+	if b.GPUType != "" && b.GPUs == 0 {
+		return fmt.Errorf("gpu_type %q without gpus", b.GPUType)
 	}
 	if len(b.ExtraArgs) > MaxExtraArgs {
 		return fmt.Errorf("%d extra arguments; at most %d", len(b.ExtraArgs), MaxExtraArgs)

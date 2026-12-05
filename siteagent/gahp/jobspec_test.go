@@ -135,6 +135,21 @@ func TestParseAttributes(t *testing.T) { //nolint:gocyclo // one case per attrib
 				t.Fatalf("%+v", s.Description.Batch)
 			}
 		}},
+		{"gpu model", `; GPUNumber = 2; GPUModel = "a100"`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; b.GPUs != 2 || b.GPUType != "a100" {
+				t.Fatalf("%+v", b)
+			}
+		}},
+		{"gpu model alone", `; GPUModel = "h100"`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; b.GPUs != 1 || b.GPUType != "h100" {
+				t.Fatalf("%+v", b)
+			}
+		}},
+		{"whole nodes", `; WholeNodes = true; HostNumber = 2`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; !b.WholeNode || b.Nodes != 2 {
+				t.Fatalf("%+v", b)
+			}
+		}},
 		{"request gpus", `; RequestGPUs = 3`, func(t *testing.T, s *Spec) {
 			if s.Description.Batch.GPUs != 3 {
 				t.Fatalf("%+v", s.Description.Batch)
@@ -251,6 +266,7 @@ func TestParseRefuses(t *testing.T) {
 		{"ftp input", `; TransferInput = "ftp://x.org/a"`, "http or https"},
 		{"url without a name", `; TransferInput = "https://x.org/"`, "file name"},
 		{"bad extra args", `; BatchExtraSubmitArgs = "notanoption"`, "is not an option"},
+		{"bad gpu model", `; GPUNumber = 1; GPUModel = "a100:2"`, "gpu_type"},
 		{"extra args to another cluster", `; BatchExtraSubmitArgs = "--qos debug -M other"`, "-M/--clusters is not allowed"},
 		{"extra args, long cluster", `; BatchExtraSubmitArgs = "--clusters other"`, "-M/--clusters is not allowed"},
 		{"extra args, array", `; BatchExtraSubmitArgs = "--array=1-4"`, "-a/--array is not allowed"},

@@ -52,10 +52,14 @@ type Slurm struct {
 	Limiter *Limiter
 
 	// mu guards the pending control requests, which are sent together
-	// at most once per ControlInterval.
+	// at most once per ControlInterval, and what is known of the select
+	// plugin.
 	mu      sync.Mutex
 	pending map[string][]*controlReq
 	flusher map[string]bool
+	// selectKnown says scontrol has said whether the select plugin
+	// takes GPUs only as --gres (selectGres).
+	selectKnown, selectGres bool
 }
 
 type controlReq struct {
@@ -128,6 +132,20 @@ func containsAny(s string, subs []string) bool {
 // memoryUnrecorded says the partition's nodes are recorded with 1 MB of
 // memory (Vista), where only --mem=1 lets a job start.
 func SubmitArgs(dir, key string, b siteagent.BatchDirectives, memoryUnrecorded bool) []string {
+	return submitArgs(dir, key, b, submitOptions{memoryUnrecorded: memoryUnrecorded})
+}
+
+// submitOptions are what the agent knows of the cluster that changes
+// sbatch's arguments.
+type submitOptions struct {
+	// memoryUnrecorded: see SubmitArgs.
+	memoryUnrecorded bool
+	// gresGPUs asks for GPUs with --gres, on a cluster whose select
+	// plugin is not cons_tres and so does not know --gpus.
+	gresGPUs bool
+}
+
+func submitArgs(dir, key string, b siteagent.BatchDirectives, o submitOptions) []string {
 	name := b.JobName
 	if name == "" {
 		name = "htcondor-" + key
@@ -151,14 +169,17 @@ func SubmitArgs(dir, key string, b siteagent.BatchDirectives, memoryUnrecorded b
 		args = append(args, "--ntasks=1", "--cpus-per-task="+strconv.Itoa(b.CPUsPerNode))
 	}
 	if b.MemoryMB > 0 {
-		if memoryUnrecorded {
+		if o.memoryUnrecorded {
 			args = append(args, "--mem=1")
 		} else {
 			args = append(args, "--mem="+strconv.FormatInt(b.MemoryMB, 10))
 		}
 	}
 	if b.GPUs > 0 {
-		args = append(args, "--gpus="+strconv.Itoa(b.GPUs))
+		args = append(args, gpuArg(b, o.gresGPUs))
+	}
+	if b.WholeNode {
+		args = append(args, "--exclusive")
 	}
 	if b.WalltimeMinutes > 0 {
 		args = append(args, "--time="+strconv.Itoa(b.WalltimeMinutes))
@@ -169,6 +190,73 @@ func SubmitArgs(dir, key string, b siteagent.BatchDirectives, memoryUnrecorded b
 		"--error="+dir+"/"+slurmErrName)
 	args = append(args, b.ExtraArgs...)
 	return append(args, dir+"/"+siteagent.WrapperName)
+}
+
+// gpuArg asks for the job's GPUs: --gpus=[type:]N, the job's in all,
+// or where Slurm does not know --gpus, --gres=gpu[:type]:N, which counts
+// each node's, the GPUs shared out over the job's nodes.
+func gpuArg(b siteagent.BatchDirectives, gres bool) string {
+	n := b.GPUs
+	if gres && b.Nodes > 1 {
+		n = (n + b.Nodes - 1) / b.Nodes
+	}
+	spec := strconv.Itoa(n)
+	if b.GPUType != "" {
+		spec = b.GPUType + ":" + spec
+	}
+	if gres {
+		return "--gres=gpu:" + spec
+	}
+	return "--gpus=" + spec
+}
+
+// gresGPUs reports whether this cluster's Slurm does not know --gpus:
+// its select plugin is not cons_tres (the default from Slurm 23.02) but
+// cons_res or linear, which take GPUs only as --gres. scontrol show
+// config is asked once; until it answers, --gpus is used.
+func (s *Slurm) gresGPUs(ctx context.Context) bool {
+	s.mu.Lock()
+	known, gres := s.selectKnown, s.selectGres
+	s.mu.Unlock()
+	if known {
+		return gres
+	}
+	out, _, err := s.run(ctx, "scontrol", "show", "config")
+	if err != nil {
+		return false
+	}
+	gres, ok := parseSelectType(out)
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	s.selectKnown, s.selectGres = true, gres
+	s.mu.Unlock()
+	return gres
+}
+
+// parseSelectType reads scontrol show config's SelectType and
+// SelectTypeParameters: gres is true for a select plugin other than
+// cons_tres (a Cray's select/cray_aries counts as cons_tres with
+// OTHER_CONS_TRES). ok is false when SelectType is missing.
+func parseSelectType(out string) (gres, ok bool) {
+	plugin, params := "", ""
+	for _, line := range strings.Split(out, "\n") {
+		k, v, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "SelectType":
+			plugin = strings.TrimSpace(v)
+		case "SelectTypeParameters":
+			params = strings.TrimSpace(v)
+		}
+	}
+	if plugin == "" {
+		return false, false
+	}
+	return plugin != "select/cons_tres" && !strings.Contains(params, "OTHER_CONS_TRES"), true
 }
 
 // batchIDPattern is a Slurm job id as sbatch --parsable prints it.

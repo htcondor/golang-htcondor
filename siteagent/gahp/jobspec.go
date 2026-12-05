@@ -452,7 +452,14 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 	if gpus == 0 {
 		gpus = integer(ad, "RequestGPUs")
 	}
+	// GPUModel and WholeNodes as the blahp reads them; a model alone
+	// is one GPU of it, as the blahp asks.
+	b.GPUType = strings.TrimSpace(str(ad, "GPUModel"))
+	if b.GPUType != "" && gpus == 0 {
+		gpus = 1
+	}
 	b.GPUs = int(gpus)
+	b.WholeNode = boolean(ad, "WholeNodes", false)
 	if rt := integer(ad, "BatchRuntime"); rt > 0 { // seconds
 		b.WalltimeMinutes = int((rt + 59) / 60)
 	}

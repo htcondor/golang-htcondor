@@ -37,6 +37,11 @@ func TestJobDescriptionValidate(t *testing.T) {
 	if err := func() error { d := validJob(); return d.Validate() }(); err != nil {
 		t.Fatalf("a valid job: %v", err)
 	}
+	gpu := validJob()
+	gpu.Batch.GPUs, gpu.Batch.GPUType, gpu.Batch.WholeNode = 2, "nvidia_a100-sxm4-80gb", true
+	if err := gpu.Validate(); err != nil {
+		t.Fatalf("a GPU job: %v", err)
+	}
 	cases := map[string]func(*JobDescription){
 		"no wrapper":         func(d *JobDescription) { d.Wrapper = " \n" },
 		"absolute input":     func(d *JobDescription) { d.Inputs[0].Name = "/etc/passwd" },
@@ -54,6 +59,9 @@ func TestJobDescriptionValidate(t *testing.T) {
 		"extra not option":   func(d *JobDescription) { d.Batch.ExtraArgs = []string{"rm"} },
 		"extra with newline": func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--x\n--y"} },
 		"empty output name":  func(d *JobDescription) { d.Outputs.Files = []string{""} },
+		"gpu type colon":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100:2" },
+		"gpu type comma":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100,mic" },
+		"gpu type no gpus":   func(d *JobDescription) { d.Batch.GPUType = "a100" },
 	}
 	for name, mutate := range cases {
 		d := validJob()

@@ -97,6 +97,26 @@ func TestSubmitArgs(t *testing.T) {
 		!slices.Contains(got, "--job-name=htcondor-key-0002") {
 		t.Fatalf("single node, memory unrecorded: %q", got)
 	}
+	// A GPU model, whole nodes.
+	got = SubmitArgs("/d", "key-0004", siteagent.BatchDirectives{GPUs: 2, GPUType: "a100", WholeNode: true}, false)
+	if !slices.Contains(got, "--gpus=a100:2") || !slices.Contains(got, "--exclusive") {
+		t.Fatalf("GPU model, whole node: %q", got)
+	}
+	// Where Slurm takes GPUs only as --gres: per node.
+	for _, c := range []struct {
+		b    siteagent.BatchDirectives
+		want string
+	}{
+		{siteagent.BatchDirectives{GPUs: 2}, "--gres=gpu:2"},
+		{siteagent.BatchDirectives{GPUs: 2, GPUType: "v100"}, "--gres=gpu:v100:2"},
+		{siteagent.BatchDirectives{GPUs: 8, Nodes: 2}, "--gres=gpu:4"},
+		{siteagent.BatchDirectives{GPUs: 3, Nodes: 2, GPUType: "a100"}, "--gres=gpu:a100:2"},
+	} {
+		got := submitArgs("/d", "key-0005", c.b, submitOptions{gresGPUs: true})
+		if !slices.Contains(got, c.want) || slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "--gpus") }) {
+			t.Errorf("%+v with --gres: %q, want %s", c.b, got, c.want)
+		}
+	}
 	got = SubmitArgs("/d", "key-0003", siteagent.BatchDirectives{NTasks: 128}, false)
 	if !slices.Contains(got, "--ntasks=128") || slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "--cpus-per-task") || strings.HasPrefix(a, "--mem") }) {
 		t.Fatalf("ntasks: %q", got)
@@ -457,5 +477,55 @@ func TestControlBatches(t *testing.T) {
 	}
 	if err := s.Control(t.Context(), ctlRelease, "1;reboot"); err == nil {
 		t.Fatal("a job id that is not one was passed on")
+	}
+}
+
+func TestParseSelectType(t *testing.T) {
+	for _, c := range []struct {
+		out      string
+		gres, ok bool
+	}{
+		{"SelectType              = select/cons_tres\nSelectTypeParameters    = CR_CORE_MEMORY\n", false, true},
+		{"SelectType              = select/cons_res\nSelectTypeParameters    = CR_CORE\n", true, true},
+		{"SelectType              = select/linear\n", true, true},
+		{"SelectType              = select/cray_aries\nSelectTypeParameters    = CR_CORE_MEMORY,OTHER_CONS_TRES\n", false, true},
+		{"SelectType              = select/cray_aries\nSelectTypeParameters    = CR_CORE_MEMORY,OTHER_CONS_RES\n", true, true},
+		{"Configuration data as of 2026-12-05T10:00:00\nAccountingStorageType = accounting_storage/none\n", false, false},
+	} {
+		if gres, ok := parseSelectType(c.out); gres != c.gres || ok != c.ok {
+			t.Errorf("parseSelectType(%q) = %v, %v", c.out, gres, ok)
+		}
+	}
+}
+
+// A GPU job asks scontrol once which select plugin runs; with cons_res
+// the GPUs go as --gres, and a job without GPUs never asks.
+func TestSubmitGPUsByGres(t *testing.T) {
+	r := &scriptRunner{answer: func(name string, args []string) (string, string, error) {
+		switch name {
+		case "scontrol":
+			return "SelectType              = select/cons_res\n", "", nil
+		case "sbatch":
+			return "4242\n", "", nil
+		}
+		return "", "", nil
+	}}
+	m := testManager(nil, r, t.TempDir())
+	desc := siteagent.JobDescription{Wrapper: "x", Batch: siteagent.BatchDirectives{GPUs: 2, GPUType: "a100", WholeNode: true}}
+	for _, key := range []string{"job-key-0001", "job-key-0002"} {
+		if res := m.handle(t.Context(), submitTask(t, key, 1, desc)); !res.OK {
+			t.Fatal(res.Error)
+		}
+	}
+	if res := m.handle(t.Context(), submitTask(t, "job-key-0003", 1, siteagent.JobDescription{Wrapper: "x"})); !res.OK {
+		t.Fatal(res.Error)
+	}
+	sb := r.callsOf("sbatch")
+	if len(sb) != 3 || !slices.Contains(sb[0], "--gres=gpu:a100:2") || !slices.Contains(sb[1], "--exclusive") ||
+		slices.ContainsFunc(sb[2], func(a string) bool { return strings.Contains(a, "gpu") }) {
+		t.Fatalf("sbatch calls %q", sb)
+	}
+	if sc := r.callsOf("scontrol"); len(sc) != 1 || !slices.Equal(sc[0], []string{"show", "config"}) {
+		t.Fatalf("scontrol calls %q", sc)
 	}
 }
