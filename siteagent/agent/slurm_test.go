@@ -146,8 +146,8 @@ func TestParseSbatch(t *testing.T) {
 			t.Errorf("parseSbatch(%q) = %q, %v; want errNoJobID", bad, got, err)
 		}
 	}
-	if got, err := parseSbatch("12\nSubmitted batch job 13\n"); err == nil || errors.Is(err, errNoJobID) ||
-		!strings.Contains(err.Error(), "more than one job id (12, 13)") {
+	if got, err := parseSbatch("12\nSubmitted batch job 13\n"); !errors.Is(err, errNoJobID) ||
+		!strings.Contains(err.Error(), "more than one: 12, 13") {
 		t.Errorf("two ids: %q, %v", got, err)
 	}
 	// A job on another cluster would vanish from squeue and sacct here.
@@ -158,12 +158,21 @@ func TestParseSbatch(t *testing.T) {
 	}
 }
 
-// When sbatch succeeds without an id, or times out, the job may be in
-// the queue anyway: one job of its name is taken; none or several fail
-// with what to look for. The lookup runs although the timeout paused
-// the Slurm commands.
+// When sbatch succeeds without one id, or times out, the job may be in
+// the queue anyway: one pending or running job of its name, in its
+// directory, submitted since the sbatch began, is taken; none or
+// several fail with what to look for. The lookup runs although the
+// timeout paused the Slurm commands.
 func TestSubmitFindsJobByName(t *testing.T) {
-	args := SubmitArgs("/d", "key-0001", siteagent.BatchDirectives{}, false)
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local)
+	at := func(d time.Duration) string { return now.Add(d).Format(slurmTimeLayout) }
+	dir := "/scratch/u/htcondor-site-agent/key-0002"
+	args := SubmitArgs(dir, "key-0002", siteagent.BatchDirectives{JobName: "myrun"}, false)
+	noID := func(context.Context) (string, string, error) { return "Thanks for using Anvil\n", "", nil }
+	timeout := func(ctx context.Context) (string, string, error) {
+		<-ctx.Done()
+		return "", "", ctx.Err()
+	}
 	cases := []struct {
 		name   string
 		sbatch func(ctx context.Context) (string, string, error)
@@ -171,16 +180,22 @@ func TestSubmitFindsJobByName(t *testing.T) {
 		want   string // the id, or part of the error
 		ok     bool
 	}{
-		{"no id, one match", func(context.Context) (string, string, error) { return "Thanks for using Anvil\n", "", nil },
-			"4242\n", "4242", true},
-		{"no id, no match", func(context.Context) (string, string, error) { return "Thanks for using Anvil\n", "", nil },
-			"", "squeue shows no job by that name): look for a job named htcondor-key-0001 in squeue", false},
-		{"no id, two matches", func(context.Context) (string, string, error) { return "", "", nil },
-			"4242\n4243\n", "squeue shows 2 jobs by that name: 4242, 4243", false},
-		{"timed out, one match", func(ctx context.Context) (string, string, error) {
-			<-ctx.Done()
-			return "", "", ctx.Err()
-		}, "4244\n", "4244", true},
+		{"no id, one match", noID, "4242|" + dir + "|" + at(time.Second) + "\n", "4242", true},
+		{"two ids printed, one match", func(context.Context) (string, string, error) { return "12\n13\n", "", nil },
+			"13|" + dir + "|" + at(0) + "\n", "13", true},
+		{"clock skew within a minute", noID, "4242|" + dir + "|" + at(-50*time.Second) + "\n", "4242", true},
+		{"no id, no match", noID, "", "squeue shows no job of that name in its directory submitted since): " +
+			"look for a job named myrun in squeue", false},
+		// Another job of the user's named myrun, in another job's directory.
+		{"same name, another job", timeout, "777|/scratch/u/htcondor-site-agent/key-0001|" + at(time.Second) + "\n",
+			"squeue shows no job", false},
+		// An earlier submission of this job, in its directory, still there.
+		{"earlier submission", noID, "700|" + dir + "|" + at(-time.Hour) + "\n", "squeue shows no job", false},
+		{"unreadable time", noID, "4242|" + dir + "|Dec 5 10:00\n", "squeue shows no job", false},
+		{"two matches", noID, "4242|" + dir + "|" + at(0) + "\n4243|" + dir + "|" + at(time.Second) + "\n",
+			"squeue shows 2 jobs of that name in its directory submitted since: 4242, 4243", false},
+		{"timed out, one match among others", timeout,
+			"777|/scratch/u/htcondor-site-agent/key-0001|" + at(0) + "\n4244|" + dir + "/|" + at(0) + "\n", "4244", true},
 		{"busy, no match", func(context.Context) (string, string, error) {
 			return "", "sbatch: error: Batch job submission failed: Socket timed out on send/recv operation\n", errors.New("exit status 1")
 		}, "", "may or may not have been submitted", false},
@@ -198,7 +213,7 @@ func TestSubmitFindsJobByName(t *testing.T) {
 			}}
 			lim := noLimits()
 			lim.CommandTimeout = 100 * time.Millisecond
-			s := &Slurm{Runner: r, Limiter: newLimiter(lim)}
+			s := &Slurm{Runner: r, Limiter: newLimiter(lim), now: func() time.Time { return now }}
 			id, err := s.Submit(t.Context(), args)
 			if c.ok && (err != nil || id != c.want) {
 				t.Fatalf("Submit = %q, %v; want %q", id, err, c.want)
@@ -207,13 +222,14 @@ func TestSubmitFindsJobByName(t *testing.T) {
 				t.Fatalf("Submit = %q, %v; want an error with %q", id, err, c.want)
 			}
 			q := r.callsOf("squeue")
-			if len(q) != 1 || !slices.Equal(q[0], []string{"--me", "-a", "--name=htcondor-key-0001", "-h", "-o", "%i"}) {
+			if len(q) != 1 || !slices.Equal(q[0], []string{"--me", "-a", "--states=PENDING,RUNNING,CONFIGURING",
+				"--name=myrun", "-h", "-o", "%i|%Z|%V"}) {
 				t.Fatalf("squeue calls %q", q)
 			}
 		})
 	}
 	// A refusal is not looked up: sbatch said no.
-	r := &scriptRunner{answer: func(string, []string) (string, string, error) {
+	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
 		return "", "sbatch: error: invalid partition specified: nope\n", errors.New("exit status 1")
 	}}
 	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}

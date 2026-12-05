@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -61,6 +62,9 @@ type Slurm struct {
 	// selectKnown says scontrol has said whether the select plugin
 	// takes GPUs only as --gres (selectGres).
 	selectKnown, selectGres bool
+
+	// now is the clock; time.Now when nil.
+	now func() time.Time
 }
 
 type controlReq struct {
@@ -302,14 +306,16 @@ var otherClusterPattern = regexp.MustCompile(`^([0-9]{1,20});([A-Za-z0-9_.-]{1,6
 // cluster <name>" for a job on another cluster.
 var submittedPattern = regexp.MustCompile(`Submitted batch job ([0-9]{1,20})\b(?: on cluster ([A-Za-z0-9_.-]{1,64}))?`)
 
-// errNoJobID is sbatch succeeding without printing a job id.
-var errNoJobID = errors.New("sbatch succeeded but printed no job id")
+// errNoJobID is sbatch succeeding without printing one job id: none,
+// or more than one.
+var errNoJobID = errors.New("sbatch succeeded but did not print one job id")
 
 // parseSbatch reads sbatch's answer: a line that is the job id, as
 // --parsable prints it, or "Submitted batch job <id>", among whatever
 // else a site's wrapper of sbatch prints before or after. More than one
 // id is an error, and so is a job sbatch put on another cluster: squeue
-// and sacct on this cluster would never show it.
+// and sacct on this cluster would never show it. No id, or more than
+// one, is errNoJobID.
 func parseSbatch(out string) (string, error) {
 	var ids []string
 	for _, line := range strings.Split(out, "\n") {
@@ -336,7 +342,7 @@ func parseSbatch(out string) (string, error) {
 	case 0:
 		return "", fmt.Errorf("%w (it printed %s)", errNoJobID, excerpt(out))
 	}
-	return "", fmt.Errorf("sbatch printed more than one job id (%s)", strings.Join(ids, ", "))
+	return "", fmt.Errorf("%w (it printed more than one: %s)", errNoJobID, strings.Join(ids, ", "))
 }
 
 // excerpt is a command's output for a message: on one line, at most
@@ -346,26 +352,33 @@ func excerpt(s string) string { return strconv.Quote(oneLine(s)) }
 // maxExcerpt bounds a command's output quoted in a message.
 const maxExcerpt = 512
 
-// jobNameArg is sbatch's job name in args, as SubmitArgs writes it.
-func jobNameArg(args []string) string {
+// submitArg is the value of sbatch option opt ("--job-name=") in args,
+// as SubmitArgs writes it.
+func submitArg(args []string, opt string) string {
 	for _, a := range args {
-		if n, ok := strings.CutPrefix(a, "--job-name="); ok {
-			return n
+		if v, ok := strings.CutPrefix(a, opt); ok {
+			return v
 		}
 	}
 	return ""
 }
 
+// submitSkew is how much earlier than the agent's clock slurmctld's may
+// record a job's submit time, for findSubmitted.
+const submitSkew = time.Minute
+
 // Submit runs sbatch for the job in dir and returns its id. When sbatch
-// succeeds without printing an id, or times out or finds Slurm busy, the
-// job may be in the queue all the same: it is looked for by its name,
-// and a single job of that name is taken as the one submitted.
+// succeeds without printing one id, or times out or finds Slurm busy,
+// the job may be in the queue all the same: it is looked for by its
+// name, directory and submit time (findSubmitted), and a single match
+// is taken as the one submitted.
 func (s *Slurm) Submit(ctx context.Context, args []string) (string, error) {
 	release, err := s.Limiter.AcquireSubmit(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer release()
+	started := s.clock()
 	out, _, err := s.run(ctx, "sbatch", args...)
 	if err == nil {
 		id, perr := parseSbatch(out)
@@ -376,11 +389,11 @@ func (s *Slurm) Submit(ctx context.Context, args []string) (string, error) {
 	} else if !errors.Is(err, errSlurmBusy) {
 		return "", err
 	}
-	name := jobNameArg(args)
-	if name == "" {
+	name, dir := submitArg(args, "--job-name="), submitArg(args, "--chdir=")
+	if name == "" || dir == "" {
 		return "", err
 	}
-	id, lerr := s.findByName(ctx, name)
+	id, lerr := s.findSubmitted(ctx, name, dir, started.Add(-submitSkew))
 	if lerr != nil {
 		return "", fmt.Errorf("%w. The job may or may not have been submitted (%v): look for a job named %s in squeue, "+
 			"cancel it if it is there, and release this job", err, lerr, name)
@@ -388,27 +401,54 @@ func (s *Slurm) Submit(ctx context.Context, args []string) (string, error) {
 	return id, nil
 }
 
-// findByName returns the one job of the user's in the queue named
-// name. It runs even while the Slurm commands are paused, as part of
-// the submit that paused them.
-func (s *Slurm) findByName(ctx context.Context, name string) (string, error) {
-	out, _, err := s.runNow(ctx, false, "squeue", "--me", "-a", "--name="+name, "-h", "-o", "%i")
+func (s *Slurm) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// lookupFormat is what findSubmitted reads of a job: id, working
+// directory, submit time.
+const lookupFormat = "%i|%Z|%V"
+
+// slurmTimeLayout is how squeue prints a time with SLURM_TIME_FORMAT
+// unset ("standard"), which commandEnv sees to: local time.
+const slurmTimeLayout = "2006-01-02T15:04:05"
+
+// findSubmitted returns the one job of the user's that this submit
+// made: named name, pending or running (not a job of an earlier
+// submission still completing), working in dir -- the job's own
+// directory, which no other job has -- and submitted at since or later,
+// so not an earlier submission of the same job. It runs even while the
+// Slurm commands are paused, as part of the submit that paused them.
+func (s *Slurm) findSubmitted(ctx context.Context, name, dir string, since time.Time) (string, error) {
+	out, _, err := s.runNow(ctx, false, "squeue", "--me", "-a", "--states=PENDING,RUNNING,CONFIGURING",
+		"--name="+name, "-h", "-o", lookupFormat)
 	if err != nil {
 		return "", err
 	}
 	var ids []string
 	for _, line := range strings.Split(out, "\n") {
-		if line = strings.TrimSpace(line); batchIDPattern.MatchString(line) && !slices.Contains(ids, line) {
-			ids = append(ids, line)
+		id, rest, ok := strings.Cut(strings.TrimSpace(line), "|")
+		i := strings.LastIndexByte(rest, '|')
+		if !ok || i < 0 || !batchIDPattern.MatchString(id) || slices.Contains(ids, id) {
+			continue
 		}
+		workDir, submitted := rest[:i], rest[i+1:]
+		t, err := time.ParseInLocation(slurmTimeLayout, strings.TrimSpace(submitted), time.Local)
+		if err != nil || t.Before(since) || filepath.Clean(workDir) != filepath.Clean(dir) {
+			continue
+		}
+		ids = append(ids, id)
 	}
 	switch len(ids) {
 	case 1:
 		return ids[0], nil
 	case 0:
-		return "", errors.New("squeue shows no job by that name")
+		return "", errors.New("squeue shows no job of that name in its directory submitted since")
 	}
-	return "", fmt.Errorf("squeue shows %d jobs by that name: %s", len(ids), strings.Join(ids, ", "))
+	return "", fmt.Errorf("squeue shows %d jobs of that name in its directory submitted since: %s", len(ids), strings.Join(ids, ", "))
 }
 
 // QueueEntry is a job as squeue shows it.
