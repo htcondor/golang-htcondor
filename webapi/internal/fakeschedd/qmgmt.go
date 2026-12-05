@@ -26,6 +26,42 @@ type Submitted struct {
 	User string
 }
 
+// Edit is a committed SetAttribute on a job that was already queued
+// (not one the same connection created): the job, the attributes by
+// name as the expression text the client sent, and who sent it.
+type Edit struct {
+	Cluster, Proc int
+	Attrs         map[string]string
+	User          string
+}
+
+// Edits is every edit committed so far.
+func (f *Schedd) Edits() []Edit {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Edit(nil), f.edits...)
+}
+
+// applyEdits records committed edits and sets them on the queued jobs,
+// as the schedd would. f.mu is held.
+func (f *Schedd) applyEdits(edits map[[2]int]map[string]string, user string) {
+	for k, attrs := range edits {
+		f.edits = append(f.edits, Edit{Cluster: k[0], Proc: k[1], Attrs: attrs, User: user})
+		for _, ad := range f.jobs {
+			c, _ := ad.EvaluateAttrInt("ClusterId")
+			p, _ := ad.EvaluateAttrInt("ProcId")
+			if int(c) != k[0] || int(p) != k[1] {
+				continue
+			}
+			for name, value := range attrs {
+				if expr, err := classad.ParseExpr(value); err == nil {
+					ad.InsertExpr(name, expr)
+				}
+			}
+		}
+	}
+}
+
 // Spool is one SPOOL_JOB_FILES_WITH_PERMS request: the jobs it named and
 // the size of each file it sent.
 type Spool struct {
@@ -164,11 +200,15 @@ func reply(ctx context.Context, c *cedarserver.Conn, rval int) error {
 // qmgmtWrite serves a QMGMT_WRITE_CMD connection: the RPC loop of queue
 // operations a submission sends, up to CloseSocket. It answers the
 // operations golang-htcondor's submit path uses and records what a commit
-// committed. It accepts every write; it is not a policy test.
+// committed. A SetAttribute on a cluster this connection did not create
+// is an edit of a queued job (see Edits). It accepts every write; it is
+// not a policy test.
 //
 //nolint:gocyclo // one case per operation, as the schedd's do_Q_request
 func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 	pending := map[[2]int]map[string]string{}
+	edits := map[[2]int]map[string]string{}
+	created := map[int]bool{}
 	for {
 		in := message.NewMessageFromStream(c.Stream)
 		op, err := in.GetInt(ctx)
@@ -198,6 +238,7 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 		case qmgmt.OpBeginTransaction, qmgmt.OpAbortTransaction:
 			if op == qmgmt.OpAbortTransaction {
 				clear(pending)
+				clear(edits)
 			}
 			if err := reply(ctx, c, 0); err != nil {
 				return err
@@ -207,6 +248,7 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 			f.nextCluster++
 			id := 100 + f.nextCluster
 			f.mu.Unlock()
+			created[id] = true
 			if err := reply(ctx, c, id); err != nil {
 				return err
 			}
@@ -243,10 +285,14 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 				return err
 			}
 			key := [2]int{cluster, proc}
-			if pending[key] == nil {
-				pending[key] = map[string]string{}
+			set := pending
+			if !created[cluster] {
+				set = edits
 			}
-			pending[key][name] = value
+			if set[key] == nil {
+				set[key] = map[string]string{}
+			}
+			set[key][name] = value
 			if err := reply(ctx, c, 0); err != nil {
 				return err
 			}
@@ -260,8 +306,10 @@ func (f *Schedd) qmgmtWrite(ctx context.Context, c *cedarserver.Conn) error {
 			if f.queueSubmitted {
 				f.queueCommitted(batch)
 			}
+			f.applyEdits(edits, c.AuthorizationUser())
 			f.mu.Unlock()
 			clear(pending)
+			clear(edits)
 			if err := reply(ctx, c, 0); err != nil {
 				return err
 			}

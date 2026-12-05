@@ -508,3 +508,68 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 		t.Errorf("no glidein-logs.tar.gz: %v", err)
 	}
 }
+
+// --config's file is read after the glidein's own configuration, so it
+// can override it: it is the last file of the configuration directory.
+func TestGlideinExtraConfig(t *testing.T) {
+	user := "STARTD_ATTRS = $(STARTD_ATTRS) ProjectName\nProjectName = \"PATh-Thing\"\nSTARTD_NOCLAIM_SHUTDOWN = 42"
+	cfgFile := filepath.Join(t.TempDir(), ConfigFile)
+	if err := os.WriteFile(cfgFile, []byte(user), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, log, err := dryRun(t, nil, "--schedd", "ap.example.edu", "--pool", "cm.example.edu:9618", "--owner", "alice",
+		"--config", cfgFile)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	entries, err := os.ReadDir(filepath.Join(out, "config.d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	if len(names) == 0 || names[len(names)-1] != "90-annex-custom" {
+		t.Fatalf("config.d is %v; want 90-annex-custom last", names)
+	}
+	custom := read(t, filepath.Join(out, "config.d", "90-annex-custom"))
+	if !strings.Contains(custom, user+"\n") {
+		t.Errorf("90-annex-custom does not hold the file whole:\n%s", custom)
+	}
+
+	if ccv, err := exec.LookPath("condor_config_val"); err == nil {
+		cfg := filepath.Join(out, "condor_config")
+		if err := os.WriteFile(cfg, []byte("LOCAL_DIR = "+out+"\nLOCAL_CONFIG_DIR = "+out+"/config.d\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		get := func(name string) string {
+			cmd := exec.CommandContext(t.Context(), ccv, "-subsystem", "startd", name) //nolint:gosec // the test runs the glidein and HTCondor's tools
+			cmd.Env = []string{"CONDOR_CONFIG=" + cfg, "PATH=" + os.Getenv("PATH")}
+			got, _ := cmd.CombinedOutput()
+			return strings.TrimSpace(string(got))
+		}
+		if got := get("STARTD_NOCLAIM_SHUTDOWN"); got != "42" {
+			t.Errorf("STARTD_NOCLAIM_SHUTDOWN = %q: the glidein's own was not overridden", got)
+		}
+		if got := get("STARTD_ATTRS"); !strings.Contains(got, "ProjectName") || !strings.Contains(got, "AnnexName") {
+			t.Errorf("STARTD_ATTRS = %q", got)
+		}
+	} else {
+		t.Log("condor_config_val not found; not parsing the configuration with HTCondor")
+	}
+
+	// Without --config, no such file; with a missing one, no glidein.
+	out, log, err = dryRun(t, nil, "--schedd", "ap", "--pool", "cm", "--owner", "alice")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if _, err := os.Stat(filepath.Join(out, "config.d", "90-annex-custom")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("90-annex-custom without --config: %v", err)
+	}
+	_, log, err = dryRun(t, nil, "--schedd", "ap", "--pool", "cm", "--owner", "alice", "--config", filepath.Join(t.TempDir(), "none"))
+	if err == nil || !strings.Contains(log, "no configuration in") {
+		t.Errorf("a missing --config file was not refused: %v\n%s", err, log)
+	}
+}

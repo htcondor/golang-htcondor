@@ -31,6 +31,9 @@ export class ApiError extends Error {
   // The message is then the server's, about the key; a page says what
   // happened in its own words instead.
   duplicate?: { job_id?: string };
+  // A refusal of one field of a request, as the server names it (an
+  // annex customization's job_attributes, batch_args, execute_config).
+  field?: string;
   constructor(status: number, message: string, candidates?: JobCandidate[]) {
     super(message);
     this.status = status;
@@ -145,6 +148,7 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
       detail,
       Array.isArray(body.candidates) ? body.candidates : undefined,
     );
+    if (typeof body.field === "string" && body.field) err.field = body.field;
     if (res.status === 409 && typeof body.idempotency_key === "string") {
       err.duplicate = { job_id: typeof body.job_id === "string" && body.job_id ? body.job_id : undefined };
     }
@@ -3700,6 +3704,16 @@ export const api = {
     // and allocations. A lookup already running is answered instead.
     lookUpAccount: (body: AnnexAccountRequest): Promise<AnnexAccountLookup> =>
       fetchJSON(`${BASE}/annexes/account`, { method: "POST", body: JSON.stringify(body) }),
+    // An annex's saved customization: empty, with no updated_at, when
+    // none is saved. annexName "" is the cluster's default annex.
+    customization: (cluster: string, annexName: string): Promise<AnnexCustomization> =>
+      fetchJSON(`${BASE}/annexes/customize?${annexCustomizeQuery(cluster, annexName)}`),
+    // Saves it, and sets its job attributes on the annex's queued nodes.
+    saveCustomization: (cluster: string, annexName: string, body: AnnexCustomize): Promise<AnnexCustomizeResult> =>
+      fetchJSON(`${BASE}/annexes/customize?${annexCustomizeQuery(cluster, annexName)}`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
   },
 
   // The caller's own clusters, served by site agents.
@@ -3883,6 +3897,40 @@ export interface AnnexClusterList {
   limits: AnnexLimits;
 }
 
+function annexCustomizeQuery(cluster: string, annexName: string): string {
+  const q = new URLSearchParams({ cluster });
+  if (annexName) q.set("annex", annexName);
+  return q.toString();
+}
+
+// What an annex adds to its glideins (annex.Customization).
+export interface AnnexCustomize {
+  // ClassAd expressions by attribute name.
+  job_attributes?: Record<string, string>;
+  // Extra sbatch options; agent clusters only.
+  batch_args?: string;
+  // HTCondor configuration for the execute point, read after its own.
+  execute_config?: string;
+}
+
+export interface AnnexCustomization {
+  cluster: string;
+  annex_name: string;
+  job_attributes: Record<string, string>;
+  batch_args: string;
+  execute_config: string;
+  // Absent when nothing is saved.
+  updated_at?: string;
+}
+
+export interface AnnexCustomizeResult extends AnnexCustomization {
+  // How many of the annex's nodes still queued were given the job
+  // attributes.
+  queued_updated: number;
+  note: string;
+  warnings?: string[];
+}
+
 export interface AnnexLaunchRequest {
   cluster: string;
   connector?: string;
@@ -3899,6 +3947,8 @@ export interface AnnexLaunchRequest {
   tapis_system?: string;
   gpus?: number;
   tarball_url?: string;
+  // Saved for the annex and used; without it, the saved one is used.
+  customize?: AnnexCustomize;
 }
 
 export interface AnnexLaunchResponse {
@@ -3912,6 +3962,8 @@ export interface AnnexLaunchResponse {
   cores: number;
   gpus?: number;
   token_expires_at?: string;
+  // What the nodes were launched with, when anything.
+  customize?: AnnexCustomize;
   warnings?: string[];
 }
 

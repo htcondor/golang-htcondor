@@ -31,7 +31,8 @@ this without the API: it lists your clusters of both kinds with what
 each one lacks (an agent to start again, a TACC account to connect),
 adds a cluster of your own, looks up your allocations on TACC's
 clusters, launches an annex within the queue's limits, lists your
-annexes with their state, removes them, and runs the test job. It is in the navigation when this access point launches
+annexes with their state, customizes them, removes them, and runs the
+test job. It is in the navigation when this access point launches
 annexes or offers site agents.
 
 ## Which clusters you can use
@@ -117,6 +118,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `connector` | the TACC connector | Which Tapis connector, where there are several. |
 | `scratch` | found by Tapis | TACC only: your `$SCRATCH` directory, to make your Tapis system on the cluster with. Needed only when Tapis cannot find it. |
 | `tapis_system` | `stampede3-tapis`, `vista-tapis` | TACC only: the public Tapis system your own is copied from. |
+| `customize` | what is saved for the annex | Job attributes, batch options and configuration for the glideins ([Customizing an annex](#customizing-an-annex)). |
 
 Each glidein is a grid job in your queue, with the glidein script and
 an HTCondor token for you, valid for its hours plus up to three days of
@@ -129,6 +131,83 @@ queue's limits, when your cluster's agent has reported no partitions,
 when your TACC account is not connected, or when this access point does
 not mint glidein tokens for you; the message says which, and names the
 setting an administrator would change.
+
+## Customizing an annex
+
+Some access points and clusters need more on every glidein. A
+customization has three parts, each optional:
+
+| Field | |
+|---|---|
+| `job_attributes` | ClassAd expressions by attribute name, set on each glidein job as `+Name = value`. At most 32, each value at most 1 KiB. |
+| `batch_args` | Extra `sbatch` options for each glidein's batch job, as `batch_extra_submit_args` takes them. Your own clusters only. At most 1 KiB. |
+| `execute_config` | HTCondor configuration for each glidein's execute point, read after the glidein's own, so it can override it. At most 16 KiB. |
+
+A customization is saved for the annex: its cluster and annex name. A
+launch that brings `customize` saves it in place of what was saved
+(`{}` clears it); a launch without it uses what is saved. The access
+point at PATh, for example, requires a `ProjectName` on every job:
+
+```
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     https://ap.example.edu/api/v1/annexes \
+     -d '{"cluster": "agent:anvil", "customize": {
+           "job_attributes": {"ProjectName": "\"PATh-Thing\""},
+           "batch_args": "--qos=high",
+           "execute_config": "STARTD_ATTRS = $(STARTD_ATTRS) ProjectName\nProjectName = \"PATh-Thing\""}}'
+```
+
+`GET /api/v1/annexes/customize?cluster=<id>&annex=<name>` answers the
+saved customization, with empty fields and no `updated_at` when there
+is none. `annex` defaults to `<cluster>-<you>`, and `cluster` is one
+of yours from the listing. `PUT` to the same address with the three
+fields replaces it (all three empty clear it):
+
+```
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     "https://ap.example.edu/api/v1/annexes/customize?cluster=agent:anvil&annex=anvil-alice" \
+     -d '{"job_attributes": {"ProjectName": "\"PATh-Thing\""}}'
+```
+
+```json
+{"cluster": "agent:anvil", "annex_name": "anvil-alice",
+ "job_attributes": {"ProjectName": "\"PATh-Thing\""}, "batch_args": "", "execute_config": "",
+ "updated_at": "2026-12-05T18:00:00Z", "queued_updated": 2, "note": "..."}
+```
+
+What a change applies to:
+
+- The job attributes are set on the annex's glideins that have not
+  started (`queued_updated` says how many), and on every glidein
+  launched after.
+- The batch options and the configuration apply to glideins launched
+  after.
+- Running glideins keep what they started with.
+- An attribute taken out of the set stays on queued glideins.
+
+The server keeps at most 200 customizations for you.
+
+The server refuses these in a launch's `customize` and in a `PUT`, with
+a message naming the field (`field` in the error):
+
+- Attributes the server sets on glidein jobs (`TargetAnnexName`,
+  `Requirements`, `GridResource`, the `SiteAnnex*` markers and the
+  like), attributes starting with `remote_`, and attributes the schedd
+  sets.
+- Values that are not one ClassAd expression, or that hold `$`.
+- Batch options the launch or the server sets: `-p`/`--partition`,
+  `-A`/`--account`, `-t`/`--time`, `-N`/`--nodes`, `-n`/`--ntasks`,
+  `-c`/`--cpus-per-task`, `--cpus-per-gpu`, `--mem`, `--mem-per-cpu`,
+  `--mem-per-gpu`, `-G`/`--gpus`, `--gpus-per-*`, `--gres=gpu…`,
+  `-J`/`--job-name`, `-o`/`--output`, `-e`/`--error`, `-D`/`--chdir`;
+  and `-a`/`--array`, `-W`/`--wait`, `-M`/`--clusters`, `--wrap`,
+  `--test-only`, `-Q`/`--quiet`, `-H`/`--hold`, `-h`/`--help`,
+  `-u`/`--usage` and `-V`/`--version`.
+- Batch options on TACC's clusters.
+
+On the web, the launch form's **Customize** section shows what is saved
+for the cluster and annex name chosen, and each annex under **Your
+annexes** has a **Customize** button.
 
 ## Your TACC account
 

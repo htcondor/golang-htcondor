@@ -26,7 +26,9 @@
 package annex
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -142,6 +144,9 @@ func ValidProject(p string) bool { return projectPattern.MatchString(p) }
 // ValidTarballURL reports whether u can be the glidein's tarball (empty
 // is the default).
 func ValidTarballURL(u string) bool { return tarballPattern.MatchString(u) }
+
+// ValidClusterName reports whether name can be a cluster's name.
+func ValidClusterName(name string) bool { return clusterPattern.MatchString(name) }
 
 // ValidOwner reports whether owner can be passed to the glidein.
 func ValidOwner(owner string) bool { return ownerPattern.MatchString(owner) }
@@ -412,6 +417,10 @@ type Launch struct {
 	CreddService   string
 	TapisFrom      string
 	TapisSetupRoot string
+
+	// Customize is the user's own additions: checked by Validate, as
+	// Customization.Check leaves them.
+	Customize Customization
 }
 
 // Validate checks every value against its shape. The handler checks
@@ -457,7 +466,18 @@ func (l *Launch) Validate() error {
 			return fmt.Errorf("the %s cannot be passed to a glidein", c.what)
 		}
 	}
+	checked, err := l.Customize.Check(l.Kind)
+	if err != nil {
+		return err
+	}
+	if !customizationEqual(checked, l.Customize) {
+		return errors.New("the customization was not checked")
+	}
 	return nil
+}
+
+func customizationEqual(a, b Customization) bool {
+	return maps.Equal(a.JobAttributes, b.JobAttributes) && a.BatchArgs == b.BatchArgs && a.ExecuteConfig == b.ExecuteConfig
 }
 
 // arg is one argument of arguments = "..." (the new syntax): single
@@ -512,6 +532,9 @@ func (l *Launch) Arguments() []string {
 	if l.RequireTarget {
 		args = append(args, "--require-target")
 	}
+	if l.Customize.ExecuteConfig != "" {
+		args = append(args, "--config", ConfigFile)
+	}
 	return args
 }
 
@@ -531,10 +554,14 @@ func (l *Launch) SubmitFile() (string, error) {
 		}
 		lines = append(lines, "+remote_SiteCluster = "+adString(l.Cluster))
 	}
+	inputs := TokenFile
+	if l.Customize.ExecuteConfig != "" {
+		inputs += ", " + ConfigFile
+	}
 	lines = append(lines,
 		"executable = "+ExecutableName,
 		`arguments = "`+strings.Join(l.Arguments(), " ")+`"`,
-		"transfer_input_files = "+TokenFile,
+		"transfer_input_files = "+inputs,
 		"transfer_output_files = "+LogFile,
 		"output = "+StdoutFile,
 		"error = "+StderrFile,
@@ -545,6 +572,10 @@ func (l *Launch) SubmitFile() (string, error) {
 	)
 	if l.Project != "" {
 		lines = append(lines, "batch_project = "+l.Project)
+	}
+	if l.Customize.BatchArgs != "" {
+		// siteagent_gahp's sbatch options (BatchExtraSubmitArgs).
+		lines = append(lines, "batch_extra_submit_args = "+l.Customize.BatchArgs)
 	}
 	memory := l.MemoryMB
 	if memory <= 0 {
@@ -570,6 +601,8 @@ func (l *Launch) SubmitFile() (string, error) {
 			lines = append(lines, "+remote_TapisSetupRoot = "+adString(l.TapisSetupRoot))
 		}
 	}
+	// The user's own attributes, none of which is one of the above.
+	lines = append(lines, attributeLines(l.Customize.JobAttributes)...)
 	lines = append(lines,
 		"+"+Marker+" = true",
 		"+"+MarkerName+" = "+adString(l.AnnexName),
@@ -579,6 +612,17 @@ func (l *Launch) SubmitFile() (string, error) {
 		"queue "+strconv.Itoa(l.Nodes),
 		"",
 	)
+	return joinSubmit(lines)
+}
+
+// joinSubmit is a submit file of lines, refused when a line ends with
+// a backslash: submit would join the next line to it.
+func joinSubmit(lines []string) (string, error) {
+	for _, line := range lines {
+		if strings.HasSuffix(line, `\`) {
+			return "", fmt.Errorf("the submit file line %q ends with a backslash", line)
+		}
+	}
 	return strings.Join(lines, "\n"), nil
 }
 
