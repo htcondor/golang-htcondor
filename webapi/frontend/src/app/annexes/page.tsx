@@ -5,32 +5,34 @@
 // the annexes they launch there: nodes started as their batch jobs that
 // join this access point for their jobs only.
 //
-// Four parts: the clusters with what each lacks, adding a cluster (the
-// install line and the approval of the agent's code), the launch form,
-// and the annexes with a test job.
-//
+// Three panels: Clusters (each with what it lacks, then adding one of
+// your own), Launch, and Your annexes (then a test job on one). An
+// agent's code is approved on /annexes/approve, which comes back here
+// saying what happened.
+
 // Refreshing: the annex list every 30 s while the tab is visible (React
 // Query pauses it in the background), the clusters on focus, every 10 s
 // while a TACC account lookup runs (until the server would replace it)
 // and every 60 s while an agent has yet to report, and a test job every
 // 10 s until it is done. Nothing faster: a node takes minutes to start.
 //
-// The page also approves agents for people who have site agents but not
-// annexes (HTTP_API_SITE_AGENT on, HTTP_API_ANNEX off): the device
-// verification link sends an agent's code here either way.
+// The Clusters panel still offers the install line to people who have
+// site agents but not annexes (HTTP_API_SITE_AGENT on, HTTP_API_ANNEX
+// off).
 
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AnnexClusterList, type AnnexGlideinList } from '@/lib/api';
-import { annexesChatContext, clusterState, lookupFollowing, unavailableText } from '@/lib/annexes';
+import { annexesChatContext, approvalNotice, clusterState, lookupFollowing, unavailableText } from '@/lib/annexes';
 import { useNowTick } from '@/lib/useNowTick';
 import { ChatPanel } from '@/components/ChatPanel';
-import { ClustersSection } from './ClustersSection';
+import { ClusterList } from './ClusterList';
 import { AddCluster } from './AddCluster';
 import { LaunchForm } from './LaunchForm';
 import { AnnexList } from './AnnexList';
 import { TestSection } from './TestSection';
+import { Panel } from './Panel';
 
 const LIST_MS = 30_000;
 const CLUSTERS_WAITING_MS = 60_000;
@@ -39,15 +41,13 @@ const LOOKUP_MS = 10_000;
 export default function AnnexesPage() {
   const params = useSearchParams();
   const router = useRouter();
-  const [code, setCode] = useState(() => (params?.get('user_code') ?? '').trim().toUpperCase());
-  // The link may change while the page is open (a second agent's link
-  // pasted into the same tab).
-  const linked = (params?.get('user_code') ?? '').trim().toUpperCase();
-  const [lastLinked, setLastLinked] = useState(linked);
-  if (linked !== lastLinked) {
-    setLastLinked(linked);
-    if (linked) setCode(linked);
-  }
+  // What an approval on /annexes/approve did, read once: the query
+  // then leaves the address bar, so a reload does not say it again.
+  const [notice] = useState(() => approvalNotice(params));
+  const noticeInURL = !!params && (params.has('added') || params.has('denied'));
+  useEffect(() => {
+    if (noticeInURL) router.replace('/annexes');
+  }, [noticeInURL, router]);
 
   const { data: session } = useQuery({ queryKey: ['session'], queryFn: api.auth.me });
   const sessionKnown = !!session;
@@ -81,12 +81,6 @@ export default function AnnexesPage() {
     staleTime: Infinity,
     retry: false,
   });
-
-  // Once handled, the code leaves the address bar, so a reload does not
-  // look it up again.
-  useEffect(() => {
-    if (!code && linked) router.replace('/annexes');
-  }, [code, linked, router]);
 
   const unavailable = sessionKnown
     ? offered
@@ -131,35 +125,47 @@ export default function AnnexesPage() {
         </p>
       )}
 
-      {offered && !unavailable && (
-        <ClustersSection
-          data={clusters.data}
-          isLoading={clusters.isLoading}
-          error={clusters.error}
-          installURL={installURL}
-          now={now}
-        />
+      {notice && (
+        <p
+          className={`rounded-sm border px-3 py-2 text-sm ${notice.ok ? 'border-green-200 bg-green-50 text-green-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}
+          role="status"
+        >
+          {notice.text}
+        </p>
       )}
 
-      {installURL && (
-        <>
-          <hr className="border-gray-200" />
-          <AddCluster installURL={installURL} code={code} onCode={setCode} />
-        </>
+      {((offered && !unavailable) || installURL) && (
+        <Panel
+          id="clusters"
+          title="Clusters"
+          description={
+            offered && !unavailable
+              ? "Clusters where you can start nodes: your own, through an agent on the login node, and TACC's, through your TACC account."
+              : undefined
+          }
+        >
+          {offered && !unavailable && (
+            <ClusterList
+              data={clusters.data}
+              isLoading={clusters.isLoading}
+              error={clusters.error}
+              installURL={installURL}
+              now={now}
+            />
+          )}
+          {installURL && <AddCluster installURL={installURL} />}
+        </Panel>
       )}
 
       {offered && !unavailable && (
         <>
-          <hr className="border-gray-200" />
-          <section className="space-y-3" aria-labelledby="launch-heading">
-            <h2 id="launch-heading" className="text-lg font-semibold text-gray-900">
-              Launch
-            </h2>
+          <Panel id="launch" title="Launch">
             {clusters.data && <LaunchForm clusters={clusters.data.clusters} limits={clusters.data.limits} />}
-          </section>
-          <hr className="border-gray-200" />
-          <AnnexList glideins={list.data?.glideins} isLoading={list.isLoading} error={list.error} now={now} />
-          <TestSection glideins={list.data?.glideins ?? []} />
+          </Panel>
+          <Panel id="annexes" title="Your annexes">
+            <AnnexList glideins={list.data?.glideins} isLoading={list.isLoading} error={list.error} now={now} />
+            <TestSection glideins={list.data?.glideins ?? []} />
+          </Panel>
         </>
       )}
     </div>

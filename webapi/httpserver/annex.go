@@ -143,10 +143,32 @@ type AnnexTapisStatus struct {
 type AnnexClusterList struct {
 	Clusters []AnnexCluster `json:"clusters"`
 	// Notes say why a kind of cluster is not listed.
-	Notes []string `json:"notes,omitempty"`
+	Notes []AnnexNote `json:"notes,omitempty"`
 	// Limits are the annex's own, whatever the cluster allows.
 	Limits AnnexLimits `json:"limits"`
 }
+
+// AnnexNote says why a kind of cluster is not listed. Code is stable
+// for a program to act on; Text is for a person.
+type AnnexNote struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
+}
+
+// The AnnexNote codes.
+const (
+	// AnnexNoteSiteAgentsOff: this server does not offer site agents,
+	// so no cluster of the caller's own is listed.
+	AnnexNoteSiteAgentsOff = "site_agents_off"
+	// AnnexNoteTapisNeedsBrowser: TACC's clusters are listed only for a
+	// signed-in browser session.
+	AnnexNoteTapisNeedsBrowser = "tapis_needs_browser"
+	// AnnexNoteTapisConnectorUnknown: the connector the request named is
+	// not one open to the caller.
+	AnnexNoteTapisConnectorUnknown = "tapis_connector_unknown"
+	// AnnexNoteNoTapisConnector: no Tapis connector is open to the caller.
+	AnnexNoteNoTapisConnector = "no_tapis_connector"
+)
 
 // AnnexLimits are the bounds every launch is held to.
 type AnnexLimits struct {
@@ -611,9 +633,9 @@ func (h *Handler) tapisTargets(ctx context.Context, c *annexCaller, def *connect
 
 // annexTargets are every cluster the caller can launch on, and notes on
 // any kind left out.
-func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector string, readToken bool) ([]*annexTarget, []string, error) {
+func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector string, readToken bool) ([]*annexTarget, []AnnexNote, error) {
 	var out []*annexTarget
-	var notes []string
+	var notes []AnnexNote
 	if h.siteAgent.Enabled && h.db != nil {
 		rows, err := h.siteAgents().list(ctx, c.owner)
 		if err != nil {
@@ -624,11 +646,13 @@ func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector st
 			out = append(out, agentTarget(row, c.owner, now))
 		}
 	} else {
-		notes = append(notes, "Your own clusters need site agents, which this server does not offer ("+knobs.SiteAgent.Name()+").")
+		notes = append(notes, AnnexNote{AnnexNoteSiteAgentsOff,
+			"Your own clusters need site agents, which this server does not offer (" + knobs.SiteAgent.Name() + ")."})
 	}
 	if c.session == nil {
-		notes = append(notes, "TACC's clusters are offered to a browser session only: a launch there stores your "+
-			"TACC token, which this server hands on only for a signed-in browser.")
+		notes = append(notes, AnnexNote{AnnexNoteTapisNeedsBrowser,
+			"TACC's clusters are offered to a browser session only: a launch there stores your " +
+				"TACC token, which this server hands on only for a signed-in browser."})
 		return out, notes, nil
 	}
 	defs := h.tapisConnectors(c.session)
@@ -636,9 +660,11 @@ func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector st
 	case ok:
 		out = append(out, h.tapisTargets(ctx, c, def, readToken)...)
 	case connector != "":
-		notes = append(notes, "No Tapis connector "+strconv.Quote(connector)+" is open to you.")
+		notes = append(notes, AnnexNote{AnnexNoteTapisConnectorUnknown,
+			"No Tapis connector " + strconv.Quote(connector) + " is open to you."})
 	default:
-		notes = append(notes, "This access point has no Tapis connector open to you, so TACC's clusters are not offered.")
+		notes = append(notes, AnnexNote{AnnexNoteNoTapisConnector,
+			"This access point has no Tapis connector open to you, so TACC's clusters are not offered."})
 	}
 	// No queue offers more hours than a glidein's token can cover.
 	limit := h.annexMaxHours()
@@ -711,9 +737,9 @@ func (h *Handler) findAnnexTarget(c *annexCaller, id, connector string) (*annexT
 	case 1:
 		return found[0], nil
 	case 0:
-		msg := fmt.Sprintf("You have no cluster %s to launch on", strconv.Quote(id))
-		if len(notes) > 0 {
-			msg += ". " + strings.Join(notes, " ")
+		msg := fmt.Sprintf("You have no cluster %s to launch on.", strconv.Quote(id))
+		for _, n := range notes {
+			msg += " " + n.Text
 		}
 		return nil, annexRefusal(http.StatusNotFound, "%s", msg)
 	}

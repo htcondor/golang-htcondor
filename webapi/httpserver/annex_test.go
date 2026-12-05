@@ -367,15 +367,22 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 		t.Errorf("bob: %d %v", status, ids)
 	}
 
-	// Outside the connector's groups, and over a bearer token: no TACC.
-	for name, auth := range map[string]func(*http.Request){
-		"other group": f.session(t, "alice", "staff"),
-		"bearer":      f.bearer(t, "alice"),
+	// Outside the connector's groups, and over a bearer token: no TACC,
+	// and a note saying why, by a code a program can act on.
+	for name, tc := range map[string]struct {
+		auth func(*http.Request)
+		code string
+	}{
+		"other group": {f.session(t, "alice", "staff"), AnnexNoteNoTapisConnector},
+		"bearer":      {f.bearer(t, "alice"), AnnexNoteTapisNeedsBrowser},
 	} {
-		status, raw = f.do(t, auth, http.MethodGet, annexClustersPath, nil)
+		status, raw = f.do(t, tc.auth, http.MethodGet, annexClustersPath, nil)
 		list = decodeAs[AnnexClusterList](t, raw)
-		if status != http.StatusOK || len(list.Clusters) != 1 || list.Clusters[0].ID != "agent:anvil" || len(list.Notes) == 0 {
+		if status != http.StatusOK || len(list.Clusters) != 1 || list.Clusters[0].ID != "agent:anvil" {
 			t.Errorf("%s: %d %s", name, status, raw)
+		}
+		if len(list.Notes) != 1 || list.Notes[0].Code != tc.code || list.Notes[0].Text == "" {
+			t.Errorf("%s: notes %+v, want one %s", name, list.Notes, tc.code)
 		}
 	}
 }

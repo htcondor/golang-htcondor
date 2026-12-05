@@ -6,7 +6,8 @@ import { installAnnexFixtures } from './fixtures/annexes';
 // The Annexes page against mocked responses: the clusters in each state,
 // a launch that sends what the form shows with an Idempotency-Key, a
 // TACC account lookup and a TACC launch with its options, and the
-// approval of an agent's code from the link it prints.
+// approval of an agent's code on /annexes/approve from the link it
+// prints.
 //
 // ANNEX_SCREENSHOTS=<dir> saves a picture of each state there.
 
@@ -118,22 +119,22 @@ test('annexes: a TACC account looked up, then a launch on one of its allocations
   expect(errors).toEqual([]);
 });
 
-test('annexes: the link an agent prints opens its approval', async ({ page }) => {
+test('annexes: the link an agent prints opens its approval, which returns to the page', async ({ page }) => {
   const errors = watchForErrors(page);
   const state = await installAnnexFixtures(page);
 
-  await page.goto('/annexes?user_code=BCDF-GHJK');
+  await page.goto('/annexes/approve?user_code=BCDF-GHJK');
   const approve = page.getByRole('form', { name: 'Approve the agent' });
   await expect(approve).toContainText('login05.expanse.sdsc.edu');
   await expect(approve).toContainText('BCDF-GHJK');
   await expect(approve.getByLabel(/Cluster name/)).toHaveValue('expanse');
-  await approve.scrollIntoViewIfNeeded();
   await shoot(page, 'annexes-approve');
 
   await approve.getByRole('button', { name: 'Approve' }).click();
+  // Back on the page, which says what happened and drops the query.
+  await expect(page.getByRole('heading', { name: 'Annexes', level: 1 })).toBeVisible();
   await expect(page.getByText('Cluster expanse added.', { exact: false })).toBeVisible();
   expect(state.decisions).toEqual([{ code: 'BCDF-GHJK', body: { action: 'approve', cluster: 'expanse' } }]);
-  // The code leaves the address bar once it is used.
   await expect(page).toHaveURL(/\/annexes$/);
 
   expect(errors).toEqual([]);

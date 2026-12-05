@@ -3842,10 +3842,16 @@ export interface AnnexLimits {
   max_token_lifetime_seconds?: number;
 }
 
+// Why a kind of cluster is not listed: code for the page to act on,
+// text for a person (httpserver.AnnexNote).
+export interface AnnexNote {
+  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | string;
+  text: string;
+}
+
 export interface AnnexClusterList {
   clusters: AnnexCluster[];
-  // Why a kind of cluster is not listed.
-  notes?: string[];
+  notes?: AnnexNote[];
   limits: AnnexLimits;
 }
 

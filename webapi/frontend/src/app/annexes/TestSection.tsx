@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AnnexGlidein, type AnnexTestJob } from '@/lib/api';
 import { annexNames } from '@/lib/annexes';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { SubPanel } from './Panel';
 
 const FOLLOW_MS = 10_000;
 
@@ -44,15 +45,11 @@ export function TestSection({ glideins }: { glideins: AnnexGlidein[] }) {
   const t = test.data;
   const running = !!t && !t.done;
   return (
-    <section className="space-y-3" aria-labelledby="test-heading">
-      <div>
-        <h2 id="test-heading" className="text-lg font-semibold text-gray-900">
-          Test an annex
-        </h2>
-        <p className="mt-1 text-sm text-gray-500">
-          Runs a one-core job that only that annex can take, and shows where it ran.
-        </p>
-      </div>
+    <SubPanel
+      id="test-annex"
+      title="Test an annex"
+      description="Runs a one-core job that only that annex can take, and shows where it ran."
+    >
 
       {choices.length === 0 ? (
         <p className="text-sm text-gray-500">Launch an annex first.</p>
@@ -121,6 +118,6 @@ export function TestSection({ glideins }: { glideins: AnnexGlidein[] }) {
           )}
         </div>
       )}
-    </section>
+    </SubPanel>
   );
 }

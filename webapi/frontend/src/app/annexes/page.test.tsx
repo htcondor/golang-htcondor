@@ -6,14 +6,13 @@ import {
   annexClustersFixture,
   annexGlideinsFixture,
   annexLookupFixture,
-  siteEnrollmentFixture,
 } from '@/lib/annexes.fixture';
 import { chatPanelProps, resetChatPanelSpy } from '@/test/chatPanelSpy';
 
 // The Annexes page against a mocked API: what each cluster state shows,
 // the plain message when annexes are not offered, the launch form's
-// checks and its Idempotency-Key, removing a node, and approving an
-// agent's code.
+// checks and its Idempotency-Key, removing a node, the three panels, and
+// what an agent's approval did.
 
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }));
 vi.mock('next/navigation', () => ({
@@ -34,8 +33,6 @@ const m = vi.hoisted(() => ({
   lookUpAccount: vi.fn(),
   probe: vi.fn(),
   removeCluster: vi.fn(),
-  enrollment: vi.fn(),
-  decide: vi.fn(),
 }));
 
 vi.mock('@/lib/api', async () => {
@@ -58,8 +55,6 @@ vi.mock('@/lib/api', async () => {
       clusters: {
         probe: (n: string) => m.probe(n),
         remove: (n: string) => m.removeCluster(n),
-        enrollment: (c: string) => m.enrollment(c),
-        decide: (c: string, d: unknown) => m.decide(c, d),
       },
     },
   };
@@ -140,6 +135,19 @@ describe('the clusters', () => {
     const delta = await screen.findByTestId('cluster-agent:delta');
     expect(delta).not.toHaveTextContent('curl');
     expect(screen.queryByRole('heading', { name: 'Add a cluster' })).not.toBeInTheDocument();
+  });
+
+  it('shows why a kind of cluster is missing, but not that site agents are off', async () => {
+    m.clusters.mockResolvedValue({
+      ...annexClustersFixture(NOW),
+      notes: [
+        { code: 'site_agents_off', text: 'Your own clusters need site agents (HTTP_API_SITE_AGENT).' },
+        { code: 'no_tapis_connector', text: 'This access point has no Tapis connector open to you.' },
+      ],
+    });
+    await renderPage();
+    expect(await screen.findByText('This access point has no Tapis connector open to you.')).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP_API_SITE_AGENT/)).not.toBeInTheDocument();
   });
 
   it('tells the assistant what it shows', async () => {
@@ -259,7 +267,7 @@ describe('when annexes are not offered', () => {
     expect(screen.queryByText(/token/)).not.toBeInTheDocument();
   });
 
-  it('asks nothing when the session says they are off, and still approves agents', async () => {
+  it('asks nothing when the session says they are off, and still offers the install line', async () => {
     session.current = { ...session.current, annexes: false };
     await renderPage();
     expect(await screen.findByTestId('annexes-unavailable')).toBeInTheDocument();
@@ -449,30 +457,38 @@ describe('your annexes', () => {
 });
 
 describe('adding a cluster', () => {
-  it('approves the code from the link, under the name given', async () => {
-    nav.search = 'user_code=bcdf-ghjk';
-    m.enrollment.mockResolvedValue(siteEnrollmentFixture(NOW));
-    m.decide.mockResolvedValue({ approved: true, cluster: 'expanse-gpu' });
+  it('is part of Clusters, with the install line and no code box', async () => {
     await renderPage();
-    const approve = await screen.findByRole('form', { name: 'Approve the agent' });
-    expect(m.enrollment).toHaveBeenCalledWith('BCDF-GHJK');
-    expect(approve).toHaveTextContent('login05.expanse.sdsc.edu');
-    const name = within(approve).getByLabelText(/Cluster name/);
-    expect(name).toHaveValue('expanse');
-    fireEvent.change(name, { target: { value: 'Expanse GPU' } });
-    expect(within(approve).getByRole('button', { name: 'Approve' })).toBeDisabled();
-    fireEvent.change(name, { target: { value: 'expanse-gpu' } });
-    fireEvent.click(within(approve).getByRole('button', { name: 'Approve' }));
-    await waitFor(() =>
-      expect(m.decide).toHaveBeenCalledWith('BCDF-GHJK', { action: 'approve', cluster: 'expanse-gpu' }),
-    );
-    expect(await screen.findByText(/Cluster expanse-gpu added/)).toBeInTheDocument();
+    const clustersPanel = await screen.findByRole('region', { name: 'Clusters' });
+    const add = within(clustersPanel).getByRole('region', { name: 'Add a cluster' });
+    expect(within(add).getByRole('heading', { level: 3, name: 'Add a cluster' })).toBeInTheDocument();
+    expect(add).toHaveTextContent(`curl -fsSL ${INSTALL} | sh`);
+    expect(within(add).queryByRole('textbox')).not.toBeInTheDocument();
   });
 
-  it('says plainly when no agent waits with the code', async () => {
-    nav.search = 'user_code=ZZZZ-ZZZZ';
-    m.enrollment.mockRejectedValue(new ApiError(404, 'No enrollment is waiting with that code'));
+  it('says what an approval did, then takes it out of the address bar', async () => {
+    nav.search = 'added=expanse-gpu&replaced=1';
     await renderPage();
-    expect(await screen.findByText(/No agent is waiting with code ZZZZ-ZZZZ/)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Cluster expanse-gpu added, replacing its previous agent.',
+    );
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/annexes'));
+  });
+
+  it('says nothing for a name that is not a cluster name', async () => {
+    nav.search = 'added=' + encodeURIComponent('Your account is locked');
+    await renderPage();
+    await screen.findByRole('region', { name: 'Clusters' });
+    expect(screen.queryByText(/account is locked/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the layout', () => {
+  it('groups the page into Clusters, Launch and Your annexes, with the test under annexes', async () => {
+    await renderPage();
+    const panels = (await screen.findAllByRole('heading', { level: 2 })).map((h) => h.textContent);
+    expect(panels).toEqual(['Clusters', 'Launch', 'Your annexes']);
+    const annexesPanel = screen.getByRole('region', { name: 'Your annexes' });
+    expect(within(annexesPanel).getByRole('heading', { level: 3, name: 'Test an annex' })).toBeInTheDocument();
   });
 });

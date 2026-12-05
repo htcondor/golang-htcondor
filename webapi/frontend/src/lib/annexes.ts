@@ -16,6 +16,7 @@ import type {
   AnnexLimits,
   AnnexQueue,
   AnnexTestJob,
+  SiteEnrollmentResult,
 } from './api';
 import { ApiError } from './api';
 import { timeAgo } from './usage';
@@ -37,6 +38,29 @@ export const TAPIS_SYSTEM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // a dash. The server's format is configurable, so this only keeps out
 // what cannot be one.
 export const USER_CODE_RE = /^[A-Z0-9-]{4,32}$/;
+
+// An agent's approval ends back on /annexes, which says what happened:
+// approvalNoticeQuery is the query /annexes/approve sends it there with,
+// approvalNotice the sentence /annexes reads back from it. A name that
+// is not a cluster name says nothing, so a made-up link cannot put
+// arbitrary words on the page.
+export function approvalNoticeQuery(r: SiteEnrollmentResult): string {
+  if (!r.approved || !r.cluster) return 'denied=1';
+  const q = new URLSearchParams({ added: r.cluster });
+  if (r.replaced) q.set('replaced', '1');
+  return q.toString();
+}
+
+export function approvalNotice(params: URLSearchParams | null): { ok: boolean; text: string } | null {
+  if (!params) return null;
+  if (params.get('denied')) return { ok: false, text: 'Denied: the agent was not signed in.' };
+  const cluster = params.get('added') ?? '';
+  if (!CLUSTER_NAME_RE.test(cluster)) return null;
+  return {
+    ok: true,
+    text: `Cluster ${cluster} added${params.get('replaced') ? ', replacing its previous agent' : ''}. Its partitions appear below once the agent reports them.`,
+  };
+}
 
 // The server's defaults (annex.DefaultHours and friends).
 export const DEFAULT_NODES = 1;
@@ -429,7 +453,7 @@ export function annexesChatContext({
       );
     }
   }
-  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n}`);
+  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n.text}`);
   if (!glideins) {
     lines.push('Annexes: still loading.');
   } else if (glideins.length === 0) {
