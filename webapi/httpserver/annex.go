@@ -554,7 +554,13 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	}
 	v.Arch = annex.HTCondorArch(arch)
 
-	if haveReport {
+	condor := row.BatchSystem == siteagent.BatchSystemHTCondor
+	if haveReport && condor {
+		// A login node with Slurm too reports its partitions and accounts;
+		// jobs go to the HTCondor pool, so they are not offered.
+		applyCondorProbe(t, &v, report)
+	}
+	if haveReport && !condor {
 		if p, ok := report.Probes["batch.slurm"]; ok && p.OK && len(p.Data) > 0 {
 			var data annexSlurmProbe
 			if json.Unmarshal(p.Data, &data) == nil {
@@ -581,9 +587,6 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 				v.Accounts = data.Accounts
 				v.DefaultAccount = data.DefaultAccount
 			}
-		}
-		if row.BatchSystem == siteagent.BatchSystemHTCondor {
-			applyCondorProbe(t, &v, report)
 		}
 	}
 	switch {
@@ -982,9 +985,12 @@ func launchAllocation(v AnnexCluster, l *annex.Launch) *annexError {
 	if v.Agent != nil {
 		l.BatchSystem = v.Agent.BatchSystem
 	}
-	if l.BatchSystem == siteagent.BatchSystemHTCondor && l.Project != "" {
-		return annexRefusal(http.StatusBadRequest, "%s runs HTCondor, which has no allocations: leave out the allocation, "+
-			"and set an accounting group or project in the extra submit lines (accounting_group = ..., +ProjectName = ...)", v.Title)
+	if l.BatchSystem == siteagent.BatchSystemHTCondor {
+		if l.Project != "" {
+			return annexRefusal(http.StatusBadRequest, "%s runs HTCondor, which has no allocations: leave out the allocation, "+
+				"and set an accounting group or project in the extra submit lines (accounting_group = ..., +ProjectName = ...)", v.Title)
+		}
+		return nil
 	}
 	if l.Project == "" && v.Kind == annex.KindAgent {
 		l.Project = v.DefaultAccount

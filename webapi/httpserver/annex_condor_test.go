@@ -16,6 +16,7 @@ package httpserver
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,6 +37,12 @@ const ap2002Probe = `{"present":true,"version":"$CondorVersion: 25.0.1 $","slots
 // addCondorCluster gives owner an agent cluster whose login node is an
 // HTCondor access point.
 func (f *annexFixture) addCondorCluster(t *testing.T, name, probe string) {
+	t.Helper()
+	f.addCondorClusterProbes(t, name, probe, nil)
+}
+
+// addCondorClusterProbes is addCondorCluster with more probe results.
+func (f *annexFixture) addCondorClusterProbes(t *testing.T, name, probe string, more map[string]siteagent.ProbeResult) {
 	owner := "alice"
 	t.Helper()
 	store := f.s.siteAgents()
@@ -53,6 +60,7 @@ func (f *annexFixture) addCondorCluster(t *testing.T, name, probe string) {
 			BatchSystem: siteagent.BatchSystemHTCondor, AgentVersion: "1.0.0"},
 		Probes: map[string]siteagent.ProbeResult{"batch.htcondor": {OK: true, Data: json.RawMessage(probe)}},
 	}
+	maps.Copy(report.Probes, more)
 	raw, _ := json.Marshal(report)
 	if err := store.saveProbe(t.Context(), row.ID, raw, siteagent.BatchSystemHTCondor, time.Now()); err != nil {
 		t.Fatal(err)
@@ -194,5 +202,37 @@ func TestAnnexCustomizeBatchArgsByBatchSystem(t *testing.T) {
 		if status != c.want || !strings.Contains(string(raw), c.says) {
 			t.Errorf("%s %q: %d %s, want %d %q", c.cluster, c.args, status, raw, c.want, c.says)
 		}
+	}
+}
+
+// A login node with Slurm as well, whose agent sends jobs to HTCondor
+// (--batch-system htcondor), offers the pool's queues alone: not the
+// partitions, their architectures or the Slurm accounts, and a launch
+// names no allocation.
+func TestAnnexHTCondorPoolOnALoginNodeWithSlurm(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.addCondorClusterProbes(t, "mixed", ap2002Probe, map[string]siteagent.ProbeResult{
+		"batch.slurm": {OK: true, Data: json.RawMessage(anvilProbe)},
+		"batch.slurm.accounts": {OK: true,
+			Data: json.RawMessage(`{"present":true,"default_account":"abc123","accounts":["abc123"]}`)},
+		"batch.slurm.arch": {OK: true, Data: json.RawMessage(`{"partitions":[{"name":"shared","archs":["aarch64"]}]}`)},
+	})
+	c := condorClusterOf(t, f, "agent:mixed")
+	names := make([]string, 0, len(c.Queues))
+	for _, q := range c.Queues {
+		names = append(names, q.Name)
+	}
+	if !c.Ready || strings.Join(names, ",") != "x86_64,aarch64" || c.DefaultQueue != "x86_64" ||
+		c.DefaultAccount != "" || len(c.Accounts) != 0 || c.Arch != "" {
+		t.Fatalf("cluster %+v (queues %v)", c, names)
+	}
+	resp := f.launch(t, f.session(t, "alice", "users"), AnnexLaunchRequest{Cluster: "agent:mixed"})
+	ad := submittedAds(t, f.schedd.SubmittedJobs())[resp.JobIDs[0]]
+	if ad == nil || annexAdStr(ad, "BatchQueue") != "x86_64" {
+		t.Fatalf("glidein %v", ad)
+	}
+	if _, ok := ad.Lookup("BatchProject"); ok {
+		t.Error("the glidein names a Slurm allocation")
 	}
 }
