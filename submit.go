@@ -2850,20 +2850,16 @@ func setSizeAttr(ad *classad.ClassAd, attr, raw string, base int64) error {
 }
 
 // setCountAttr assigns a count-valued job attribute (request_cpus,
-// request_gpus). These take no unit suffixes, but like the size-valued
-// commands they may be expressions: condor_submit stores
-// "request_cpus = 2 * 2" verbatim rather than evaluating it to 4, and
-// keeps "request_cpus = 2.5" as a real. So anything that is not a plain
-// integer is stored as an expression instead of being dropped.
+// request_gpus). These take no unit suffixes, but they may be
+// expressions: condor_submit stores "request_cpus = 2 * 2" verbatim
+// rather than evaluating it to 4, and keeps "request_cpus = 2.5" as a
+// real.
 //
-// The integer parse is deliberately strict. fmt.Sscanf("%d") -- what this
-// used to use -- accepts "2.5" as 2 and "2 * 2" as 2, silently turning
-// both into the wrong count with no error to notice.
+// Every value is parsed as an expression, with no integer fast path,
+// because SetRequestCpus and SetRequestGpus hand every value they keep
+// to AssignJobExpr. A fast path that stored "+0" as the integer 0 lost
+// the unary plus condor_submit preserves (" +0").
 func setCountAttr(ad *classad.ClassAd, attr, raw string) error {
-	if n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {
-		_ = ad.Set(attr, n)
-		return nil
-	}
 	expr, err := classad.ParseExprOld(raw)
 	if err != nil {
 		return fmt.Errorf("%s: %q is neither an integer nor a valid expression: %w", attr, raw, err)

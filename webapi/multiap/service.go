@@ -561,7 +561,7 @@ func (s *Service) ListJobs(ctx context.Context, req ListRequest, yield func(Row)
 	limit := dbmirror.ClampLimit(req.Limit, dbmirror.Projected(req.Projection))
 	var rowErr error
 	stopped := false
-	page, err := dbc.QueryRawProjectedFromSeqStream(ctx, TableJobs, constraint,
+	page, err := hubProjectFromSeq(ctx, dbc, "jobs.page", TableJobs, constraint,
 		projectionWith(req.Projection, keyAttrs...), cursor, limit, func(text string) bool {
 			row, perr := rowFromText(text, "")
 			if perr != nil {

@@ -102,6 +102,10 @@ func (s *TokenSource) validLocked() bool {
 	return s.tok.Expiry.IsZero() || s.now().Add(refreshLeeway).Before(s.tok.Expiry)
 }
 
+// refreshTimeout bounds one refresh exchange, which the caller's context
+// does not cancel.
+const refreshTimeout = time.Minute
+
 func (s *TokenSource) refreshLocked(ctx context.Context) (string, error) {
 	if s.md == nil {
 		md, err := s.client.Discover(ctx)
@@ -126,7 +130,13 @@ func (s *TokenSource) refreshLocked(ctx context.Context) (string, error) {
 	if rt == "" {
 		return "", ErrReauthRequired
 	}
-	nt, err := s.client.Refresh(ctx, s.md, rt)
+	// The server spends rt as soon as it answers, so a refresh that has
+	// started finishes and is saved even when the caller stops waiting
+	// (an agent stopping mid-refresh would otherwise keep a spent token
+	// and need enrolling again). refreshTimeout bounds it instead.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+	defer cancel()
+	nt, err := s.client.Refresh(rctx, s.md, rt)
 	if err != nil {
 		return "", err
 	}

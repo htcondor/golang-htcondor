@@ -197,7 +197,9 @@ type fakeIssuer struct {
 	refreshes int
 	// reject401 makes the agent endpoint refuse every token.
 	reject401 bool
-	srv       *httptest.Server
+	// rotated and answer, when set, pause /token after it rotates.
+	rotated, answer chan struct{}
+	srv             *httptest.Server
 }
 
 func newFakeIssuer(t *testing.T) *fakeIssuer {
@@ -222,6 +224,11 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 		f.refreshes++
 		f.refresh = fmt.Sprintf("rt-%d", f.n)
 		f.access = fmt.Sprintf("at-%d", f.n)
+		if f.rotated != nil {
+			// The old token is spent; answer only once the test says.
+			f.rotated <- struct{}{}
+			<-f.answer
+		}
 		writeJSON(w, 200, map[string]any{"access_token": f.access, "refresh_token": f.refresh, "expires_in": f.expiresIn})
 	})
 	mux.HandleFunc(PathAgentProbe, func(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +293,33 @@ func TestTokenSourceRotates(t *testing.T) {
 	}
 	if want := "[[rt-0 rt-1] [rt-1 rt-2]]"; fmt.Sprint(store.saves) != want {
 		t.Fatalf("saves = %v, want %s", store.saves, want)
+	}
+}
+
+// A refresh the server has answered is kept even when the caller stops
+// waiting: the old refresh token is spent either way.
+func TestTokenSourceKeepsARefreshTheCallerCancelled(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.rotated, f.answer = make(chan struct{}), make(chan struct{})
+	c := NewClient(f.srv.URL, f.srv.Client())
+	store := &memStore{token: "rt-0"}
+	ts := NewTokenSource(c, nil, Token{RefreshToken: "rt-0"}, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := ts.Token(ctx)
+		done <- err
+	}()
+	<-f.rotated
+	cancel()
+	close(f.answer)
+	if err := <-done; err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.token != "rt-1" {
+		t.Fatalf("stored %q after a cancelled refresh the server answered with rt-1", store.token)
 	}
 }
 
