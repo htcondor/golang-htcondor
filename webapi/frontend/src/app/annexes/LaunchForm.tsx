@@ -272,7 +272,7 @@ export function LaunchForm({
           </select>
           {queue && (
             <span className="mt-1 block text-xs text-gray-500">
-              At most {nodeLimit(queue, limits)} nodes and {hourLimit(queue, limits)} hours.
+              At most {nodeLimit(queue, limits)} glideins and {hourLimit(queue, limits)} hours.
               {queue.cores ? ` ${queue.cores} cores per node.` : ''}
               {queue.memory_mb && !queue.memory_unrecorded
                 ? ` ${Math.round(queue.memory_mb / 1024)} GB memory per node.`
@@ -289,9 +289,9 @@ export function LaunchForm({
         </label>
 
         <label className="block text-sm">
-          <span className="font-medium text-gray-800">Nodes</span>
+          <span className="font-medium text-gray-800">Glideins</span>
           <input
-            aria-label="Nodes"
+            aria-label="Glideins"
             className={INPUT}
             type="number"
             inputMode="numeric"
@@ -317,14 +317,14 @@ export function LaunchForm({
             onChange={(e) => set('hours', e.target.value)}
             aria-invalid={!!errors.hours}
           />
-          <span className="mt-1 block text-xs text-gray-500">How long each node runs, at most.</span>
+          <span className="mt-1 block text-xs text-gray-500">How long each glidein runs, at most.</span>
           {err('hours')}
         </label>
 
         <label className="block text-sm">
-          <span className="font-medium text-gray-800">Cores per node</span>
+          <span className="font-medium text-gray-800">Cores per glidein</span>
           <input
-            aria-label="Cores per node"
+            aria-label="Cores per glidein"
             className={INPUT}
             type="number"
             inputMode="numeric"
@@ -340,9 +340,9 @@ export function LaunchForm({
 
         {queue && gpuLimit(queue) !== undefined && (
           <label className="block text-sm">
-            <span className="font-medium text-gray-800">GPUs per node</span>
+            <span className="font-medium text-gray-800">GPUs per glidein</span>
             <input
-              aria-label="GPUs per node"
+              aria-label="GPUs per glidein"
               className={INPUT}
               type="number"
               inputMode="numeric"
@@ -354,7 +354,7 @@ export function LaunchForm({
               aria-invalid={!!errors.gpus}
             />
             <span className="mt-1 block text-xs text-gray-500">
-              At most {gpuText(gpuLimit(queue) ?? 0, queue.gpu_type)}. Jobs that request GPUs run only on nodes
+              At most {gpuText(gpuLimit(queue) ?? 0, queue.gpu_type)}. Jobs that request GPUs run only on glideins
               launched with them.
             </span>
             {err('gpus')}
@@ -417,7 +417,7 @@ export function LaunchForm({
             </button>
           )}
           <span className="mt-1 block text-xs text-gray-500">
-            Charged for each node while it runs.
+            Charged for each glidein while it runs.
             {current?.kind === 'tapis' && current.tapis?.connected && !current.tapis.account_checked_at
               ? ' Look up your allocations above to choose from them.'
               : ''}
@@ -461,7 +461,7 @@ export function LaunchForm({
               onChange={(e) => set('idleMinutes', e.target.value)}
               aria-invalid={!!errors.idleMinutes}
             />
-            <span className="mt-1 block text-xs text-gray-500">A node with no job for this long leaves.</span>
+            <span className="mt-1 block text-xs text-gray-500">A glidein with no job for this long leaves.</span>
             {err('idleMinutes')}
           </label>
           <label className="block sm:col-span-2">
@@ -477,7 +477,7 @@ export function LaunchForm({
               aria-invalid={!!errors.tarballURL}
             />
             <span className="mt-1 block text-xs text-gray-500">
-              The URL of an HTCondor tarball for the nodes to run. Leave it empty for the current release.
+              The URL of an HTCondor tarball for the glideins to run. Leave it empty for the current release.
             </span>
             {err('tarballURL')}
           </label>
@@ -547,7 +547,7 @@ export function LaunchForm({
         </summary>
         <div className="mt-3 space-y-3">
           <p className="text-xs text-gray-500">
-            Settings this access point or your cluster asks of every node. Saved for annex{' '}
+            Settings this access point or your cluster asks of every glidein. Saved for annex{' '}
             <code className="font-mono">{annexName}</code> when you launch, and used by its later launches.
           </p>
           {savedQuery.isLoading && <p className="text-xs text-gray-500">Reading what is saved for this annex…</p>}
@@ -575,7 +575,7 @@ export function LaunchForm({
           {launch.isPending ? 'Launching…' : 'Launch'}
         </button>
         <span className="text-xs text-gray-500">
-          Each node leaves when it has been idle for {form.idleMinutes || '10'} minutes or its hours are up.
+          Each glidein leaves when it has been idle for {form.idleMinutes || '10'} minutes or its hours are up.
         </span>
       </div>
 
@@ -589,7 +589,7 @@ function LaunchError({ err }: { err: Error }) {
   if (err instanceof ApiError && err.duplicate) {
     return (
       <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
-        This launch was already sent{err.duplicate.job_id ? ` (job ${err.duplicate.job_id})` : ''}. Its nodes are
+        This launch was already sent{err.duplicate.job_id ? ` (job ${err.duplicate.job_id})` : ''}. Its glideins are
         listed below.
       </p>
     );
@@ -606,7 +606,7 @@ function Launched({ r }: { r: AnnexLaunchResponse }) {
   return (
     <div className="rounded-sm border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" role="status">
       <p>
-        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'}
+        Launched {r.nodes} {r.nodes === 1 ? 'glidein' : 'glideins'}
         {r.gpus ? ` with ${gpuText(r.gpus)} each` : ''} of annex{' '}
         <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
         {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).

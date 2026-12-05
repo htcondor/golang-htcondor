@@ -238,7 +238,7 @@ function AgentAway({
     <div className="mt-2 space-y-2 text-sm text-gray-700">
       <p>
         {lastSeen ? (
-          <>{away && 'Nodes you launch wait until the agent is back. '}Start it again on </>
+          <>{away && 'Glideins you launch wait until the agent is back. '}Start it again on </>
         ) : (
           'Waiting for the agent to connect. If it does not, start it on '
         )}

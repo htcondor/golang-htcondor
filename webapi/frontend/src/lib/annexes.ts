@@ -232,7 +232,7 @@ export function coreLimit(q: AnnexQueue): number | undefined {
   return q.max_cores && q.max_cores > 0 ? q.max_cores : undefined;
 }
 
-// gpuLimit is the most GPUs per node a launch may ask for on a queue,
+// gpuLimit is the most GPUs per glidein a launch may ask for on a queue,
 // or undefined where it has none or they come with the node.
 export function gpuLimit(q: AnnexQueue): number | undefined {
   return q.max_gpus && q.max_gpus > 0 && !q.whole_node ? q.max_gpus : undefined;
@@ -322,7 +322,7 @@ export function validateLaunch(
   if (q.max_hours < 1) errors.queue = `${q.name} allows less than an hour.`;
 
   const nodes = wholeNumber(form.nodes) ?? DEFAULT_NODES;
-  const nodesErr = rangeError('Nodes', nodes, nodeLimit(q, limits), q.name);
+  const nodesErr = rangeError('Glideins', nodes, nodeLimit(q, limits), q.name);
   if (nodesErr) errors.nodes = nodesErr;
 
   const hours = wholeNumber(form.hours) ?? Math.min(DEFAULT_HOURS, hourLimit(q, limits));
@@ -333,14 +333,14 @@ export function validateLaunch(
   const maxCores = coreLimit(q);
   if (cores !== undefined) {
     if (maxCores !== undefined) {
-      const coresErr = rangeError('Cores per node', cores, maxCores, q.name);
+      const coresErr = rangeError('Cores per glidein', cores, maxCores, q.name);
       if (coresErr) errors.cores = coresErr;
     } else if (Number.isNaN(cores) || cores < 1) {
-      errors.cores = 'Cores per node: a whole number, at least 1.';
+      errors.cores = 'Cores per glidein: a whole number, at least 1.';
     }
   }
 
-  // GPUs per node: blank or 0 is none. A whole-node queue's GPUs come
+  // GPUs per glidein: blank or 0 is none. A whole-node queue's GPUs come
   // with the node, so the field is not offered there and not sent.
   let gpus: number | undefined;
   if (!q.whole_node) {
@@ -350,7 +350,7 @@ export function validateLaunch(
       if (maxGPUs === undefined) {
         errors.gpus = `The nodes of ${q.name} have no GPUs.`;
       } else if (Number.isNaN(gpus) || gpus > maxGPUs) {
-        errors.gpus = `GPUs per node on ${q.name}: a whole number from 0 to ${maxGPUs}.`;
+        errors.gpus = `GPUs per glidein on ${q.name}: a whole number from 0 to ${maxGPUs}.`;
       }
     }
   }
@@ -559,7 +559,7 @@ export function customizeSummary(c?: AnnexCustomize | null): string {
 
 // savedText is what a save did.
 export function savedText(queuedUpdated: number): string {
-  return `Saved; ${queuedUpdated} queued ${queuedUpdated === 1 ? 'node' : 'nodes'} updated.`;
+  return `Saved; ${queuedUpdated} queued ${queuedUpdated === 1 ? 'glidein' : 'glideins'} updated.`;
 }
 
 // --- the chat assistant ---------------------------------------------
@@ -616,9 +616,9 @@ export function annexesChatContext({
           if (q.max_gpus) {
             gpus = q.whole_node
               ? `, ${gpuText(q.max_gpus, q.gpu_type)} per node${q.gpus_not_advertised ? ' not offered to jobs that request GPUs' : ''}`
-              : `, ≤${q.max_gpus} GPUs per node${q.gpu_type ? ` (${q.gpu_type})` : ''}`;
+              : `, ≤${q.max_gpus} GPUs per glidein${q.gpu_type ? ` (${q.gpu_type})` : ''}`;
           }
-          return `${q.name} (≤${q.max_nodes} nodes, ≤${q.max_hours} h${gpus})`;
+          return `${q.name} (≤${q.max_nodes} glideins, ≤${q.max_hours} h${gpus})`;
         })
         .join(', ');
       lines.push(
@@ -637,7 +637,7 @@ export function annexesChatContext({
   } else if (glideins.length === 0) {
     lines.push('Annexes: none.');
   } else {
-    lines.push(`Annexes (${glideins.length} nodes, newest first):`);
+    lines.push(`Annexes (${glideins.length} glideins, newest first):`);
     for (const g of glideins.slice(0, 30)) {
       lines.push(
         `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +

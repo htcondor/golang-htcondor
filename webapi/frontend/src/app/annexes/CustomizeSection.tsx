@@ -31,7 +31,7 @@ export function CustomizeSection({ glideins }: { glideins: AnnexGlidein[] }) {
     <SubPanel
       id="customize-annex"
       title="Customize an annex"
-      description="Job attributes, batch options and configuration for an annex's nodes, saved for its later launches too."
+      description="Job attributes, batch options and configuration for an annex's glideins, saved for its later launches too."
     >
       {choices.length === 0 ? (
         <p className="text-sm text-gray-500">Launch an annex first.</p>
@@ -131,8 +131,8 @@ function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void })
       )}
       <CustomizeFields form={form} onChange={change} errors={shown} kind={kind} disabled={!ready} />
       <p className="text-xs text-gray-500">
-        Saving sets the job attributes on this annex&apos;s nodes still queued. Running nodes keep what they started
-        with; the batch options and the configuration apply to nodes launched from now on.
+        Saving sets the job attributes on this annex&apos;s glideins still queued. Running glideins keep what they
+        started with; the batch options and the configuration apply to glideins launched from now on.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <button

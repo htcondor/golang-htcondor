@@ -103,7 +103,7 @@
           },
           "max_gpus": {
             "type": "integer",
-            "description": "Most GPUs any node has; the most a launch may ask for per node"
+            "description": "Most GPUs any node has; the most a launch may ask for per glidein"
           },
           "gpu_type": {
             "type": "string",
@@ -356,7 +356,7 @@
           },
           "nodes": {
             "type": "integer",
-            "description": "Default 1"
+            "description": "How many glideins, each taking one node; default 1"
           },
           "hours": {
             "type": "integer",
@@ -610,7 +610,7 @@
           },
           "joined": {
             "type": "boolean",
-            "description": "Whether a running glidein's node is in the pool. Absent when not known: the glidein is not running, was launched before this was recorded, or the collector could not be read"
+            "description": "Whether a running glidein has joined the pool. Absent when not known: the glidein is not running, was launched before this was recorded, or the collector could not be read"
           },
           "machine": {
             "type": "string",
@@ -3042,7 +3042,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Submits one glidein job per node as you: grid_resource = batch site for your own (site-agent) clusters, batch tapis for TACC's. The request is checked against the cluster's limits; each glidein gets the glidein script and an IDTOKEN for you (READ, WRITE, ADVERTISE_STARTD) in its sandbox, valid for its hours plus up to three days of queue wait, within HTTP_API_JOB_IDTOKEN_MAX_LIFETIME. For a TACC cluster your Tapis token is stored in the credd first, which needs a browser session. An Idempotency-Key header makes a repeated launch a 409 rather than a second annex.",
+        "description": "Submits the glideins as you, each a grid job that takes one node: grid_resource = batch site for your own (site-agent) clusters, batch tapis for TACC's. The request is checked against the cluster's limits; each glidein gets the glidein script and an IDTOKEN for you (READ, WRITE, ADVERTISE_STARTD) in its sandbox, valid for its hours plus up to three days of queue wait, within HTTP_API_JOB_IDTOKEN_MAX_LIFETIME. For a TACC cluster your Tapis token is stored in the credd first, which needs a browser session. An Idempotency-Key header makes a repeated launch a 409 rather than a second annex.",
         "security": [
           {
             "sessionCookie": []
@@ -3720,7 +3720,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Replaces your saved customization of the annex, which its launches then use, and sets the job attributes on its glideins that have not started (JobStatus 1), as you. Nodes already running keep what they started with; the batch options and the execute-point configuration apply to nodes launched from then on. An attribute taken out of the set stays on queued glideins. Saving one with every field empty clears it.",
+        "description": "Replaces your saved customization of the annex, which its launches then use, and sets the job attributes on its glideins that have not started (JobStatus 1), as you. Glideins already running keep what they started with; the batch options and the execute-point configuration apply to glideins launched from then on. An attribute taken out of the set stays on queued glideins. Saving one with every field empty clears it.",
         "security": [
           {
             "sessionCookie": []

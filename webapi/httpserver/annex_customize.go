@@ -48,8 +48,8 @@ const annexJobIdle = 1
 const annexCustomizeMaxPerOwner = 200
 
 // annexCustomizeNote is what a PUT says of the nodes it does not change.
-const annexCustomizeNote = "Nodes already running keep what they started with. The extra batch options and the " +
-	"execute-point configuration apply to nodes launched from now on. An attribute taken out stays on queued nodes."
+const annexCustomizeNote = "Glideins already running keep what they started with. The extra batch options and the " +
+	"execute-point configuration apply to glideins launched from now on. An attribute taken out stays on queued glideins."
 
 // AnnexCustomization is an annex's saved customization.
 type AnnexCustomization struct {
@@ -266,7 +266,7 @@ func (h *Handler) handleAnnexCustomize(w http.ResponseWriter, r *http.Request, c
 		if err != nil {
 			h.logger.Warn(logging.DestinationHTTP, "Setting a customization on queued glideins failed",
 				"owner", c.owner, "cluster", cluster, "annex", annexName, "error", err)
-			out.Warnings = append(out.Warnings, fmt.Sprintf("Saved, but the queued nodes could not be given the job attributes: %v", err))
+			out.Warnings = append(out.Warnings, fmt.Sprintf("Saved, but the queued glideins could not be given the job attributes: %v", err))
 		}
 	}
 	h.logger.Info(logging.DestinationHTTP, "Annex customization saved", "owner", c.owner, "cluster", cluster,

@@ -98,7 +98,7 @@ export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureStat
       };
       saved.set(key, c);
       const queued = glideins.filter((g) => g.cluster === cluster && g.annex_name === annex && g.job_status === 1).length;
-      await route.fulfill({ json: { ...c, queued_updated: queued, note: 'Nodes already running keep what they started with.' } });
+      await route.fulfill({ json: { ...c, queued_updated: queued, note: 'Glideins already running keep what they started with.' } });
     },
   );
   await page.route('**/api/v1/annexes', async (route, req: Request) => {

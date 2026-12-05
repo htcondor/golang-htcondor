@@ -939,7 +939,7 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 		}
 	}
 	if cores < 1 || cores > maxCores {
-		return nil, annexRefusal(http.StatusBadRequest, "Cores per node on %s must be a whole number from 1 to %d", q.Name, maxCores)
+		return nil, annexRefusal(http.StatusBadRequest, "Cores per glidein on %s must be a whole number from 1 to %d", q.Name, maxCores)
 	}
 	l.Cores = cores
 	if q.WholeNode {
@@ -969,7 +969,7 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	return l, nil
 }
 
-// checkGPUs holds a launch's GPUs per node to what the queue's nodes
+// checkGPUs holds a launch's GPUs per glidein to what the queue's nodes
 // have.
 func checkGPUs(q *annex.Queue, gpus int) *annexError {
 	switch {
@@ -982,7 +982,7 @@ func checkGPUs(q *annex.Queue, gpus int) *annexError {
 			return annexRefusal(http.StatusBadRequest,
 				"Each node of %s comes with %s, whatever a launch asks for; ask for at most %d", q.Name, gpuCount(q.MaxGPUs), q.MaxGPUs)
 		}
-		return annexRefusal(http.StatusBadRequest, "GPUs per node on %s must be a whole number from 0 to %d", q.Name, q.MaxGPUs)
+		return annexRefusal(http.StatusBadRequest, "GPUs per glidein on %s must be a whole number from 0 to %d", q.Name, q.MaxGPUs)
 	}
 	return nil
 }
@@ -1052,7 +1052,7 @@ func pickQueue(v AnnexCluster, queue string) (*annex.Queue, *annexError) {
 func checkLaunchLimits(l *annex.Launch, q *annex.Queue) *annexError {
 	switch {
 	case l.Nodes < 1 || l.Nodes > q.MaxNodes:
-		return annexRefusal(http.StatusBadRequest, "Nodes on %s must be a whole number from 1 to %d", q.Name, q.MaxNodes)
+		return annexRefusal(http.StatusBadRequest, "Glideins on %s must be a whole number from 1 to %d", q.Name, q.MaxNodes)
 	case l.Hours < 1 || l.Hours > q.MaxHours:
 		return annexRefusal(http.StatusBadRequest, "Hours on %s must be a whole number from 1 to %d", q.Name, q.MaxHours)
 	case l.IdleMinutes < 1 || l.IdleMinutes > annex.MaxIdleMinutes:

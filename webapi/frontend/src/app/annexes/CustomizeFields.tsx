@@ -45,7 +45,7 @@ export function CustomizeFields({
         />
         <span className="mt-1 block text-xs text-gray-500">
           One <code className="font-mono">Name = value</code> per line, each value a ClassAd expression. Set on each
-          node&apos;s glidein job in your queue.
+          glidein&apos;s job in your queue.
         </span>
         {err('jobAttributes')}
       </label>
@@ -65,7 +65,7 @@ export function CustomizeFields({
             aria-invalid={!!errors.batchArgs}
           />
           <span className="mt-1 block text-xs text-gray-500">
-            Added to each node&apos;s batch job. Not the queue, allocation, hours, nodes, cores, memory or GPUs, which
+            Added to each glidein&apos;s batch job. Not the queue, allocation, hours, nodes, cores, memory or GPUs, which
             the form sets.
           </span>
           {err('batchArgs')}
@@ -85,7 +85,7 @@ export function CustomizeFields({
           aria-invalid={!!errors.executeConfig}
         />
         <span className="mt-1 block text-xs text-gray-500">
-          HTCondor configuration each node reads after its own, so it can override it.
+          HTCondor configuration each glidein reads after its own, so it can override it.
         </span>
         {err('executeConfig')}
       </label>

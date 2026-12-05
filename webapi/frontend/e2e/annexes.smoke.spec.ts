@@ -29,7 +29,7 @@ test.beforeEach(async ({ page }) => {
   await installApiFixtures(page);
 });
 
-test('annexes: clusters, then a launch whose nodes are listed', async ({ page }) => {
+test('annexes: clusters, then a launch whose glideins are listed', async ({ page }) => {
   const errors = watchForErrors(page);
   const state = await installAnnexFixtures(page);
 
@@ -55,15 +55,15 @@ test('annexes: clusters, then a launch whose nodes are listed', async ({ page })
   const form = page.getByRole('form', { name: 'Launch an annex' });
   await form.getByLabel('Queue').selectOption('debug');
   // Over the queue's limit: caught here, nothing sent.
-  await form.getByLabel('Nodes').fill('3');
+  await form.getByLabel('Glideins').fill('3');
   await form.getByRole('button', { name: 'Launch' }).click();
-  await expect(form.getByText('Nodes on debug: a whole number from 1 to 2.')).toBeVisible();
+  await expect(form.getByText('Glideins on debug: a whole number from 1 to 2.')).toBeVisible();
   expect(state.launches).toHaveLength(0);
 
-  await form.getByLabel('Nodes').fill('2');
+  await form.getByLabel('Glideins').fill('2');
   await form.getByLabel('Allocation').selectOption('xyz789');
   await form.getByRole('button', { name: 'Launch' }).click();
-  await expect(form.getByRole('status')).toContainText('Launched 2 nodes of annex anvil-e2e on anvil');
+  await expect(form.getByRole('status')).toContainText('Launched 2 glideins of annex anvil-e2e on anvil');
 
   expect(state.launches).toHaveLength(1);
   expect(state.launches[0].body).toMatchObject({
@@ -107,7 +107,7 @@ test('annexes: a TACC account looked up, then a launch on one of its allocations
   await form.getByLabel('$SCRATCH directory').fill('/scratch/09876/e2e');
   await shoot(page, 'annexes-tacc-options');
   await form.getByRole('button', { name: 'Launch' }).click();
-  await expect(form.getByRole('status')).toContainText('Launched 1 node of annex vista-e2e on vista');
+  await expect(form.getByRole('status')).toContainText('Launched 1 glidein of annex vista-e2e on vista');
   expect(state.launches[0].body).toMatchObject({
     cluster: 'tapis:vista',
     connector: 'site:tacc',
@@ -120,27 +120,27 @@ test('annexes: a TACC account looked up, then a launch on one of its allocations
   expect(errors).toEqual([]);
 });
 
-test('annexes: GPUs per node on a queue with GPUs', async ({ page }) => {
+test('annexes: GPUs per glidein on a queue with GPUs', async ({ page }) => {
   const errors = watchForErrors(page);
   const state = await installAnnexFixtures(page);
 
   await page.goto('/annexes');
   const form = page.getByRole('form', { name: 'Launch an annex' });
   await expect(form.getByLabel('Queue')).toHaveValue('shared');
-  await expect(form.getByLabel('GPUs per node')).toHaveCount(0);
+  await expect(form.getByLabel('GPUs per glidein')).toHaveCount(0);
 
   await form.getByLabel('Queue').selectOption('gpu');
-  const gpus = form.getByLabel('GPUs per node');
+  const gpus = form.getByLabel('GPUs per glidein');
   await expect(gpus).toBeVisible();
   await expect(form).toContainText('At most 4 GPUs (a100).');
   await gpus.fill('5');
   await form.getByRole('button', { name: 'Launch' }).click();
-  await expect(form.getByText('GPUs per node on gpu: a whole number from 0 to 4.')).toBeVisible();
+  await expect(form.getByText('GPUs per glidein on gpu: a whole number from 0 to 4.')).toBeVisible();
   expect(state.launches).toHaveLength(0);
 
   await gpus.fill('2');
   await form.getByRole('button', { name: 'Launch' }).click();
-  await expect(form.getByRole('status')).toContainText('Launched 1 node with 2 GPUs each of annex anvil-e2e on anvil');
+  await expect(form.getByRole('status')).toContainText('Launched 1 glidein with 2 GPUs each of annex anvil-e2e on anvil');
   expect(state.launches).toHaveLength(1);
   expect(state.launches[0].body).toMatchObject({ cluster: 'agent:anvil', queue: 'gpu', gpus: 2 });
   await shoot(page, 'annexes-gpus');
@@ -186,7 +186,7 @@ test('annexes: an annex customized from the list', async ({ page }) => {
   await expect(editor.getByLabel('Extra sbatch options')).toHaveValue('--qos=high');
   await attrs.fill('ProjectName = "PATh-Thing"');
   await editor.getByRole('button', { name: 'Save' }).click();
-  await expect(editor.getByRole('status')).toContainText(/^Saved; \d+ queued nodes? updated\./);
+  await expect(editor.getByRole('status')).toContainText(/^Saved; \d+ queued glideins? updated\./);
   await shoot(page, 'annexes-customize');
 
   expect(state.customizations).toEqual([
