@@ -637,10 +637,19 @@ func TestSiteJobRelayOutputs(t *testing.T) {
 		if got := <-ch; !bytes.Equal(got, want) {
 			t.Fatalf("output %d: %.100q", n, got)
 		}
-		v, _ := alice.Job(ctx, "anvil", "job-key-001")
-		if done := n == len(outs)-1; (v.State == siteagent.JobCompleted) != done || (v.Ad.JobStatus == 4) != done {
+		// The fetch is marked after its last byte is sent, so the
+		// last output's mark can trail the body by a moment.
+		if n == len(outs)-1 {
+			v := waitForSiteJob(t, f, "job-key-001", func(j *siteJobRow) bool { return j.State == siteagent.JobCompleted })
+			if v.State != siteagent.JobCompleted {
+				t.Fatalf("after the last output: %s", v.State)
+			}
+		} else if v, _ := alice.Job(ctx, "anvil", "job-key-001"); v.State == siteagent.JobCompleted || v.Ad.JobStatus == 4 {
 			t.Fatalf("after output %d: %s %d", n, v.State, v.Ad.JobStatus)
 		}
+	}
+	if v, _ := alice.Job(ctx, "anvil", "job-key-001"); v.State != siteagent.JobCompleted || v.Ad.JobStatus != 4 {
+		t.Fatalf("after every output: %s %d", v.State, v.Ad.JobStatus)
 	}
 
 	// No agent answers: 504, and the task is withdrawn.
@@ -800,6 +809,38 @@ func TestSiteJobCancelHoldRelease(t *testing.T) { //nolint:gocyclo // one job's 
 	}
 	if tasks := a.claim(t); len(tasks) != 0 {
 		t.Fatalf("a cancelled job's submit was claimed: %+v", tasks)
+	}
+}
+
+// waitForSiteJob waits, up to 10s, for done to hold of the job with
+// this key, woken by the server's own job wakeups: each check registers
+// for the next wakeup before it reads, so none is missed.
+func waitForSiteJob(t *testing.T, f *siteAgentFixture, key string, done func(*siteJobRow) bool) *siteJobRow {
+	t.Helper()
+	var id int64
+	if err := f.server.db.QueryRowContext(t.Context(), `SELECT id FROM site_jobs WHERE job_key = ?`, key).Scan(&id); err != nil {
+		t.Fatalf("job %s: %v", key, err)
+	}
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for {
+		woken, stop := f.server.siteJobWake.wait(id)
+		j, err := f.server.siteAgents().jobByID(t.Context(), id)
+		if err != nil || j == nil {
+			stop()
+			t.Fatalf("job %s: %v", key, err)
+		}
+		if done(j) {
+			stop()
+			return j
+		}
+		select {
+		case <-woken:
+			stop()
+		case <-timeout.C:
+			stop()
+			t.Fatalf("job %s: still %s after 10s", key, j.State)
+		}
 	}
 }
 

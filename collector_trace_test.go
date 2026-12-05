@@ -21,8 +21,8 @@ import (
 
 // traceRecordingCollector is a CEDAR server that takes UPDATE_AD_GENERIC
 // and records the trace context each command's handshake carried, as its
-// TraceCommand hook saw it.
-func traceRecordingCollector(t *testing.T) (string, func() []rpctrace.TraceContext) {
+// TraceCommand hook saw it, on the returned channel.
+func traceRecordingCollector(t *testing.T) (string, <-chan rpctrace.TraceContext) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
 	if err != nil {
@@ -36,14 +36,9 @@ func traceRecordingCollector(t *testing.T) (string, func() []rpctrace.TraceConte
 		Integrity:      security.SecurityOptional,
 		SessionCache:   security.NewSessionCache(),
 	})
-	var (
-		mu  sync.Mutex
-		got []rpctrace.TraceContext
-	)
+	got := make(chan rpctrace.TraceContext, 16)
 	srv.TraceCommand = func(ctx context.Context, cmd cedarserver.TracedCommand) (context.Context, func(cedarserver.TraceResult)) {
-		mu.Lock()
-		got = append(got, cmd.Trace)
-		mu.Unlock()
+		got <- cmd.Trace
 		return ctx, nil
 	}
 	srv.Handle(int(commands.UPDATE_AD_GENERIC), func(ctx context.Context, c *cedarserver.Conn) error {
@@ -53,11 +48,7 @@ func traceRecordingCollector(t *testing.T) (string, func() []rpctrace.TraceConte
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Serve(ctx, ln) }()
 	t.Cleanup(func() { cancel(); _ = ln.Close() })
-	return fmt.Sprintf("<%s>", ln.Addr().String()), func() []rpctrace.TraceContext {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]rpctrace.TraceContext(nil), got...)
-	}
+	return fmt.Sprintf("<%s>", ln.Addr().String()), got
 }
 
 func sampledTrace(b byte) rpctrace.TraceContext {
@@ -137,16 +128,23 @@ func TestAdvertiseGoesThroughTheCommandHook(t *testing.T) {
 		}
 	}
 	// The collector records a command's trace context on its side of the
-	// handshake, and an advertise is not acked, so the second one can still
-	// be in flight on the server when Advertise has returned.
+	// handshake, and an advertise is not acked: the second can still be in
+	// flight when Advertise has returned, and the server may record the
+	// two in either order.
 	var got []rpctrace.TraceContext
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if got = traces(); len(got) >= 2 || time.Now().After(deadline) {
-			break
+	timeout := time.After(5 * time.Second)
+	for len(got) < 2 {
+		select {
+		case tc := <-traces:
+			got = append(got, tc)
+		case <-timeout:
+			t.Fatalf("the collector saw trace contexts %v, want two", got)
 		}
 	}
-	if len(got) != 2 || got[0] != hookTrace || got[1] != callerTrace {
-		t.Errorf("the collector saw trace contexts %v, want the hook's %s then the caller's %s",
+	inOrder := got[0] == hookTrace && got[1] == callerTrace
+	swapped := got[0] == callerTrace && got[1] == hookTrace
+	if !inOrder && !swapped {
+		t.Errorf("the collector saw trace contexts %v, want the hook's %s and the caller's %s",
 			got, hookTrace.TraceParent(), callerTrace.TraceParent())
 	}
 }
