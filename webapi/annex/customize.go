@@ -298,7 +298,9 @@ func checkBatchArgs(raw, kind string) (string, error) {
 	case strings.Contains(v, `\`):
 		return "", refuse(FieldBatchArgs, `The extra batch options have a \, which they cannot pass on`)
 	}
-	args, err := gahp.ExtraArgs(v)
+	// Split only: the refusals below say which field to use instead, and
+	// Validate refuses what the agent would.
+	args, err := gahp.SplitExtraArgs(v)
 	if err != nil {
 		return "", refuse(FieldBatchArgs, "Extra batch options: %s", strings.TrimPrefix(err.Error(), "batch_extra_submit_args: "))
 	}

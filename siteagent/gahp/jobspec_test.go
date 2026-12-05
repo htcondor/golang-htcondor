@@ -135,6 +135,21 @@ func TestParseAttributes(t *testing.T) { //nolint:gocyclo // one case per attrib
 				t.Fatalf("%+v", s.Description.Batch)
 			}
 		}},
+		{"gpu model", `; GPUNumber = 2; GPUModel = "a100"`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; b.GPUs != 2 || b.GPUType != "a100" {
+				t.Fatalf("%+v", b)
+			}
+		}},
+		{"gpu model alone", `; GPUModel = "h100"`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; b.GPUs != 1 || b.GPUType != "h100" {
+				t.Fatalf("%+v", b)
+			}
+		}},
+		{"whole nodes", `; WholeNodes = true; HostNumber = 2`, func(t *testing.T, s *Spec) {
+			if b := s.Description.Batch; !b.WholeNode || b.Nodes != 2 {
+				t.Fatalf("%+v", b)
+			}
+		}},
 		{"request gpus", `; RequestGPUs = 3`, func(t *testing.T, s *Spec) {
 			if s.Description.Batch.GPUs != 3 {
 				t.Fatalf("%+v", s.Description.Batch)
@@ -251,6 +266,13 @@ func TestParseRefuses(t *testing.T) {
 		{"ftp input", `; TransferInput = "ftp://x.org/a"`, "http or https"},
 		{"url without a name", `; TransferInput = "https://x.org/"`, "file name"},
 		{"bad extra args", `; BatchExtraSubmitArgs = "notanoption"`, "is not an option"},
+		{"bad gpu model", `; GPUNumber = 1; GPUModel = "a100:2"`, "gpu_type"},
+		{"extra args to another cluster", `; BatchExtraSubmitArgs = "--qos debug -M other"`, "-M/--clusters is not allowed"},
+		{"extra args, long cluster", `; BatchExtraSubmitArgs = "--clusters other"`, "-M/--clusters is not allowed"},
+		{"extra args, array", `; BatchExtraSubmitArgs = "--array=1-4"`, "-a/--array is not allowed"},
+		{"extra args, output", `; BatchExtraSubmitArgs = "-o /tmp/x"`, "-o/--output is not allowed"},
+		{"extra args, job name", `; BatchExtraSubmitArgs = "-J mine"`, "-J/--job-name is not allowed"},
+		{"extra args, quiet", `; BatchExtraSubmitArgs = "--qos debug -Q"`, "-Q/--quiet is not allowed"},
 		{"relative cmd off the cluster", `; StageCmd = false; Cmd = "bin/x"`, "absolute path"},
 		{"missing input", `; TransferInput = "nope.txt"`, "nope.txt"},
 		{"no iwd", `; Iwd = undefined`, "absolute Iwd"},
@@ -339,6 +361,45 @@ func TestWrapperRuns(t *testing.T) {
 	}
 	if _, err := Wrapper("./x", nil, []blah.EnvVar{{Name: "A=B", Value: "1"}}, devNull, devNull, devNull); err == nil {
 		t.Fatal("a bad variable name was accepted")
+	}
+}
+
+// A job's PATH comes before the node's, so the job finds its own
+// commands first and the node's after; an empty one changes nothing.
+func TestWrapperMergesPath(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "job.sh"), "#!/bin/sh\nprintf '%s\\n' \"$PATH\"\necho found | cat\n", 0o755)
+	run := func(env []blah.EnvVar) string {
+		t.Helper()
+		w, err := Wrapper("./job.sh", nil, env, devNull, StdoutName, StderrName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "w.sh"), w, 0o755)
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", filepath.Join(dir, "w.sh")) //nolint:gosec // the test's own script
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("wrapper: %v\n%s\n%s", err, out, w)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, StdoutName)) //nolint:gosec // the test's own directory
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := run([]blah.EnvVar{{Name: "PATH", Value: "/job's bin:/opt/x"}, {Name: "A", Value: "1"}}); got != "/job's bin:/opt/x:/usr/bin:/bin\nfound\n" {
+		t.Fatalf("with the job's PATH: %q", got)
+	}
+	if got := run([]blah.EnvVar{{Name: "PATH", Value: ""}}); got != "/usr/bin:/bin\nfound\n" {
+		t.Fatalf("with an empty PATH: %q", got)
+	}
+	w, err := Wrapper("./job.sh", nil, []blah.EnvVar{{Name: "PATH", Value: "/job/bin"}}, devNull, devNull, devNull)
+	if err != nil || !strings.Contains(w, `env PATH=/job/bin"${PATH:+:$PATH}" ./job.sh`) {
+		t.Fatalf("%v\n%s", err, w)
 	}
 }
 

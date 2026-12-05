@@ -21,7 +21,8 @@ package agent
 // The entry runs a small script in the state directory, which carries
 // the environment the agent needs and cron does not give: PATH (where
 // sbatch is), $SCRATCH (where the jobs are), the XDG directories (where
-// the credentials are), and any proxy settings.
+// the credentials are), any proxy settings, and the user's SBATCH_*
+// defaults (SBATCH_ACCOUNT, ...).
 
 import (
 	"bytes"
@@ -32,6 +33,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,7 +48,7 @@ const keepaliveMarker = "# htcondor-site-agent keepalive"
 const keepaliveSchedule = "*/10 * * * *"
 
 // keepaliveEnv are the variables the script carries from the shell that
-// ran keepalive.
+// ran keepalive, with every SBATCH_* variable.
 var keepaliveEnv = []string{
 	"PATH", "SCRATCH", "SLURM_CONF",
 	"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
@@ -69,14 +72,18 @@ type Keepalive struct {
 	// arguments before "start" (["/home/u/.local/bin/htcondor-api",
 	// "site-agent"]), then the start arguments.
 	Command []string
-	// Getenv reads the environment the script carries.
-	Getenv func(string) string
+	// Getenv reads the environment the script carries; Environ lists
+	// it, for the SBATCH_* variables.
+	Getenv  func(string) string
+	Environ func() []string
 	// LookPath and Run find and run crontab and scrontab.
 	LookPath func(string) (string, error)
 	Run      TableRunner
 	// Use forces a table: "scrontab" or "crontab". Empty picks.
 	Use string
-	Out io.Writer
+	// SlurmBinDir, when set, is where scrontab is (--slurm-bin-dir).
+	SlurmBinDir string
+	Out         io.Writer
 }
 
 // NewKeepalive returns a Keepalive that runs the real commands.
@@ -85,6 +92,7 @@ func NewKeepalive(dir string, command []string, out io.Writer) *Keepalive {
 		Dir:      dir,
 		Command:  command,
 		Getenv:   os.Getenv,
+		Environ:  os.Environ,
 		LookPath: exec.LookPath,
 		Run:      runTable,
 		Out:      out,
@@ -119,7 +127,18 @@ func (k *Keepalive) entry(table string) []string {
 func (k *Keepalive) script() string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n# Written by " + commandName + " keepalive; cron runs it every 10 minutes.\n")
-	for _, name := range keepaliveEnv {
+	names := slices.Clone(keepaliveEnv)
+	if k.Environ != nil {
+		var sbatch []string
+		for _, kv := range k.Environ() {
+			if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "SBATCH_") && shellName.MatchString(name) {
+				sbatch = append(sbatch, name)
+			}
+		}
+		slices.Sort(sbatch)
+		names = append(names, slices.Compact(sbatch)...)
+	}
+	for _, name := range names {
 		if v := k.Getenv(name); v != "" {
 			fmt.Fprintf(&b, "%s=%s; export %s\n", name, shellQuote(v), name)
 		}
@@ -132,6 +151,9 @@ func (k *Keepalive) script() string {
 	fmt.Fprintf(&b, "out=$(%s 2>&1) || printf '%%s %%s\\n' \"$(date)\" \"$out\" >> %s\n", strings.Join(quoted, " "), log)
 	return b.String()
 }
+
+// shellName is a name sh can assign.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // shellQuote quotes s for sh.
 func shellQuote(s string) string {
@@ -154,9 +176,9 @@ func (k *Keepalive) pick(ctx context.Context) (table, path string, current []byt
 		order = []string{k.Use}
 	}
 	for _, t := range order {
-		p, err := k.LookPath(t)
+		p, err := k.lookPath(t)
 		if err != nil {
-			why = append(why, t+" is not on PATH")
+			why = append(why, err.Error())
 			continue
 		}
 		cur, ok, reason := k.list(ctx, p)
@@ -167,6 +189,23 @@ func (k *Keepalive) pick(ctx context.Context) (table, path string, current []byt
 		return t, p, cur, why
 	}
 	return "", "", nil, why
+}
+
+// lookPath finds table t's command: scrontab in SlurmBinDir when that
+// is set, else on PATH.
+func (k *Keepalive) lookPath(t string) (string, error) {
+	if t == tableScrontab && k.SlurmBinDir != "" {
+		p := filepath.Join(k.SlurmBinDir, t)
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
+			return "", fmt.Errorf("%s is not an executable in %s (--slurm-bin-dir)", t, k.SlurmBinDir)
+		}
+		return p, nil
+	}
+	p, err := k.LookPath(t)
+	if err != nil {
+		return "", fmt.Errorf("%s is not on PATH", t)
+	}
+	return p, nil
 }
 
 // list reads a table. An empty table ("no crontab for <user>") is a
@@ -267,7 +306,7 @@ func (k *Keepalive) Remove(ctx context.Context) error {
 	removed := false
 	var errs []error
 	for _, t := range []string{tableScrontab, tableCrontab} {
-		path, err := k.LookPath(t)
+		path, err := k.lookPath(t)
 		if err != nil {
 			continue
 		}

@@ -207,16 +207,19 @@ func TestKeepaliveNoTable(t *testing.T) {
 	}
 }
 
-// The script carries the environment cron lacks and runs the start
-// command with its arguments as given; a failure is logged.
+// The script carries the environment cron lacks, the user's SBATCH_*
+// defaults among it, and runs the start command with its arguments as
+// given; a failure is logged.
 func TestKeepaliveScript(t *testing.T) {
 	cronFixture(t, "crontab")
 	scratch := filepath.Join(t.TempDir(), "scratch dir")
 	t.Setenv("SCRATCH", scratch)
+	t.Setenv("SBATCH_ACCOUNT", "abc 123")
+	t.Setenv("SBATCH_QOS", "it's")
 	bin := t.TempDir()
 	record := filepath.Join(bin, "record")
 	agentPath := filepath.Join(bin, "the agent")
-	if err := os.WriteFile(agentPath, []byte("#!/bin/sh\nprintf '%s|' \"$@\" > \""+record+"\"\necho \"$SCRATCH\" >> \""+record+"\"\n[ \"${FAIL:-0}\" = 0 ] || echo 'the agent cannot start' >&2\nexit ${FAIL:-0}\n"), 0o755); err != nil { //nolint:gosec // a fake agent, executable
+	if err := os.WriteFile(agentPath, []byte("#!/bin/sh\nprintf '%s|' \"$@\" > \""+record+"\"\necho \"$SCRATCH\" >> \""+record+"\"\necho \"$SBATCH_ACCOUNT|$SBATCH_QOS\" >> \""+record+"\"\n[ \"${FAIL:-0}\" = 0 ] || echo 'the agent cannot start' >&2\nexit ${FAIL:-0}\n"), 0o755); err != nil { //nolint:gosec // a fake agent, executable
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -234,7 +237,7 @@ func TestKeepaliveScript(t *testing.T) {
 	}
 	run("0")
 	got, _ := os.ReadFile(record) //nolint:gosec // the test's own file
-	if string(got) != "site-agent|start|--if-not-running|--server|https://ap.example.edu/a b|"+scratch+"\n" {
+	if string(got) != "site-agent|start|--if-not-running|--server|https://ap.example.edu/a b|"+scratch+"\nabc 123|it's\n" {
 		t.Fatalf("the agent ran with %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(k.Dir, "keepalive.log")); err == nil {
@@ -272,5 +275,32 @@ func TestKeepalivePrefersCrontab(t *testing.T) {
 	}
 	if !strings.Contains(table(t, dir, "crontab"), keepaliveMarker) || table(t, dir, "scrontab") != "" {
 		t.Fatalf("crontab:\n%s\nscrontab:\n%s", table(t, dir, "crontab"), table(t, dir, "scrontab"))
+	}
+}
+
+// With --slurm-bin-dir, scrontab comes from the directory, not PATH;
+// missing there, the reason names the directory.
+func TestKeepaliveScrontabFromBinDir(t *testing.T) {
+	cronDir := cronFixture(t) // no crontab or scrontab on PATH
+	slurmBin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(slurmBin, "scrontab"), []byte(fakeTable), 0o755); err != nil { //nolint:gosec // a fake tool, executable
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	k := testKeepalive(t, &out)
+	k.SlurmBinDir = slurmBin
+	if err := k.Add(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if tab := table(t, cronDir, "scrontab"); keepaliveBlocks(tab) != 1 {
+		t.Fatalf("scrontab:\n%s\noutput: %s", tab, out.String())
+	}
+	out.Reset()
+	k.SlurmBinDir = t.TempDir()
+	if err := k.Add(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "scrontab is not an executable in "+k.SlurmBinDir) {
+		t.Fatalf("output: %s", out.String())
 	}
 }

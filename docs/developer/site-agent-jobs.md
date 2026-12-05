@@ -142,7 +142,9 @@ curl -s -X DELETE "$API/clusters/anvil/jobs/hello-world-1?wait=60s" -H "Authoriz
 For a job that has ended this removes its directory on the cluster
 (`cleaning`, then `cleaned`). For an active one it cancels the batch job
 first. `POST …/hold` and `POST …/release` hold and release it in Slurm;
-releasing a job Slurm ended, or a refused one, submits it again.
+a running job is stopped and requeued held (`scontrol requeuehold`), and
+runs again from the start when released. Releasing a job Slurm ended, or
+a refused one, submits it again.
 
 A job whose agent has been silent for `HTTP_API_SITE_AGENT_HOLD_AFTER`
 (24 hours) is `held` with `HoldReasonCode` 40 and a reason saying when

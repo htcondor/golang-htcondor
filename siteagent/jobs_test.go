@@ -37,6 +37,11 @@ func TestJobDescriptionValidate(t *testing.T) {
 	if err := func() error { d := validJob(); return d.Validate() }(); err != nil {
 		t.Fatalf("a valid job: %v", err)
 	}
+	gpu := validJob()
+	gpu.Batch.GPUs, gpu.Batch.GPUType, gpu.Batch.WholeNode = 2, "nvidia_a100-sxm4-80gb", true
+	if err := gpu.Validate(); err != nil {
+		t.Fatalf("a GPU job: %v", err)
+	}
 	cases := map[string]func(*JobDescription){
 		"no wrapper":         func(d *JobDescription) { d.Wrapper = " \n" },
 		"absolute input":     func(d *JobDescription) { d.Inputs[0].Name = "/etc/passwd" },
@@ -53,7 +58,12 @@ func TestJobDescriptionValidate(t *testing.T) {
 		"negative memory":    func(d *JobDescription) { d.Batch.MemoryMB = -1 },
 		"extra not option":   func(d *JobDescription) { d.Batch.ExtraArgs = []string{"rm"} },
 		"extra with newline": func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--x\n--y"} },
+		"extra bare dash":    func(d *JobDescription) { d.Batch.ExtraArgs = []string{"-"} },
+		"extra bare dashes":  func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--"} },
 		"empty output name":  func(d *JobDescription) { d.Outputs.Files = []string{""} },
+		"gpu type colon":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100:2" },
+		"gpu type comma":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100,mic" },
+		"gpu type no gpus":   func(d *JobDescription) { d.Batch.GPUType = "a100" },
 	}
 	for name, mutate := range cases {
 		d := validJob()
@@ -61,6 +71,39 @@ func TestJobDescriptionValidate(t *testing.T) {
 		if err := d.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Options that would lose the batch job, or set what the agent sets,
+// are refused in every spelling sbatch's getopt reads; others pass.
+func TestRefusedExtraArg(t *testing.T) {
+	for _, a := range []string{
+		"--clusters=other", "--clusters", "--cluster=other", "--clust=x", "-M", "-Mother", "-M=other", "-vMother", "-HM",
+		"--array=1-10", "-a1-10", "--wait", "-W", "-vW", "--chdir=/tmp", "-D/tmp", "--workdir=/tmp",
+		"--output=/tmp/o", "--out=/tmp/o", "-o/tmp/o", "--error=/tmp/e", "-e/tmp/e", "--wrap=hostname",
+		"--test-only", "--test", "--job-name=x", "-Jx", "--help", "-h", "--usage", "--version", "-V",
+		"-Q", "--quiet", "-vQ",
+	} {
+		if err := RefusedExtraArg(a); err == nil {
+			t.Errorf("%q was not refused", a)
+		}
+		d := validJob()
+		d.Batch.ExtraArgs = []string{"--qos=debug", a}
+		if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "is not allowed") {
+			t.Errorf("Validate with %q: %v", a, err)
+		}
+	}
+	for _, a := range []string{
+		"--qos=debug", "--constraint=a100", "-Ca100", "--exclusive", "--cluster-constraint=x", "--wait-all-nodes=1",
+		"--mail-type=END", "-Aabc", "-pMyPartition", "-q-M", "-t60", "--open-mode=append", "--hint=nomultithread",
+		"--use-min-nodes", "--verbose", "-v", "-H", "--hold", "--export=NONE",
+	} {
+		if err := RefusedExtraArg(a); err != nil {
+			t.Errorf("%q was refused: %v", a, err)
+		}
+	}
+	if err := RefusedExtraArg("-M"); !strings.Contains(err.Error(), "-M/--clusters") {
+		t.Errorf("the refusal does not name the option: %v", err)
 	}
 }
 

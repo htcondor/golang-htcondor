@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,6 +171,27 @@ func TestSubmitIdempotentByMarker(t *testing.T) {
 	}
 	if keys := m.trackedKeys(); len(keys) != 1 {
 		t.Fatalf("tracked %v", keys)
+	}
+}
+
+// The job's record keeps the sbatch command line, as it ran.
+func TestSubmitRecordsCommand(t *testing.T) {
+	base := t.TempDir()
+	r := sbatchRunner()
+	m := testManager(nil, r, base)
+	desc := siteagent.JobDescription{Wrapper: "x", Batch: siteagent.BatchDirectives{Queue: "debug", ExtraArgs: []string{"--qos=low"}}}
+	batchID(t, m.handle(t.Context(), submitTask(t, "job-key-0009", 1, desc)))
+	raw, err := os.ReadFile(filepath.Join(base, "job-key-0009", recordName)) //nolint:gosec // the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec jobRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{"sbatch"}, r.callsOf("sbatch")[0]...)
+	if !slices.Equal(rec.SubmitCommand, want) || !slices.Contains(want, "--qos=low") {
+		t.Fatalf("recorded %q, ran %q", rec.SubmitCommand, want)
 	}
 }
 
@@ -325,7 +347,7 @@ func TestStatusCycle(t *testing.T) { //nolint:gocyclo // one cycle after another
 	if keys := m.trackedKeys(); len(keys) != 0 {
 		t.Fatalf("tracked after forget: %v", keys)
 	}
-	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me --states=all --jobs=501,502,503") {
+	if calls := r.callsOf("squeue"); len(calls) != 4 || !strings.Contains(strings.Join(calls[0], " "), "--me -a --states=all --jobs=501,502,503") {
 		t.Fatalf("squeue calls: %q", calls)
 	}
 }

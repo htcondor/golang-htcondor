@@ -163,7 +163,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	}
 	slurmRunner := cfg.SlurmRunner
 	if slurmRunner == nil {
-		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput}
+		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput, SlurmBinDir: cfg.SlurmBinDir}
 	}
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
 	cacheDir := cfg.CacheDir
