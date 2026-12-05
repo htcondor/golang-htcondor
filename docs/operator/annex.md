@@ -128,8 +128,13 @@ batch_runtime         = 21600
 +SiteAnnexName        = "anvil-alice"
 +SiteAnnexCluster     = "agent:anvil"
 +SiteAnnexKind        = "agent"
++SiteAnnexRequestId   = "annex-mk3x2a-1q9z"
 queue 2
 ```
+
+Each node's slots carry `hpc_annex_request_id = "<SiteAnnexRequestId>.<ProcId>"`,
+from `--request-id`, so the server can tell which glideins have joined
+the pool. It reads the slots from the collector as the user.
 
 `glidein.sh` is tapis-gahp's annex glidein, built into the server: it
 downloads an HTCondor tarball (checked against the release's

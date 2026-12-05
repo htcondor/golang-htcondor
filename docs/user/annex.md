@@ -58,7 +58,8 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
       "agent": {"online": true, "host": "login03.anvil.rcac.purdue.edu"}
     }
   ],
-  "notes": ["TACC's clusters are offered to a browser session only: ..."],
+  "notes": [{"code": "tapis_needs_browser",
+             "text": "TACC's clusters are offered to a browser session only: ..."}],
   "limits": {"max_nodes": 32, "max_idle_minutes": 1440, "max_hours": 168,
              "max_token_lifetime_seconds": 604800}
 }
@@ -194,6 +195,10 @@ Each glidein has its job id, annex, cluster, queue, `job_status` and a
 | Uploading the glidein | the glidein's files are being sent to the cluster |
 | Stopped: *reason* | the job is held; see [the site job holds](site-jobs.md#holds), or for TACC the reason Tapis gave |
 | Finished | the glidein exited normally |
+
+A running glidein also says whether its node has joined the pool:
+`joined` is true or false, and `machine` is the node's name once it
+has. It is absent for a glidein that is not running.
 
 Glideins launched from the TACC Annex site app are listed too
 (`launcher: "site-app"`).

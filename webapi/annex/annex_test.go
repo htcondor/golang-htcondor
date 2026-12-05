@@ -123,7 +123,7 @@ func TestAgentGlideinJobAd(t *testing.T) {
 		"BatchProject": "abc123", "TransferInput": "idtoken",
 		"TransferOutput": "glidein-logs.tar.gz", "Out": "glidein.out", "Err": "glidein.err",
 		"JobBatchName": "anvil-alice", "SiteAnnexName": "anvil-alice", "SiteAnnexCluster": "agent:anvil",
-		"SiteAnnexKind": "agent",
+		"SiteAnnexKind": "agent", MarkerRequestID: "annex-1x2y",
 	} {
 		if got := str(t, ad, name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -151,7 +151,7 @@ func TestAgentGlideinJobAd(t *testing.T) {
 	for opt, want := range map[string]string{
 		"--schedd": "ap.example.edu", "--pool": "ap.example.edu:9618?sock=ap_collector",
 		"--ccb": "ap.example.edu:9618?sock=ap_collector", "--owner": "alice", "--token": "idtoken",
-		"--annex-name": "anvil-alice", "--request-id": "annex-1x2y", "--idle": "900", "--lifetime": "21600",
+		"--annex-name": "anvil-alice", "--request-id": NodeRequestID("annex-1x2y", num(t, ad, "ProcId")), "--idle": "900", "--lifetime": "21600",
 		"--cpus": "64", "--memory": "230400", "--tarball-url": "https://example.org/condor.tar.gz",
 	} {
 		if got, ok := args[opt]; !ok || got != want {

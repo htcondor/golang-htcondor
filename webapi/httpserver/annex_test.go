@@ -391,15 +391,22 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 		t.Errorf("bob: %d %v", status, ids)
 	}
 
-	// Outside the connector's groups, and over a bearer token: no TACC.
-	for name, auth := range map[string]func(*http.Request){
-		"other group": f.session(t, "alice", "staff"),
-		"bearer":      f.bearer(t, "alice"),
+	// Outside the connector's groups, and over a bearer token: no TACC,
+	// and a note saying why, by a code a program can act on.
+	for name, tc := range map[string]struct {
+		auth func(*http.Request)
+		code string
+	}{
+		"other group": {f.session(t, "alice", "staff"), AnnexNoteNoTapisConnector},
+		"bearer":      {f.bearer(t, "alice"), AnnexNoteTapisNeedsBrowser},
 	} {
-		status, raw = f.do(t, auth, http.MethodGet, annexClustersPath, nil)
+		status, raw = f.do(t, tc.auth, http.MethodGet, annexClustersPath, nil)
 		list = decodeAs[AnnexClusterList](t, raw)
-		if status != http.StatusOK || len(list.Clusters) != 1 || list.Clusters[0].ID != "agent:anvil" || len(list.Notes) == 0 {
+		if status != http.StatusOK || len(list.Clusters) != 1 || list.Clusters[0].ID != "agent:anvil" {
 			t.Errorf("%s: %d %s", name, status, raw)
+		}
+		if len(list.Notes) != 1 || list.Notes[0].Code != tc.code || list.Notes[0].Text == "" {
+			t.Errorf("%s: notes %+v, want one %s", name, list.Notes, tc.code)
 		}
 	}
 }
@@ -471,8 +478,12 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 				t.Errorf("%s glidein %s = %q, want %q", id, opt, got, want)
 			}
 		}
-		if !strings.HasPrefix(args["--request-id"], "annex-") {
-			t.Errorf("--request-id %q", args["--request-id"])
+		// Each node's slots name their own glidein job.
+		req := annexAdStr(ad, annex.MarkerRequestID)
+		var proc int64
+		_, _ = fmt.Sscanf(id, "%d.%d", new(int64), &proc)
+		if !strings.HasPrefix(req, "annex-") || args["--request-id"] != annex.NodeRequestID(req, proc) {
+			t.Errorf("%s: --request-id %q, %s %q", id, args["--request-id"], annex.MarkerRequestID, req)
 		}
 	}
 
@@ -845,6 +856,60 @@ func TestAnnexListStatusAndErrors(t *testing.T) {
 	}
 	if g := got[ids[1]]; g.Error != "could not download https://example.org/c.tgz" {
 		t.Errorf("error %q", g.Error)
+	}
+}
+
+// A running glidein says whether its node is in the pool, found by the
+// request id its slots carry; others say nothing.
+func TestAnnexListSaysWhichNodesJoined(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	alice := f.session(t, "alice", "users")
+	status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Nodes: 3})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	ids := decodeAs[AnnexLaunchResponse](t, raw).JobIDs
+	req := annexAdStr(submittedAds(t, f.schedd.SubmittedJobs())[ids[0]], annex.MarkerRequestID)
+	var cluster int
+	_, _ = fmt.Sscanf(ids[0], "%d.", &cluster)
+	for _, proc := range []int{0, 1} {
+		if err := f.schedd.SetJobAttr(cluster, proc, "JobStatus", "2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slot := func(text string) *classad.ClassAd {
+		ad, err := classad.Parse("[" + text + "]")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ad
+	}
+	f.schedd.AddStartds(
+		// Proc 0's node: its partitionable slot and a dynamic one.
+		slot(`IsAnnex = true; Machine = "a345.anvil"; Name = "slot1@a345.anvil"; hpc_annex_request_id = "`+annex.NodeRequestID(req, 0)+`"`),
+		slot(`IsAnnex = true; Machine = "a345.anvil"; Name = "slot1_1@a345.anvil"; hpc_annex_request_id = "`+annex.NodeRequestID(req, 0)+`"`),
+		// Proc 2's id, but proc 2 is not running; and another launch.
+		slot(`IsAnnex = true; Machine = "a400.anvil"; hpc_annex_request_id = "`+annex.NodeRequestID(req, 2)+`"`),
+		slot(`IsAnnex = true; Machine = "b1.anvil"; hpc_annex_request_id = "annex-other.1"`),
+	)
+
+	status, raw = f.do(t, alice, http.MethodGet, annexPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, raw)
+	}
+	got := map[string]AnnexGlidein{}
+	for _, g := range decodeAs[AnnexGlideinList](t, raw).Glideins {
+		got[g.JobID] = g
+	}
+	if g := got[ids[0]]; g.Joined == nil || !*g.Joined || g.Machine != "a345.anvil" {
+		t.Errorf("proc 0: joined %v on %q, want in the pool on a345.anvil", g.Joined, g.Machine)
+	}
+	if g := got[ids[1]]; g.Joined == nil || *g.Joined || g.Machine != "" {
+		t.Errorf("proc 1: joined %v on %q, want not yet", g.Joined, g.Machine)
+	}
+	if g := got[ids[2]]; g.Joined != nil || g.Machine != "" {
+		t.Errorf("proc 2 is idle: joined %v on %q, want nothing said", g.Joined, g.Machine)
 	}
 }
 

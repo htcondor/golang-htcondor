@@ -596,18 +596,19 @@ allocation, and annexes -- nodes of those clusters, started as batch jobs in the
 that join this access point and run only the user's own jobs until they are idle for a while
 or their hours are up. Each node is charged to the user's allocation while it runs.
 
-What the page shows, and the page context reports:
+What the page shows, and the page context reports, in three panels:
   - Clusters: the user's own clusters (served by a site agent the user runs on the cluster's
     login node) and TACC's clusters (Stampede3, Vista; through the user's TACC account). Each
     is ready or says what is missing: an agent not seen recently (start it again on the login
     node), partitions not reported yet, or a TACC account not connected (the Connect link).
-  - Add a cluster: the one-line install to run on a login node. The agent prints a code; the
-    user approves it on this page and names the cluster.
+    Under it, Add a cluster: the one-line install to run on a login node. The agent prints a
+    link; opening it shows a separate approval page where the user approves the agent and
+    names the cluster, then returns here.
   - Launch: cluster, queue, nodes, hours per node, cores per node, allocation and annex name,
     checked against the queue's limits before anything is sent.
   - Your annexes: each node's job id, annex name, cluster, queue, state in words, and the
-    error of a failed one, with a Remove button.
-  - Test: a one-core test job that only the chosen annex can run; its output when it ends.
+    error of a failed one, with a Remove button. Under it, Test an annex: a one-core test job
+    that only the chosen annex can run; its output when it ends.
 
 A job runs on an annex when it fits a node there; +TargetAnnexName = "<annex name>" in the
 submit file keeps it there, and a node runs only jobs of its Arch (Vista's are aarch64).

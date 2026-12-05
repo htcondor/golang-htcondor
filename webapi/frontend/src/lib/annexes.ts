@@ -15,6 +15,7 @@ import type {
   AnnexLimits,
   AnnexQueue,
   AnnexTestJob,
+  SiteEnrollmentResult,
 } from './api';
 import { ApiError } from './api';
 import { timeAgo } from './usage';
@@ -23,10 +24,36 @@ import { timeAgo } from './usage';
 export const ANNEX_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 export const PROJECT_RE = /^[A-Za-z0-9._-]{0,64}$/;
 export const CLUSTER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+// annex.ValidTarballURL: an http(s) URL of characters the glidein's
+// arguments can carry.
+export const TARBALL_URL_RE = /^https?:\/\/[A-Za-z0-9._~:/?#@!&()*+,;=%-]+$/;
 // A device code as an agent prints it: letters and digits, perhaps with
 // a dash. The server's format is configurable, so this only keeps out
 // what cannot be one.
 export const USER_CODE_RE = /^[A-Z0-9-]{4,32}$/;
+
+// An agent's approval ends back on /annexes, which says what happened:
+// approvalNoticeQuery is the query /annexes/approve sends it there with,
+// approvalNotice the sentence /annexes reads back from it. A name that
+// is not a cluster name says nothing, so a made-up link cannot put
+// arbitrary words on the page.
+export function approvalNoticeQuery(r: SiteEnrollmentResult): string {
+  if (!r.approved || !r.cluster) return 'denied=1';
+  const q = new URLSearchParams({ added: r.cluster });
+  if (r.replaced) q.set('replaced', '1');
+  return q.toString();
+}
+
+export function approvalNotice(params: URLSearchParams | null): { ok: boolean; text: string } | null {
+  if (!params) return null;
+  if (params.get('denied')) return { ok: false, text: 'Denied: the agent was not signed in.' };
+  const cluster = params.get('added') ?? '';
+  if (!CLUSTER_NAME_RE.test(cluster)) return null;
+  return {
+    ok: true,
+    text: `Cluster ${cluster} added${params.get('replaced') ? ', replacing its previous agent' : ''}. Its partitions appear below once the agent reports them.`,
+  };
+}
 
 // The server's defaults (annex.DefaultHours and friends).
 export const DEFAULT_NODES = 1;
@@ -109,6 +136,9 @@ export interface LaunchForm {
   idleMinutes: string;
   project: string;
   annexName: string;
+  // An HTCondor tarball to run instead of the release's; "" for the
+  // release's.
+  tarballURL: string;
   requireTarget: boolean;
 }
 
@@ -167,6 +197,7 @@ export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
     idleMinutes: String(DEFAULT_IDLE_MINUTES),
     project: c.default_account ?? '',
     annexName: c.default_annex_name,
+    tarballURL: '',
     requireTarget: false,
   };
 }
@@ -283,6 +314,11 @@ export function validateLaunch(
     errors.project = `${c.title} lists no allocation ${project} for you.`;
   }
 
+  const tarballURL = form.tarballURL.trim();
+  if (tarballURL && !TARBALL_URL_RE.test(tarballURL)) {
+    errors.tarballURL = 'HTCondor tarball: an http:// or https:// URL, with no spaces or quotes.';
+  }
+
   if (Object.keys(errors).length > 0) return { errors };
   const request: AnnexLaunchRequest = {
     cluster: c.id,
@@ -296,6 +332,7 @@ export function validateLaunch(
   if (cores !== undefined) request.cores = cores;
   if (gpus) request.gpus = gpus;
   if (project) request.project = project;
+  if (tarballURL) request.tarball_url = tarballURL;
   if (form.requireTarget) request.require_target = true;
   return { errors, request };
 }
@@ -390,7 +427,7 @@ export function annexesChatContext({
       );
     }
   }
-  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n}`);
+  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n.text}`);
   if (!glideins) {
     lines.push('Annexes: still loading.');
   } else if (glideins.length === 0) {
@@ -400,7 +437,8 @@ export function annexesChatContext({
     for (const g of glideins.slice(0, 30)) {
       lines.push(
         `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +
-          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : ''),
+          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : '') +
+          (g.joined === undefined ? '' : g.joined ? ` Joined${g.machine ? ` as ${g.machine}` : ''}.` : ' Not joined yet.'),
       );
     }
   }

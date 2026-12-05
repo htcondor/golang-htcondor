@@ -71,6 +71,17 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(validateLaunch({ ...form, idleMinutes: '1441' }, anvil, limits).errors.idleMinutes).toMatch(/1 to 1440/);
   });
 
+  it('sends an HTCondor tarball only when one is given, and only an http(s) URL', () => {
+    const form = formFor(anvil, limits);
+    expect(validateLaunch(form, anvil, limits).request?.tarball_url).toBeUndefined();
+    expect(
+      validateLaunch({ ...form, tarballURL: ' https://example.org/condor.tar.gz ' }, anvil, limits).request?.tarball_url,
+    ).toBe('https://example.org/condor.tar.gz');
+    for (const bad of ['ftp://example.org/c.tgz', 'https://example.org/a b.tgz', "https://example.org/'x"]) {
+      expect(validateLaunch({ ...form, tarballURL: bad }, anvil, limits).errors.tarballURL).toBeDefined();
+    }
+  });
+
   it('refuses a queue that is not up, and a cluster that is not ready', () => {
     const down: AnnexCluster = {
       ...anvil,

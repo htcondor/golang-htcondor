@@ -64,6 +64,9 @@ const (
 	MarkerName    = "SiteAnnexName"
 	MarkerCluster = "SiteAnnexCluster"
 	MarkerKind    = "SiteAnnexKind"
+	// MarkerRequestID is the launch's request id; each node's slots
+	// carry NodeRequestID of it as their hpc_annex_request_id.
+	MarkerRequestID = "SiteAnnexRequestId"
 	// TestMarker is set on a test job.
 	TestMarker = "SiteAnnexTest"
 
@@ -447,6 +450,12 @@ func (l *Launch) Validate() error {
 // quotes group it. Every value was shape-checked, so none holds a quote.
 func arg(v string) string { return "'" + v + "'" }
 
+// NodeRequestID is the hpc_annex_request_id of the slots of proc proc
+// of the launch whose request id is requestID.
+func NodeRequestID(requestID string, proc int64) string {
+	return requestID + "." + strconv.FormatInt(proc, 10)
+}
+
 // adString is a ClassAd string literal.
 func adString(v string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) + `"`
@@ -463,7 +472,9 @@ func (l *Launch) Arguments() []string {
 		"--owner", arg(l.Owner),
 		"--token", TokenFile,
 		"--annex-name", arg(l.AnnexName),
-		"--request-id", arg(l.RequestID),
+		// One request id per node: the job's own proc, so a slot in the
+		// pool names the glidein job it came from (NodeRequestID).
+		"--request-id", arg(l.RequestID + ".$(Process)"),
 		"--idle", strconv.Itoa(l.IdleMinutes * 60),
 		"--lifetime", strconv.Itoa(l.Hours * 3600),
 	}
@@ -543,6 +554,7 @@ func (l *Launch) SubmitFile() (string, error) {
 		"+"+MarkerName+" = "+adString(l.AnnexName),
 		"+"+MarkerCluster+" = "+adString(l.ClusterID),
 		"+"+MarkerKind+" = "+adString(l.Kind),
+		"+"+MarkerRequestID+" = "+adString(l.RequestID),
 		"queue "+strconv.Itoa(l.Nodes),
 		"",
 	)
