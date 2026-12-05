@@ -44,6 +44,22 @@ func TestEmbedded_SubmitSyntaxHasTransferInputFiles(t *testing.T) {
 	if !strings.Contains(strings.ToLower(hits[0].MatchedLine), "transfer_input_files") {
 		t.Errorf("matched line wrong: %q", hits[0].MatchedLine)
 	}
+	if hits[0].Source != "submit/htcondor-jdl.rst" {
+		t.Errorf("transfer_input_files found in %q, want submit/htcondor-jdl.rst", hits[0].Source)
+	}
+}
+
+func TestEmbedded_SubmitSyntaxHasCommandLineFlags(t *testing.T) {
+	hits, err := Search(SearchOptions{Query: "-batch-name", Pages: []Page{PageSubmitSyntax}, ContextLines: 0, MaxResults: 5})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	for _, h := range hits {
+		if h.Source == "submit/condor_submit.rst" {
+			return
+		}
+	}
+	t.Fatalf("expected -batch-name in submit/condor_submit.rst, got %+v", hits)
 }
 
 func TestEmbedded_ConfigVariablesHasCollectorHost(t *testing.T) {

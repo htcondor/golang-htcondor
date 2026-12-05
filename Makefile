@@ -61,10 +61,16 @@ stage-condor-docs: ## Stage curated HTCondor RST docs into $(CONDOR_DOCS_DST) fo
 	fi
 	@echo "Staging HTCondor docs from $(CONDOR_DOCS_SRC) -> $(CONDOR_DOCS_DST)..."
 	@rm -rf $(CONDOR_DOCS_DST)
-	@mkdir -p $(CONDOR_DOCS_DST)/config
+	@mkdir -p $(CONDOR_DOCS_DST)/config $(CONDOR_DOCS_DST)/submit
 	@cp $(CONDOR_DOCS_SRC)/classad-attributes/job-classad-attributes.rst $(CONDOR_DOCS_DST)/job-attributes.rst
 	@cp $(CONDOR_DOCS_SRC)/classad-attributes/machine-classad-attributes.rst $(CONDOR_DOCS_DST)/machine-attributes.rst
-	@cp $(CONDOR_DOCS_SRC)/man-pages/condor_submit.rst $(CONDOR_DOCS_DST)/condor-submit.rst
+	@# The submit commands live in htcondor-jdl.rst; condor_submit.rst has
+	@# only the command-line flags. Refs older than that split have no
+	@# htcondor-jdl.rst and keep the commands in condor_submit.rst.
+	@cp $(CONDOR_DOCS_SRC)/man-pages/condor_submit.rst $(CONDOR_DOCS_DST)/submit/condor_submit.rst
+	@if [ -f $(CONDOR_DOCS_SRC)/man-pages/htcondor-jdl.rst ]; then \
+		cp $(CONDOR_DOCS_SRC)/man-pages/htcondor-jdl.rst $(CONDOR_DOCS_DST)/submit/htcondor-jdl.rst; \
+	fi
 	@# Skip configuration-macros.rst itself — the upstream "all" page is
 	@# a Sphinx-time aggregation of generated content and is empty in
 	@# the source tree. The per-subsystem files under

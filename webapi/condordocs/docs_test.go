@@ -35,9 +35,16 @@ func fakeDocs() fstest.MapFS {
 			"Memory",
 			"  Memory in MB visible to the slot.",
 		}, "\n"))},
-		"condor-submit.rst": &fstest.MapFile{Data: []byte(strings.Join([]string{
+		"submit/condor_submit.rst": &fstest.MapFile{Data: []byte(strings.Join([]string{
 			"condor_submit",
 			"=============",
+			"",
+			"-batch-name name",
+			"  Label the jobs for condor_q.",
+		}, "\n"))},
+		"submit/htcondor-jdl.rst": &fstest.MapFile{Data: []byte(strings.Join([]string{
+			"htcondor-jdl",
+			"============",
 			"",
 			"executable",
 			"  The program to run.",
