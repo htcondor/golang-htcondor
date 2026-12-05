@@ -88,7 +88,7 @@ func agentLaunch() Launch {
 		Queue: "shared", Project: "abc123", Nodes: 2, Hours: 6, IdleMinutes: 15,
 		Cores: 64, MemoryMB: 256000, GlideinCPUs: 64, GlideinMemoryMB: 230400,
 		AnnexName: "anvil-alice", RequestID: "annex-1x2y", TarballURL: "https://example.org/condor.tar.gz",
-		Schedd: "ap.example.edu", Owner: "alice",
+		Schedd: "ap.example.edu", Owner: "alice", SiteServer: "https://ap.example.edu",
 		CollectorHost: "cm.example.edu:9618, ap.example.edu:9618?sock=ap_collector",
 	}
 }
@@ -119,7 +119,7 @@ func TestAgentGlideinJobAd(t *testing.T) {
 	}
 	ad := ads[1]
 	for name, want := range map[string]string{
-		"GridResource": "batch site", "remote_SiteCluster": "anvil", "BatchQueue": "shared",
+		"GridResource": "batch site", "remote_SiteCluster": "anvil", "remote_SiteServer": "https://ap.example.edu", "BatchQueue": "shared",
 		"BatchProject": "abc123", "TransferInput": "idtoken",
 		"TransferOutput": "glidein-logs.tar.gz", "Out": "glidein.out", "Err": "glidein.err",
 		"JobBatchName": "anvil-alice", "SiteAnnexName": "anvil-alice", "SiteAnnexCluster": "agent:anvil",
@@ -161,6 +161,14 @@ func TestAgentGlideinJobAd(t *testing.T) {
 	if _, ok := args["--require-target"]; ok {
 		t.Error("--require-target without being asked")
 	}
+	l.SiteServer = ""
+	if submit, err := l.SubmitFile(); err != nil || strings.Contains(submit, "SiteServer") {
+		t.Errorf("no server URL: %v\n%s", err, submit)
+	}
+	l.SiteServer = "https://ap_1.example.edu:8443/htc"
+	if submit, err := l.SubmitFile(); err != nil || !strings.Contains(submit, `+remote_SiteServer = "https://ap_1.example.edu:8443/htc"`) {
+		t.Errorf("a host with _: %v\n%s", err, submit)
+	}
 }
 
 // The Tapis glidein is the TACC Annex site app's: batch tapis with the
@@ -192,7 +200,7 @@ func TestTapisGlideinJobAd(t *testing.T) {
 			t.Errorf("%s = %d, want %d", name, got, want)
 		}
 	}
-	for _, name := range []string{"remote_SiteCluster", "BatchProject"} {
+	for _, name := range []string{"remote_SiteCluster", "remote_SiteServer", "BatchProject"} {
 		if _, ok := ad.Lookup(name); ok {
 			t.Errorf("a Tapis glidein without a project has %s", name)
 		}
@@ -223,6 +231,10 @@ func TestLaunchRefusesBadValues(t *testing.T) {
 		"no hours":           func(l *Launch) { l.Hours = 0 },
 		"bad tarball":        func(l *Launch) { l.TarballURL = "file:///etc/passwd" },
 		"bad owner":          func(l *Launch) { l.Owner = "al ice" },
+		"quote in server":    func(l *Launch) { l.SiteServer = `https://ap.example.edu/"x` },
+		"space in server":    func(l *Launch) { l.SiteServer = "https://ap.example.edu/a b" },
+		"macro in server":    func(l *Launch) { l.SiteServer = "https://$(Foo)" },
+		"server not a URL":   func(l *Launch) { l.SiteServer = "ap.example.edu" },
 		"bad tenant":         func(l *Launch) { *l = tapisLaunch(); l.TapisTenant = "http://tacc.tapis.io" },
 		"bad service":        func(l *Launch) { *l = tapisLaunch(); l.CreddService = `x"` },
 	} {

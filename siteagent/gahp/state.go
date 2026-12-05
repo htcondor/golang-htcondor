@@ -41,6 +41,8 @@ type recordInput struct {
 
 // jobRecord is what the GAHP keeps of one remote job.
 type jobRecord struct {
+	// Server is the API server's host[:port], as in the job's id.
+	Server     string `json:"server,omitempty"`
 	Cluster    string `json:"cluster"`
 	Key        string `json:"key"`
 	SubmitHash string `json:"submit_hash"`
@@ -78,21 +80,31 @@ type jobRecord struct {
 	// Final is the last status the job reported once it ended, for
 	// when the server has forgotten it.
 	Final *siteagent.StatusAd `json:"final,omitempty"`
+
+	// legacy is set on a record read from where records were kept
+	// before they named their server; saving it moves it.
+	legacy bool
 }
 
-func (r *jobRecord) id() string { return siteagent.JobID(r.Cluster, r.Key) }
+func (r *jobRecord) id() string { return siteagent.GridJobID(r.Server, r.Cluster, r.Key) }
 
 // spec is the record's view of the job's outputs.
 func (r *jobRecord) spec() *Spec {
 	return &Spec{Iwd: r.Iwd, Outputs: r.Outputs, Remaps: r.Remaps}
 }
 
-// recordStore keeps records in <dir>/jobs/<cluster>/<key>.json.
+// recordStore keeps records in <dir>/records/<server>/<cluster>/<key>.json.
+// A record from before records named their server is in
+// <dir>/jobs/<cluster>/<key>.json, and is the first server's.
 type recordStore struct {
 	dir string
 }
 
-func (s *recordStore) path(cluster, key string) string {
+func (s *recordStore) path(server, cluster, key string) string {
+	return filepath.Join(s.dir, "records", server, cluster, key+".json")
+}
+
+func (s *recordStore) legacyPath(cluster, key string) string {
 	return filepath.Join(s.dir, "jobs", cluster, key+".json")
 }
 
@@ -102,30 +114,76 @@ func (s *recordStore) save(r *jobRecord) error {
 	if err != nil {
 		return err
 	}
-	p := s.path(r.Cluster, r.Key)
+	p := s.path(r.Server, r.Cluster, r.Key)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(p, raw, 0o600)
+	if err := writeFileAtomic(p, raw, 0o600); err != nil {
+		return err
+	}
+	if r.legacy {
+		r.legacy = false
+		if err := os.Remove(s.legacyPath(r.Cluster, r.Key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // loadAll reads every record, removing those not updated since
-// pruneBefore.
-func (s *recordStore) loadAll(pruneBefore time.Time) (map[string]*jobRecord, []error) {
+// pruneBefore. A legacy record becomes defaultServer's.
+func (s *recordStore) loadAll(pruneBefore time.Time, defaultServer string) (map[string]*jobRecord, []error) {
 	out := map[string]*jobRecord{}
 	var errs []error
-	clusters, err := os.ReadDir(filepath.Join(s.dir, "jobs"))
+	servers, err := os.ReadDir(filepath.Join(s.dir, "records"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	for _, sv := range servers {
+		if sv.IsDir() && siteagent.ValidServerHost(sv.Name()) {
+			errs = append(errs, s.loadDir(filepath.Join(s.dir, "records", sv.Name()), sv.Name(), pruneBefore, out)...)
+		}
+	}
+	errs = append(errs, s.loadDir(filepath.Join(s.dir, "jobs"), "", pruneBefore, out)...)
+	if defaultServer != "" {
+		var legacy []*jobRecord
+		for id, r := range out {
+			if r.legacy {
+				delete(out, id)
+				legacy = append(legacy, r)
+			}
+		}
+		for _, r := range legacy {
+			r.Server = defaultServer
+			if _, moved := out[r.id()]; moved {
+				// Saved since: the copy in records/ is the record.
+				if err := os.Remove(s.legacyPath(r.Cluster, r.Key)); err != nil {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			out[r.id()] = r
+		}
+	}
+	return out, errs
+}
+
+// loadDir reads the records in dir/<cluster>/<key>.json, those of
+// server, or legacy ones when server is empty, into out.
+func (s *recordStore) loadDir(dir, server string, pruneBefore time.Time, out map[string]*jobRecord) []error {
+	var errs []error
+	clusters, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
-		return out, errs
+		return errs
 	}
 	for _, c := range clusters {
 		if !c.IsDir() || !siteagent.ValidClusterName(c.Name()) {
 			continue
 		}
-		files, err := os.ReadDir(filepath.Join(s.dir, "jobs", c.Name()))
+		files, err := os.ReadDir(filepath.Join(dir, c.Name()))
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -135,14 +193,14 @@ func (s *recordStore) loadAll(pruneBefore time.Time) (map[string]*jobRecord, []e
 			if !ok || !siteagent.ValidJobKey(key) {
 				continue
 			}
-			p := filepath.Join(s.dir, "jobs", c.Name(), f.Name())
+			p := filepath.Join(dir, c.Name(), f.Name())
 			raw, err := os.ReadFile(p) //nolint:gosec // the GAHP's own state directory
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
 			var r jobRecord
-			if err := json.Unmarshal(raw, &r); err != nil || r.Cluster != c.Name() || r.Key != key {
+			if err := json.Unmarshal(raw, &r); err != nil || r.Cluster != c.Name() || r.Key != key || r.Server != server {
 				errs = append(errs, fmt.Errorf("%s: not a job record", p))
 				continue
 			}
@@ -150,10 +208,11 @@ func (s *recordStore) loadAll(pruneBefore time.Time) (map[string]*jobRecord, []e
 				_ = os.Remove(p)
 				continue
 			}
+			r.legacy = server == ""
 			out[r.id()] = &r
 		}
 	}
-	return out, errs
+	return errs
 }
 
 // jobKey is the remote job key of a submit: the SubmitKey hash for the

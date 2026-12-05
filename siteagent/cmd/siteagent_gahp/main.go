@@ -18,13 +18,17 @@
 // stdin and stdout:
 //
 //	# condor_config
-//	SITE_GAHP = /usr/libexec/condor/siteagent_gahp
-//	SITE_GAHP_SERVER_URL = https://ap.example.edu
+//	SITE_GAHP         = /usr/libexec/condor/siteagent_gahp
+//	SITE_GAHP_SERVERS = https://ap.example.edu
 //
 //	# submit file
 //	universe            = grid
 //	grid_resource       = batch site
+//	+remote_SiteServer  = "https://ap.example.edu"
 //	+remote_SiteCluster = "anvil"
+//
+// SITE_GAHP_SERVERS lists the API servers a job may name in SiteServer;
+// a job that names none goes to the first.
 //
 // Each setting is read, in order of precedence, from a command-line
 // flag, an environment variable of the same name, or the HTCondor
@@ -116,24 +120,24 @@ func (s *settings) seconds(name string, def time.Duration) time.Duration {
 }
 
 // knobs are the settings, each also a flag named for it without the
-// prefix (SITE_GAHP_SERVER_URL is -server-url).
+// prefix (SITE_GAHP_STATE_DIR is -state-dir).
 var knobs = []struct{ name, help string }{
-	{"SITE_GAHP_SERVER_URL", "the HTCondor API server, e.g. https://ap.example.edu"},
+	{"SITE_GAHP_SERVERS", "the HTCondor API servers a job may name, separated by commas or spaces, the first the default; e.g. https://ap.example.edu"},
 	{"SITE_GAHP_STATE_DIR", "job records and the input digest cache (default ~/.siteagent_gahp)"},
 	{"SITE_GAHP_LOG", "log file (default: stderr, which the gridmanager copies into its log)"},
 	{"SITE_GAHP_LOG_LEVEL", "debug, info, warn or error (default warn on stderr, info to a file)"},
 	{"SITE_GAHP_STATUS_CACHE_TTL", "seconds a job's status is reused before one bulk query refreshes every job's (default 30; negative: query each job)"},
 	{"SITE_GAHP_SUBMIT_WAIT", "seconds a submit waits for the agent's verdict (default 60, at most 60)"},
 	{"SITE_GAHP_MAX_TRANSFERS", "inputs sent and outputs fetched at once (default 4)"},
-	{"SITE_GAHP_MAX_REQUESTS_PER_SECOND", "requests per second to the server (default 10; 0: unlimited)"},
-	{"SITE_GAHP_MAX_REQUESTS_IN_FLIGHT", "concurrent requests to the server (default 32; 0: unlimited)"},
+	{"SITE_GAHP_MAX_REQUESTS_PER_SECOND", "requests per second to the servers, together (default 10; 0: unlimited)"},
+	{"SITE_GAHP_MAX_REQUESTS_IN_FLIGHT", "concurrent requests to the servers, together (default 32; 0: unlimited)"},
 	{"SITE_GAHP_TOKEN_LIFETIME", "seconds the IDTOKEN fetched from the schedd lasts (default 3600)"},
 	{"SITE_GAHP_TOKEN_AUTHZ", "authorization levels the IDTOKEN is limited to, e.g. READ,WRITE (default: none, as condor_token_fetch)"},
 	{"SITE_GAHP_USE_CREDD", "read the token from the job owner's credd entry instead of fetching one from the schedd"},
 	{"SITE_GAHP_CREDD_SERVICE", "credd service name of that token (default " + gahp.DefaultCreddService + ")"},
 	{"SITE_GAHP_CREDD_HANDLE", "credd handle of that token (default none)"},
 	{"SITE_GAHP_TOKEN_FILE", "read the token from this file instead"},
-	{"SITE_GAHP_CA_FILE", "PEM certificates to trust for the server, besides the system's"},
+	{"SITE_GAHP_CA_FILE", "PEM certificates to trust for the servers, besides the system's"},
 }
 
 func main() {
@@ -179,14 +183,14 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		MaxTransfers: s.integer("SITE_GAHP_MAX_TRANSFERS", gahp.DefaultMaxTransfers),
 		FileMode:     0o666 &^ currentUmask(),
 	}
-	client, err := newClient(s, log)
+	servers, err := newClients(s, log)
 	if err != nil {
 		// Not fatal: every submit fails with it, and the job is held
 		// saying what to fix.
 		log.Error("not set up", "err", err)
 		bcfg.Unavailable = err
 	}
-	bcfg.Client = client
+	bcfg.Servers = servers
 	if s.condor != nil {
 		bcfg.Usage = &gahp.ScheddUsage{Config: s.condor}
 	}
@@ -216,25 +220,40 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		StatusCacheTTL: s.seconds("SITE_GAHP_STATUS_CACHE_TTL", blah.DefaultStatusCacheTTL)})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	log.Info("siteagent_gahp starting", "version", version, "server", s.get("SITE_GAHP_SERVER_URL"), "pid", os.Getpid())
+	log.Info("siteagent_gahp starting", "version", version, "servers", s.get("SITE_GAHP_SERVERS"), "pid", os.Getpid())
 	err = srv.Serve(ctx, in, out)
 	log.Info("siteagent_gahp exiting", "reason", err)
 	return err
 }
 
-// newClient builds the client for the server with the configured
-// credential.
-func newClient(s *settings, log *slog.Logger) (*siteagent.UserClient, error) {
-	raw := strings.TrimSpace(s.get("SITE_GAHP_SERVER_URL"))
+// serverURLs reads SITE_GAHP_SERVERS, normalized.
+func serverURLs(s *settings) ([]string, error) {
+	raw := strings.TrimSpace(s.get("SITE_GAHP_SERVERS"))
 	if raw == "" {
-		return nil, errors.New("SITE_GAHP_SERVER_URL is not set; the HTCondor administrator sets it to the API server's URL")
+		if strings.TrimSpace(s.get("SITE_GAHP_SERVER_URL")) != "" {
+			return nil, errors.New("SITE_GAHP_SERVER_URL is replaced by SITE_GAHP_SERVERS, the list of API servers jobs may name; " +
+				"the HTCondor administrator sets SITE_GAHP_SERVERS instead")
+		}
+		return nil, errors.New("SITE_GAHP_SERVERS is not set; the HTCondor administrator sets it to the API servers' URLs")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, fmt.Errorf("SITE_GAHP_SERVER_URL %q is not an http(s) URL", raw)
+	urls, err := gahp.ParseServers(raw)
+	if err != nil {
+		return nil, fmt.Errorf("SITE_GAHP_SERVERS: %w", err)
 	}
-	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		log.Warn("SITE_GAHP_SERVER_URL is not https: the credential goes to the server unencrypted", "url", raw)
+	return urls, nil
+}
+
+// newClients builds a client for each server, all with the configured
+// credential and one rate limit.
+func newClients(s *settings, log *slog.Logger) ([]*siteagent.UserClient, error) {
+	urls, err := serverURLs(s)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range urls {
+		if strings.HasPrefix(u, "http://") && !isLoopback(hostOnly(u)) {
+			log.Warn("a server in SITE_GAHP_SERVERS is not https: the credential goes to it unencrypted", "url", u)
+		}
 	}
 	tokens, err := tokenSource(s, log)
 	if err != nil {
@@ -261,9 +280,21 @@ func newClient(s *settings, log *slog.Logger) (*siteagent.UserClient, error) {
 		Logger:            log,
 	})
 	hc := gahp.NewHTTPClient(limited, tokens)
-	c := siteagent.NewUserClient(raw, hc, nil)
-	c.UserAgent = "siteagent_gahp/" + version
-	return c, nil
+	clients := make([]*siteagent.UserClient, len(urls))
+	for i, u := range urls {
+		clients[i] = siteagent.NewUserClient(u, hc, nil)
+		clients[i].UserAgent = "siteagent_gahp/" + version
+	}
+	return clients, nil
+}
+
+// hostOnly is a normalized URL's host, without its port.
+func hostOnly(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	return p.Hostname()
 }
 
 // tokenSource is the configured credential: a file, the credd, or (by

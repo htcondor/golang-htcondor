@@ -37,6 +37,7 @@ account and platform the agent reported, so you can tell it is yours.
 ```
 universe              = grid
 grid_resource         = batch site
++remote_SiteServer    = "https://ap.example.edu"
 +remote_SiteCluster   = "anvil"
 +remote_RequestCpus   = 4
 executable            = analyze.sh
@@ -54,6 +55,7 @@ queue
 
 | Submit command | On the cluster |
 |---|---|
+| `+remote_SiteServer` | The API server the cluster's agent is enrolled with: the address in its install line. Without it, the access point's first site server. |
 | `+remote_SiteCluster` | Which of your clusters. Required. |
 | `+remote_RequestCpus` | Cores for the job, on one node (`--cpus-per-task`). `request_cpus` does not reach the cluster: HTCondor does not pass it to a batch GAHP. |
 | `request_memory` | MB of memory (`--mem`). |
@@ -102,8 +104,9 @@ directory, and only then does the job complete. The job's ad gets:
   `MemoryUsage` is set. The schedd rounds both; `ResidentSetSize_RAW`
   holds the exact value.
 
-`GridJobId` is `batch site <sandbox> site/<cluster>/<key>`; the key names
-the job's directory on the cluster.
+`GridJobId` is `batch site <sandbox> site/<server>/<cluster>/<key>`:
+`<server>` is the API server's host and port, and the key names the
+job's directory on the cluster.
 
 ## Holds
 
@@ -117,6 +120,7 @@ the job's directory on the cluster.
 | any | `Cluster "anvil" refused the job:` | Slurm or the agent refused the submit: a partition, account or limit it does not accept. The rest is Slurm's message. |
 | any | `Creating the job on cluster "anvil": server answered 404: You have no cluster named "anvil"` | No cluster of yours has that name. |
 | any | `The job does not say which cluster to run on` | `+remote_SiteCluster` is missing. |
+| any | `SiteServer "..." is not one of this access point's site servers` | `+remote_SiteServer` names a server the access point does not list. The message lists the ones it does. |
 | any | `Input ... is outside the job's directory`, `output ... is outside the job's directory` | See Files above. |
 | any | `Job removed from batch queue manually` | Someone ran `scancel` on the batch job at the site. |
 | any | `The site GAHP is not set up` | The access point is missing a setting; tell its administrators. |

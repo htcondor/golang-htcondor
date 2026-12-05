@@ -98,6 +98,27 @@ func TestJobIDs(t *testing.T) {
 			t.Errorf("ParseJobID(%q) accepted", bad)
 		}
 	}
+	if id := GridJobID("ap.example.org:8443", "anvil", "abcdefgh-123"); id != "site/ap.example.org:8443/anvil/abcdefgh-123" {
+		t.Fatalf("GridJobID = %s", id)
+	}
+	for id, want := range map[string][3]string{
+		"site/ap.example.org:8443/anvil/abcdefgh-123": {"ap.example.org:8443", "anvil", "abcdefgh-123"},
+		"site/[::1]:8080/anvil/abcdefgh-123":          {"[::1]:8080", "anvil", "abcdefgh-123"},
+		// Submitted before ids named the server.
+		"site/anvil/abcdefgh-123": {"", "anvil", "abcdefgh-123"},
+	} {
+		s, c, k, ok := ParseGridJobID(id)
+		if !ok || [3]string{s, c, k} != want {
+			t.Errorf("ParseGridJobID(%q) = %q %q %q %v", id, s, c, k, ok)
+		}
+	}
+	for _, bad := range []string{"site/AP.example.org/anvil/abcdefgh", "site//anvil/abcdefgh", "site/ap/anvil/short",
+		"site/ap/x/anvil/abcdefgh", "batch/ap/anvil/abcdefgh", "site/a p/anvil/abcdefgh", "site/ap/anvil/abcdefgh/",
+		"site/../anvil/abcdefgh", "site/./anvil/abcdefgh", "site/:::/anvil/abcdefgh", "site/..:8080/anvil/abcdefgh"} {
+		if _, _, _, ok := ParseGridJobID(bad); ok {
+			t.Errorf("ParseGridJobID(%q) accepted", bad)
+		}
+	}
 	if JobPath("anvil", "abcdefgh") != "/api/v1/clusters/anvil/jobs/abcdefgh" {
 		t.Fatalf("JobPath = %s", JobPath("anvil", "abcdefgh"))
 	}

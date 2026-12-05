@@ -117,19 +117,20 @@ const (
 // Shapes of every value that goes into a submit file or the glidein's
 // arguments: none can carry a quote, a space, a newline or a $ macro.
 var (
-	annexNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	projectPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
-	queuePattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	tarballPattern   = regexp.MustCompile(`^(https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+)?$`)
-	scheddPattern    = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,255}$`)
-	poolPattern      = regexp.MustCompile(`^[\[\]A-Za-z0-9._:<>?&=,-]+$`)
-	ownerPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	servicePattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-	tenantPattern    = regexp.MustCompile(`^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
-	systemPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	archPattern      = regexp.MustCompile(`^[A-Za-z0-9_]{0,32}$`)
-	clusterPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	annexNamePattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	projectPattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
+	queuePattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	tarballPattern    = regexp.MustCompile(`^(https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+)?$`)
+	scheddPattern     = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,255}$`)
+	poolPattern       = regexp.MustCompile(`^[\[\]A-Za-z0-9._:<>?&=,-]+$`)
+	ownerPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	servicePattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	tenantPattern     = regexp.MustCompile(`^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+	systemPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	requestIDPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	archPattern       = regexp.MustCompile(`^[A-Za-z0-9_]{0,32}$`)
+	clusterPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	siteServerPattern = regexp.MustCompile(`^(https?://[A-Za-z0-9._\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
 )
 
 // ValidAnnexName reports whether name can name an annex.
@@ -400,6 +401,9 @@ type Launch struct {
 	CollectorHost string
 	// Owner is the job owner the glidein runs jobs for.
 	Owner string
+	// SiteServer is this server's public base URL, which an agent
+	// glidein names as its SiteServer; empty names none.
+	SiteServer string
 
 	// Tapis only: the tenant, the credd service the token is in, the
 	// public system to copy, and the $SCRATCH to make the user's system
@@ -437,6 +441,7 @@ func (l *Launch) Validate() error {
 		{poolPattern.MatchString(pool), "collector " + strconv.Quote(pool)},
 		{ccb == "" || poolPattern.MatchString(ccb), "CCB " + strconv.Quote(ccb)},
 		{ownerPattern.MatchString(l.Owner), "owner " + strconv.Quote(l.Owner)},
+		{siteServerPattern.MatchString(l.SiteServer), "server URL " + strconv.Quote(l.SiteServer)},
 	}
 	if l.Kind == KindTapis {
 		checks = append(checks,
@@ -520,7 +525,11 @@ func (l *Launch) SubmitFile() (string, error) {
 	if l.Kind == KindTapis {
 		lines = append(lines, "grid_resource = batch tapis")
 	} else {
-		lines = append(lines, "grid_resource = batch site", "+remote_SiteCluster = "+adString(l.Cluster))
+		lines = append(lines, "grid_resource = batch site")
+		if l.SiteServer != "" {
+			lines = append(lines, "+remote_SiteServer = "+adString(l.SiteServer))
+		}
+		lines = append(lines, "+remote_SiteCluster = "+adString(l.Cluster))
 	}
 	lines = append(lines,
 		"executable = "+ExecutableName,
