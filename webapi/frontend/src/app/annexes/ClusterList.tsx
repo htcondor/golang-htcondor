@@ -55,14 +55,14 @@ export function ClusterList({
         </ul>
       )}
 
-      {/* Why a kind of cluster is missing, when the server says. Not the
-          one that site agents are off: it names a setting, and means
-          nothing to someone who was never offered one. */}
+      {/* Why a kind of cluster is missing, when the server says. Not that
+          site agents are off: the text names a setting, and means nothing
+          to someone who was never offered one. */}
       {(data?.notes ?? [])
-        .filter((n) => !/site agents/i.test(n))
+        .filter((n) => n.code !== 'site_agents_off')
         .map((n) => (
-          <p key={n} className="text-xs text-gray-500">
-            {n}
+          <p key={n.code} className="text-xs text-gray-500">
+            {n.text}
           </p>
         ))}
     </div>

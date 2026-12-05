@@ -134,6 +134,19 @@ describe('the clusters', () => {
     expect(screen.queryByRole('heading', { name: 'Add a cluster' })).not.toBeInTheDocument();
   });
 
+  it('shows why a kind of cluster is missing, but not that site agents are off', async () => {
+    m.clusters.mockResolvedValue({
+      ...annexClustersFixture(NOW),
+      notes: [
+        { code: 'site_agents_off', text: 'Your own clusters need site agents (HTTP_API_SITE_AGENT).' },
+        { code: 'no_tapis_connector', text: 'This access point has no Tapis connector open to you.' },
+      ],
+    });
+    await renderPage();
+    expect(await screen.findByText('This access point has no Tapis connector open to you.')).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP_API_SITE_AGENT/)).not.toBeInTheDocument();
+  });
+
   it('tells the assistant what it shows', async () => {
     await renderPage();
     await screen.findByTestId('cluster-agent:anvil');

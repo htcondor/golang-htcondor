@@ -374,7 +374,7 @@ export function annexesChatContext({
       );
     }
   }
-  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n}`);
+  for (const n of clusters?.notes ?? []) lines.push(`Note: ${n.text}`);
   if (!glideins) {
     lines.push('Annexes: still loading.');
   } else if (glideins.length === 0) {
