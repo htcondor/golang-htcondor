@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -483,5 +484,43 @@ func TestServeSelfUpdateNewest(t *testing.T) {
 	}
 	if h := holder(newer); h != "" && re.Sessions[b] != h {
 		t.Fatalf("b's session %q, held %q", re.Sessions[b], holder(newer))
+	}
+}
+
+// A runner that stopped for good starts again for new credentials,
+// judged by the token it was refused with, not the poller's copy,
+// which may hold an enroll's new token already. One whose credentials
+// were replaced under it starts again while the server is enrolled.
+func TestServeRestartAfterStop(t *testing.T) {
+	f := newServeFixture(t)
+	s := &supervisor{cfg: f.cfg, opts: ServeOptions{poll: time.Minute}, log: f.cfg.Logger, runners: map[string]*serverRunner{}}
+	const server = "https://ap.example.edu"
+	if err := f.cfg.Store.Save(server, CredEntry{RefreshToken: "t-new"}); err != nil {
+		t.Fatal(err)
+	}
+	s.entries = map[string]CredEntry{server: {RefreshToken: "t-new"}} // the poller read it first
+	stop := func(err error) *serverRunner {
+		r := &serverRunner{server: server, running: true, cancel: func() {}, lastToken: "t-old"}
+		s.runners[server] = r
+		if !s.exited(runnerExit{server: server, err: err}) {
+			t.Fatal("not running")
+		}
+		return r
+	}
+
+	r := stop(fmt.Errorf("refresh: %w", siteagent.ErrReauthRequired))
+	if r.stoppedToken != "t-old" || !s.restartStopped(r, s.entries[server], time.Now()) {
+		t.Fatalf("refused with t-old, the store holding t-new: %+v", r)
+	}
+	if s.restartStopped(r, CredEntry{RefreshToken: "t-old"}, time.Now()) {
+		t.Fatal("restarted with the token refused")
+	}
+
+	r = stop(ErrCredentialsReplaced)
+	if s.restartStopped(r, CredEntry{RefreshToken: "t-old"}, time.Now()) {
+		t.Fatal("restarted within a poll")
+	}
+	if !s.restartStopped(r, CredEntry{RefreshToken: "t-old"}, time.Now().Add(time.Minute)) {
+		t.Fatalf("replaced credentials, the server still enrolled: not restarted: %+v", r)
 	}
 }

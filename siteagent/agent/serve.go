@@ -222,10 +222,15 @@ type serverRunner struct {
 	err     string
 	since   time.Time
 	lastErr error
-	// stoppedToken is the refresh token the server refused: the runner
-	// starts again when the store holds another. retryAt is when a
-	// runner waiting out another agent's lease tries again.
+	// lastToken is the refresh token the runner last used. stoppedToken
+	// is the one the server refused: the runner starts again when the
+	// store holds another. anyEntry starts it again while the store
+	// holds the server at all: its credentials were replaced under it.
+	// retryAt is when a runner waiting out another agent's lease tries
+	// again.
+	lastToken    string
 	stoppedToken string
+	anyEntry     bool
 	retryAt      time.Time
 }
 
@@ -425,7 +430,7 @@ func (s *supervisor) reconcile(ctx context.Context) {
 		case r.running:
 			continue
 		case r.state == stateWaiting && !now.Before(r.retryAt):
-		case r.state == stateStopped && e.RefreshToken != r.stoppedToken:
+		case s.restartStopped(r, e, now):
 			s.log.Info("the server's credentials changed; serving it again", "server", server)
 		default:
 			continue
@@ -436,6 +441,20 @@ func (s *supervisor) reconcile(ctx context.Context) {
 	if changed {
 		s.writeStatusLocked()
 	}
+}
+
+// restartStopped reports whether a runner that stopped for good starts
+// again, given the server's entry now: for new credentials. One whose
+// credentials were replaced under it waits a poll first, so credentials
+// replaced again and again do not spin it.
+func (s *supervisor) restartStopped(r *serverRunner, e CredEntry, now time.Time) bool {
+	switch {
+	case r.state != stateStopped:
+		return false
+	case r.anyEntry:
+		return now.Sub(r.since) >= s.opts.poll
+	}
+	return e.RefreshToken != r.stoppedToken
 }
 
 // sessionFor is the session a server's first runner continues.
@@ -453,6 +472,7 @@ func (s *supervisor) startLocked(ctx context.Context, r *serverRunner) {
 	rctx, cancel := context.WithCancel(ctx)
 	r.cancel, r.running, r.removed = cancel, true, false
 	r.state, r.err, r.since = stateConnecting, "", time.Now()
+	r.lastToken, r.stoppedToken, r.anyEntry = "", "", false
 	cfg := s.cfg
 	cfg.Server = r.server
 	cfg.JobsDir = r.jobsDir
@@ -464,6 +484,7 @@ func (s *supervisor) startLocked(ctx context.Context, r *serverRunner) {
 	cfg.updater = s.update
 	server := r.server
 	cfg.onState = func(state string, err error) { s.setState(server, state, err) }
+	cfg.onToken = func(token string) { s.setToken(server, token) }
 	session := r.session
 	go func() {
 		err := Run(rctx, cfg, session)
@@ -488,6 +509,15 @@ func (s *supervisor) setState(server, state string, err error) {
 	}
 	r.state, r.err, r.since = state, msg, time.Now()
 	s.writeStatusLocked()
+}
+
+// setToken records the refresh token a runner used.
+func (s *supervisor) setToken(server, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.runners[server]; r != nil {
+		r.lastToken = token
+	}
 }
 
 // exited records a runner's end, and reports whether it was running.
@@ -521,7 +551,15 @@ func (s *supervisor) exited(ex runnerExit) bool {
 		log.Warn("another agent serves this server's cluster; trying again later", "error", ex.err, "retry_in", wait.Round(time.Second))
 	default:
 		r.state, r.err = stateStopped, ex.err.Error()
-		r.stoppedToken = s.entries[ex.server].RefreshToken
+		// The token refused is the one the runner used, not whatever
+		// the store holds by now: an enroll may have saved the next.
+		r.anyEntry = errors.Is(ex.err, ErrCredentialsReplaced)
+		r.stoppedToken = r.lastToken
+		if r.stoppedToken == "" {
+			if e, err := s.cfg.Store.Load(ex.server); err == nil && e != nil {
+				r.stoppedToken = e.RefreshToken
+			}
+		}
 		msg := "stopped serving the server"
 		if fatal(ex.err) {
 			msg += "; enroll again to serve it: " + commandName + " enroll --server " + ex.server

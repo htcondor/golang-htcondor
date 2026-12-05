@@ -93,10 +93,11 @@ type Config struct {
 	updateRetry    time.Duration
 
 	// Set by Serve, for the runners it starts: onState hears the
-	// runner's state; updater replaces selfUpdate; probes shares the
+	// runner's state, and onToken each refresh token it uses; updater replaces selfUpdate; probes shares the
 	// newest probe report among the runners, and cache the input
 	// cache.
 	onState func(state string, err error)
+	onToken func(token string)
 	updater updateFunc
 	probes  *probeShare
 	cache   *Cache
@@ -136,7 +137,10 @@ func (c *Config) client() *siteagent.Client {
 // tokenSource returns a token source that keeps its refresh token in
 // the credential store.
 func (c *Config) tokenSource(cl *siteagent.Client, md *siteagent.Metadata, tok siteagent.Token) *siteagent.TokenSource {
-	return siteagent.NewTokenSource(cl, md, tok, credTokenStore{store: c.Store, server: c.Server})
+	if c.onToken != nil && tok.RefreshToken != "" {
+		c.onToken(tok.RefreshToken)
+	}
+	return siteagent.NewTokenSource(cl, md, tok, credTokenStore{store: c.Store, server: c.Server, seen: c.onToken})
 }
 
 // credTokenStore is the credential store as a siteagent.TokenStore.
@@ -146,6 +150,8 @@ func (c *Config) tokenSource(cl *siteagent.Client, md *siteagent.Metadata, tok s
 type credTokenStore struct {
 	store  *CredStore
 	server string
+	// seen hears each refresh token the source uses, when set.
+	seen func(token string)
 }
 
 func (s credTokenStore) Begin() (string, func(), error) {
@@ -162,11 +168,20 @@ func (s credTokenStore) Begin() (string, func(), error) {
 		unlock()
 		return "", nil, ErrCredentialsReplaced
 	}
+	if s.seen != nil {
+		s.seen(e.RefreshToken)
+	}
 	return e.RefreshToken, unlock, nil
 }
 
 func (s credTokenStore) Save(prev, next string) error {
-	return s.store.Rotate(s.server, prev, next)
+	if err := s.store.Rotate(s.server, prev, next); err != nil {
+		return err
+	}
+	if s.seen != nil {
+		s.seen(next)
+	}
+	return nil
 }
 
 // ErrNotEnrolled means there are no credentials for the server.
