@@ -3745,6 +3745,8 @@ export interface AnnexNodeKind {
   cpus: number;
   memory_mb?: number;
   gres?: string;
+  gpus?: number;
+  gpu_type?: string;
 }
 
 export interface AnnexQueue {
@@ -3758,9 +3760,20 @@ export interface AnnexQueue {
   max_cores?: number;
   memory_mb?: number;
   memory_unrecorded?: boolean;
+  // GPUs of a typical node, the most any node has (and a launch may ask
+  // for), and their kinds as the batch system names them.
+  gpus?: number;
+  max_gpus?: number;
+  gpu_type?: string;
+  // A node comes whole, with its cores and GPUs, whatever is asked.
+  whole_node?: boolean;
+  // Jobs that request GPUs do not match this queue's GPUs.
+  gpus_not_advertised?: boolean;
   default?: boolean;
   // The partition's state as the batch system reports it ("up").
   available?: string;
+  // HTCondor's Arch of the queue's nodes, when they share one.
+  arch?: string;
   nodes?: AnnexNodeKind[];
 }
 
@@ -3869,6 +3882,8 @@ export interface AnnexLaunchRequest {
   // TACC only.
   scratch?: string;
   tapis_system?: string;
+  gpus?: number;
+  tarball_url?: string;
 }
 
 export interface AnnexLaunchResponse {
@@ -3880,6 +3895,7 @@ export interface AnnexLaunchResponse {
   nodes: number;
   hours: number;
   cores: number;
+  gpus?: number;
   token_expires_at?: string;
   warnings?: string[];
 }
@@ -3899,6 +3915,10 @@ export interface AnnexGlidein {
   error?: string;
   hold_reason?: string;
   launcher?: "server" | "site-app";
+  // Whether a running node is in the pool, and its name there. Absent
+  // when not known.
+  joined?: boolean;
+  machine?: string;
 }
 
 export interface AnnexGlideinList {

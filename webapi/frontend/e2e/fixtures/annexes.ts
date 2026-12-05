@@ -89,6 +89,7 @@ export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureStat
       nodes,
       hours: body.hours ?? 4,
       cores: body.cores ?? 128,
+      ...(body.gpus ? { gpus: body.gpus } : {}),
     };
     await route.fulfill({ status: 201, json: resp });
   });

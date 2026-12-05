@@ -48,6 +48,7 @@ test('annexes: clusters, then a launch whose nodes are listed', async ({ page })
     '/api/v1/connect/site:tacc',
   );
   await expect(page.getByTestId('annex-1230.0')).toContainText('Disk quota exceeded');
+  await expect(page.getByTestId('annex-1234.0')).toContainText('Joined as a345.anvil.rcac.purdue.edu');
   await expect(page.getByTestId('annex-test')).toContainText('Ran on a345.anvil.rcac.purdue.edu');
   await shoot(page, 'annexes');
 
@@ -115,6 +116,34 @@ test('annexes: a TACC account looked up, then a launch on one of its allocations
     scratch: '/scratch/09876/e2e',
   });
   expect(state.launches[0].body.tapis_system).toBeUndefined();
+
+  expect(errors).toEqual([]);
+});
+
+test('annexes: GPUs per node on a queue with GPUs', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const state = await installAnnexFixtures(page);
+
+  await page.goto('/annexes');
+  const form = page.getByRole('form', { name: 'Launch an annex' });
+  await expect(form.getByLabel('Queue')).toHaveValue('shared');
+  await expect(form.getByLabel('GPUs per node')).toHaveCount(0);
+
+  await form.getByLabel('Queue').selectOption('gpu');
+  const gpus = form.getByLabel('GPUs per node');
+  await expect(gpus).toBeVisible();
+  await expect(form).toContainText('At most 4 GPUs (a100).');
+  await gpus.fill('5');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByText('GPUs per node on gpu: a whole number from 0 to 4.')).toBeVisible();
+  expect(state.launches).toHaveLength(0);
+
+  await gpus.fill('2');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByRole('status')).toContainText('Launched 1 node with 2 GPUs each of annex anvil-e2e on anvil');
+  expect(state.launches).toHaveLength(1);
+  expect(state.launches[0].body).toMatchObject({ cluster: 'agent:anvil', queue: 'gpu', gpus: 2 });
+  await shoot(page, 'annexes-gpus');
 
   expect(errors).toEqual([]);
 });

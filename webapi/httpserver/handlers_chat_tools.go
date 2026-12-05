@@ -617,6 +617,9 @@ What the page shows, and the page context reports, in three panels:
 
 A job runs on an annex when it fits a node there; +TargetAnnexName = "<annex name>" in the
 submit file keeps it there, and a node runs only jobs of its Arch (Vista's are aarch64).
+A job that requests GPUs runs only on a node that offers them: on the user's own cluster, a
+launch with GPUs per node; on TACC, Vista's gh nodes, which come with their GPU. Stampede3 pvc's
+Intel GPUs are not offered to jobs that request GPUs.
 
 You cannot launch, remove or test an annex, look up allocations, or approve an agent, from here: say which button
 on the page does it. Quote error and state text from the page context exactly.`

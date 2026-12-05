@@ -80,6 +80,12 @@ type QueueStatement struct {
 	// whitespace, `from` keeps each line whole as a row of columns -- and
 	// nothing downstream can tell them apart from Items alone.
 	ItemsFrom bool
+	// ItemsText is Items before the split, and ItemsInline says the whole
+	// list was written on the queue line itself rather than continuing
+	// onto following lines. Only an inline list is macro-expanded, and it
+	// is expanded whole rather than member by member -- see ItemList.
+	ItemsText   string
+	ItemsInline bool
 	// Matching says the statement is the `matching` form, so File holds a
 	// glob pattern rather than a filename. Guessing that from the text --
 	// looking for glob metacharacters -- read a pattern that happens to
@@ -91,7 +97,7 @@ type QueueStatement struct {
 
 func (q *QueueStatement) statement() {}
 
-//line config/parser.y:103
+//line config/parser.y:109
 type yySymType struct {
 	yys     int
 	str     string
@@ -101,6 +107,7 @@ type yySymType struct {
 	elseif  ElseIf
 	intval  int
 	strlist []string
+	items   ItemList
 }
 
 const IDENT = 57346
@@ -190,7 +197,7 @@ const yyEofCode = 1
 const yyErrCode = 2
 const yyInitialStackSize = 16
 
-//line config/parser.y:629
+//line config/parser.y:653
 
 // parser holds the state for the parser
 type parser struct {
@@ -232,7 +239,7 @@ func (p *parser) Lex(lval *yySymType) int {
 	case IDENT, STRING, NUMBER, ASSIGN:
 		lval.str = tok.Lit
 	case ITEMS:
-		lval.strlist = tok.Items
+		lval.items = ItemList{Values: tok.Items, Text: tok.ItemsText, Inline: tok.ItemsInline}
 	}
 
 	return int(tok.Token)
@@ -763,67 +770,67 @@ yydefault:
 
 	case 1:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:140
+//line config/parser.y:148
 		{
 			yylex.(*parser).result = yyDollar[1].stmts
 		}
 	case 2:
 		yyDollar = yyS[yypt-0 : yypt+1]
-//line config/parser.y:146
+//line config/parser.y:154
 		{
 			yyVAL.stmts = []Statement{}
 		}
 	case 3:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:150
+//line config/parser.y:158
 		{
 			yyVAL.stmts = append(yyDollar[1].stmts, yyDollar[2].stmt)
 		}
 	case 4:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:156
+//line config/parser.y:164
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 5:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:160
+//line config/parser.y:168
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 6:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:164
+//line config/parser.y:172
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 7:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:168
+//line config/parser.y:176
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 8:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:172
+//line config/parser.y:180
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 9:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:176
+//line config/parser.y:184
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 10:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:180
+//line config/parser.y:188
 		{
 			yyVAL.stmt = yyDollar[1].stmt
 		}
 	case 11:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:186
+//line config/parser.y:194
 		{
 			// The value is stored in $2 (ASSIGN token's Lit field)
 			yyVAL.stmt = &Assignment{
@@ -833,7 +840,7 @@ yydefault:
 		}
 	case 12:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:194
+//line config/parser.y:202
 		{
 			// +Attribute = expr - ClassAd expression to be integrated into job
 			// Strip the + prefix and mark as ClassAd expression
@@ -845,7 +852,7 @@ yydefault:
 		}
 	case 13:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:204
+//line config/parser.y:212
 		{
 			// -Attribute = expr, submit's other job-attribute form. It is not
 			// the inverse of +Attribute and it does not remove anything: the
@@ -861,97 +868,97 @@ yydefault:
 		}
 	case 14:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:229
+//line config/parser.y:237
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 15:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:232
+//line config/parser.y:240
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 16:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:233
+//line config/parser.y:241
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 17:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:234
+//line config/parser.y:242
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 18:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:235
+//line config/parser.y:243
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 19:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:236
+//line config/parser.y:244
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 20:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:237
+//line config/parser.y:245
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 21:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:238
+//line config/parser.y:246
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 22:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:239
+//line config/parser.y:247
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 23:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:240
+//line config/parser.y:248
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 24:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:241
+//line config/parser.y:249
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 25:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:242
+//line config/parser.y:250
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 26:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:243
+//line config/parser.y:251
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 27:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:244
+//line config/parser.y:252
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 28:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:245
+//line config/parser.y:253
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 29:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:249
+//line config/parser.y:257
 		{
 			yyVAL.stmt = &IncludeDirective{
 				Type: yyDollar[1].str,
@@ -960,7 +967,7 @@ yydefault:
 		}
 	case 30:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:256
+//line config/parser.y:264
 		{
 			yyVAL.stmt = &IncludeDirective{
 				Type: yyDollar[1].str,
@@ -969,7 +976,7 @@ yydefault:
 		}
 	case 31:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:263
+//line config/parser.y:271
 		{
 			// Check if path ends with | to determine if it's a command
 			path := yyDollar[3].str
@@ -990,37 +997,37 @@ yydefault:
 		}
 	case 32:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:284
+//line config/parser.y:292
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 33:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:288
+//line config/parser.y:296
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 34:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:294
+//line config/parser.y:302
 		{
 			yyVAL.str = "include"
 		}
 	case 35:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:298
+//line config/parser.y:306
 		{
 			yyVAL.str = "include_command"
 		}
 	case 36:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:302
+//line config/parser.y:310
 		{
 			yyVAL.str = "include_ifexist"
 		}
 	case 37:
 		yyDollar = yyS[yypt-7 : yypt+1]
-//line config/parser.y:308
+//line config/parser.y:316
 		{
 			yyVAL.stmt = &Conditional{
 				Condition:   yyDollar[2].str,
@@ -1031,7 +1038,7 @@ yydefault:
 		}
 	case 38:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line config/parser.y:317
+//line config/parser.y:325
 		{
 			yyVAL.stmt = &Conditional{
 				Condition:   yyDollar[2].str,
@@ -1042,7 +1049,7 @@ yydefault:
 		}
 	case 39:
 		yyDollar = yyS[yypt-6 : yypt+1]
-//line config/parser.y:326
+//line config/parser.y:334
 		{
 			yyVAL.stmt = &Conditional{
 				Condition:   yyDollar[2].str,
@@ -1053,7 +1060,7 @@ yydefault:
 		}
 	case 40:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:335
+//line config/parser.y:343
 		{
 			yyVAL.stmt = &Conditional{
 				Condition:   yyDollar[2].str,
@@ -1064,19 +1071,19 @@ yydefault:
 		}
 	case 41:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:346
+//line config/parser.y:354
 		{
 			yyVAL.elseifs = []ElseIf{yyDollar[1].elseif}
 		}
 	case 42:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:350
+//line config/parser.y:358
 		{
 			yyVAL.elseifs = append(yyDollar[1].elseifs, yyDollar[2].elseif)
 		}
 	case 43:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:356
+//line config/parser.y:364
 		{
 			yyVAL.elseif = ElseIf{
 				Condition: yyDollar[2].str,
@@ -1085,25 +1092,25 @@ yydefault:
 		}
 	case 44:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:365
+//line config/parser.y:373
 		{
 			yyVAL.str = fmt.Sprintf("defined(%s)", yyDollar[3].str)
 		}
 	case 45:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:369
+//line config/parser.y:377
 		{
 			yyVAL.str = fmt.Sprintf("version %s %s", yyDollar[2].str, yyDollar[3].str)
 		}
 	case 46:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:373
+//line config/parser.y:381
 		{
 			yyVAL.str = yyDollar[1].str
 		}
 	case 47:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:379
+//line config/parser.y:387
 		{
 			yyVAL.stmt = &UseDirective{
 				Role: yyDollar[2].str,
@@ -1111,7 +1118,7 @@ yydefault:
 		}
 	case 48:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:387
+//line config/parser.y:395
 		{
 			yyVAL.stmt = &ErrorDirective{
 				Message: yyDollar[2].str,
@@ -1119,7 +1126,7 @@ yydefault:
 		}
 	case 49:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:395
+//line config/parser.y:403
 		{
 			yyVAL.stmt = &WarningDirective{
 				Message: yyDollar[2].str,
@@ -1127,7 +1134,7 @@ yydefault:
 		}
 	case 50:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:403
+//line config/parser.y:411
 		{
 			// Simple "queue" with default count of 1
 			yyVAL.stmt = &QueueStatement{
@@ -1136,7 +1143,7 @@ yydefault:
 		}
 	case 51:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line config/parser.y:410
+//line config/parser.y:418
 		{
 			// "queue N" - queue N jobs
 			yyVAL.stmt = &QueueStatement{
@@ -1145,57 +1152,65 @@ yydefault:
 		}
 	case 52:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:417
+//line config/parser.y:425
 		{
 			// "queue from ( ... )" -- an inline item list rather than a file.
 			// Unlike "in", "from" does not split a line into fields, so each
 			// line of the list is one item.
 			yyVAL.stmt = &QueueStatement{
-				Count:     0, // Determined by item count
-				VarNames:  []string{"Item"},
-				Items:     yyDollar[3].strlist,
-				ItemsFrom: true,
+				Count:       0, // Determined by item count
+				VarNames:    []string{"Item"},
+				Items:       yyDollar[3].items.Values,
+				ItemsText:   yyDollar[3].items.Text,
+				ItemsInline: yyDollar[3].items.Inline,
+				ItemsFrom:   true,
 			}
 		}
 	case 53:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:429
+//line config/parser.y:439
 		{
 			// "queue var1, var2 from ( ... )"
 			yyVAL.stmt = &QueueStatement{
-				Count:     0, // Determined by item count
-				VarNames:  yyDollar[2].strlist,
-				Items:     yyDollar[4].strlist,
-				ItemsFrom: true,
+				Count:       0, // Determined by item count
+				VarNames:    yyDollar[2].strlist,
+				Items:       yyDollar[4].items.Values,
+				ItemsText:   yyDollar[4].items.Text,
+				ItemsInline: yyDollar[4].items.Inline,
+				ItemsFrom:   true,
 			}
 		}
 	case 54:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:439
+//line config/parser.y:451
 		{
 			// "queue N from ( ... )"
 			yyVAL.stmt = &QueueStatement{
-				Count:     yyDollar[2].intval,
-				VarNames:  []string{"Item"},
-				Items:     yyDollar[4].strlist,
-				ItemsFrom: true,
+				Count:       yyDollar[2].intval,
+				VarNames:    []string{"Item"},
+				Items:       yyDollar[4].items.Values,
+				ItemsText:   yyDollar[4].items.Text,
+				ItemsInline: yyDollar[4].items.Inline,
+				ItemsFrom:   true,
 			}
 		}
 	case 55:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line config/parser.y:449
+//line config/parser.y:463
 		{
 			// "queue N var1, var2 from ( ... )"
 			yyVAL.stmt = &QueueStatement{
-				Count:     yyDollar[2].intval,
-				VarNames:  yyDollar[3].strlist,
-				Items:     yyDollar[5].strlist,
-				ItemsFrom: true,
+				Count:       yyDollar[2].intval,
+				VarNames:    yyDollar[3].strlist,
+				Items:       yyDollar[5].items.Values,
+				ItemsText:   yyDollar[5].items.Text,
+				ItemsInline: yyDollar[5].items.Inline,
+				ItemsFrom:   true,
 			}
 		}
 	case 56:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:459
+//line config/parser.y:475
 		{
 			// "queue var1, var2 from file"
 			yyVAL.stmt = &QueueStatement{
@@ -1206,7 +1221,7 @@ yydefault:
 		}
 	case 57:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:468
+//line config/parser.y:484
 		{
 			// "queue var1, var2 from file" (with quoted path)
 			yyVAL.stmt = &QueueStatement{
@@ -1217,7 +1232,7 @@ yydefault:
 		}
 	case 58:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line config/parser.y:477
+//line config/parser.y:493
 		{
 			// "queue N var1, var2 from file"
 			yyVAL.stmt = &QueueStatement{
@@ -1228,7 +1243,7 @@ yydefault:
 		}
 	case 59:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line config/parser.y:486
+//line config/parser.y:502
 		{
 			// "queue N var1, var2 from file" (with quoted path)
 			yyVAL.stmt = &QueueStatement{
@@ -1239,30 +1254,34 @@ yydefault:
 		}
 	case 60:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:495
+//line config/parser.y:511
 		{
 			// "queue in (item1, item2)" -- the loop variable may be omitted, and
 			// then it is Item, the same default HTCondor uses.
 			yyVAL.stmt = &QueueStatement{
-				Count:    0, // Determined by item count
-				VarNames: []string{"Item"},
-				Items:    yyDollar[3].strlist,
+				Count:       0, // Determined by item count
+				VarNames:    []string{"Item"},
+				Items:       yyDollar[3].items.Values,
+				ItemsText:   yyDollar[3].items.Text,
+				ItemsInline: yyDollar[3].items.Inline,
 			}
 		}
 	case 61:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:505
+//line config/parser.y:523
 		{
 			// "queue N in (item1, item2)" -- N jobs per item.
 			yyVAL.stmt = &QueueStatement{
-				Count:    yyDollar[2].intval,
-				VarNames: []string{"Item"},
-				Items:    yyDollar[4].strlist,
+				Count:       yyDollar[2].intval,
+				VarNames:    []string{"Item"},
+				Items:       yyDollar[4].items.Values,
+				ItemsText:   yyDollar[4].items.Text,
+				ItemsInline: yyDollar[4].items.Inline,
 			}
 		}
 	case 62:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:514
+//line config/parser.y:534
 		{
 			// "queue from file" -- loop variable omitted, so Item.
 			yyVAL.stmt = &QueueStatement{
@@ -1273,7 +1292,7 @@ yydefault:
 		}
 	case 63:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:523
+//line config/parser.y:543
 		{
 			// "queue from file" (quoted path)
 			yyVAL.stmt = &QueueStatement{
@@ -1284,7 +1303,7 @@ yydefault:
 		}
 	case 64:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:532
+//line config/parser.y:552
 		{
 			// "queue N from file"
 			yyVAL.stmt = &QueueStatement{
@@ -1295,7 +1314,7 @@ yydefault:
 		}
 	case 65:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:541
+//line config/parser.y:561
 		{
 			// "queue N from file" (quoted path)
 			yyVAL.stmt = &QueueStatement{
@@ -1306,29 +1325,33 @@ yydefault:
 		}
 	case 66:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:550
+//line config/parser.y:570
 		{
 			// "queue var in (item1, item2, item3)"
 			yyVAL.stmt = &QueueStatement{
-				Count:    0, // Determined by item count
-				VarNames: yyDollar[2].strlist,
-				Items:    yyDollar[4].strlist,
+				Count:       0, // Determined by item count
+				VarNames:    yyDollar[2].strlist,
+				Items:       yyDollar[4].items.Values,
+				ItemsText:   yyDollar[4].items.Text,
+				ItemsInline: yyDollar[4].items.Inline,
 			}
 		}
 	case 67:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line config/parser.y:559
+//line config/parser.y:581
 		{
 			// "queue N var in (item1, item2)"
 			yyVAL.stmt = &QueueStatement{
-				Count:    yyDollar[2].intval,
-				VarNames: yyDollar[3].strlist,
-				Items:    yyDollar[5].strlist,
+				Count:       yyDollar[2].intval,
+				VarNames:    yyDollar[3].strlist,
+				Items:       yyDollar[5].items.Values,
+				ItemsText:   yyDollar[5].items.Text,
+				ItemsInline: yyDollar[5].items.Inline,
 			}
 		}
 	case 68:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:568
+//line config/parser.y:592
 		{
 			// "queue matching pattern"
 			yyVAL.stmt = &QueueStatement{
@@ -1339,7 +1362,7 @@ yydefault:
 		}
 	case 69:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:577
+//line config/parser.y:601
 		{
 			// "queue matching pattern" (with quoted pattern)
 			yyVAL.stmt = &QueueStatement{
@@ -1350,7 +1373,7 @@ yydefault:
 		}
 	case 70:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:586
+//line config/parser.y:610
 		{
 			// "queue N matching pattern"
 			yyVAL.stmt = &QueueStatement{
@@ -1361,7 +1384,7 @@ yydefault:
 		}
 	case 71:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line config/parser.y:595
+//line config/parser.y:619
 		{
 			// "queue N matching pattern" (with quoted pattern)
 			yyVAL.stmt = &QueueStatement{
@@ -1372,7 +1395,7 @@ yydefault:
 		}
 	case 72:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:606
+//line config/parser.y:630
 		{
 			// Convert string number to int
 			var count int
@@ -1381,21 +1404,21 @@ yydefault:
 		}
 	case 73:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:615
+//line config/parser.y:639
 		{
 			yyVAL.strlist = []string{yyDollar[1].str}
 		}
 	case 74:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line config/parser.y:619
+//line config/parser.y:643
 		{
 			yyVAL.strlist = append(yyDollar[1].strlist, yyDollar[3].str)
 		}
 	case 75:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line config/parser.y:625
+//line config/parser.y:649
 		{
-			yyVAL.strlist = yyDollar[1].strlist
+			yyVAL.items = yyDollar[1].items
 		}
 	}
 	goto yystack /* stack new state and value */

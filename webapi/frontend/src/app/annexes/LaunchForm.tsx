@@ -23,6 +23,8 @@ import {
   allocationLabel,
   coreLimit,
   formFor,
+  gpuLimit,
+  gpuText,
   hourLimit,
   mustChooseAllocation,
   newIdempotencyKey,
@@ -192,6 +194,12 @@ export function LaunchForm({
               {queue.memory_mb && !queue.memory_unrecorded
                 ? ` ${Math.round(queue.memory_mb / 1024)} GB memory per node.`
                 : ''}
+              {queue.whole_node && queue.max_gpus
+                ? ` ${gpuText(queue.max_gpus, queue.gpu_type)} per node, which come with it.`
+                : ''}
+              {queue.whole_node && queue.max_gpus && queue.gpus_not_advertised
+                ? ' Jobs that request GPUs do not run here.'
+                : ''}
             </span>
           )}
           {err('queue')}
@@ -246,6 +254,29 @@ export function LaunchForm({
           />
           {err('cores')}
         </label>
+
+        {queue && gpuLimit(queue) !== undefined && (
+          <label className="block text-sm">
+            <span className="font-medium text-gray-800">GPUs per node</span>
+            <input
+              aria-label="GPUs per node"
+              className={INPUT}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={gpuLimit(queue)}
+              placeholder="None"
+              value={form.gpus}
+              onChange={(e) => set('gpus', e.target.value)}
+              aria-invalid={!!errors.gpus}
+            />
+            <span className="mt-1 block text-xs text-gray-500">
+              At most {gpuText(gpuLimit(queue) ?? 0, queue.gpu_type)}. Jobs that request GPUs run only on nodes
+              launched with them.
+            </span>
+            {err('gpus')}
+          </label>
+        )}
 
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Allocation</span>
@@ -350,6 +381,23 @@ export function LaunchForm({
             <span className="mt-1 block text-xs text-gray-500">A node with no job for this long leaves.</span>
             {err('idleMinutes')}
           </label>
+          <label className="block sm:col-span-2">
+            <span className="font-medium text-gray-800">HTCondor tarball</span>
+            <input
+              aria-label="HTCondor tarball"
+              className={INPUT}
+              type="url"
+              placeholder="The current HTCondor release"
+              autoComplete="off"
+              value={form.tarballURL}
+              onChange={(e) => set('tarballURL', e.target.value)}
+              aria-invalid={!!errors.tarballURL}
+            />
+            <span className="mt-1 block text-xs text-gray-500">
+              The URL of an HTCondor tarball for the nodes to run. Leave it empty for the current release.
+            </span>
+            {err('tarballURL')}
+          </label>
           <label className="flex items-start gap-2 self-center">
             <input
               type="checkbox"
@@ -441,7 +489,8 @@ function Launched({ r }: { r: AnnexLaunchResponse }) {
   return (
     <div className="rounded-sm border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" role="status">
       <p>
-        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'} of annex{' '}
+        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'}
+        {r.gpus ? ` with ${gpuText(r.gpus)} each` : ''} of annex{' '}
         <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
         {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).
       </p>

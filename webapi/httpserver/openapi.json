@@ -97,11 +97,35 @@
           "memory_unrecorded": {
             "type": "boolean"
           },
+          "gpus": {
+            "type": "integer",
+            "description": "GPUs of the node cores is from"
+          },
+          "max_gpus": {
+            "type": "integer",
+            "description": "Most GPUs any node has; the most a launch may ask for per node"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "Kinds of GPU as the batch system names them (a100, or a100,v100), when it says"
+          },
+          "whole_node": {
+            "type": "boolean",
+            "description": "A glidein gets the whole node, its cores and GPUs, whatever it asks for"
+          },
+          "gpus_not_advertised": {
+            "type": "boolean",
+            "description": "The glidein does not offer the node's GPUs to jobs: a job that requests GPUs does not match there, though a job that runs there may use them"
+          },
           "default": {
             "type": "boolean"
           },
           "available": {
             "type": "string"
+          },
+          "arch": {
+            "type": "string",
+            "description": "HTCondor's Arch of the queue's nodes, when they share one and it is known"
           },
           "nodes": {
             "type": "array",
@@ -120,6 +144,14 @@
                 },
                 "gres": {
                   "type": "string"
+                },
+                "gpus": {
+                  "type": "integer",
+                  "description": "GPUs, from gres"
+                },
+                "gpu_type": {
+                  "type": "string",
+                  "description": "Kinds of GPU, from gres"
                 }
               }
             }
@@ -157,7 +189,7 @@
           },
           "arch": {
             "type": "string",
-            "description": "HTCondor's Arch of the nodes; for an agent cluster, its login node's"
+            "description": "HTCondor's Arch of the nodes. For an agent cluster, the compute nodes' when every partition's share one; absent when they differ; the login node's when the agent has not reported them"
           },
           "ready": {
             "type": "boolean"
@@ -346,6 +378,10 @@
             "type": "integer",
             "description": "Cores each glidein asks for; default a whole node"
           },
+          "gpus": {
+            "type": "integer",
+            "description": "GPUs each glidein asks for on its node, at most the queue's max_gpus; default none. On a whole_node queue the node's GPUs come with it, and more than it has is refused"
+          },
           "tarball_url": {
             "type": "string",
             "description": "HTCondor tarball the glidein runs; default the current release"
@@ -389,6 +425,10 @@
           },
           "cores": {
             "type": "integer"
+          },
+          "gpus": {
+            "type": "integer",
+            "description": "GPUs each glidein has on its node"
           },
           "token_expires_at": {
             "type": "string",
@@ -453,6 +493,14 @@
               "server",
               "site-app"
             ]
+          },
+          "joined": {
+            "type": "boolean",
+            "description": "Whether a running glidein's node is in the pool. Absent when not known: the glidein is not running, was launched before this was recorded, or the collector could not be read"
+          },
+          "machine": {
+            "type": "string",
+            "description": "The node's Machine in the pool, when joined"
           }
         }
       },

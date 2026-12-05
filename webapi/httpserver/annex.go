@@ -72,6 +72,11 @@ const (
 	annexReadMax = 64 << 10
 	// annexListMax is the most glideins one listing returns.
 	annexListMax = 500
+	// annexPoolTimeout bounds a listing's look in the collector for
+	// the glideins' nodes.
+	annexPoolTimeout = 5 * time.Second
+	// annexJobRunning is JobStatus Running.
+	annexJobRunning = 2
 )
 
 // AnnexCluster is a cluster the caller can launch an annex on, of
@@ -83,7 +88,9 @@ type AnnexCluster struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	// Arch is HTCondor's Arch of the cluster's nodes, when known. For an
-	// agent cluster it is the login node's, which the agent reports.
+	// agent cluster it is the compute nodes' when every partition's
+	// share one, none when they differ, and the login node's until the
+	// agent reports them (applyComputeArch).
 	Arch string `json:"arch,omitempty"`
 	// Ready is whether a launch can go ahead now; NotReady says why not.
 	Ready    bool   `json:"ready"`
@@ -198,7 +205,11 @@ type AnnexLaunchRequest struct {
 	// (TargetAnnexName); otherwise also jobs that name none.
 	RequireTarget bool `json:"require_target,omitempty"`
 	// Cores overrides what each glidein asks for.
-	Cores      int    `json:"cores,omitempty"`
+	Cores int `json:"cores,omitempty"`
+	// GPUs is what each glidein asks for on its node, at most the
+	// queue's max_gpus; none when zero. On a whole-node queue the node's
+	// GPUs come with it, and more than it has is refused.
+	GPUs       int    `json:"gpus,omitempty"`
 	TarballURL string `json:"tarball_url,omitempty"`
 	// Scratch and TapisSystem are for TACC's clusters only: the $SCRATCH
 	// directory to make the caller's Tapis system with, when Tapis cannot
@@ -218,6 +229,8 @@ type AnnexLaunchResponse struct {
 	Nodes     int      `json:"nodes"`
 	Hours     int      `json:"hours"`
 	Cores     int      `json:"cores"`
+	// GPUs is what each glidein has on its node.
+	GPUs int `json:"gpus,omitempty"`
 	// TokenExpiresAt is when the glideins' IDTOKENs expire; TokenScopes
 	// what they carry. The tokens themselves are only in the sandboxes.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
@@ -243,6 +256,11 @@ type AnnexGlidein struct {
 	// Launcher is "server" for a glidein this server launched, and
 	// "site-app" for one the TACC Annex site app did.
 	Launcher string `json:"launcher"`
+	// Joined is whether a running glidein's node is in the pool, and
+	// Machine its name there. Absent when not known: the glidein is not
+	// running, predates this, or the collector could not be read.
+	Joined  *bool  `json:"joined,omitempty"`
+	Machine string `json:"machine,omitempty"`
 }
 
 // AnnexGlideinList answers GET /api/v1/annexes.
@@ -443,9 +461,49 @@ type annexSlurmNodes struct {
 	Gres     string `json:"gres"`
 }
 
+// annexArchProbe is batch.slurm.arch: each partition's compute-node
+// architectures, as uname -m names them.
+type annexArchProbe struct {
+	Partitions []struct {
+		Name  string   `json:"name"`
+		Archs []string `json:"archs"`
+	} `json:"partitions"`
+}
+
 type annexAccountsProbe struct {
 	DefaultAccount string   `json:"default_account"`
 	Accounts       []string `json:"accounts"`
+}
+
+// applyComputeArch sets each queue's Arch from its compute nodes, and
+// the cluster's: the one Arch every partition's nodes share, or none
+// when they differ. Without the probe the cluster keeps the login
+// node's.
+func applyComputeArch(v *AnnexCluster, data annexArchProbe) {
+	byPart := map[string][]string{}
+	all := map[string]bool{}
+	for _, p := range data.Partitions {
+		for _, a := range p.Archs {
+			if ha := annex.HTCondorArch(a); ha != "" {
+				byPart[p.Name] = append(byPart[p.Name], ha)
+				all[ha] = true
+			}
+		}
+	}
+	for i := range v.Queues {
+		if a := byPart[v.Queues[i].Name]; len(a) == 1 {
+			v.Queues[i].Arch = a[0]
+		}
+	}
+	switch len(all) {
+	case 0:
+	case 1:
+		for a := range all {
+			v.Arch = a
+		}
+	default:
+		v.Arch = ""
+	}
 }
 
 // agentTarget makes a launch target of an agent cluster from its probe
@@ -486,6 +544,12 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 				}
 			}
 		}
+		if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
+			var data annexArchProbe
+			if json.Unmarshal(p.Data, &data) == nil {
+				applyComputeArch(&v, data)
+			}
+		}
 		if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
 			var data annexAccountsProbe
 			if json.Unmarshal(p.Data, &data) == nil {
@@ -513,22 +577,33 @@ func slurmQueue(name string, isDefault bool, available, timeLimit string, nodeCo
 	q := annex.Queue{Name: name, Default: isDefault, Available: available, MemoryUnrecorded: memoryUnrecorded}
 	var nodes []annex.NodeSize
 	var typical annex.NodeSize
+	var gpuTypes []string
 	for _, g := range groups {
 		if g.CPUs <= 0 {
 			continue
 		}
 		n := annex.NodeSize{Count: g.Nodes, CPUs: g.CPUs, MemoryMB: g.MemoryMB, Gres: g.Gres}
+		gpus, types := annex.GresGPUs(g.Gres)
+		n.GPUs, n.GPUType = gpus, strings.Join(types, ",")
 		nodes = append(nodes, n)
 		if n.Count > typical.Count || (n.Count == typical.Count && n.CPUs > typical.CPUs) {
 			typical = n
 		}
 		q.MaxCores = max(q.MaxCores, n.CPUs)
+		q.MaxGPUs = max(q.MaxGPUs, n.GPUs)
+		for _, k := range types {
+			if !slices.Contains(gpuTypes, k) {
+				gpuTypes = append(gpuTypes, k)
+			}
+		}
 		if n.MemoryMB <= 1 {
 			q.MemoryUnrecorded = true
 		}
 	}
 	q.Nodes = nodes
 	q.Cores = typical.CPUs
+	q.GPUs = typical.GPUs
+	q.GPUType = strings.Join(gpuTypes, ",")
 	if !q.MemoryUnrecorded {
 		q.MemoryMB = typical.MemoryMB
 	}
@@ -547,10 +622,38 @@ func slurmQueue(name string, isDefault bool, available, timeLimit string, nodeCo
 	if q.MemoryMB > 0 {
 		q.Label += fmt.Sprintf(", %d GB", q.MemoryMB/1024)
 	}
+	if q.MaxGPUs > 0 {
+		q.Label += gpuLabel(nodes, q.MaxGPUs, q.GPUType)
+	}
 	if !unlimited && ok {
 		q.Label += fmt.Sprintf(", at most %d hours", minutes/60)
 	}
 	return q, nodes
+}
+
+// gpuLabel is a queue label's GPUs: ", 4 GPUs each (a100)", or ", up to
+// 4 GPUs" when its nodes differ.
+func gpuLabel(nodes []annex.NodeSize, maxGPUs int, gpuType string) string {
+	same := true
+	for _, n := range nodes {
+		same = same && n.GPUs == maxGPUs
+	}
+	label := ", up to " + gpuCount(maxGPUs)
+	if same {
+		label = ", " + gpuCount(maxGPUs) + " each"
+	}
+	if gpuType != "" {
+		label += " (" + gpuType + ")"
+	}
+	return label
+}
+
+// gpuCount is "1 GPU" or "4 GPUs".
+func gpuCount(n int) string {
+	if n == 1 {
+		return "1 GPU"
+	}
+	return strconv.Itoa(n) + " GPUs"
 }
 
 // tapisConnectors are the connectors a TACC cluster can use for this
@@ -794,6 +897,9 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 			v.Title, strconv.Quote(l.Project), strings.Join(v.Accounts, ", "))
 	}
 
+	if refusal := checkGPUs(q, req.GPUs); refusal != nil {
+		return nil, refusal
+	}
 	maxCores := q.MaxCores
 	if maxCores <= 0 {
 		maxCores = annex.MaxCores
@@ -801,11 +907,22 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	cores := req.Cores
 	if cores == 0 {
 		cores = q.Cores
+		if req.GPUs > 0 && !q.WholeNode && nodeFor(t.nodes[q.Name], cores, req.GPUs) == nil {
+			// The typical node has too few GPUs: the whole of a typical
+			// node that has enough.
+			cores = typicalNodeWith(t.nodes[q.Name], req.GPUs).CPUs
+		}
 	}
 	if cores < 1 || cores > maxCores {
 		return nil, annexRefusal(http.StatusBadRequest, "Cores per node on %s must be a whole number from 1 to %d", q.Name, maxCores)
 	}
 	l.Cores = cores
+	if q.WholeNode {
+		// The node's GPUs come with it; nothing to ask for.
+		l.GPUs = 0
+	} else {
+		l.GPUs = req.GPUs
+	}
 	if v.Kind == annex.KindTapis {
 		var refusal *annexError
 		l.TapisSetupRoot, l.TapisFrom, refusal = tapisOverrides(req.Scratch, req.TapisSystem, v.Tapis.System)
@@ -816,17 +933,64 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 		return nil, annexRefusal(http.StatusBadRequest, "A $SCRATCH directory and a Tapis system are for TACC's clusters only")
 	}
 	if v.Kind == annex.KindAgent {
-		// Slurm gives the glidein these cores and this memory, not the
+		if l.GPUs > 0 && nodeFor(t.nodes[q.Name], cores, l.GPUs) == nil {
+			return nil, annexRefusal(http.StatusBadRequest, "No node of partition %s on %s has %d cores and %d GPUs",
+				q.Name, v.Title, cores, l.GPUs)
+		}
+		// Slurm gives the glidein these cores, GPUs and memory, not the
 		// node; the glidein offers what it was given.
 		l.GlideinCPUs = cores
 		if !q.MemoryUnrecorded {
-			if mem := nodeMemoryFor(t.nodes[q.Name], cores); mem > 1 {
+			if mem := nodeMemoryFor(t.nodes[q.Name], cores, l.GPUs); mem > 1 {
 				l.MemoryMB = mem
 				l.GlideinMemoryMB = mem * 9 / 10
 			}
 		}
 	}
 	return l, nil
+}
+
+// checkGPUs holds a launch's GPUs per node to what the queue's nodes
+// have.
+func checkGPUs(q *annex.Queue, gpus int) *annexError {
+	switch {
+	case gpus == 0:
+		return nil
+	case q.MaxGPUs <= 0:
+		return annexRefusal(http.StatusBadRequest, "The nodes of %s have no GPUs", q.Name)
+	case gpus < 0 || gpus > q.MaxGPUs:
+		if q.WholeNode {
+			return annexRefusal(http.StatusBadRequest,
+				"Each node of %s comes with %s, whatever a launch asks for; ask for at most %d", q.Name, gpuCount(q.MaxGPUs), q.MaxGPUs)
+		}
+		return annexRefusal(http.StatusBadRequest, "GPUs per node on %s must be a whole number from 0 to %d", q.Name, q.MaxGPUs)
+	}
+	return nil
+}
+
+// nodeFor is the smallest kind of node with cores and gpus, or nil.
+func nodeFor(nodes []annex.NodeSize, cores, gpus int) *annex.NodeSize {
+	var best *annex.NodeSize
+	for i := range nodes {
+		n := &nodes[i]
+		if n.CPUs >= cores && n.GPUs >= gpus && (best == nil || n.CPUs < best.CPUs ||
+			(n.CPUs == best.CPUs && n.GPUs < best.GPUs)) {
+			best = n
+		}
+	}
+	return best
+}
+
+// typicalNodeWith is the most common kind of node with at least gpus,
+// the larger on a tie; zero when none has.
+func typicalNodeWith(nodes []annex.NodeSize, gpus int) annex.NodeSize {
+	var typical annex.NodeSize
+	for _, n := range nodes {
+		if n.GPUs >= gpus && (n.Count > typical.Count || (n.Count == typical.Count && n.CPUs > typical.CPUs)) {
+			typical = n
+		}
+	}
+	return typical
 }
 
 // pickQueue is the queue a launch names, or the cluster's default,
@@ -885,17 +1049,11 @@ func checkLaunchLimits(l *annex.Launch, q *annex.Queue) *annexError {
 	return nil
 }
 
-// nodeMemoryFor is the memory to ask for with cores: the share of the
-// smallest kind of node that has that many, or zero when none does or
-// the memory is unknown.
-func nodeMemoryFor(nodes []annex.NodeSize, cores int) int64 {
-	var best *annex.NodeSize
-	for i := range nodes {
-		n := &nodes[i]
-		if n.CPUs >= cores && (best == nil || n.CPUs < best.CPUs) {
-			best = n
-		}
-	}
+// nodeMemoryFor is the memory to ask for with cores and gpus: the share
+// of the smallest kind of node that has that many, or zero when none
+// does or the memory is unknown.
+func nodeMemoryFor(nodes []annex.NodeSize, cores, gpus int) int64 {
+	best := nodeFor(nodes, cores, gpus)
 	if best == nil || best.MemoryMB <= 1 {
 		return 0
 	}
@@ -1084,9 +1242,18 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		"job_cluster", clusterID)
 	h.writeJSON(w, http.StatusCreated, AnnexLaunchResponse{
 		ClusterID: clusterID, JobIDs: jobIDs, Cluster: launch.ClusterID, AnnexName: launch.AnnexName,
-		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores,
+		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores, GPUs: launchGPUs(target, launch),
 		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes,
 	})
+}
+
+// launchGPUs is what each glidein of a launch has on its node: what it
+// asked for, or a whole node's.
+func launchGPUs(t *annexTarget, l *annex.Launch) int {
+	if q, refusal := pickQueue(t.view, l.Queue); refusal == nil && q.WholeNode {
+		return q.GPUs
+	}
+	return l.GPUs
 }
 
 // storeTapisToken stores the caller's Tapis token in the credd, as the
@@ -1186,7 +1353,7 @@ func (h *Handler) removeAnnexCluster(ctx context.Context, c *annexCaller, cluste
 var annexListProjection = []string{
 	"ClusterId", "ProcId", "JobStatus", "HoldReason", "HoldReasonCode", "QDate", "GridJobId", "ExitCode",
 	"BatchQueue", "Owner", "Err",
-	annex.Marker, annex.MarkerName, annex.MarkerCluster, annex.MarkerKind,
+	annex.Marker, annex.MarkerName, annex.MarkerCluster, annex.MarkerKind, annex.MarkerRequestID,
 	annex.TapisMarker, annex.TapisMarkerName, annex.TapisMarkerCluster,
 }
 
@@ -1246,8 +1413,14 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 	}
 	out := AnnexGlideinList{Glideins: make([]AnnexGlidein, 0, len(ads))}
 	reads := 0
+	// The running glideins whose nodes can be looked for in the pool,
+	// by the request id their slots carry.
+	byNode := map[string]int{}
 	for _, ad := range ads {
 		g, j := glideinOf(ad)
+		if req, _ := ad.EvaluateAttrString(annex.MarkerRequestID); req != "" && g.JobStatus == annexJobRunning {
+			byNode[annex.NodeRequestID(req, adIntOf(ad, "ProcId"))] = len(out.Glideins)
+		}
 		if j.Failed() && reads < annexStderrReads {
 			reads++
 			errFile, _ := ad.EvaluateAttrString("Err")
@@ -1266,6 +1439,13 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 		g.Message = annex.Status(j)
 		out.Glideins = append(out.Glideins, g)
 	}
+	if machines, ok := h.annexNodesInPool(c.ctx, byNode); ok {
+		for node, i := range byNode {
+			m, joined := machines[node]
+			out.Glideins[i].Joined = &joined
+			out.Glideins[i].Machine = m
+		}
+	}
 	slices.SortStableFunc(out.Glideins, func(a, b AnnexGlidein) int {
 		if a.SubmittedAt != nil && b.SubmittedAt != nil && !a.SubmittedAt.Equal(*b.SubmittedAt) {
 			return b.SubmittedAt.Compare(*a.SubmittedAt)
@@ -1273,6 +1453,42 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 		return strings.Compare(a.JobID, b.JobID)
 	})
 	h.writeJSON(w, http.StatusOK, out)
+}
+
+// annexNodesInPool reads from the collector, as the caller, which of
+// nodes (hpc_annex_request_id values) have slots in the pool, and the
+// machine of each. ok is false when it could not tell.
+func (h *Handler) annexNodesInPool(ctx context.Context, nodes map[string]int) (machines map[string]string, ok bool) {
+	if len(nodes) == 0 || h.collector == nil {
+		return nil, false
+	}
+	ids := make([]string, 0, len(nodes))
+	for id := range nodes {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	// Request ids are [A-Za-z0-9._-], so no list separator or quote.
+	constraint := "IsAnnex =?= true && stringListMember(hpc_annex_request_id, " + classadString(strings.Join(ids, ",")) + ")"
+	qctx, cancel := context.WithTimeout(ctx, annexPoolTimeout)
+	defer cancel()
+	ads, _, err := h.collector.QueryAdsWithOptions(qctx, "StartdAd", constraint, &htcondor.QueryOptions{
+		Limit: -1, Projection: []string{"hpc_annex_request_id", "Machine"},
+	})
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Reading annex nodes from the collector failed", "error", err)
+		return nil, false
+	}
+	machines = map[string]string{}
+	for _, ad := range ads {
+		id, _ := ad.EvaluateAttrString("hpc_annex_request_id")
+		if _, want := nodes[id]; !want {
+			continue
+		}
+		if m, _ := ad.EvaluateAttrString("Machine"); m != "" || machines[id] == "" {
+			machines[id] = m
+		}
+	}
+	return machines, true
 }
 
 func adIntOf(ad *classad.ClassAd, name string) int64 {

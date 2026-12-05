@@ -34,6 +34,9 @@ export function validScratch(p: string): boolean {
   return SCRATCH_RE.test(p) && p.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
 export const TAPIS_SYSTEM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// annex.ValidTarballURL: an http(s) URL of characters the glidein's
+// arguments can carry.
+export const TARBALL_URL_RE = /^https?:\/\/[A-Za-z0-9._~:/?#@!&()*+,;=%-]+$/;
 // A device code as an agent prints it: letters and digits, perhaps with
 // a dash. The server's format is configurable, so this only keeps out
 // what cannot be one.
@@ -180,9 +183,13 @@ export interface LaunchForm {
   nodes: string;
   hours: string;
   cores: string;
+  gpus: string;
   idleMinutes: string;
   project: string;
   annexName: string;
+  // An HTCondor tarball to run instead of the release's; "" for the
+  // release's.
+  tarballURL: string;
   requireTarget: boolean;
   // TACC only: the $SCRATCH directory and the Tapis system to copy.
   scratch: string;
@@ -219,6 +226,17 @@ export function coreLimit(q: AnnexQueue): number | undefined {
   return q.max_cores && q.max_cores > 0 ? q.max_cores : undefined;
 }
 
+// gpuLimit is the most GPUs per node a launch may ask for on a queue,
+// or undefined where it has none or they come with the node.
+export function gpuLimit(q: AnnexQueue): number | undefined {
+  return q.max_gpus && q.max_gpus > 0 && !q.whole_node ? q.max_gpus : undefined;
+}
+
+// gpuText says what GPUs a queue's nodes have: "4 GPUs (a100)".
+export function gpuText(n: number, type?: string): string {
+  return `${n} ${n === 1 ? 'GPU' : 'GPUs'}${type ? ` (${type})` : ''}`;
+}
+
 // formFor is the form filled with a cluster's defaults, keeping what
 // was typed for the annex name only when it was typed for this cluster.
 export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
@@ -229,9 +247,11 @@ export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
     nodes: String(DEFAULT_NODES),
     hours: String(q ? Math.min(DEFAULT_HOURS, hourLimit(q, limits)) : DEFAULT_HOURS),
     cores: '',
+    gpus: '',
     idleMinutes: String(DEFAULT_IDLE_MINUTES),
     project: c.default_account ?? '',
     annexName: c.default_annex_name,
+    tarballURL: '',
     requireTarget: false,
     scratch: '',
     tapisSystem: '',
@@ -250,6 +270,7 @@ export function withQueue(form: LaunchForm, c: AnnexCluster, name: string, limit
     queue: name,
     hours: Number.isInteger(hours) && hours > max ? String(max) : form.hours,
     cores: '',
+    gpus: '',
   };
 }
 
@@ -313,6 +334,21 @@ export function validateLaunch(
     }
   }
 
+  // GPUs per node: blank or 0 is none. A whole-node queue's GPUs come
+  // with the node, so the field is not offered there and not sent.
+  let gpus: number | undefined;
+  if (!q.whole_node) {
+    gpus = wholeNumber(form.gpus);
+    const maxGPUs = gpuLimit(q);
+    if (gpus !== undefined && (Number.isNaN(gpus) || gpus > 0)) {
+      if (maxGPUs === undefined) {
+        errors.gpus = `The nodes of ${q.name} have no GPUs.`;
+      } else if (Number.isNaN(gpus) || gpus > maxGPUs) {
+        errors.gpus = `GPUs per node on ${q.name}: a whole number from 0 to ${maxGPUs}.`;
+      }
+    }
+  }
+
   const idle = wholeNumber(form.idleMinutes) ?? DEFAULT_IDLE_MINUTES;
   const idleErr = rangeError('Idle minutes', idle, limits?.max_idle_minutes || 1440);
   if (idleErr) errors.idleMinutes = idleErr;
@@ -348,6 +384,11 @@ export function validateLaunch(
     }
   }
 
+  const tarballURL = form.tarballURL.trim();
+  if (tarballURL && !TARBALL_URL_RE.test(tarballURL)) {
+    errors.tarballURL = 'HTCondor tarball: an http:// or https:// URL, with no spaces or quotes.';
+  }
+
   if (Object.keys(errors).length > 0) return { errors };
   const request: AnnexLaunchRequest = {
     cluster: c.id,
@@ -359,7 +400,9 @@ export function validateLaunch(
   };
   if (c.tapis?.connector) request.connector = c.tapis.connector;
   if (cores !== undefined) request.cores = cores;
+  if (gpus) request.gpus = gpus;
   if (project) request.project = project;
+  if (tarballURL) request.tarball_url = tarballURL;
   if (form.requireTarget) request.require_target = true;
   if (c.kind === 'tapis' && scratch) request.scratch = scratch;
   if (c.kind === 'tapis' && tapisSystem) request.tapis_system = tapisSystem;
@@ -438,11 +481,21 @@ export function annexesChatContext({
         default:
           state = `not ready: ${s.reason}`;
       }
-      const queues = c.queues.map((q) => `${q.name} (≤${q.max_nodes} nodes, ≤${q.max_hours} h)`).join(', ');
       const allocations = c.allocations?.length
         ? c.allocations.map(allocationLabel).join('; ')
         : c.accounts?.join(', ');
       const lookup = c.tapis?.account_lookup;
+      const queues = c.queues
+        .map((q) => {
+          let gpus = '';
+          if (q.max_gpus) {
+            gpus = q.whole_node
+              ? `, ${gpuText(q.max_gpus, q.gpu_type)} per node${q.gpus_not_advertised ? ' not offered to jobs that request GPUs' : ''}`
+              : `, ≤${q.max_gpus} GPUs per node${q.gpu_type ? ` (${q.gpu_type})` : ''}`;
+          }
+          return `${q.name} (≤${q.max_nodes} nodes, ≤${q.max_hours} h${gpus})`;
+        })
+        .join(', ');
       lines.push(
         `  - ${c.title} [${c.kind === 'agent' ? 'own cluster' : 'TACC'}, id ${c.id}${c.arch ? `, Arch ${c.arch}` : ''}]: ${state}.` +
           (queues ? ` Queues: ${queues}.` : '') +
@@ -463,7 +516,8 @@ export function annexesChatContext({
     for (const g of glideins.slice(0, 30)) {
       lines.push(
         `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +
-          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : ''),
+          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : '') +
+          (g.joined === undefined ? '' : g.joined ? ` Joined${g.machine ? ` as ${g.machine}` : ''}.` : ' Not joined yet.'),
       );
     }
   }

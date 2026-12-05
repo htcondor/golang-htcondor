@@ -68,6 +68,15 @@ memory, and offers HTCondor 90% of the memory it gets. Where Slurm
 records no memory for the nodes, it asks for 1 MB, which the agent
 passes as `--mem=1`, and the glidein offers the node's.
 
+A partition's GPUs come from the GRES its agent reports for each kind
+of node (`gpu:a100:4(S:0-1)`); other GRES, such as `shard` and `mps`,
+are not counted. A launch that asks for GPUs carries them as
+`+remote_RequestGPUs`, which the agent passes as `--gpus`, and tells
+the glidein `--gpus N`: HTCondor's GPU discovery on the node then offers
+the GPUs in `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), which
+Slurm sets to the ones it gave the job. A launch without GPUs tells the
+glidein `--gpus 0`, and it offers none.
+
 ## TACC's clusters
 
 Needs `tapis_gahp` on the access point (`TAPIS_GAHP`), the credd, and a
@@ -101,6 +110,9 @@ HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
   `sacctmgr`). It is submitted and read as the user, and kept in the
   user's queue once finished (`leave_in_queue = JobStatus == 4`) until
   the user's next lookup replaces it. The server keeps no record of its own.
+- A TACC glidein has the whole node. It offers the node's NVIDIA GPUs
+  (Vista's `gh` nodes have one), found by their device files. It does
+  not offer Stampede3 `pvc`'s Intel GPUs.
 
 ## What each glidein is
 
@@ -117,12 +129,18 @@ batch_project         = abc123
 batch_runtime         = 21600
 +remote_RequestCpus   = 128
 +remote_RequestMemory = 256000
++remote_RequestGPUs   = 2                     # when the launch asks for GPUs
 +SiteAnnex            = true
 +SiteAnnexName        = "anvil-alice"
 +SiteAnnexCluster     = "agent:anvil"
 +SiteAnnexKind        = "agent"
++SiteAnnexRequestId   = "annex-mk3x2a-1q9z"
 queue 2
 ```
+
+Each node's slots carry `hpc_annex_request_id = "<SiteAnnexRequestId>.<ProcId>"`,
+from `--request-id`, so the server can tell which glideins have joined
+the pool. It reads the slots from the collector as the user.
 
 `glidein.sh` is tapis-gahp's annex glidein, built into the server: it
 downloads an HTCondor tarball (checked against the release's

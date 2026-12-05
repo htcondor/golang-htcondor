@@ -15,6 +15,7 @@
 package annex
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +24,8 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/siteagent/agent"
+	"github.com/htcondor/golang-htcondor/siteagent/gahp"
 )
 
 // procAds parses a submit file with golang-htcondor's submit parser, as
@@ -120,7 +123,7 @@ func TestAgentGlideinJobAd(t *testing.T) {
 		"BatchProject": "abc123", "TransferInput": "idtoken",
 		"TransferOutput": "glidein-logs.tar.gz", "Out": "glidein.out", "Err": "glidein.err",
 		"JobBatchName": "anvil-alice", "SiteAnnexName": "anvil-alice", "SiteAnnexCluster": "agent:anvil",
-		"SiteAnnexKind": "agent",
+		"SiteAnnexKind": "agent", MarkerRequestID: "annex-1x2y",
 	} {
 		if got := str(t, ad, name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -148,7 +151,7 @@ func TestAgentGlideinJobAd(t *testing.T) {
 	for opt, want := range map[string]string{
 		"--schedd": "ap.example.edu", "--pool": "ap.example.edu:9618?sock=ap_collector",
 		"--ccb": "ap.example.edu:9618?sock=ap_collector", "--owner": "alice", "--token": "idtoken",
-		"--annex-name": "anvil-alice", "--request-id": "annex-1x2y", "--idle": "900", "--lifetime": "21600",
+		"--annex-name": "anvil-alice", "--request-id": NodeRequestID("annex-1x2y", num(t, ad, "ProcId")), "--idle": "900", "--lifetime": "21600",
 		"--cpus": "64", "--memory": "230400", "--tarball-url": "https://example.org/condor.tar.gz",
 	} {
 		if got, ok := args[opt]; !ok || got != want {
@@ -376,5 +379,118 @@ func TestTapisTenantOf(t *testing.T) {
 		if got := TapisTenantOf(in); got != want {
 			t.Errorf("TapisTenantOf(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// An agent glidein that asks for GPUs carries the count to the site
+// GAHP as remote_RequestGPUs, and tells the glidein to offer those GPUs
+// and no others; one that asks for none says so.
+func TestAgentGlideinGPUs(t *testing.T) {
+	l := agentLaunch()
+	l.GPUs = 2
+	submit, err := l.SubmitFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad := procAds(t, submit)[0]
+	if got := num(t, ad, "remote_RequestGPUs"); got != 2 {
+		t.Errorf("remote_RequestGPUs = %d, want 2", got)
+	}
+	if got := argMap(t, str(t, ad, "Arguments"))["--gpus"]; got != "2" {
+		t.Errorf("glidein --gpus = %q, want 2", got)
+	}
+
+	l.GPUs = 0
+	submit, err = l.SubmitFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad = procAds(t, submit)[0]
+	if _, ok := ad.Lookup("remote_RequestGPUs"); ok {
+		t.Error("remote_RequestGPUs without GPUs")
+	}
+	if got, ok := argMap(t, str(t, ad, "Arguments"))["--gpus"]; !ok || got != "0" {
+		t.Errorf("glidein --gpus = %q (given %v), want 0", got, ok)
+	}
+
+	// A Tapis glidein has the whole node and finds its own.
+	tl := tapisLaunch()
+	submit, err = tl.SubmitFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad = procAds(t, submit)[0]
+	if _, ok := argMap(t, str(t, ad, "Arguments"))["--gpus"]; ok {
+		t.Error("a Tapis glidein has --gpus")
+	}
+
+	l.GPUs = MaxGPUs + 1
+	if _, err := l.SubmitFile(); err == nil {
+		t.Errorf("%d GPUs accepted", l.GPUs)
+	}
+}
+
+// gridmanagerSubmitAd is the submit ad HTCondor's gridmanager hands a
+// batch GAHP for job ad (INFNBatchJob::buildSubmitAd), as far as the
+// site GAHP reads it: the attributes it copies, Queue from BatchQueue,
+// and every remote_X as X.
+func gridmanagerSubmitAd(t *testing.T, job *classad.ClassAd, iwd string) *classad.ClassAd {
+	t.Helper()
+	out := classad.New()
+	for _, name := range []string{"RequestMemory", "BatchProject", "BatchRuntime", "BatchExtraSubmitArgs", "TransferInput",
+		"Arguments", "Out", "Err"} {
+		if e, ok := job.Lookup(name); ok {
+			out.InsertExpr(name, e)
+		}
+	}
+	if gpus, ok := job.EvaluateAttrInt("RequestGPUs"); ok && gpus > 0 {
+		out.InsertAttr("GPUNumber", gpus)
+	}
+	if q, ok := job.EvaluateAttrString("BatchQueue"); ok {
+		out.InsertAttrString("Queue", q)
+	}
+	out.InsertAttrString("Iwd", iwd)
+	out.InsertAttrString("Cmd", filepath.Join(iwd, ExecutableName))
+	out.InsertAttrString("gridtype", "site")
+	for _, name := range job.GetAttributes() {
+		if len(name) > 7 && strings.EqualFold(name[:7], "remote_") {
+			e, _ := job.Lookup(name)
+			out.InsertExpr(name[7:], e)
+		}
+	}
+	return out
+}
+
+// The GPUs a glidein asks for reach sbatch as --gpus, beside its cores,
+// by the path its cores take.
+func TestAgentGlideinGPUsReachSbatch(t *testing.T) {
+	iwd := t.TempDir()
+	for _, f := range []string{ExecutableName, TokenFile} {
+		if err := os.WriteFile(filepath.Join(iwd, f), []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := agentLaunch()
+	l.Cores, l.GlideinCPUs, l.GPUs, l.MemoryMB = 32, 32, 2, 128000
+	submit, err := l.SubmitFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := gahp.Parse(gridmanagerSubmitAd(t, procAds(t, submit)[0], iwd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := spec.Description.Batch
+	if b.GPUs != 2 || b.CPUsPerNode != 32 || b.Nodes != 0 || b.Queue != "shared" {
+		t.Fatalf("batch directives %+v", b)
+	}
+	args := agent.SubmitArgs("/d", "key-0001", b, false)
+	for _, want := range []string{"--gpus=2", "--ntasks=1", "--cpus-per-task=32", "--mem=128000", "--partition=shared"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("sbatch args lack %s: %q", want, args)
+		}
+	}
+	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--nodes") }) {
+		t.Errorf("sbatch args name nodes for a one-node glidein: %q", args)
 	}
 }
