@@ -310,8 +310,23 @@ func (s *FileTokens) Invalidate(string) {
 	s.mu.Unlock()
 }
 
+// ErrRedirect is a server's redirect, which the GAHP does not follow:
+// the server's API never answers with one.
+var ErrRedirect = errors.New("the server answered with a redirect, which the site GAHP does not follow")
+
+// NewHTTPClient is the GAHP's client for the server: Tokens' token on
+// each request, through base, and no redirect followed.
+func NewHTTPClient(base http.RoundTripper, tokens TokenSource) *http.Client {
+	return &http.Client{
+		Transport:     &BearerTransport{Base: base, Tokens: tokens},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return ErrRedirect },
+	}
+}
+
 // BearerTransport adds Tokens' token to each request, and on a 401
-// gets another and sends the request once more when it can.
+// gets another and sends the request once more when it can. Use it
+// through NewHTTPClient: it adds the token to whatever request it is
+// given, wherever that goes.
 type BearerTransport struct {
 	Base   http.RoundTripper
 	Tokens TokenSource
