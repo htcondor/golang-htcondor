@@ -164,12 +164,13 @@ func ParseClusterID(id string) (kind, name string) {
 	return "", id
 }
 
-// HTCondorArch is HTCondor's Arch for a Go GOARCH, or "" when unknown.
+// HTCondorArch is HTCondor's Arch for a Go GOARCH or a uname -m
+// machine name, or "" when unknown.
 func HTCondorArch(goarch string) string {
 	switch goarch {
-	case "amd64":
+	case "amd64", "x86_64":
 		return "X86_64"
-	case "arm64":
+	case "arm64", "aarch64":
 		return "aarch64"
 	case "ppc64le":
 		return "ppc64le"
@@ -202,6 +203,9 @@ type Queue struct {
 	// Available is the batch system's word for the queue's state
 	// ("up"), when it says.
 	Available string `json:"available,omitempty"`
+	// Arch is the HTCondor Arch of the queue's nodes, when they share
+	// one and it is known.
+	Arch string `json:"arch,omitempty"`
 }
 
 // NodeSize is one kind of node in a queue.

@@ -200,6 +200,7 @@ var probeDefs = []probeDef{
 	{"batch.detect", defaultProbeTimeout, probeBatchDetect},
 	{"batch.slurm", 2*SlurmCommandTimeout + 5*time.Second, probeSlurm},
 	{"batch.slurm.accounts", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmAccounts},
+	{"batch.slurm.arch", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmArch},
 	{"batch.pbs", defaultProbeTimeout, probePBS},
 }
 

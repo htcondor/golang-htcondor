@@ -76,7 +76,9 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
   ([Connecting an account](connectors.md)); `tapis.connect_url` is where
   to do it.
 - `arch` is HTCondor's `Arch` of the nodes. For your own cluster it is
-  the login node's.
+  the compute nodes', as the agent finds them; it is absent when the
+  partitions differ, and each queue then has its own `arch`. Until the
+  agent reports them, it is the login node's.
 
 ## Launch
 
