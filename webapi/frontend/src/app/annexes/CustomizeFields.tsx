@@ -13,11 +13,14 @@ export function CustomizeFields({
   onChange,
   errors,
   kind,
+  disabled,
 }: {
   form: CustomizeForm;
   onChange: (field: CustomizeField, value: string) => void;
   errors: CustomizeErrors;
   kind?: string;
+  // Until what is saved has been read: an edit would replace it unseen.
+  disabled?: boolean;
 }) {
   const err = (f: CustomizeField) =>
     errors[f] ? (
@@ -34,6 +37,7 @@ export function CustomizeFields({
           className={AREA}
           rows={3}
           spellCheck={false}
+          disabled={disabled}
           placeholder={'ProjectName = "My-Project"'}
           value={form.jobAttributes}
           onChange={(e) => onChange('jobAttributes', e.target.value)}
@@ -54,6 +58,7 @@ export function CustomizeFields({
             type="text"
             autoComplete="off"
             spellCheck={false}
+          disabled={disabled}
             placeholder="--qos=high --constraint=ib"
             value={form.batchArgs}
             onChange={(e) => onChange('batchArgs', e.target.value)}
@@ -73,6 +78,7 @@ export function CustomizeFields({
           className={AREA}
           rows={4}
           spellCheck={false}
+          disabled={disabled}
           placeholder={'STARTD_ATTRS = $(STARTD_ATTRS) ProjectName\nProjectName = "My-Project"'}
           value={form.executeConfig}
           onChange={(e) => onChange('executeConfig', e.target.value)}

@@ -75,6 +75,12 @@ function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void })
     queryFn: () => api.annexes.customization(pick.cluster, pick.name),
     retry: false,
   });
+  // A server with no application database (503) saves none: an empty
+  // form is right. Otherwise nothing can be edited or saved until what
+  // is saved has been read, so a save cannot replace it unseen.
+  const noStore = saved.error instanceof ApiError && saved.error.status === 503;
+  const ready = saved.isSuccess || noStore;
+  const loadError = saved.error && !noStore ? saved.error : null;
   const [form, setForm] = useState<CustomizeForm>(EMPTY_CUSTOMIZE);
   const [errors, setErrors] = useState<CustomizeErrors>({});
   const [result, setResult] = useState<AnnexCustomizeResult | null>(null);
@@ -111,18 +117,19 @@ function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void })
       className="mt-3 space-y-3 border-t border-gray-200 pt-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!ready) return;
         const checked = customizeRequest(form, kind);
         setErrors(checked.errors);
         if (checked.request) save.mutate(checked.request);
       }}
     >
       {saved.isLoading && <p className="text-sm text-gray-500">Loading…</p>}
-      {saved.error && (
+      {loadError && (
         <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-          {saved.error.message}
+          Could not read what is saved for annex {pick.name}: {loadError.message}
         </p>
       )}
-      <CustomizeFields form={form} onChange={change} errors={shown} kind={kind} />
+      <CustomizeFields form={form} onChange={change} errors={shown} kind={kind} disabled={!ready} />
       <p className="text-xs text-gray-500">
         Saving sets the job attributes on this annex&apos;s nodes still queued. Running nodes keep what they started
         with; the batch options and the configuration apply to nodes launched from now on.
@@ -130,7 +137,7 @@ function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void })
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
-          disabled={save.isPending || saved.isLoading}
+          disabled={save.isPending || !ready}
           className="rounded-sm bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60"
         >
           {save.isPending ? 'Saving…' : 'Save'}

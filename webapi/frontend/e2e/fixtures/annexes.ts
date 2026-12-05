@@ -2,6 +2,8 @@ import type { Page, Request } from '@playwright/test';
 import type {
   AnnexAccountRequest,
   AnnexClusterList,
+  AnnexCustomization,
+  AnnexCustomize,
   AnnexGlidein,
   AnnexLaunchRequest,
   AnnexLaunchResponse,
@@ -24,7 +26,9 @@ import { SMOKE_NOW } from './clock';
 // Stateful: a launch adds its nodes to the list, so the page's whole
 // flow -- launch, then see the nodes -- is exercised, and a launch that
 // sent the wrong body would show the wrong rows. An account lookup
-// shows as running on its cluster from then on.
+// shows as running on its cluster from then on. Annex anvil-e2e has a
+// saved customization; a save replaces it and says how many of the
+// annex's queued nodes took it.
 
 export const annexSession: Session = {
   ...sessionFixture,
@@ -36,10 +40,24 @@ export interface AnnexFixtureState {
   launches: { body: AnnexLaunchRequest; key: string | null }[];
   decisions: { code: string; body: unknown }[];
   lookups: AnnexAccountRequest[];
+  customizations: { cluster: string; annex: string; body: AnnexCustomize }[];
 }
 
 export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureState> {
-  const state: AnnexFixtureState = { launches: [], decisions: [], lookups: [] };
+  const state: AnnexFixtureState = { launches: [], decisions: [], lookups: [], customizations: [] };
+  const saved = new Map<string, AnnexCustomization>([
+    [
+      'agent:anvil anvil-e2e',
+      {
+        cluster: 'agent:anvil',
+        annex_name: 'anvil-e2e',
+        job_attributes: { ProjectName: '"PATh-Smoke"' },
+        batch_args: '--qos=high',
+        execute_config: '',
+        updated_at: new Date(SMOKE_NOW * 1000).toISOString(),
+      },
+    ],
+  ]);
   const clusters: AnnexClusterList = annexClustersFixture(SMOKE_NOW);
   const glideins: AnnexGlidein[] = annexGlideinsFixture(SMOKE_NOW).glideins;
   let nextCluster = 1250;
@@ -55,6 +73,34 @@ export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureStat
     await route.fulfill({ status: 201, json: lookup });
   });
   await page.route('**/api/v1/annexes/test', (route) => route.fulfill({ json: annexTestFixture }));
+  await page.route(
+    (url) => url.pathname === '/api/v1/annexes/customize',
+    async (route, req: Request) => {
+      const q = new URL(req.url()).searchParams;
+      const cluster = q.get('cluster') ?? '';
+      const annex = q.get('annex') || `${cluster.replace(/^(agent|tapis):/, '')}-e2e`;
+      const key = `${cluster} ${annex}`;
+      if (req.method() !== 'PUT') {
+        await route.fulfill({
+          json: saved.get(key) ?? { cluster, annex_name: annex, job_attributes: {}, batch_args: '', execute_config: '' },
+        });
+        return;
+      }
+      const body = req.postDataJSON() as AnnexCustomize;
+      state.customizations.push({ cluster, annex, body });
+      const c: AnnexCustomization = {
+        cluster,
+        annex_name: annex,
+        job_attributes: body.job_attributes ?? {},
+        batch_args: body.batch_args ?? '',
+        execute_config: body.execute_config ?? '',
+        updated_at: new Date(SMOKE_NOW * 1000).toISOString(),
+      };
+      saved.set(key, c);
+      const queued = glideins.filter((g) => g.cluster === cluster && g.annex_name === annex && g.job_status === 1).length;
+      await route.fulfill({ json: { ...c, queued_updated: queued, note: 'Nodes already running keep what they started with.' } });
+    },
+  );
   await page.route('**/api/v1/annexes', async (route, req: Request) => {
     if (req.method() !== 'POST') {
       await route.fulfill({ json: { glideins } });

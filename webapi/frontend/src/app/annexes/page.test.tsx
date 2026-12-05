@@ -550,6 +550,7 @@ describe('customizing at launch', () => {
     m.launch.mockResolvedValue(launched);
     const f = await form();
     const attrs = within(f).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(attrs).toBeEnabled());
     fireEvent.change(attrs, { target: { value: 'ProjectName "x"' } });
     fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
     expect(await within(f).findByText('Line 1: write it as Name = value.')).toBeInTheDocument();
@@ -573,6 +574,7 @@ describe('customizing at launch', () => {
     m.launch.mockRejectedValueOnce(fieldError('batch_args', 'Extra batch options: --partition is not allowed: set the queue with the launch\'s queue'));
     const f = await form();
     const batch = within(f).getByLabelText('Extra sbatch options');
+    await waitFor(() => expect(batch).toBeEnabled());
     fireEvent.change(batch, { target: { value: '--partition=debug' } });
     fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
     const msg = await within(f).findByText(/--partition is not allowed/);
@@ -582,6 +584,62 @@ describe('customizing at launch', () => {
     // Changing the field clears it.
     fireEvent.change(batch, { target: { value: '--qos=high' } });
     expect(within(f).queryByText(/--partition is not allowed/)).not.toBeInTheDocument();
+  });
+
+  it('lets nothing be changed or sent until what is saved has been read', async () => {
+    m.customization.mockRejectedValue(new ApiError(500, 'database locked'));
+    m.launch.mockResolvedValue(launched);
+    const f = await form();
+    expect(await within(f).findByText('Could not read what is saved for annex anvil-e2e: database locked')).toHaveAttribute(
+      'role',
+      'alert',
+    );
+    const attrs = within(f).getByLabelText('Glidein job attributes');
+    expect(attrs).toBeDisabled();
+    expect(within(f).getByLabelText('Extra sbatch options')).toBeDisabled();
+    expect(within(f).getByLabelText('Execute-point configuration')).toBeDisabled();
+    fireEvent.change(attrs, { target: { value: 'ProjectName = "x"' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).not.toHaveProperty('customize');
+  });
+
+  it('takes an empty customization where the server saves none (503)', async () => {
+    m.customization.mockRejectedValue(new ApiError(503, 'This server has no application database'));
+    m.launch.mockResolvedValue(launched);
+    const f = await form();
+    const attrs = within(f).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(attrs).toBeEnabled());
+    expect(within(f).queryByText(/Could not read what is saved/)).not.toBeInTheDocument();
+    fireEvent.change(attrs, { target: { value: 'ProjectName = "x"' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0].customize).toEqual({ job_attributes: { ProjectName: '"x"' }, batch_args: '', execute_config: '' });
+  });
+
+  it('starts over when the annex name changes', async () => {
+    m.customization.mockImplementation((cluster: string, annex: string) =>
+      Promise.resolve({
+        cluster,
+        annex_name: annex,
+        job_attributes: annex === 'other' ? { ProjectName: '"Other"' } : {},
+        batch_args: '',
+        execute_config: '',
+      }),
+    );
+    m.launch.mockResolvedValue(launched);
+    const f = await form();
+    const attrs = within(f).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(attrs).toBeEnabled());
+    fireEvent.change(attrs, { target: { value: 'Typed = 1' } });
+    expect(f).toHaveTextContent('Customize (changed; saved for this annex when you launch)');
+    fireEvent.change(within(f).getByLabelText('Annex name'), { target: { value: 'other' } });
+    await waitFor(() => expect(attrs).toHaveValue('ProjectName = "Other"'));
+    expect(f).not.toHaveTextContent('(changed; saved for this annex when you launch)');
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ annex_name: 'other' });
+    expect(m.launch.mock.calls[0][0]).not.toHaveProperty('customize');
   });
 
   it("offers no sbatch options on TACC's clusters", async () => {
@@ -625,6 +683,7 @@ describe('customizing an annex', () => {
     await waitFor(() => expect(attrs).toHaveValue('ProjectName = "Old"'));
     expect(m.customization).toHaveBeenCalledWith('agent:anvil', 'anvil-e2e');
 
+    expect(attrs).toBeEnabled();
     fireEvent.change(attrs, { target: { value: 'ProjectName = "PATh-Thing"' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     expect(await within(editor).findByRole('status')).toHaveTextContent('Saved; 2 queued nodes updated.');
@@ -642,12 +701,29 @@ describe('customizing an annex', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Customize annex anvil-e2e' }));
     const editor = within(row).getByRole('form', { name: 'Customize annex anvil-e2e' });
     const attrs = within(editor).getByLabelText('Glidein job attributes');
-    await waitFor(() => expect(m.customization).toHaveBeenCalled());
+    await waitFor(() => expect(attrs).toBeEnabled());
     fireEvent.change(attrs, { target: { value: 'TargetAnnexName = "x"' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     const msg = await within(editor).findByText(/TargetAnnexName cannot be set/);
     expect(msg.closest('label')).toContainElement(attrs);
     expect(within(editor).queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
+describe('customizing an annex that cannot be read', () => {
+  it('shows why, and offers nothing to change or save', async () => {
+    m.customization.mockRejectedValue(new ApiError(500, 'database locked'));
+    await renderPage();
+    const row = await screen.findByTestId('customize-anvil-e2e');
+    fireEvent.click(within(row).getByRole('button', { name: 'Customize annex anvil-e2e' }));
+    const editor = within(row).getByRole('form', { name: 'Customize annex anvil-e2e' });
+    expect(await within(editor).findByText('Could not read what is saved for annex anvil-e2e: database locked')).toBeInTheDocument();
+    expect(within(editor).getByLabelText('Glidein job attributes')).toBeDisabled();
+    expect(within(editor).getByLabelText('Execute-point configuration')).toBeDisabled();
+    const save = within(editor).getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    fireEvent.submit(editor);
+    expect(m.saveCustomization).not.toHaveBeenCalled();
   });
 });
 
