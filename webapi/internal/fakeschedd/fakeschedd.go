@@ -81,6 +81,10 @@ type Schedd struct {
 	submitted   []Submitted
 	spools      []Spool
 	nextCluster int
+	// spooling counts spool handlers still running, and spoolIdle (on mu)
+	// is broadcast when it drops to zero; see Spools.
+	spooling  int
+	spoolIdle *sync.Cond
 	// queueSubmitted puts committed jobs in the queue; see
 	// QueueSubmissions.
 	queueSubmitted bool
