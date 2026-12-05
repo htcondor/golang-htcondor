@@ -105,7 +105,7 @@ func (s *Service) ListEpochs(ctx context.Context, req EpochRequest) ([]Row, *Lis
 	}
 	if proj != nil {
 		var texts []string
-		texts, err = dbc.TopK(ctx, TableEpochHistory, scope, proj, attrEpochWriteDate, true, limit+1)
+		texts, err = hubTopK(ctx, dbc, "epochs.page", TableEpochHistory, scope, proj, attrEpochWriteDate, true, limit+1)
 		if err == nil {
 			for _, t := range texts {
 				if !collect(t) {
@@ -114,7 +114,7 @@ func (s *Service) ListEpochs(ctx context.Context, req EpochRequest) ([]Row, *Lis
 			}
 		}
 	} else {
-		qerr := dbc.QueryRawProjectStream(ctx, TableEpochHistory, scope, nil, limit+1, collect)
+		qerr := hubProject(ctx, dbc, "epochs.page", TableEpochHistory, scope, nil, limit+1, collect)
 		if err == nil {
 			err = qerr
 		}

@@ -52,9 +52,13 @@ func (s *Service) Aggregate(ctx context.Context, user, table, constraint string,
 	aggs := []dbrpc.AggSpec{{Func: dbrpc.AggCount, Arg: "*"}}
 	var rows []dbrpc.AggRow
 	if table == TableHistory {
-		rows, err = dbc.ArchiveAggregate(ctx, table, scope, groupBy, aggs)
+		rows, err = hubAggregate(ctx, "ArchiveAggregate", "aggregate", table, groupBy, func(ctx context.Context) ([]dbrpc.AggRow, error) {
+			return dbc.ArchiveAggregate(ctx, table, scope, groupBy, aggs)
+		})
 	} else {
-		rows, err = dbc.AggregateTable(ctx, table, scope, groupBy, aggs)
+		rows, err = hubAggregate(ctx, "Aggregate", "aggregate", table, groupBy, func(ctx context.Context) ([]dbrpc.AggRow, error) {
+			return dbc.AggregateTable(ctx, table, scope, groupBy, aggs)
+		})
 	}
 	if s.noteRead(ctx, err) != nil {
 		return nil, v.sources, errorf(http.StatusServiceUnavailable, "aggregating on the federation hub: %v", err)

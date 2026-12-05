@@ -46,7 +46,7 @@ func (s *Service) FindOwn(ctx context.Context, user, constraint string, projecti
 	defer closer()
 	var rows []Row
 	var perr error
-	err = dbc.QueryRawProjectStream(ctx, TableJobs, scope, projectionWith(projection, keyAttrs...), limit, func(text string) bool {
+	err = hubProject(ctx, dbc, "jobs.find_own", TableJobs, scope, projectionWith(projection, keyAttrs...), limit, func(text string) bool {
 		row, err := rowFromText(text, "")
 		if err != nil {
 			perr = err
