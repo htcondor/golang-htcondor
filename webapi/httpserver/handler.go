@@ -745,6 +745,8 @@ type Handler struct {
 	// annexEnabled is HTTP_API_ANNEX.
 	annexEnabled  bool
 	siteAgentWake siteAgentWaker
+	// annexAccounts is TACC account lookups' output, read once per job.
+	annexAccounts annexAccountCache
 	// The agents' request limit, the anonymous install limit, and the
 	// builds' digests; see siteAgentLimiter and siteAgentBuilds.
 	siteAgentLimitOnce      sync.Once

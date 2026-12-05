@@ -365,11 +365,13 @@ type Launch struct {
 	// Owner is the job owner the glidein runs jobs for.
 	Owner string
 
-	// Tapis only: the tenant, the credd service the token is in, and
-	// the public system to copy.
-	TapisTenant  string
-	CreddService string
-	TapisFrom    string
+	// Tapis only: the tenant, the credd service the token is in, the
+	// public system to copy, and the $SCRATCH to make the user's system
+	// with (empty lets Tapis find it).
+	TapisTenant    string
+	CreddService   string
+	TapisFrom      string
+	TapisSetupRoot string
 }
 
 // Validate checks every value against its shape. The handler checks
@@ -403,7 +405,10 @@ func (l *Launch) Validate() error {
 		checks = append(checks,
 			check{tenantPattern.MatchString(l.TapisTenant), "Tapis tenant " + strconv.Quote(l.TapisTenant)},
 			check{servicePattern.MatchString(l.CreddService), "credd service " + strconv.Quote(l.CreddService)},
-			check{systemPattern.MatchString(l.TapisFrom), "Tapis system " + strconv.Quote(l.TapisFrom)})
+			check{systemPattern.MatchString(l.TapisFrom), "Tapis system " + strconv.Quote(l.TapisFrom)},
+			check{ValidScratch(l.TapisSetupRoot), "$SCRATCH directory " + strconv.Quote(l.TapisSetupRoot)})
+	} else {
+		checks = append(checks, check{l.TapisSetupRoot == "", "$SCRATCH directory " + strconv.Quote(l.TapisSetupRoot)})
 	}
 	for _, c := range checks {
 		if !c.ok {
@@ -499,6 +504,9 @@ func (l *Launch) SubmitFile() (string, error) {
 			"+remote_TapisCreddService = "+adString(l.CreddService),
 			"+remote_TapisSetupFrom = "+adString(l.TapisFrom),
 		)
+		if l.TapisSetupRoot != "" {
+			lines = append(lines, "+remote_TapisSetupRoot = "+adString(l.TapisSetupRoot))
+		}
 	}
 	lines = append(lines,
 		"+"+Marker+" = true",

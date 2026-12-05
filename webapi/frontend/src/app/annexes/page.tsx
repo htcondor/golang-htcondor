@@ -10,9 +10,9 @@
 // and the annexes with a test job.
 //
 // Refreshing: the annex list every 30 s while the tab is visible (React
-// Query pauses it in the background), the clusters on focus and every
-// 60 s only while an agent has yet to report, and a test job every 10 s
-// until it is done. Nothing faster: a node takes minutes to start.
+// Query pauses it in the background), the clusters on focus, every 10 s
+// while a TACC account lookup runs and every 60 s while an agent has yet
+// to report, and a test job every 10 s until it is done. Nothing faster: a node takes minutes to start.
 //
 // The page also approves agents for people who have site agents but not
 // annexes (HTTP_API_SITE_AGENT on, HTTP_API_ANNEX off): the device
@@ -22,7 +22,7 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AnnexClusterList, type AnnexGlideinList } from '@/lib/api';
-import { annexesChatContext, clusterState, unavailableText } from '@/lib/annexes';
+import { annexesChatContext, clusterState, lookupRunning, unavailableText } from '@/lib/annexes';
 import { useNowTick } from '@/lib/useNowTick';
 import { ChatPanel } from '@/components/ChatPanel';
 import { ClustersSection } from './ClustersSection';
@@ -33,6 +33,7 @@ import { TestSection } from './TestSection';
 
 const LIST_MS = 30_000;
 const CLUSTERS_WAITING_MS = 60_000;
+const LOOKUP_MS = 10_000;
 
 export default function AnnexesPage() {
   const params = useSearchParams();
@@ -59,7 +60,11 @@ export default function AnnexesPage() {
     enabled: offered,
     retry: false,
     refetchInterval: (q) =>
-      q.state.data?.clusters.some((c) => clusterState(c).kind === 'no-partitions') ? CLUSTERS_WAITING_MS : false,
+      q.state.data?.clusters.some(lookupRunning)
+        ? LOOKUP_MS
+        : q.state.data?.clusters.some((c) => clusterState(c).kind === 'no-partitions')
+          ? CLUSTERS_WAITING_MS
+          : false,
   });
   const list = useQuery<AnnexGlideinList, Error>({
     queryKey: ['annexes', 'list'],

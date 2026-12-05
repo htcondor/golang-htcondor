@@ -92,9 +92,15 @@ type AnnexCluster struct {
 	Queues       []annex.Queue `json:"queues"`
 	DefaultQueue string        `json:"default_queue,omitempty"`
 	// Accounts are the allocations the batch system lists for the
-	// caller, when known; a launch's project must be one of them.
+	// caller, when known: from the agent on an agent cluster, where a
+	// launch's project must be one of them, and from the newest account
+	// lookup on one of TACC's. DefaultAccount is the agent's default, or
+	// a lookup's only allocation.
 	Accounts       []string `json:"accounts,omitempty"`
 	DefaultAccount string   `json:"default_account,omitempty"`
+	// Allocations are a TACC cluster's Accounts with the SUs left and the
+	// expiry the lookup found.
+	Allocations []annex.Allocation `json:"allocations,omitempty"`
 
 	DefaultAnnexName string `json:"default_annex_name"`
 
@@ -124,6 +130,13 @@ type AnnexTapisStatus struct {
 	// caller, when it could be read. A launch stores a fresh token.
 	TokenStored    *bool      `json:"token_stored,omitempty"`
 	TokenExpiresAt *time.Time `json:"token_expires_at,omitempty"`
+	// Scratch is the caller's $SCRATCH on the cluster, and
+	// AccountCheckedAt when it and the allocations were looked up: the
+	// newest account lookup that finished. AccountLookup is the newest
+	// lookup, finished or not.
+	Scratch          string              `json:"scratch,omitempty"`
+	AccountCheckedAt *time.Time          `json:"account_checked_at,omitempty"`
+	AccountLookup    *AnnexAccountLookup `json:"account_lookup,omitempty"`
 }
 
 // AnnexClusterList answers GET /api/v1/annexes/clusters.
@@ -165,6 +178,12 @@ type AnnexLaunchRequest struct {
 	// Cores overrides what each glidein asks for.
 	Cores      int    `json:"cores,omitempty"`
 	TarballURL string `json:"tarball_url,omitempty"`
+	// Scratch and TapisSystem are for TACC's clusters only: the $SCRATCH
+	// directory to make the caller's Tapis system with, when Tapis cannot
+	// find it, and the public Tapis system to copy in place of the
+	// cluster's.
+	Scratch     string `json:"scratch,omitempty"`
+	TapisSystem string `json:"tapis_system,omitempty"`
 }
 
 // AnnexLaunchResponse answers a launch.
@@ -320,8 +339,8 @@ func (h *Handler) handleAnnexes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleAnnexPath serves /api/v1/annexes/clusters, /api/v1/annexes/test
-// and /api/v1/annexes/{job}.
+// handleAnnexPath serves /api/v1/annexes/clusters, /api/v1/annexes/test,
+// /api/v1/annexes/account and /api/v1/annexes/{job}.
 func (h *Handler) handleAnnexPath(w http.ResponseWriter, r *http.Request) {
 	switch rest := strings.Trim(strings.TrimPrefix(r.URL.Path, annexPath+"/"), "/"); {
 	case r.URL.Path == annexClustersPath:
@@ -345,6 +364,14 @@ func (h *Handler) handleAnnexPath(w http.ResponseWriter, r *http.Request) {
 			h.submitAnnexTest(w, r, c)
 		} else {
 			h.followAnnexTest(w, r, c)
+		}
+	case r.URL.Path == annexAccountPath:
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			h.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+		if c, ok := h.annexUser(w, r); ok {
+			h.handleAnnexAccount(w, r, c)
 		}
 	case !strings.Contains(rest, "/") && rest != "":
 		if r.Method != http.MethodDelete {
@@ -654,6 +681,7 @@ func (h *Handler) listAnnexClusters(w http.ResponseWriter, r *http.Request, c *a
 		h.writeError(w, http.StatusInternalServerError, "Could not list your clusters")
 		return
 	}
+	h.attachAccountLookups(c, targets)
 	out := AnnexClusterList{Clusters: make([]AnnexCluster, 0, len(targets)), Notes: notes, Limits: h.annexLimits()}
 	for _, t := range targets {
 		out.Clusters = append(out.Clusters, t.view)
@@ -752,6 +780,15 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 		return nil, annexRefusal(http.StatusBadRequest, "Cores per node on %s must be a whole number from 1 to %d", q.Name, maxCores)
 	}
 	l.Cores = cores
+	if v.Kind == annex.KindTapis {
+		var refusal *annexError
+		l.TapisSetupRoot, l.TapisFrom, refusal = tapisOverrides(req.Scratch, req.TapisSystem, v.Tapis.System)
+		if refusal != nil {
+			return nil, refusal
+		}
+	} else if strings.TrimSpace(req.Scratch) != "" || strings.TrimSpace(req.TapisSystem) != "" {
+		return nil, annexRefusal(http.StatusBadRequest, "A $SCRATCH directory and a Tapis system are for TACC's clusters only")
+	}
 	if v.Kind == annex.KindAgent {
 		// Slurm gives the glidein these cores and this memory, not the
 		// node; the glidein offers what it was given.
@@ -975,7 +1012,6 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 	if target.def != nil {
 		launch.TapisTenant = target.view.Tapis.Tenant
 		launch.CreddService = target.def.Service
-		launch.TapisFrom = target.view.Tapis.System
 	}
 	submitFile, err := launch.SubmitFile()
 	if err != nil {
@@ -1253,8 +1289,8 @@ func (h *Handler) readSandboxFile(ctx context.Context, constraint, name string, 
 // jobIDPattern is "cluster.proc".
 var annexJobIDPattern = regexp.MustCompile(`^[0-9]{1,10}\.[0-9]{1,10}$`)
 
-// removeGlidein removes, or clears, one of the caller's glideins or test
-// jobs.
+// removeGlidein removes, or clears, one of the caller's glideins, test
+// jobs or account lookups.
 func (h *Handler) removeGlidein(w http.ResponseWriter, c *annexCaller, id string) {
 	if !annexJobIDPattern.MatchString(id) {
 		h.writeError(w, http.StatusBadRequest, "A glidein is named by its job id, cluster.proc")
@@ -1262,7 +1298,7 @@ func (h *Handler) removeGlidein(w http.ResponseWriter, c *annexCaller, id string
 	}
 	cluster, proc, _ := parseJobID(id)
 	constraint, err := scopeToActor(c.ctx, c.actor, fmt.Sprintf("ClusterId == %d && ProcId == %d && (%s || %s)",
-		cluster, proc, annex.GlideinConstraint, annex.TestConstraint))
+		cluster, proc, annex.GlideinConstraint, annex.TestConstraint+" || "+annex.AccountConstraint))
 	if err != nil {
 		h.writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1274,7 +1310,7 @@ func (h *Handler) removeGlidein(w http.ResponseWriter, c *annexCaller, id string
 		return
 	}
 	if len(ads) == 0 {
-		h.writeError(w, http.StatusNotFound, "You have no glidein or annex test job "+id)
+		h.writeError(w, http.StatusNotFound, "You have no glidein, annex test job or account lookup "+id)
 		return
 	}
 	if _, err := schedd.RemoveJobs(c.ctx, constraint, "Removed through the annex API"); err != nil {

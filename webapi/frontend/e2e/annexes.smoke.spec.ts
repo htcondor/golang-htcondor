@@ -4,8 +4,9 @@ import { installApiFixtures } from './fixtures/api';
 import { installAnnexFixtures } from './fixtures/annexes';
 
 // The Annexes page against mocked responses: the clusters in each state,
-// a launch that sends what the form shows with an Idempotency-Key, and
-// the approval of an agent's code from the link it prints.
+// a launch that sends what the form shows with an Idempotency-Key, a
+// TACC account lookup and a TACC launch with its options, and the
+// approval of an agent's code from the link it prints.
 //
 // ANNEX_SCREENSHOTS=<dir> saves a picture of each state there.
 
@@ -76,6 +77,43 @@ test('annexes: clusters, then a launch whose nodes are listed', async ({ page })
   await expect(page.getByTestId('annex-1250.0')).toContainText('Submitting to anvil');
   await expect(page.getByTestId('annex-1250.1')).toBeVisible();
   await shoot(page, 'annexes-launched');
+
+  expect(errors).toEqual([]);
+});
+
+test('annexes: a TACC account looked up, then a launch on one of its allocations', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const state = await installAnnexFixtures(page);
+
+  await page.goto('/annexes');
+  const vista = page.getByTestId('tacc-account-vista');
+  await expect(vista).toContainText('TG-ABC123456 — 1234.5 SUs, expires 2027-06-30');
+  await expect(vista).toContainText('$SCRATCH /scratch/01234/e2e');
+  await vista.getByRole('button', { name: 'Look up again' }).click();
+  await expect(vista).toContainText('Looking up your allocations on Vista');
+  expect(state.lookups).toEqual([{ cluster: 'tapis:vista', connector: 'site:tacc' }]);
+  await shoot(page, 'annexes-tacc-lookup');
+
+  const form = page.getByRole('form', { name: 'Launch an annex' });
+  await form.getByLabel('Cluster').selectOption('tapis:vista');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByText('Choose the allocation to charge.')).toBeVisible();
+  expect(state.launches).toHaveLength(0);
+
+  await form.getByLabel('Allocation').selectOption('CDA24001');
+  await form.getByText('More options').click();
+  await form.getByLabel('$SCRATCH directory').fill('/scratch/09876/e2e');
+  await shoot(page, 'annexes-tacc-options');
+  await form.getByRole('button', { name: 'Launch' }).click();
+  await expect(form.getByRole('status')).toContainText('Launched 1 node of annex vista-e2e on vista');
+  expect(state.launches[0].body).toMatchObject({
+    cluster: 'tapis:vista',
+    connector: 'site:tacc',
+    queue: 'gh',
+    project: 'CDA24001',
+    scratch: '/scratch/09876/e2e',
+  });
+  expect(state.launches[0].body.tapis_system).toBeUndefined();
 
   expect(errors).toEqual([]);
 });

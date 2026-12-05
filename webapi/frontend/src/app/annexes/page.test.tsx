@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Session } from '@/lib/api';
 import {
   annexClustersFixture,
   annexGlideinsFixture,
+  annexLookupFixture,
   siteEnrollmentFixture,
 } from '@/lib/annexes.fixture';
 import { chatPanelProps, resetChatPanelSpy } from '@/test/chatPanelSpy';
@@ -30,6 +31,7 @@ const m = vi.hoisted(() => ({
   remove: vi.fn(),
   test: vi.fn(),
   startTest: vi.fn(),
+  lookUpAccount: vi.fn(),
   probe: vi.fn(),
   removeCluster: vi.fn(),
   enrollment: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('@/lib/api', async () => {
         remove: (id: string) => m.remove(id),
         test: (id?: string) => m.test(id),
         startTest: (b: unknown) => m.startTest(b),
+        lookUpAccount: (b: unknown) => m.lookUpAccount(b),
       },
       clusters: {
         probe: (n: string) => m.probe(n),
@@ -148,6 +151,68 @@ describe('the clusters', () => {
   });
 });
 
+describe('a TACC account', () => {
+  it('shows what the lookup found, and looks it up again', async () => {
+    m.lookUpAccount.mockResolvedValue(annexLookupFixture(NOW));
+    await renderPage();
+    const vista = await screen.findByTestId('tacc-account-vista');
+    expect(vista).toHaveTextContent('TG-ABC123456 — 1234.5 SUs, expires 2027-06-30');
+    expect(vista).toHaveTextContent('CDA24001 — 0 SUs, expires 2026-12-31');
+    expect(vista).toHaveTextContent('$SCRATCH /scratch/01234/e2e · Looked up 2d ago');
+    // Not connected: nothing to look up.
+    expect(screen.queryByTestId('tacc-account-stampede3')).not.toBeInTheDocument();
+
+    fireEvent.click(within(vista).getByRole('button', { name: 'Look up again' }));
+    await waitFor(() => expect(m.lookUpAccount).toHaveBeenCalledWith({ cluster: 'tapis:vista', connector: 'site:tacc' }));
+    expect(await within(vista).findByText(/Looking up your allocations on Vista/)).toBeInTheDocument();
+    expect(within(vista).queryByRole('button', { name: /Look up/ })).not.toBeInTheDocument();
+  });
+
+  it('follows a running lookup every 10 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const list = annexClustersFixture(NOW);
+      list.clusters[3].tapis!.account_lookup = annexLookupFixture(NOW);
+      m.clusters.mockResolvedValue(list);
+      await renderPage();
+      expect(await screen.findByTestId('tacc-account-vista')).toHaveTextContent('Looking up your allocations on Vista');
+      const before = m.clusters.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(m.clusters.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers the lookup on a connected cluster never looked up, and says why one failed', async () => {
+    const list = annexClustersFixture(NOW);
+    const vista = list.clusters[3];
+    vista.accounts = undefined;
+    vista.allocations = undefined;
+    vista.tapis = {
+      ...vista.tapis!,
+      scratch: undefined,
+      account_checked_at: undefined,
+      account_lookup: {
+        job_id: '1201.0',
+        cluster: 'tapis:vista',
+        job_status: 5,
+        running: false,
+        failed: true,
+        message: 'Log in to Vista over SSH once, then look up your account again',
+      },
+    };
+    m.clusters.mockResolvedValue(list);
+    await renderPage();
+    const row = await screen.findByTestId('tacc-account-vista');
+    expect(row).toHaveTextContent('Your allocations on Vista have not been looked up.');
+    expect(row).toHaveTextContent('Log in to Vista over SSH once');
+    expect(within(row).getByRole('button', { name: 'Look up my allocations' })).toBeInTheDocument();
+  });
+});
+
 describe('when annexes are not offered', () => {
   it('says so for a server with annexes off (503)', async () => {
     m.clusters.mockRejectedValue(new ApiError(503, 'Annexes are not enabled on this server (HTTP_API_ANNEX)'));
@@ -226,6 +291,72 @@ describe('launching', () => {
     const third = m.launch.mock.calls[2];
     expect(third[1]).not.toBe(first[1]);
     expect(third[0]).toMatchObject({ nodes: 2 });
+  });
+
+  it('offers TACC allocations as a choice, and sends the $SCRATCH and Tapis system given', async () => {
+    m.launch.mockResolvedValue({
+      cluster_id: 1251,
+      job_ids: ['1251.0'],
+      cluster: 'tapis:vista',
+      annex_name: 'vista-e2e',
+      queue: 'gh',
+      nodes: 1,
+      hours: 4,
+      cores: 72,
+    });
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:vista' } });
+    const allocation = within(f).getByLabelText('Allocation');
+    expect(within(allocation).getByRole('option', { name: 'TG-ABC123456 — 1234.5 SUs, expires 2027-06-30' })).toBeInTheDocument();
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText('Choose the allocation to charge.')).toBeInTheDocument();
+    expect(m.launch).not.toHaveBeenCalled();
+
+    fireEvent.change(allocation, { target: { value: 'TG-ABC123456' } });
+    expect(within(f).getByLabelText('$SCRATCH directory')).toHaveAttribute('placeholder', '/scratch/01234/e2e');
+    expect(within(f).getByLabelText('Tapis system to copy')).toHaveAttribute('placeholder', 'vista-tapis');
+    fireEvent.change(within(f).getByLabelText('$SCRATCH directory'), { target: { value: '/scratch/09876/e2e/' } });
+    fireEvent.change(within(f).getByLabelText('Tapis system to copy'), { target: { value: 'vista-tapis-test' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).toMatchObject({
+      cluster: 'tapis:vista',
+      connector: 'site:tacc',
+      project: 'TG-ABC123456',
+      scratch: '/scratch/09876/e2e',
+      tapis_system: 'vista-tapis-test',
+    });
+  });
+
+  it('takes the only allocation a lookup finds while the form is open', async () => {
+    const before = annexClustersFixture(NOW);
+    const vista = before.clusters[3];
+    vista.accounts = undefined;
+    vista.allocations = undefined;
+    vista.tapis = { ...vista.tapis!, account_checked_at: undefined, account_lookup: undefined };
+    m.clusters.mockResolvedValue(before);
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:vista' } });
+    expect(within(f).getByLabelText('Allocation')).toHaveValue('');
+
+    const after = annexClustersFixture(NOW);
+    after.clusters[3].accounts = ['TG-ABC123456'];
+    after.clusters[3].default_account = 'TG-ABC123456';
+    after.clusters[3].allocations = [{ name: 'TG-ABC123456', sus: '1234.5', expires: '2027-06-30' }];
+    m.clusters.mockResolvedValue(after);
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(screen.getByTestId('tacc-account-vista')).toHaveTextContent('Looked up 2d ago'));
+    act(() => focusManager.setFocused(undefined));
+    m.launch.mockResolvedValue({
+      cluster_id: 1252, job_ids: ['1252.0'], cluster: 'tapis:vista', annex_name: 'vista-e2e',
+      queue: 'gh', nodes: 1, hours: 4, cores: 72,
+    });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ cluster: 'tapis:vista', project: 'TG-ABC123456' });
   });
 
   it('says a repeated launch was already sent, without the key', async () => {

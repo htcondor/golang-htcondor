@@ -29,9 +29,9 @@ Two kinds of cluster can take an annex:
 The **Annexes** page of this access point's web interface does all of
 this without the API: it lists your clusters of both kinds with what
 each one lacks (an agent to start again, a TACC account to connect),
-adds a cluster of your own, launches an annex within the queue's
-limits, lists your annexes with their state, removes them, and runs the
-test job. It is in the navigation when this access point launches
+adds a cluster of your own, looks up your allocations on TACC's
+clusters, launches an annex within the queue's limits, lists your
+annexes with their state, removes them, and runs the test job. It is in the navigation when this access point launches
 annexes or offers site agents.
 
 ## Which clusters you can use
@@ -75,6 +75,12 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
   whether you have connected your TACC account
   ([Connecting an account](connectors.md)); `tapis.connect_url` is where
   to do it.
+- A connected TACC cluster lists what your newest
+  [account lookup](#your-tacc-account) found: `accounts` and
+  `allocations` (each with the SUs left and its expiry),
+  `default_account` when there is only one, `tapis.scratch`, and
+  `tapis.account_checked_at`. `tapis.account_lookup` is the newest
+  lookup, with `running` while it runs and a `message`.
 - `arch` is HTCondor's `Arch` of the nodes. For your own cluster it is
   the login node's.
 
@@ -105,6 +111,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
 | `tarball_url` | the current HTCondor release for the node's OS | The HTCondor tarball the glidein runs. |
 | `connector` | the TACC connector | Which Tapis connector, where there are several. |
+| `scratch` | found by Tapis | TACC only: your `$SCRATCH` directory, to make your Tapis system on the cluster with. Needed only when Tapis cannot find it. |
+| `tapis_system` | `stampede3-tapis`, `vista-tapis` | TACC only: the public Tapis system your own is copied from. |
 
 Each glidein is a grid job in your queue, with the glidein script and
 an HTCondor token for you, valid for its hours plus up to three days of
@@ -117,6 +125,43 @@ queue's limits, when your cluster's agent has reported no partitions,
 when your TACC account is not connected, or when this access point does
 not mint glidein tokens for you; the message says which, and names the
 setting an administrator would change.
+
+## Your TACC account
+
+On TACC's clusters the access point does not know your allocations
+until it looks them up:
+
+```
+curl -X POST -H "Content-Type: application/json" -b session.txt \
+     https://ap.example.edu/api/v1/annexes/account -d '{"cluster": "tapis:stampede3"}'
+curl -b session.txt "https://ap.example.edu/api/v1/annexes/account?cluster=tapis:stampede3"
+```
+
+```json
+{"job_id": "1250.0", "cluster": "tapis:stampede3", "job_status": 4, "running": false,
+ "message": "Found 2 allocations on Stampede3", "finished_at": "2026-12-04T17:02:11Z",
+ "scratch": "/scratch/01234/alice",
+ "allocations": [{"name": "TG-ABC123456", "sus": "1234.5", "expires": "2027-06-30"},
+                 {"name": "CDA24001", "sus": "0", "expires": "2026-12-31"}]}
+```
+
+The lookup is a short job, `tacc-account` in your queue, that runs on a
+login node of the cluster outside Slurm and charges no allocation. It
+stores your TACC token first, as a launch does, and makes your Tapis
+system on the cluster if you have none, so a first launch afterwards
+has nothing left to set up. `scratch` and `tapis_system` work as they do
+for a launch. Like a TACC launch, it needs a signed-in browser session.
+
+A finished lookup stays in your queue, finished, until the next one
+replaces it: it is the record of what was found, and the cluster
+listing reads it. Removing it (`DELETE /api/v1/annexes/<job id>`)
+forgets what it found. A second `POST` while one is waiting or running
+answers that one (`existing: true`).
+
+When TACC's own list of your allocations cannot be read, the lookup
+lists what Slurm has in `slurm_accounts`. Slurm spells them in
+lowercase, which TACC's batch system refuses; give the allocation as
+TACC spells it, such as `TG-ABC123456`.
 
 ## Your jobs on the annex
 
