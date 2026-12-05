@@ -355,7 +355,11 @@ func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 //
 // Either way `$EVAL` has no value to use, and config.cpp falls back to the
 // macro-expanded body -- which for a body with no `$` in it is the empty
-// string. Go's parser is table-driven with its stack on the heap and its
+// string, because the fallback hands back the buffer expand_macro produced
+// and `strchr(mval, '$')` means there is no such buffer unless the body held
+// a `$`. So the same cap shows up as two different rows: the result cut out
+// where the body had no `$`, and the body itself in its place where it did.
+// Go's parser is table-driven with its stack on the heap and its
 // evaluator stops at maxEvalDepth = 2000, so it parses the expression,
 // evaluates it, and `$EVAL` returns the value.
 //
@@ -386,7 +390,59 @@ func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 var nestingDepth = divergenceClass{
 	name:  "C++ gives up on an expression nested deeper than it will go",
 	input: hasDeepNesting,
-	match: cppDroppedTheMacroResult,
+	match: func(goTable, cppTable string) bool {
+		return cppDroppedTheMacroResult(goTable, cppTable) ||
+			cppUsedTheMacroBody(goTable, cppTable)
+	},
+}
+
+// cppUsedTheMacroBody is the other half of that fallback: every row the two
+// tables disagree about is the Go row with one run replaced by a run that is
+// itself deeply nested.
+//
+// That is the shape of `$EVAL` handing back its macro-expanded body in place
+// of a value -- the body IS the deep expression, so the text C++ put where
+// Go's result was carries the nesting with it. Requiring that of the
+// substituted run is what keeps this from reading as "the two sides disagree
+// somewhere in the middle of a value", which is most disagreements: an
+// ordinary wrong value does not arrive with 400 stacked operators in it.
+func cppUsedTheMacroBody(goTable, cppTable string) bool {
+	goRows, cppRows := tableRows(goTable), tableRows(cppTable)
+	substituted := false
+	for name, goVal := range goRows {
+		cppVal, ok := cppRows[name]
+		if !ok {
+			return false
+		}
+		if goVal == cppVal {
+			continue
+		}
+		if !hasDeepNesting(replacedRun(goVal, cppVal)) {
+			return false
+		}
+		substituted = true
+	}
+	return substituted
+}
+
+// replacedRun returns the stretch of cpp that stands where go has something
+// else: cpp with the two values' common prefix and common suffix removed.
+//
+// Every pair of distinct strings has such a stretch, so this describes the
+// difference rather than testing it -- cppUsedTheMacroBody is what decides,
+// by asking whether what C++ put there is a deeply nested expression. A pure
+// deletion leaves it empty, which is cppDroppedTheMacroResult's shape and
+// never deeply nested.
+func replacedRun(goVal, cppVal string) string {
+	pre := 0
+	for pre < len(goVal) && pre < len(cppVal) && goVal[pre] == cppVal[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(goVal)-pre && suf < len(cppVal)-pre && goVal[len(goVal)-1-suf] == cppVal[len(cppVal)-1-suf] {
+		suf++
+	}
+	return cppVal[pre : len(cppVal)-suf]
 }
 
 // cppDroppedTheMacroResult reports whether every row the two tables disagree
@@ -902,6 +958,17 @@ var seeds = []seedCase{
 	},
 
 	{
+		// The other fallback branch: a body holding a '$' leaves C++ with
+		// the macro-expanded body where the value would have gone,
+		// instead of with nothing. Same cap, opposite shape -- the Go row
+		// gains text rather than losing it, which the match half did not
+		// recognize until this one was reported as a new finding.
+		input:  "0=$EVAL(" + strings.Repeat("!", 401) + "'$x')",
+		reason: "nestingDepth, with the macro-expanded body used as the value",
+		class:  &nestingDepth,
+	},
+
+	{
 		// The PARSER cap, which parens reach on their own at about three
 		// frames each -- 166, well before the evaluator's 400.
 		input: "A=" + strings.Repeat("(", 166) + "1" + strings.Repeat(")", 166) +
@@ -1327,6 +1394,11 @@ func TestDivergenceClassesRejectOtherShapes(t *testing.T) {
 		// one it gets right and a disagreement about it is a real finding.
 		// The case the thresholds are set against.
 		{"many operators, not stacked", "A=$EVAL(" + strings.Repeat("0-", 300) + "0)", "A\x1f0\n", "A\x1f1\n"},
+		// Deeply nested input, but what C++ put where Go's value was is
+		// an ordinary value rather than the body: not the fallback, so
+		// still a finding.
+		{"deep input, ordinary disagreement", "A=$EVAL(" + strings.Repeat("!", 401) + "'$x')", "A\x1fx\n", "A\x1fy\n"},
+		{"deep input, longer ordinary value", "A=$EVAL(" + strings.Repeat("!", 401) + "'$x')", "A\x1fx\n", "A\x1fxyz\n"},
 		// The unary-minus fold rewrites the C++ side only, and only a space
 		// before a '-' that a digit follows. None of these is that shape.
 		{"a different number entirely", "A=1", "A\x1f{ 0 }\n", "A\x1f{  -1 }\n"},

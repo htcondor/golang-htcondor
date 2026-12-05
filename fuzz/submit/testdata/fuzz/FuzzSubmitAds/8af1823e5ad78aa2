@@ -1,0 +1,2 @@
+go test fuzz v1
+string("executable =a/bin/sl\narguments = $(Item@\nqueue in (\n#0\\\n0 0\n)0")

@@ -129,6 +129,31 @@ var seeds = []seedCase{
 	// list is split, on both sides.
 	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\na \\\nb\nc\n)\n"},
 
+	// --- parity: inline item lists are expanded whole, continued ones not
+	// at all. condor_submit expands the queue line's arguments as one
+	// string (SubmitHash::parse_q_args) and cuts them afterwards; the
+	// lines of a continued list are read after that and never expanded.
+	{input: "eXeCutABle=0$(B)\nqueue B from($() 0)\n"},
+	{input: "executable = /bin/sleep\narguments = [$(B)][$(C)]\nqueue B,C from($() a b)\n"},
+	{input: "executable = /bin/sleep\nD = x y\narguments = [$(B)]\nqueue B in (\n$(D)\n)\n"},
+	{input: "executable = /bin/sleep\nD = x y\narguments = [$(B)]\nqueue B from (\n$(D)\n)\n"},
+	{input: "executable = /bin/sleep\narguments = [$(B)][$(C)]\nqueue B,C in ($(nosuch:a b) z)\n"},
+
+	// A line of an item list that begins with '#' loses its trailing
+	// backslash and continues nothing, so the line after it is an item
+	// rather than part of the comment.
+	{input: "executable =a/bin/sl\narguments = $(Item)\nqueue in (\n#0\\\n0 0\n)\n"},
+	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\n  #a\\\nb c\n)\n"},
+	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\nx#a\\\nb c\n)\n"},
+	{input: "executable = /bin/sleep\nX = #a\\\nb\narguments = [$(X)]\nqueue\n"},
+
+	// --- parity: proc ads chain to the cluster ad. With retries on,
+	// SetJobRetries leaves an OnExitRemove that is already on the ad alone,
+	// so proc 0's expansion of $(Process) is what every proc carries.
+	{input: "executable = /bin/sleep\nmax_retries = 0\non_exit_remove = ($(Process) == JobStatus)\nqueue 2\n"},
+	{input: "executable = /bin/sleep\non_exit_remove = ($(Process) == JobStatus)\nqueue 2\n"},
+	{input: "executable = /bin/sleep\nmax_retries = 0\noutput = out.$(Process)\nqueue 2\n"},
+
 	// --- parity: path resolution ---
 	// A relative executable or log is resolved to an absolute path, and
 	// initialdir moves the log but NOT the executable. Both parsers run
