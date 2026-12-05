@@ -54,7 +54,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 		Wrapper: "x",
 		Inputs: []siteagent.InputFile{{Name: "glidein.sh"}, {Name: "data/a.txt"}, {Name: "data/b/c.txt"},
 			{Name: "idtoken"}},
-		Outputs: siteagent.OutputSpec{Stdout: "glidein.out", Files: []string{"logs.tar.gz"}},
+		Outputs: siteagent.OutputSpec{Stdout: "_condor_stdout", Stderr: "_condor_stderr", Files: []string{"logs.tar.gz"}},
 		Batch: siteagent.BatchDirectives{Queue: "x86_64", CPUsPerNode: 8, MemoryMB: 32000, GPUs: 2, GPUType: "a100.80g",
 			WalltimeMinutes: 90, SubmitLines: []string{`+ProjectName = "chtc"`, `requirements = HasCHTCStaging`,
 				`accounting_group = group_physics`}},
@@ -68,8 +68,8 @@ func TestCondorSubmitDescription(t *testing.T) {
 		"universe = vanilla",
 		"executable = /home/u/jobs/job-key-0001/.htcondor_job.sh",
 		"initialdir = /home/u/jobs/job-key-0001",
-		"output = /home/u/jobs/job-key-0001/.htcondor_condor.out",
-		"error = /home/u/jobs/job-key-0001/.htcondor_condor.err",
+		"output = /home/u/jobs/job-key-0001/_condor_stdout",
+		"error = /home/u/jobs/job-key-0001/_condor_stderr",
 		"log = /home/u/jobs/job-key-0001/.htcondor_condor.log",
 		"batch_name = htcondor-job-key-0001",
 		"notification = never",
@@ -102,7 +102,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(text, "requirements") || strings.Contains(text, "transfer_input_files") ||
-		!strings.Contains(text, "\nrequest_cpus = 4\n") ||
+		!strings.Contains(text, "\nrequest_cpus = 4\n") || !strings.Contains(text, "\noutput = /d/.htcondor_condor.out\n") ||
 		!strings.Contains(text, "\ntransfer_output_files = res/r.txt, out, .htcondor_exit_status\npreserve_relative_paths = true\n") ||
 		strings.Contains(text, "allowed_execute_duration") || strings.Contains(text, "request_memory") {
 		t.Fatalf("default queue:\n%s", text)
@@ -123,6 +123,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 		{b: siteagent.BatchDirectives{SubmitLines: []string{"+SiteAgentKey = \"other\""}}, want: "marks its jobs"},
 		{b: siteagent.BatchDirectives{SubmitLines: []string{"+Foo = $(HOME)"}}, want: "macro"},
 		{in: []siteagent.InputFile{{Name: "a,b"}}, want: "comma"},
+		{in: []siteagent.InputFile{{Name: "_condor_stdout"}}, want: "job's own output"},
 		{dir: "/d/$(x)", want: "cannot go into a submit description"},
 	} {
 		dir := c.dir
@@ -485,11 +486,11 @@ func condorHost() *fakeRunner {
 	r := newFakeRunner("condor_submit", "condor_q", "condor_status", "condor_version", "uname")
 	r.set("condor_version", "$CondorVersion: 25.0.1 2025-06-01 BuildID: 1 $\n$CondorPlatform: x86_64_AlmaLinux9 $\n")
 	r.set("condor_status "+strings.Join(condorStatusArgs, " "), strings.Join([]string{
-		"\tX86_64\tLINUX\t64\t257000\t400000000\t0\tundefined",
-		"\tX86_64\tLINUX\t64\t257000\t300000000\t0\tundefined",
-		"\tX86_64\tLINUX\t128\t1031000\t800000000\t4\tNVIDIA A100-SXM4-80GB",
+		"X86_64\tLINUX\t64\t257000\t400000000\t0\tundefined",
+		"X86_64\tLINUX\t64\t257000\t300000000\t0\tundefined",
+		"X86_64\tLINUX\t128\t1031000\t800000000\t4\tNVIDIA A100-SXM4-80GB",
 		"\taarch64\tLINUX\t72\t480000\t100000000\t0\tundefined",
-		"\tX86_64\tLINUX\t1\t2048\t1000000\tundefined\tundefined",
+		"X86_64\tLINUX\t1\t2048\t1000000\tundefined\tundefined",
 		"garbage line",
 	}, "\n")+"\n")
 	return r
@@ -582,6 +583,138 @@ func TestCondorSubmitDescriptionDryRun(t *testing.T) {
 		`RequireGPUs=regexp("a100",DeviceName,"i")`, `(TARGET.Arch == "x86_64") && (HasSingularity)`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("condor_submit's job ad has no %s:\n%s", want, out)
+		}
+	}
+}
+
+// What the real condor_status and condor_q print, where HTCondor is
+// installed, read from ad files: no pool or schedd needed.
+func TestCondorToolOutputs(t *testing.T) {
+	for _, tool := range []string{"condor_status", "condor_q"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	dir := t.TempDir()
+	slots := filepath.Join(dir, "slots.ads")
+	jobs := filepath.Join(dir, "jobs.ads")
+	if err := os.WriteFile(slots, []byte(`MyType = "Machine"
+Name = "slot1@e1"
+Arch = "X86_64"
+OpSys = "LINUX"
+Cpus = 10
+TotalSlotCpus = 64
+Memory = 1000
+TotalSlotMemory = 257000
+Disk = 100
+TotalSlotDisk = 400000000
+GPUs = 0
+TotalSlotGPUs = 2
+GPUs_DeviceName = "NVIDIA A100-SXM4-80GB"
+PartitionableSlot = true
+
+MyType = "Machine"
+Name = "slot1_1@e1"
+Arch = "X86_64"
+OpSys = "LINUX"
+Cpus = 4
+Memory = 1000
+DynamicSlot = true
+
+MyType = "Machine"
+Name = "slot2@e2"
+Arch = "aarch64"
+OpSys = "LINUX"
+Cpus = 1
+Memory = 2048
+Disk = 100
+
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jobs, []byte(`MyType = "Job"
+ClusterId = 7
+ProcId = 0
+JobStatus = 5
+HoldReason = "The job exceeded allowed execute duration of 0:10:00"
+HoldReasonCode = 47
+ResidentSetSize = 3072
+RemoteHost = "slot1_1@e7.example.org"
+RequestMemory = ifThenElse(MemoryUsage =!= undefined, MemoryUsage, 1000)
+
+MyType = "Job"
+ClusterId = 8
+ProcId = 0
+JobStatus = 4
+ExitBySignal = false
+ExitCode = 3
+RemoteWallClockTime = 61.0
+RequestCpus = 2
+
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(name string, args ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // fixed tools, the test's own files
+		cmd.Env = commandEnv(name, os.Environ())
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return string(out)
+	}
+
+	shapes, n := parseCondorSlots(run("condor_status", append([]string{"-ads", slots}, condorStatusArgs...)...))
+	want := []CondorSlotShape{
+		{Arch: "X86_64", OpSys: "LINUX", CPUs: 64, MemoryMB: 257000, DiskKB: 400000000, GPUs: 2, GPUType: "NVIDIA A100-SXM4-80GB", Count: 1},
+		{Arch: "aarch64", OpSys: "LINUX", CPUs: 1, MemoryMB: 2048, DiskKB: 100, Count: 1},
+	}
+	if n != 2 || !slices.Equal(shapes, want) {
+		t.Fatalf("slots %d, shapes %+v", n, shapes)
+	}
+
+	ads, err := parseCondorJSON(run("condor_q", "-jobads", jobs, "-json", "-attributes", condorAttrs, "7.0", "8.0"))
+	if err != nil || len(ads) != 2 {
+		t.Fatalf("condor_q: %+v %v", ads, err)
+	}
+	held, done := ads[0], ads[1]
+	if id, _ := held.jobID(); id != "7.0" || held.integer("HoldReasonCode") != 47 || hostOf(held.str("RemoteHost")) != "e7.example.org" {
+		t.Errorf("held job %+v", held)
+	}
+	a := accountingOf("8.0", done)
+	if a.State != "COMPLETED" || a.ExitCode != 3 || a.Elapsed != 61 || a.AllocCPUs != 2 || a.MaxRSS != -1 {
+		t.Errorf("finished job %+v", a)
+	}
+	if out := run("condor_q", "-jobads", jobs, "-json", "-attributes", "ClusterId", "99.0"); out != "" {
+		ads, err := parseCondorJSON(out)
+		if err != nil || len(ads) != 0 {
+			t.Errorf("no match: %q", out)
+		}
+	}
+}
+
+// The job's output and error are the HTCondor job's when they have
+// HTCondor's sandbox names, as the GAHP gives them; those names are
+// refused anywhere else.
+func TestCondorStreams(t *testing.T) {
+	for _, c := range []struct {
+		o              siteagent.OutputSpec
+		stdout, stderr string
+		err            string
+	}{
+		{siteagent.OutputSpec{Stdout: "_condor_stdout", Stderr: "_condor_stderr"}, "/d/_condor_stdout", "/d/_condor_stderr", ""},
+		{siteagent.OutputSpec{Stdout: "_condor_stdout"}, "/d/_condor_stdout", "/d/.htcondor_condor.err", ""},
+		{siteagent.OutputSpec{Stdout: "out.txt", Stderr: "err.txt"}, "/d/.htcondor_condor.out", "/d/.htcondor_condor.err", ""},
+		{siteagent.OutputSpec{Stdout: "_condor_stderr"}, "", "", "job's own output"},
+		{siteagent.OutputSpec{Files: []string{"_condor_stdout"}}, "", "", "job's own output"},
+	} {
+		stdout, stderr, err := condorStreams("/d", c.o)
+		if stdout != c.stdout || stderr != c.stderr || (c.err == "") != (err == nil) ||
+			(err != nil && !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%+v: %q %q %v", c.o, stdout, stderr, err)
 		}
 	}
 }

@@ -52,6 +52,13 @@ const (
 	condorLogName    = ".htcondor_condor.log"
 )
 
+// HTCondor's own names, in a job's sandbox, for its output and error,
+// which the GAHP's wrapper writes the job's output and error to as well.
+const (
+	condorStdout = "_condor_stdout"
+	condorStderr = "_condor_stderr"
+)
+
 // The attributes that mark the agent's jobs: the job's key, and a token
 // for each submit, so a submit whose answer was lost finds its job.
 const (
@@ -241,6 +248,10 @@ func condorSubmitDescription(dir, key, token string, d *siteagent.JobDescription
 	if err != nil {
 		return "", err
 	}
+	stdout, stderr, err := condorStreams(dir, d.Outputs)
+	if err != nil {
+		return "", err
+	}
 	name := b.JobName
 	if name == "" {
 		name = "htcondor-" + key
@@ -250,8 +261,8 @@ func condorSubmitDescription(dir, key, token string, d *siteagent.JobDescription
 		"universe = vanilla",
 		"executable = " + dir + "/" + siteagent.WrapperName,
 		"initialdir = " + dir,
-		"output = " + dir + "/" + condorOutName,
-		"error = " + dir + "/" + condorErrName,
+		"output = " + stdout,
+		"error = " + stderr,
 		"log = " + dir + "/" + condorLogName,
 		"batch_name = " + name,
 		"notification = never",
@@ -319,6 +330,35 @@ func regexpLiteral(s string) string {
 	return b.String()
 }
 
+// condorStreams are the job's output and error: the agent's own files,
+// except where the job's are HTCondor's sandbox names (_condor_stdout,
+// as the GAHP names them). With file transfer, HTCondor writes a job's
+// output to _condor_stdout in the sandbox and brings it back to output,
+// so the job's and the wrapper's are one file, which must come back to
+// the job's own. Those names anywhere else are refused.
+func condorStreams(dir string, o siteagent.OutputSpec) (stdout, stderr string, err error) {
+	stdout, stderr = dir+"/"+condorOutName, dir+"/"+condorErrName
+	if o.Stdout == condorStdout {
+		stdout = dir + "/" + condorStdout
+	}
+	if o.Stderr == condorStderr {
+		stderr = dir + "/" + condorStderr
+	}
+	names := slices.Clone(o.Files)
+	if o.Stdout != condorStdout {
+		names = append(names, o.Stdout)
+	}
+	if o.Stderr != condorStderr {
+		names = append(names, o.Stderr)
+	}
+	for _, n := range names {
+		if n == condorStdout || n == condorStderr {
+			return "", "", fmt.Errorf("output %q: on HTCondor, that name is the job's own output or error", n)
+		}
+	}
+	return stdout, stderr, nil
+}
+
 // condorListable reports whether name can be in a file list of a submit
 // description, which commas and spaces separate.
 func condorListable(name string) bool {
@@ -331,6 +371,9 @@ func condorInputs(ins []siteagent.InputFile) ([]string, error) {
 	var out []string
 	for _, in := range ins {
 		top, _, _ := strings.Cut(in.Name, "/")
+		if top == condorStdout || top == condorStderr {
+			return nil, fmt.Errorf("input %q: on HTCondor, that name is the job's own output or error", in.Name)
+		}
 		if !condorListable(in.Name) {
 			return nil, fmt.Errorf("input %q: HTCondor cannot copy a file whose name has a comma, a space, a quote or a $", in.Name)
 		}

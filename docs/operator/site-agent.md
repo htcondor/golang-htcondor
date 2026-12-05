@@ -89,9 +89,12 @@ or finds the schedd not answering, the agent looks for the job by them.
 The agent assumes nothing of shared filesystems: with
 `should_transfer_files = IF_NEEDED`, the job runs in its directory where
 an execute node has the login node's `FileSystemDomain`, and elsewhere
-HTCondor copies its inputs and wrapper there and its new files back. A
-job's walltime is `allowed_execute_duration`; the pool holds a job that
-runs past it.
+HTCondor copies its inputs and wrapper there and its new files back.
+The job's output and error are the pool job's `output` and `error`, so
+HTCondor brings them back either way. The job runs with the
+environment the pool gives it, not the login node's; `getenv` in the
+extra submit lines changes that. A job's walltime is
+`allowed_execute_duration`; the pool holds a job that runs past it.
 
 It follows jobs with one `condor_q -json` a cycle for all of them, as it
 does `squeue`, and asks `condor_history` (at most 20000 ads scanned)
