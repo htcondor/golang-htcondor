@@ -150,11 +150,12 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	}
 	r.cl.Tokens = cfg.tokenSource(r.cl, nil, siteagent.Token{RefreshToken: entry.RefreshToken})
 	r.platformReport = cfg.Prober.Platform(ctx)
-	if last := cfg.loadProbeReport(); last != nil {
+	if last, posted := cfg.loadProbeReport(); last != nil {
 		r.last = last
-		r.lastPosted = true
+		r.lastPosted = posted
 		cfg.Limiter.Record(OpProbe, last.GeneratedAt)
 	}
+	r.adoptSharedProbe()
 	jobsDir := cfg.JobsDir
 	if jobsDir == "" {
 		if jobsDir, err = DefaultJobsDir(cfg.Prober.LookupEnv); err != nil {
@@ -166,15 +167,22 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput, SlurmBinDir: cfg.SlurmBinDir}
 	}
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
+	r.jobs.dirs.legacy = cfg.LegacyJobsDir
+	r.jobs.queue = cfg.squeue
 	r.jobs.useBatchSystem(r.platformReport.BatchSystem)
 	cacheDir := cfg.CacheDir
-	if cacheDir == "" {
+	switch {
+	case cfg.cache != nil:
+		r.cache, cacheDir = cfg.cache, cfg.cache.Dir()
+	case cacheDir == "":
 		if cacheDir, err = CacheDir(); err != nil {
 			r.log.Warn("no input cache: cannot find a cache directory", "error", err)
 		}
 	}
-	if cacheDir != "" {
+	if r.cache == nil && cacheDir != "" {
 		r.cache = NewCache(cacheDir, cfg.CacheLimit, r.log)
+	}
+	if r.cache != nil {
 		r.jobs.cache = r.cache
 	}
 	urlLimits := DefaultURLLimits()
@@ -221,17 +229,29 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	defer wg.Wait()
 	defer stopWorker()
 
+	dctx, stopDrain := r.drainable(ctx)
+	defer stopDrain()
 	bo := backoff{max: cfg.backoffMax}
 	for {
+		cfg.state(stateConnecting, nil)
 		opened, err := r.connect(ctx)
 		if ctx.Err() != nil {
 			r.log.Info("agent stopping")
 			return nil
 		}
+		if errors.Is(err, errDrained) || r.draining() {
+			r.log.Info("agent stopping for a restart")
+			return nil
+		}
 		var restart *RestartError
-		if fatal(err) || errors.As(err, &restart) {
+		if errors.As(err, &restart) {
+			r.finishWorkers(ctx)
 			return err
 		}
+		if fatal(err) {
+			return err
+		}
+		cfg.state(stateRetrying, err)
 		if opened {
 			bo.reset()
 		}
@@ -240,10 +260,70 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 			wait = ra
 		}
 		r.log.Warn("lost the connection to the server; trying again", "error", err, "retry_in", wait.Round(time.Millisecond))
-		if siteagent.Sleep(ctx, wait) != nil {
-			r.log.Info("agent stopping")
+		if siteagent.Sleep(dctx, wait) != nil {
+			if ctx.Err() == nil {
+				r.log.Info("agent stopping for a restart")
+			} else {
+				r.log.Info("agent stopping")
+			}
 			return nil
 		}
+	}
+}
+
+// errDrained ends a connection whose runner was told to drain.
+var errDrained = errors.New("the agent is restarting")
+
+// drainWait is how long a draining runner waits for its job tasks.
+const drainWait = 2 * time.Minute
+
+// draining reports whether the runner was told to drain.
+func (r *runner) draining() bool {
+	select {
+	case <-r.cfg.drain:
+		return r.cfg.drain != nil
+	default:
+		return false
+	}
+}
+
+// drainable returns ctx, cancelled too when the runner is told to
+// drain.
+func (r *runner) drainable(ctx context.Context) (context.Context, context.CancelFunc) {
+	dctx, cancel := context.WithCancel(ctx)
+	if r.cfg.drain != nil {
+		go func() {
+			select {
+			case <-r.cfg.drain:
+				cancel()
+			case <-dctx.Done():
+			}
+		}()
+	}
+	return dctx, cancel
+}
+
+func (r *runner) drainTimeout() time.Duration {
+	if r.cfg.drainWait > 0 {
+		return r.cfg.drainWait
+	}
+	return drainWait
+}
+
+// finishWorkers waits, up to drainWait, for the job tasks under way.
+func (r *runner) finishWorkers(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		r.jobs.workers.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(r.drainTimeout())
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		r.log.Warn("job tasks still under way at the restart; they stop", "waited", r.drainTimeout())
+	case <-ctx.Done():
 	}
 }
 
@@ -274,8 +354,10 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 	r.applySettings(sr.Settings)
 	r.jobs.sessionOpened()
 	if !siteagent.VersionAtLeast(ReportedVersion(), sr.Settings.MinAgentVersion) {
+		r.cfg.state(stateOutdated, nil)
 		return true, classify(r.serveOutdated(ctx, sr))
 	}
+	r.cfg.state(stateUp, nil)
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -312,7 +394,11 @@ func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionRespons
 			if r.exe == "" {
 				err = errors.New("the agent cannot find its own executable to replace")
 			} else {
-				v, err = selfUpdate(ctx, r.cl, r.exe, r.platform, minimum)
+				update := r.cfg.updater
+				if update == nil {
+					update = selfUpdate
+				}
+				v, err = update(ctx, r.cl, r.exe, r.platform, minimum)
 			}
 			if err == nil {
 				r.setUpdateError("")
@@ -337,7 +423,13 @@ func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionRespons
 			return errUpdateSettled
 		}
 		minimum = next.Settings.MinAgentVersion
-		if err := siteagent.Sleep(ctx, min(renewInterval(next), retry)); err != nil {
+		dctx, stop := r.drainable(ctx)
+		err = siteagent.Sleep(dctx, min(renewInterval(next), retry))
+		stop()
+		if err != nil {
+			if ctx.Err() == nil {
+				return errDrained
+			}
 			return err
 		}
 	}
@@ -345,7 +437,7 @@ func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionRespons
 
 func (r *runner) applySettings(s siteagent.Settings) {
 	if r.cache != nil {
-		r.cache.SetServerLimit(s.CacheLimitBytes)
+		r.cache.SetServerLimitFor(r.cfg.Server, s.CacheLimitBytes)
 	}
 	r.maxInput.Store(s.MaxInputBytes)
 	w := s.ClaimWaitSeconds
@@ -397,12 +489,19 @@ func (r *runner) renewLoop(ctx context.Context, sr *siteagent.SessionResponse) e
 }
 
 func (r *runner) claimLoop(ctx context.Context) error {
+	dctx, stopDrain := r.drainable(ctx)
+	defer stopDrain()
 	for {
+		if r.draining() {
+			// No more claims; the job loop ends the connection.
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		r.mu.Lock()
 		wait := r.claimWait
 		r.mu.Unlock()
 		start := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+30*time.Second)
+		cctx, cancel := context.WithTimeout(dctx, time.Duration(wait)*time.Second+30*time.Second)
 		resp, err := r.cl.Claim(cctx, siteagent.ClaimRequest{
 			SessionID:   r.sessionID,
 			Kinds:       []string{siteagent.TaskProbe},
@@ -411,6 +510,9 @@ func (r *runner) claimLoop(ctx context.Context) error {
 		})
 		cancel()
 		if err != nil {
+			if r.draining() && ctx.Err() == nil {
+				continue
+			}
 			return fmt.Errorf("claiming tasks: %w", err)
 		}
 		for _, t := range resp.Tasks {
@@ -419,7 +521,7 @@ func (r *runner) claimLoop(ctx context.Context) error {
 			}
 		}
 		if len(resp.Tasks) == 0 {
-			if err := siteagent.Sleep(ctx, minClaimSpacing-time.Since(start)); err != nil {
+			if err := siteagent.Sleep(dctx, minClaimSpacing-time.Since(start)); err != nil && ctx.Err() != nil {
 				return err
 			}
 		}
@@ -516,6 +618,7 @@ func (r *runner) probeTask(ctx context.Context, t siteagent.Task) (siteagent.Tas
 func (r *runner) probe(ctx context.Context, names []string) (*siteagent.ProbeReport, bool) {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
+	r.adoptSharedProbe()
 	if ok, wait := r.cfg.Limiter.Allow(OpProbe); !ok {
 		r.log.Info("probes ran recently; sending the last report", "next_allowed_in", wait.Round(time.Second))
 		return r.last, false
@@ -546,6 +649,16 @@ func (r *runner) probe(ctx context.Context, names []string) (*siteagent.ProbeRep
 	return r.last, true
 }
 
+// adoptSharedProbe takes the newest report another runner of this
+// process made, as one this server does not have. The caller holds
+// probeMu, or is alone.
+func (r *runner) adoptSharedProbe() {
+	if rep := r.cfg.probes.newer(r.last); rep != nil {
+		r.last = rep
+		r.lastPosted = false
+	}
+}
+
 func (r *runner) postProbe(ctx context.Context, rep *siteagent.ProbeReport) error {
 	if err := r.cl.PostProbe(ctx, *rep); err != nil {
 		return err
@@ -570,6 +683,7 @@ func (r *runner) probeWorker(ctx context.Context) {
 		}
 		for {
 			r.probeMu.Lock()
+			r.adoptSharedProbe()
 			wait := r.cfg.Limiter.Wait(OpProbe)
 			last, posted := r.last, r.lastPosted
 			r.probeMu.Unlock()
@@ -609,13 +723,21 @@ func (r *runner) jobClaimLoop(ctx context.Context) error {
 	}
 	slots := make(chan struct{}, maxJobWorkers)
 	fatalc := make(chan error, maxJobWorkers)
+	dctx, stopDrain := r.drainable(ctx)
+	defer stopDrain()
 	for {
+		if r.draining() {
+			return r.finishTasks(ctx, slots)
+		}
 		select {
 		case err := <-fatalc:
 			return err
 		case slots <- struct{}{}:
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-dctx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return r.finishTasks(ctx, slots)
 		}
 		n := 1
 		for n < siteagentClaimMax {
@@ -631,7 +753,7 @@ func (r *runner) jobClaimLoop(ctx context.Context) error {
 		wait := r.claimWait
 		r.mu.Unlock()
 		start := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+30*time.Second)
+		cctx, cancel := context.WithTimeout(dctx, time.Duration(wait)*time.Second+30*time.Second)
 		resp, err := r.cl.Claim(cctx, siteagent.ClaimRequest{
 			SessionID:   r.sessionID,
 			Kinds:       siteagent.JobTaskKinds,
@@ -642,6 +764,9 @@ func (r *runner) jobClaimLoop(ctx context.Context) error {
 		if err != nil {
 			for range n {
 				<-slots
+			}
+			if r.draining() && ctx.Err() == nil {
+				return r.finishTasks(ctx, slots)
 			}
 			return fmt.Errorf("claiming job tasks: %w", err)
 		}
@@ -662,11 +787,31 @@ func (r *runner) jobClaimLoop(ctx context.Context) error {
 			}()
 		}
 		if len(resp.Tasks) == 0 {
-			if err := siteagent.Sleep(ctx, minClaimSpacing-time.Since(start)); err != nil {
+			if err := siteagent.Sleep(dctx, minClaimSpacing-time.Since(start)); err != nil && ctx.Err() != nil {
 				return err
 			}
 		}
 	}
+}
+
+// finishTasks is the end of a draining runner's job loop: it claims no
+// more, and waits, up to drainWait, for the tasks under way, whose
+// results go out over the session the renewals keep open.
+func (r *runner) finishTasks(ctx context.Context, slots chan struct{}) error {
+	r.log.Info("finishing the job tasks under way before a restart")
+	t := time.NewTimer(r.drainTimeout())
+	defer t.Stop()
+	for range cap(slots) {
+		select {
+		case slots <- struct{}{}:
+		case <-t.C:
+			r.log.Warn("job tasks still under way at the restart; they stop", "waited", r.drainTimeout())
+			return errDrained
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return errDrained
 }
 
 // siteagentClaimMax is the most tasks one claim asks for; the server

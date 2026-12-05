@@ -977,7 +977,7 @@ func (h *Handler) handleSiteAgentClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !held {
-		h.writeError(w, http.StatusConflict, "This session does not hold the cluster; open a session first")
+		h.writeSessionNotHeld(w)
 		return
 	}
 	if !siteagent.VersionAtLeast(c.AgentVersion, h.siteAgent.MinVersion) {

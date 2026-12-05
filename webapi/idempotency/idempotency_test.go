@@ -800,3 +800,32 @@ func TestAKeyCannotReachTheSubmitFileMacroExpander(t *testing.T) {
 		}
 	}
 }
+
+// An access point with mirror routing on but no mirror of its own has no
+// history to read. AUTO checks the queue alone there, as it does where no
+// mirror is configured; FULL still refuses, since it asked for both.
+func TestNoHistorySourceIsTheQueueCheckUnderAuto(t *testing.T) {
+	none := fmt.Errorf("%w: no htcondordb mirrors this access point", ErrNoHistorySource)
+
+	auto := &fakeLookups{historyErr: none}
+	claim, _, err := guardFor(Config{Mode: ModeAuto}, auto).Begin(keyedCtx("k-auto"), "alice", simpleSubmit)
+	if err != nil {
+		t.Fatalf("AUTO with no history source: %v, want the queue check alone", err)
+	}
+	if claim == nil || auto.queueCalls != 1 {
+		t.Errorf("AUTO with no history source: claim %v, %d queue reads; want a claim after one", claim, auto.queueCalls)
+	}
+
+	full := &fakeLookups{historyErr: none}
+	_, _, err = guardFor(Config{Mode: ModeFull}, full).Begin(keyedCtx("k-full"), "alice", simpleSubmit)
+	var unverifiable *UnverifiableError
+	if !errors.As(err, &unverifiable) {
+		t.Fatalf("FULL with no history source: %v, want it refused as unverifiable", err)
+	}
+
+	// A history that is merely unreachable is still refused under AUTO.
+	down := &fakeLookups{historyErr: fmt.Errorf("%w: dial refused", ErrHistoryUnavailable)}
+	if _, _, err = guardFor(Config{Mode: ModeAuto}, down).Begin(keyedCtx("k-down"), "alice", simpleSubmit); !errors.As(err, &unverifiable) {
+		t.Fatalf("AUTO with an unreachable history: %v, want it refused", err)
+	}
+}

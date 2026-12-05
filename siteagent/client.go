@@ -90,6 +90,17 @@ func StatusOf(err error) int {
 	return 0
 }
 
+// SessionNotHeld reports whether err is the server's refusal of a
+// session that does not hold the cluster's lease. A server from before
+// ErrorSessionNotHeld is told by its message.
+func SessionNotHeld(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != http.StatusConflict || ae.Conflict != nil {
+		return false
+	}
+	return ae.Body.Error == ErrorSessionNotHeld || strings.HasPrefix(ae.Body.Message, SessionNotHeldMessage)
+}
+
 // RetryAfterOf returns the Retry-After of an APIError in err's chain,
 // or 0.
 func RetryAfterOf(err error) time.Duration {

@@ -672,10 +672,22 @@ func (h *Handler) siteAgentHoldsLease(w http.ResponseWriter, r *http.Request, c 
 		return false
 	}
 	if !held {
-		h.writeError(w, http.StatusConflict, "This session does not hold the cluster; open a session first")
+		h.writeSessionNotHeld(w)
 		return false
 	}
 	return true
+}
+
+// writeSessionNotHeld refuses a caller whose session does not hold the
+// cluster's lease, with the code agents tell a lapsed lease by.
+func (h *Handler) writeSessionNotHeld(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(ErrorResponse{
+		Error:   siteagent.ErrorSessionNotHeld,
+		Message: siteagent.SessionNotHeldMessage,
+		Code:    http.StatusConflict,
+	})
 }
 
 // handleSiteAgentJobFile serves the agent's side of the relay:

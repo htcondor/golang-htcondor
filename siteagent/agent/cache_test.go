@@ -361,3 +361,18 @@ func TestParseSize(t *testing.T) {
 		}
 	}
 }
+
+// Servers sharing the cache: the lowest positive limit any sets holds.
+func TestCacheServerLimits(t *testing.T) {
+	c := NewCache(t.TempDir(), 1000, nil)
+	c.SetServerLimitFor("https://a.example.edu", 600)
+	c.SetServerLimitFor("https://b.example.edu", 0)
+	if got := c.Limit(); got != 600 {
+		t.Fatalf("limit %d", got)
+	}
+	c.SetServerLimitFor("https://b.example.edu", 400)
+	c.SetServerLimitFor("https://a.example.edu", 5000)
+	if got := c.Limit(); got != 400 {
+		t.Fatalf("limit %d", got)
+	}
+}

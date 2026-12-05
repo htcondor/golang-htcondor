@@ -32,6 +32,15 @@ point's address, under **Clusters**. The approval shows the login host,
 account and platform the agent reported, so you can tell it is yours.
 [Site agents](../operator/site-agent.md) has the details.
 
+The same agent serves several access points. Run another access point's
+install line on the login node, and the agent already running there
+serves that one too. On the login node:
+
+```
+htcondor-site-agent servers                  # each access point, cluster and session
+htcondor-site-agent remove --server URL      # stop serving one
+```
+
 ## Submit a job
 
 ```
