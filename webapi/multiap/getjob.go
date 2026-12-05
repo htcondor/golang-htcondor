@@ -220,7 +220,7 @@ func (s *Service) spokeFind(ctx context.Context, schedd, constraint string, proj
 func findOne(ctx context.Context, dbc *dbrpc.Client, table, constraint string, proj []string, schedd string) (*Row, error) {
 	var found *Row
 	var perr error
-	err := dbc.QueryRawProjectStream(ctx, table, constraint, proj, 1, func(text string) bool {
+	err := hubProject(ctx, dbc, "job.find", table, constraint, proj, 1, func(text string) bool {
 		row, err := rowFromText(text, schedd)
 		if err != nil {
 			perr = err
@@ -275,7 +275,7 @@ func (s *Service) findCandidates(ctx context.Context, v view, user string, id jo
 	found := map[string]JobRef{}
 	for _, table := range []string{TableJobs, TableHistory} {
 		var perr error
-		err := dbc.QueryRawProjectStream(ctx, table, constraint, keyAttrs, maxCandidates, func(text string) bool {
+		err := hubProject(ctx, dbc, "job.candidates", table, constraint, keyAttrs, maxCandidates, func(text string) bool {
 			row, err := rowFromText(text, "")
 			if err != nil {
 				perr = err

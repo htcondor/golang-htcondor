@@ -101,6 +101,22 @@ func (d *DB) Dial(context.Context) (*dbrpc.Client, func(), error) {
 	return cl, func() { _ = cl.Close() }, nil
 }
 
+// DialTraced returns a dialer like Dial whose sessions carry traces: the
+// client attaches the trace context traceFn reports for each call
+// (dbrpc.WithTraceContext), as a traced API server's does, and the server
+// calls hook for each request that arrives with one, as a traced
+// htcondordb does.
+func (d *DB) DialTraced(traceFn func(context.Context) (dbrpc.TraceContext, bool),
+	hook func(context.Context, dbrpc.TracedRequest) func(dbrpc.TraceResult)) func(context.Context) (*dbrpc.Client, func(), error) {
+	return func(context.Context) (*dbrpc.Client, func(), error) {
+		c, s := net.Pipe()
+		go func() { _ = d.srv.ServeConnOpts(dbrpc.NewStreamConn(s), dbrpc.ServeOptions{TraceRequest: hook}) }()
+		cl := dbrpc.NewClient(dbrpc.NewStreamConn(c),
+			dbrpc.WithPeerSessionAttrs(dbrpc.ServerSessionAttrs()), dbrpc.WithTraceContext(traceFn))
+		return cl, func() { _ = cl.Close() }, nil
+	}
+}
+
 func (d *DB) client() *dbrpc.Client {
 	cl, closer, _ := d.Dial(context.Background())
 	d.t.Cleanup(closer)

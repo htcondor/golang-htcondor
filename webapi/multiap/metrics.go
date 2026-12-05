@@ -141,7 +141,9 @@ func (s *Service) AggregateMetrics(ctx context.Context, req MetricsRequest) (*Me
 		return nil, err
 	}
 	defer closer()
-	rows, err := dbc.ArchiveAggregateBucketed(ctx, TableJobMetrics, scope, req.Group, req.Aggs)
+	rows, err := hubAggregate(ctx, "ArchiveAggregateBucketed", "metrics", TableJobMetrics, nil, func(ctx context.Context) ([]dbrpc.AggRow, error) {
+		return dbc.ArchiveAggregateBucketed(ctx, TableJobMetrics, scope, req.Group, req.Aggs)
+	})
 	if s.noteRead(ctx, err) != nil {
 		if metricsMissing(err) {
 			return res, ErrMetricsNotFederated

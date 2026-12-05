@@ -331,7 +331,7 @@ func (s *Service) hubStream(ctx context.Context, table, constraint string, proj 
 	}
 	defer closer()
 	var perr error
-	err = dbc.QueryRawProjectStream(ctx, table, constraint, proj, limit, func(text string) bool {
+	err = hubProject(ctx, dbc, "watch.read", table, constraint, proj, limit, func(text string) bool {
 		ad, e := classad.ParseOld(text)
 		if e != nil {
 			perr = fmt.Errorf("unparseable %s row: %w", table, e)

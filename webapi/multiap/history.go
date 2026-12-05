@@ -215,7 +215,7 @@ func (s *Service) ListHistory(ctx context.Context, req ListRequest) ([]Row, *Lis
 		// One past the page: more than limit rows back says the defined
 		// region does not end on this page.
 		top, err := s.historyQuery(func(yield func(string) bool) error {
-			texts, err := dbc.TopK(ctx, TableHistory, and(definedAfterWithin(after, floor, hasFloor)), proj, attrEnteredHistory, true, limit+1)
+			texts, err := hubTopK(ctx, dbc, "history.page", TableHistory, and(definedAfterWithin(after, floor, hasFloor)), proj, attrEnteredHistory, true, limit+1)
 			if s.noteRead(ctx, err) != nil {
 				return err
 			}
@@ -245,7 +245,7 @@ func (s *Service) ListHistory(ctx context.Context, req ListRequest) ([]Row, *Lis
 					kept = append(kept, r)
 				}
 			}
-			ties, err := s.historyScan(ctx, dbc, and(fmt.Sprintf("(%s && %s == %d)", definedAfter(after), attrEnteredHistory, tmin)), proj)
+			ties, err := s.historyScan(ctx, dbc, "history.ties", and(fmt.Sprintf("(%s && %s == %d)", definedAfter(after), attrEnteredHistory, tmin)), proj)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -262,7 +262,7 @@ func (s *Service) ListHistory(ctx context.Context, req ListRequest) ([]Row, *Lis
 	}
 	// The defined region ends on this page; continue into the rows with
 	// no EnteredHistoryTime. Every remaining candidate is now in hand.
-	undef, err := s.historyScan(ctx, dbc, and(undefinedAfter(after)), proj)
+	undef, err := s.historyScan(ctx, dbc, "history.undefined", and(undefinedAfter(after)), proj)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -291,7 +291,7 @@ func (s *Service) wholeAds(ctx context.Context, dbc *dbrpc.Client, scope string,
 		return page, res, nil
 	}
 	last := keyOf(page[len(page)-1])
-	rows, err := s.historyScan(ctx, dbc, fmt.Sprintf("(%s) && %s && !%s", scope, afterKey(after), afterKey(&last)), nil)
+	rows, err := s.historyScan(ctx, dbc, "history.whole_ads", fmt.Sprintf("(%s) && %s && !%s", scope, afterKey(after), afterKey(&last)), nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -328,9 +328,10 @@ func cutHistory(rows []histRow, limit int, res *ListResult) ([]Row, *ListResult)
 }
 
 // historyScan reads every row matching constraint, up to the boundary cap.
-func (s *Service) historyScan(ctx context.Context, dbc *dbrpc.Client, constraint string, proj []string) ([]histRow, error) {
+// read names the read on its span (see hubSpan).
+func (s *Service) historyScan(ctx context.Context, dbc *dbrpc.Client, read, constraint string, proj []string) ([]histRow, error) {
 	rows, err := s.historyQuery(func(yield func(string) bool) error {
-		return s.noteRead(ctx, dbc.QueryRawProjectStream(ctx, TableHistory, constraint, proj, maxBoundaryRows+1, yield))
+		return s.noteRead(ctx, hubProject(ctx, dbc, read, TableHistory, constraint, proj, maxBoundaryRows+1, yield))
 	})
 	if err != nil {
 		return nil, err
