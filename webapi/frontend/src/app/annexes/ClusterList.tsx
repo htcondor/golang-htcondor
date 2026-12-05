@@ -237,9 +237,12 @@ function AgentAway({
   return (
     <div className="mt-2 space-y-2 text-sm text-gray-700">
       <p>
-        {!lastSeen && 'The agent has not connected yet. '}
-        {away && 'Nodes you launch wait until the agent is back. '}
-        Start it again on {host ?? 'the login node'} with{' '}
+        {lastSeen ? (
+          <>{away && 'Nodes you launch wait until the agent is back. '}Start it again on </>
+        ) : (
+          'Waiting for the agent to connect. If it does not, start it on '
+        )}
+        {host ?? 'the login node'} with{' '}
         <code className="font-mono text-xs">htcondor-site-agent start</code>
         {installURL ? ', or install it again:' : '.'}
       </p>

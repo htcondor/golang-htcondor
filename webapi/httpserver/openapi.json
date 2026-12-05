@@ -245,6 +245,10 @@
               "probed_at": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "batch_system": {
+                "type": "string",
+                "description": "What the agent found on the login node (slurm, htcondor, ...); absent until it reports."
               }
             }
           },

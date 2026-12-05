@@ -7,6 +7,7 @@ import {
   lookupFollowing,
   lookupStuck,
   sentence,
+  approvalNotice,
   clusterState,
   formFor,
   installCommand,
@@ -219,6 +220,18 @@ describe('cluster readiness', () => {
     expect(
       clusterState({ ...anvil, ready: false, not_ready: 'Annexes need Slurm, and cluster anvil runs pbs.' }),
     ).toEqual({ kind: 'not-ready', reason: 'Annexes need Slurm, and cluster anvil runs pbs.' });
+  });
+
+  it("gives a cluster that is not Slurm the server's reason, not a wait for partitions", () => {
+    const reason = 'Annexes need Slurm, and cluster delta runs htcondor.';
+    const condor = { ...delta, not_ready: reason, agent: { ...delta.agent!, online: true, batch_system: 'htcondor' } };
+    expect(clusterState(condor)).toEqual({ kind: 'not-ready', reason });
+    expect(clusterState({ ...condor, agent: { ...condor.agent, batch_system: 'slurm' } }).kind).toBe('no-partitions');
+  });
+
+  it('names the cluster an approval added', () => {
+    expect(approvalNotice(new URLSearchParams('added=anvil'))).toMatchObject({ ok: true, cluster: 'anvil' });
+    expect(approvalNotice(new URLSearchParams('denied=1'))?.cluster).toBeUndefined();
   });
 
   it('writes the install line with the URL agents reach', () => {
