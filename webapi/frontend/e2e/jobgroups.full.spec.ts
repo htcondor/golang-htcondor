@@ -35,8 +35,10 @@ test("a job's page leads to its workflow and to the finished jobs like it", asyn
     'leave_in_queue = false',
     'request_memory = 64 MB',
   ];
-  // Six jobs, one command, different numbers: sleep 0 .. sleep 5.
-  const done = await submit(page, [...common, 'arguments = $(Process)', 'queue 6']);
+  // Six jobs, one command, different numbers: sleep 1 .. sleep 6. Not
+  // sleep 0: run in place, it finishes in under a second, and a record
+  // with no run time is no runtime sample, so it is not listed as alike.
+  const done = await submit(page, [...common, 'arguments = $(n)', 'queue n in (1 2 3 4 5 6)']);
 
   const deadline = Date.now() + RUN_TIMEOUT_MS;
   let finished = 0;
