@@ -25,10 +25,14 @@ the endpoints, and `design_notes/SITE_AGENT.md` in the source tree for
 the design.
 
 The agent keeps each job in its own directory,
-`$SCRATCH/htcondor-site-agent/<key>` (or under `$HOME` where there is no
-`$SCRATCH`), and limits what it asks of Slurm whatever the server asks:
-one `squeue` a minute for all its jobs, `sacct` every two minutes for
-those that left the queue, a submit every two seconds, and a pause of
+`$SCRATCH/htcondor-site-agent/<server>/<key>` (or under `$HOME` where
+there is no `$SCRATCH`), where `<server>` is the API server's host, with
+`_<port>` for a port and a hash of its path for one. Jobs from an agent
+older than this layout stay in `$SCRATCH/htcondor-site-agent/<key>`, and
+the server the agent was enrolled with then keeps finding them there.
+The agent limits what it asks of Slurm whatever the server asks:
+one `squeue` a minute for all its jobs, from every server it serves,
+`sacct` every two minutes for those that left the queue, a submit every two seconds, and a pause of
 every Slurm command, from 30 seconds doubling to 10 minutes, when Slurm
 times out or says it is busy. On a cluster without Slurm accounting
 (no `slurmdbd`), it judges how a job ended from `squeue` and the job's
@@ -112,12 +116,40 @@ Releasing a job does the same: one already in Slurm resumes; one that
 never reached it is submitted again. An agent too old to work that
 cannot update itself counts as away.
 
+## One agent, several servers
+
+One agent per login node serves every API server its user enrolls it
+with, each with its own session, lease, cluster name and jobs. Running
+the install line of a second access point, or `enroll --server URL`,
+adds that server: an agent already running on the node picks it up
+within seconds, without a restart. An agent from before this version
+serves one server; enroll restarts it to serve them all.
+
+```
+htcondor-site-agent servers                    # each server, its cluster and session
+htcondor-site-agent remove --server URL        # forget a server and stop serving it
+htcondor-site-agent run --server URL           # serve that one alone
+```
+
+A server that refuses the agent stops only its own part: `servers`
+shows why, and `enroll --server URL` again resumes it. A server whose
+cluster another agent holds is tried again when that agent's lease
+runs out. The agent exits only when no server is left to serve: with
+status 4 when every server refused it or `--server` names one it is
+not enrolled with. It no longer exits with status 3 when another agent
+serves the cluster; it waits instead. An agent that keepalive starts on
+a second login node therefore stays running, as a standby that takes
+over when the first stops. The servers share one input cache and one
+set of Slurm limits.
+
 ## Agent updates
 
 `HTTP_API_SITE_AGENT_MIN_VERSION` is the oldest agent the server gives
 work to. An older agent downloads its platform's build from
 `/agent/manifest`, checks its SHA-256, puts it in place of its own
-binary and restarts. If it cannot (no build for its platform, a
+binary and restarts. An agent serving several servers takes the newest
+build any of them offers, never one older than its own, and restarts
+once. If it cannot (no build for its platform, a
 directory it cannot write, a failed download), it does no work, tries
 again every 30 minutes, and reports why: `GET /api/v1/clusters/<name>`
 shows it as the agent's `update_error`.
@@ -128,8 +160,8 @@ shows it as the agent's `update_error`.
 htcondor-site-agent keepalive
 ```
 
-adds an entry that runs `htcondor-site-agent start --if-not-running`
-every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
+adds an entry that runs `htcondor-site-agent start --if-not-running`,
+which serves every enrolled server, every 10 minutes: to the login node's `crontab`, otherwise to Slurm's
 `scrontab`, otherwise it prints the line to add by hand. `--use crontab` or `--use scrontab` chooses; `keepalive
 --remove` takes it out. Running it again replaces the entry rather than
 adding another, and other entries are left as they were. The entry runs
@@ -185,7 +217,8 @@ curl -fsSL https://ap.example.edu/agent/install.sh | sh
 
 The script picks the build for the node's platform, checks it against
 the manifest's SHA-256, installs it in `~/.local/bin`, and starts
-enrollment. The agent prints a code. The user approves it as
+enrollment. On a node where the agent already runs for another server,
+it adds this server to that agent. The agent prints a code. The user approves it as
 themselves, naming the cluster; the approval shows the login host,
 account and platform the agent reported, so the user can tell it is
 theirs:
@@ -301,7 +334,8 @@ agent, revokes it.
 
 One agent serves a cluster at a time. It holds a lease that it renews;
 a second agent for the same cluster is turned away until the lease
-lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds).
+lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds). The second agent
+keeps running and asks again as the lease runs out.
 
 ## Limits
 

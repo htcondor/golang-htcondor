@@ -57,9 +57,10 @@ var ErrCredentialsReplaced = errors.New("the agent's stored credentials were rem
 //
 // Writes go to a temporary file in the same directory, which is synced
 // and renamed into place, so a crash leaves the old file or the new
-// one. Refreshes by several processes take turns through a lock file
-// next to it (see credTokenStore), and Rotate writes only over the
-// token it expects.
+// one. Every change by any process (an enroll, a remove, an agent's
+// refresh) is made under a lock file next to it, so none is lost; a
+// refresh holds it from reading the token to writing the next (see
+// credTokenStore), and Rotate writes only over the token it expects.
 type CredStore struct {
 	// Path is the file. NewCredStore sets it; tests set it directly.
 	Path string
@@ -120,6 +121,22 @@ func (c *CredStore) Load(server string) (*CredEntry, error) {
 	return &e, nil
 }
 
+// List returns every enrolled server's entry.
+func (c *CredStore) List() (map[string]CredEntry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cf, err := c.readLocked()
+	if err != nil {
+		return nil, err
+	}
+	for s, e := range cf.Entries {
+		if e.RefreshToken == "" {
+			delete(cf.Entries, s)
+		}
+	}
+	return cf.Entries, nil
+}
+
 // Current returns the server the agent last enrolled with: the
 // remembered --server. With no record of one, a store holding exactly
 // one server returns that one.
@@ -141,23 +158,49 @@ func (c *CredStore) Current() (string, error) {
 	return "", nil
 }
 
-// Save replaces server's entry and makes it the current server.
-func (c *CredStore) Save(server string, e CredEntry) error {
+// credLockWait is how long a change waits for another process's.
+const credLockWait = 30 * time.Second
+
+// lock takes the lock file every change to the store is made under.
+func (c *CredStore) lock() (func(), error) {
+	return lockFile(c.Path+".lock", credLockWait)
+}
+
+// modify reads the file, lets fn change it, and writes it back when fn
+// says to, under the lock file and the store's mutex.
+func (c *CredStore) modify(fn func(cf *credFile) (bool, error)) error {
+	unlock, err := c.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cf, err := c.readLocked()
 	if err != nil {
 		return err
 	}
-	e.PersistedAt = time.Now().UTC()
-	cf.Entries[server] = e
-	cf.Current = server
+	write, err := fn(&cf)
+	if err != nil || !write {
+		return err
+	}
 	return c.writeLocked(cf)
+}
+
+// Save replaces server's entry and makes it the current server.
+func (c *CredStore) Save(server string, e CredEntry) error {
+	return c.modify(func(cf *credFile) (bool, error) {
+		e.PersistedAt = time.Now().UTC()
+		cf.Entries[server] = e
+		cf.Current = server
+		return true, nil
+	})
 }
 
 // Rotate replaces server's refresh token prev with next, keeping the
 // rest of the entry. It returns ErrCredentialsReplaced, and writes
-// nothing, when the stored token is not prev.
+// nothing, when the stored token is not prev. The caller holds the lock
+// file, from reading prev (credTokenStore.Begin).
 func (c *CredStore) Rotate(server, prev, next string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -178,40 +221,32 @@ func (c *CredStore) Rotate(server, prev, next string) error {
 // SetIdentity records the cluster and owner the server reported for
 // server's entry, keeping its refresh token.
 func (c *CredStore) SetIdentity(server, cluster, owner string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cf, err := c.readLocked()
-	if err != nil {
-		return err
-	}
-	e, ok := cf.Entries[server]
-	if !ok {
-		return ErrCredentialsReplaced
-	}
-	if e.Cluster == cluster && e.Owner == owner {
-		return nil
-	}
-	e.Cluster, e.Owner = cluster, owner
-	cf.Entries[server] = e
-	return c.writeLocked(cf)
+	return c.modify(func(cf *credFile) (bool, error) {
+		e, ok := cf.Entries[server]
+		if !ok {
+			return false, ErrCredentialsReplaced
+		}
+		if e.Cluster == cluster && e.Owner == owner {
+			return false, nil
+		}
+		e.Cluster, e.Owner = cluster, owner
+		cf.Entries[server] = e
+		return true, nil
+	})
 }
 
 // Forget removes server's entry.
 func (c *CredStore) Forget(server string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cf, err := c.readLocked()
-	if err != nil {
-		return err
-	}
-	if _, ok := cf.Entries[server]; !ok {
-		return nil
-	}
-	delete(cf.Entries, server)
-	if cf.Current == server {
-		cf.Current = ""
-	}
-	return c.writeLocked(cf)
+	return c.modify(func(cf *credFile) (bool, error) {
+		if _, ok := cf.Entries[server]; !ok {
+			return false, nil
+		}
+		delete(cf.Entries, server)
+		if cf.Current == server {
+			cf.Current = ""
+		}
+		return true, nil
+	})
 }
 
 // readLocked reads the file. A missing or empty file is an empty
@@ -243,7 +278,27 @@ func (c *CredStore) readLocked() (credFile, error) {
 	if cf.Entries == nil {
 		cf.Entries = map[string]CredEntry{}
 	}
+	canonicalKeys(&cf)
 	return cf, nil
+}
+
+// canonicalKeys keys each entry by its server as NormalizeServer has it
+// now (an older build kept a scheme's own port), so one server has one
+// entry: the newer, when two meet.
+func canonicalKeys(cf *credFile) {
+	for k, e := range cf.Entries {
+		n, err := NormalizeServer(k)
+		if err != nil || n == k {
+			continue
+		}
+		delete(cf.Entries, k)
+		if have, ok := cf.Entries[n]; !ok || e.PersistedAt.After(have.PersistedAt) {
+			cf.Entries[n] = e
+		}
+	}
+	if n, err := NormalizeServer(cf.Current); err == nil {
+		cf.Current = n
+	}
 }
 
 // writeLocked writes cf atomically, creating the directory 0700 and

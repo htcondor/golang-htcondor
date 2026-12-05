@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -55,7 +56,10 @@ type Config struct {
 	// across restarts. Nothing is kept when empty.
 	StateDir string
 	// JobsDir holds the job directories; DefaultJobsDir when empty.
-	JobsDir string
+	// LegacyJobsDir, when set, holds job directories from before each
+	// server had its own JobsDir: jobs found there stay there.
+	JobsDir       string
+	LegacyJobsDir string
 	// SlurmRunner runs the batch commands for jobs; the real commands
 	// when nil, from SlurmBinDir when that is set.
 	SlurmRunner Runner
@@ -87,6 +91,34 @@ type Config struct {
 	// asks for and how long a failed one waits. Only tests set them.
 	updatePlatform string
 	updateRetry    time.Duration
+
+	// Set by Serve, for the runners it starts: onState hears the
+	// runner's state, and onToken each refresh token it uses; updater replaces selfUpdate; probes shares the
+	// newest probe report among the runners, cache the input cache,
+	// and squeue one squeue.
+	onState func(state string, err error)
+	onToken func(token string)
+	updater updateFunc
+	probes  *probeShare
+	cache   *Cache
+	squeue  *queueShare
+	// drain, closed, has the runner stop claiming, finish the job
+	// tasks under way (up to drainWait) and return: the process is
+	// about to restart.
+	drain     <-chan struct{}
+	drainWait time.Duration
+	// noSession ends Enroll once the credentials are saved, for the
+	// agent already running to open the session; so does agentRunning
+	// reporting, then, that one has started meanwhile.
+	noSession    bool
+	agentRunning func() bool
+}
+
+// state tells Serve the runner's state, when it listens.
+func (c *Config) state(state string, err error) {
+	if c.onState != nil {
+		c.onState(state, err)
+	}
 }
 
 func (c *Config) defaults() {
@@ -113,7 +145,10 @@ func (c *Config) client() *siteagent.Client {
 // tokenSource returns a token source that keeps its refresh token in
 // the credential store.
 func (c *Config) tokenSource(cl *siteagent.Client, md *siteagent.Metadata, tok siteagent.Token) *siteagent.TokenSource {
-	return siteagent.NewTokenSource(cl, md, tok, credTokenStore{store: c.Store, server: c.Server})
+	if c.onToken != nil && tok.RefreshToken != "" {
+		c.onToken(tok.RefreshToken)
+	}
+	return siteagent.NewTokenSource(cl, md, tok, credTokenStore{store: c.Store, server: c.Server, seen: c.onToken})
 }
 
 // credTokenStore is the credential store as a siteagent.TokenStore.
@@ -123,10 +158,12 @@ func (c *Config) tokenSource(cl *siteagent.Client, md *siteagent.Metadata, tok s
 type credTokenStore struct {
 	store  *CredStore
 	server string
+	// seen hears each refresh token the source uses, when set.
+	seen func(token string)
 }
 
 func (s credTokenStore) Begin() (string, func(), error) {
-	unlock, err := lockFile(s.store.Path+".lock", 30*time.Second)
+	unlock, err := s.store.lock()
 	if err != nil {
 		return "", nil, err
 	}
@@ -139,11 +176,20 @@ func (s credTokenStore) Begin() (string, func(), error) {
 		unlock()
 		return "", nil, ErrCredentialsReplaced
 	}
+	if s.seen != nil {
+		s.seen(e.RefreshToken)
+	}
 	return e.RefreshToken, unlock, nil
 }
 
 func (s credTokenStore) Save(prev, next string) error {
-	return s.store.Rotate(s.server, prev, next)
+	if err := s.store.Rotate(s.server, prev, next); err != nil {
+		return err
+	}
+	if s.seen != nil {
+		s.seen(next)
+	}
+	return nil
 }
 
 // ErrNotEnrolled means there are no credentials for the server.
@@ -167,6 +213,10 @@ func NormalizeServer(raw string) (string, error) {
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
+	if p := u.Port(); (u.Scheme == "https" && p == "443") || (u.Scheme == "http" && p == "80") {
+		// One server, one key: the scheme's own port goes.
+		u.Host = strings.TrimSuffix(u.Host, ":"+p)
+	}
 	switch {
 	case u.Host == "":
 		return "", fmt.Errorf("the server %q names no host", raw)
@@ -227,10 +277,43 @@ func StateDir() (string, error) {
 	return filepath.Join(dir, appDir), nil
 }
 
-// probeCache is the last probe report on disk.
+// probeCache is the last probe report on disk, and the server it was
+// sent to. The report describes this host, whichever server it is for.
 type probeCache struct {
 	Server string                `json:"server"`
 	Report siteagent.ProbeReport `json:"report"`
+}
+
+// probeShare is the newest probe report among the runners of one
+// process: they share the probe limit, so the one that may not run the
+// probes sends the report another ran.
+type probeShare struct {
+	mu   sync.Mutex
+	last *siteagent.ProbeReport
+}
+
+func (p *probeShare) put(r *siteagent.ProbeReport) {
+	if p == nil || r == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last == nil || r.GeneratedAt.After(p.last.GeneratedAt) {
+		p.last = r
+	}
+}
+
+// newer returns the shared report when it is newer than r.
+func (p *probeShare) newer(r *siteagent.ProbeReport) *siteagent.ProbeReport {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last != nil && (r == nil || p.last.GeneratedAt.After(r.GeneratedAt)) {
+		return p.last
+	}
+	return nil
 }
 
 func (c *Config) probeCachePath() string {
@@ -241,6 +324,7 @@ func (c *Config) probeCachePath() string {
 }
 
 func (c *Config) saveProbeReport(r siteagent.ProbeReport) {
+	c.probes.put(&r)
 	path := c.probeCachePath()
 	if path == "" {
 		return
@@ -257,18 +341,20 @@ func (c *Config) saveProbeReport(r siteagent.ProbeReport) {
 	}
 }
 
-func (c *Config) loadProbeReport() *siteagent.ProbeReport {
+// loadProbeReport reads the last probe report back, and whether it was
+// sent to this server.
+func (c *Config) loadProbeReport() (*siteagent.ProbeReport, bool) {
 	path := c.probeCachePath()
 	if path == "" {
-		return nil
+		return nil, false
 	}
 	b, err := os.ReadFile(path) //nolint:gosec // our own state file
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var pc probeCache
-	if json.Unmarshal(b, &pc) != nil || pc.Server != c.Server || pc.Report.GeneratedAt.IsZero() {
-		return nil
+	if json.Unmarshal(b, &pc) != nil || pc.Report.GeneratedAt.IsZero() {
+		return nil, false
 	}
-	return &pc.Report
+	return &pc.Report, pc.Server == c.Server
 }

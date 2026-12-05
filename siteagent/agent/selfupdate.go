@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +48,10 @@ type RestartError struct {
 	Path string
 	// Version is the new build's.
 	Version string
-	// SessionID is the session the new process continues.
+	// SessionID is the session the new process continues; Sessions,
+	// when Serve ran several, are every server's.
 	SessionID string
+	Sessions  map[string]string
 }
 
 func (e *RestartError) Error() string {
@@ -68,6 +71,11 @@ func executablePath() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
+// updateFunc puts a build no older than minimum in place of the
+// executable at exe, from cl's server or another, and returns its
+// version.
+type updateFunc func(ctx context.Context, cl *siteagent.Client, exe, platform, minimum string) (string, error)
+
 // selfUpdate downloads the build for platform and puts it in place of
 // the executable at exe. It returns the new build's version.
 func selfUpdate(ctx context.Context, cl *siteagent.Client, exe, platform, minimum string) (string, error) {
@@ -75,6 +83,85 @@ func selfUpdate(ctx context.Context, cl *siteagent.Client, exe, platform, minimu
 	if err != nil {
 		return "", fmt.Errorf("reading the server's agent builds: %w", err)
 	}
+	build, err := pickBuild(m, platform, minimum)
+	if err != nil {
+		return "", err
+	}
+	return installBuild(ctx, cl, build, exe, platform)
+}
+
+// selfUpdateNewest is selfUpdate across several servers, cl's first:
+// it installs the newest build any of them offers for platform, so
+// agents serving several servers update once, and never to a version
+// older than this one. A server whose manifest cannot be read, or
+// whose build fails to download, is passed over for the next newest.
+func selfUpdateNewest(ctx context.Context, cl *siteagent.Client, others []*siteagent.Client, exe, platform, minimum string) (string, error) {
+	type offer struct {
+		cl    *siteagent.Client
+		build *siteagent.Build
+	}
+	var offers []offer
+	var firstErr error
+	for i, c := range append([]*siteagent.Client{cl}, others...) {
+		if i > 0 && c.BaseURL == cl.BaseURL {
+			continue
+		}
+		m, err := c.Manifest(ctx)
+		if err == nil {
+			var b *siteagent.Build
+			if b, err = pickBuild(m, platform, minimum); err == nil {
+				offers = append(offers, offer{c, b})
+				continue
+			}
+		} else {
+			err = fmt.Errorf("reading %s's agent builds: %w", c.BaseURL, err)
+		}
+		if i == 0 {
+			firstErr = err
+		}
+	}
+	// Newest first; the asking server's first among equals.
+	slices.SortStableFunc(offers, func(a, b offer) int {
+		switch {
+		case a.build.Version == b.build.Version:
+			return 0
+		case siteagent.VersionAtLeast(a.build.Version, b.build.Version):
+			return -1
+		}
+		return 1
+	})
+	var errs []error
+	for _, o := range offers {
+		if !newerThanSelf(o.build.Version) {
+			continue
+		}
+		v, err := installBuild(ctx, o.cl, o.build, exe, platform)
+		if err == nil {
+			return v, nil
+		}
+		if ctx.Err() != nil {
+			return "", err
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return "", errors.Join(errs...)
+	}
+	if firstErr != nil {
+		return "", firstErr
+	}
+	return "", fmt.Errorf("no server offers a %s build newer than this agent's version %s", platform, ReportedVersion())
+}
+
+// newerThanSelf reports whether version is newer than this agent's.
+// An agent whose own version does not parse (a development build)
+// takes any.
+func newerThanSelf(version string) bool {
+	return version != ReportedVersion() && !siteagent.VersionAtLeast(ReportedVersion(), version)
+}
+
+// pickBuild finds platform's build in m, checking it meets minimum.
+func pickBuild(m *siteagent.Manifest, platform, minimum string) (*siteagent.Build, error) {
 	var build *siteagent.Build
 	have := make([]string, 0, len(m.Builds))
 	for i := range m.Builds {
@@ -84,17 +171,22 @@ func selfUpdate(ctx context.Context, cl *siteagent.Client, exe, platform, minimu
 		}
 	}
 	if build == nil {
-		return "", fmt.Errorf("the server has no agent build for %s (it has: %s); ask its administrator for one",
+		return nil, fmt.Errorf("the server has no agent build for %s (it has: %s); ask its administrator for one",
 			platform, strings.Join(have, ", "))
 	}
 	if !siteagent.VersionAtLeast(build.Version, minimum) {
-		return "", fmt.Errorf("the server's build for %s is version %s, older than the %s it requires; tell its administrator",
+		return nil, fmt.Errorf("the server's build for %s is version %s, older than the %s it requires; tell its administrator",
 			platform, build.Version, minimum)
 	}
 	if build.Size <= 0 || !sha256Pattern.MatchString(build.SHA256) {
-		return "", fmt.Errorf("the server's manifest entry for %s has no size or SHA-256", platform)
+		return nil, fmt.Errorf("the server's manifest entry for %s has no size or SHA-256", platform)
 	}
+	return build, nil
+}
 
+// installBuild downloads build from cl, checks it against the manifest
+// entry, and renames it over exe.
+func installBuild(ctx context.Context, cl *siteagent.Client, build *siteagent.Build, exe, platform string) (string, error) {
 	dir := filepath.Dir(exe)
 	tmp, err := os.CreateTemp(dir, ".htcondor-site-agent.update-*")
 	if err != nil {
@@ -152,12 +244,15 @@ func Restart(re *RestartError, exec execFunc) error {
 	}
 	env := make([]string, 0, len(os.Environ())+1)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, sessionIDEnv+"=") {
+		if !strings.HasPrefix(kv, sessionIDEnv+"=") && !strings.HasPrefix(kv, sessionsEnv+"=") {
 			env = append(env, kv)
 		}
 	}
 	if re.SessionID != "" {
 		env = append(env, SessionIDEnv(re.SessionID))
+	}
+	if len(re.Sessions) > 0 {
+		env = append(env, SessionsEnv(re.Sessions))
 	}
 	argv := append([]string(nil), os.Args...)
 	if err := exec(re.Path, argv, env); err != nil {

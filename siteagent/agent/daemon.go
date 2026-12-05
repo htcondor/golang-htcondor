@@ -50,8 +50,8 @@ type Daemon struct {
 // LogPath is the agent's log.
 func (d *Daemon) LogPath() string { return filepath.Join(d.Dir, "agent.log") }
 
-// PIDPath is this host's pid file.
-func (d *Daemon) PIDPath() string {
+// hostTag is this host's short name, for the per-host state files.
+func hostTag() string {
 	h, _ := os.Hostname()
 	h = cleanHost(h)
 	if h == "" {
@@ -60,8 +60,15 @@ func (d *Daemon) PIDPath() string {
 	if i := strings.IndexByte(h, '.'); i > 0 {
 		h = h[:i]
 	}
-	return filepath.Join(d.Dir, "agent."+h+".pid")
+	return h
 }
+
+// PIDPath is this host's pid file.
+func (d *Daemon) PIDPath() string { return filepath.Join(d.Dir, "agent."+hostTag()+".pid") }
+
+// StatusPath is the file where this host's agent says how each server
+// it serves is doing.
+func (d *Daemon) StatusPath() string { return statusPath(d.Dir) }
 
 // ErrAlreadyRunning means an agent is running on this host already.
 var ErrAlreadyRunning = errors.New("an agent is already running on this host")

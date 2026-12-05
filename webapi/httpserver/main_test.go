@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/siteagent/agent"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
@@ -19,6 +20,10 @@ import (
 // that a suite building a server per test can afford; see
 // setup_seams_test.go.
 func TestMain(m *testing.M) {
+	// The install script's test runs this binary as the site agent.
+	if os.Getenv(siteAgentMainEnv) == "1" && len(os.Args) > 1 && os.Args[1] == "site-agent" {
+		os.Exit(agent.Main(os.Args[2:]))
+	}
 	htcondor.SetUnmarkedOriginPolicy(testOriginPolicy)
 	installTestSetupSeams()
 	// A mirror read that falls back to the schedd outside a fallback

@@ -94,10 +94,10 @@ type Cache struct {
 	log *slog.Logger
 
 	mu sync.Mutex
-	// limit is the agent's own limit; serverLimit is the server's,
-	// when it has lowered it.
-	limit       int64
-	serverLimit int64
+	// limit is the agent's own limit; serverLimits are the servers',
+	// by server, when they have lowered it. The lowest applies.
+	limit        int64
+	serverLimits map[string]int64
 	// now is the clock recency is kept by. Tests replace it.
 	now func() time.Time
 }
@@ -119,20 +119,30 @@ func (c *Cache) Dir() string { return c.dir }
 
 // SetServerLimit applies the server's limit: a positive one lower than
 // the agent's own is used instead; anything else is ignored.
-func (c *Cache) SetServerLimit(n int64) {
+func (c *Cache) SetServerLimit(n int64) { c.SetServerLimitFor("", n) }
+
+// SetServerLimitFor applies one server's limit, when several servers
+// share the cache: the lowest positive one is used.
+func (c *Cache) SetServerLimitFor(server string, n int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.serverLimit = n
+	if c.serverLimits == nil {
+		c.serverLimits = map[string]int64{}
+	}
+	c.serverLimits[server] = n
 }
 
 // Limit is the limit in force.
 func (c *Cache) Limit() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.serverLimit > 0 && c.serverLimit < c.limit {
-		return c.serverLimit
+	limit := c.limit
+	for _, n := range c.serverLimits {
+		if n > 0 && n < limit {
+			limit = n
+		}
 	}
-	return c.limit
+	return limit
 }
 
 func (c *Cache) entryPath(sum, codec string) string { return filepath.Join(c.dir, sum+codec) }

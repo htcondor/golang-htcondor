@@ -392,6 +392,15 @@ type Error struct {
 	Code    int    `json:"code"`
 }
 
+// The 409 an agent endpoint answers when the caller's session does not
+// hold the cluster's lease: Error is ErrorSessionNotHeld. An agent whose
+// lease lapsed reopens its session and goes again; any other 409 is
+// final.
+const (
+	ErrorSessionNotHeld   = "session_not_held"
+	SessionNotHeldMessage = "This session does not hold the cluster; open a session first"
+)
+
 // VersionAtLeast compares dotted numeric versions ("1.2.10"), ignoring
 // a leading "v" and anything after a "-" or "+". An empty minimum
 // accepts anything; a version that is not numeric is older than any

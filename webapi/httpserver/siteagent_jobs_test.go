@@ -568,9 +568,23 @@ func TestSiteJobRelayInputs(t *testing.T) { //nolint:gocyclo // one relay, its f
 	waitForTransfers(t, f, 0)
 	a.result(t, task, true, "", siteagent.JobSubmitResult{BatchJobID: "77", Generation: 1})
 	r := a.fileRequest(ctx, t, http.MethodGet, a.inputPath(0), nil, 0)
+	raw, _ := io.ReadAll(r.Body)
 	_ = r.Body.Close()
-	if r.StatusCode != http.StatusConflict {
-		t.Fatalf("an input of a submitted job: %d", r.StatusCode)
+	var refusal siteagent.Error
+	_ = json.Unmarshal(raw, &refusal)
+	if r.StatusCode != http.StatusConflict || refusal.Error == siteagent.ErrorSessionNotHeld {
+		// Not a lapsed lease: the agent must not wait on it.
+		t.Fatalf("an input of a submitted job: %d %s", r.StatusCode, raw)
+	}
+	// From a session that does not hold the cluster, it is the lease
+	// refusal.
+	r = a.fileRequest(ctx, t, http.MethodGet, strings.Replace(a.inputPath(0), "session="+a.session, "session=0123456789abcdef0123456789abcdef", 1), nil, 0)
+	raw, _ = io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	refusal = siteagent.Error{}
+	_ = json.Unmarshal(raw, &refusal)
+	if r.StatusCode != http.StatusConflict || refusal.Error != siteagent.ErrorSessionNotHeld {
+		t.Fatalf("an input asked for by another session: %d %s", r.StatusCode, raw)
 	}
 }
 
