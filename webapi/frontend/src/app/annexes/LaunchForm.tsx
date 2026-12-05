@@ -36,6 +36,8 @@ import {
 } from '@/lib/annexes';
 
 const INPUT = 'mt-1 w-full rounded-sm border border-gray-300 px-2 py-1.5 text-sm';
+// The allocation choice that opens a text field instead.
+const ANOTHER = '\u0000another';
 
 export function LaunchForm({
   clusters,
@@ -58,16 +60,22 @@ export function LaunchForm({
     const next = formFor(first, limits);
     setForm(next);
   }
+  // On TACC's clusters an allocation the lookup did not list (one newer
+  // than the lookup) may be typed.
+  const [typingProject, setTypingProject] = useState(false);
   // A TACC account lookup may finish while the form is open: an
-  // allocation it no longer lists gives way to its only one.
+  // allocation it no longer lists gives way to its only one, unless it
+  // was typed.
   const accountsKey = current ? `${current.id} ${(current.accounts ?? []).join(' ')}` : '';
   const [lastAccounts, setLastAccounts] = useState(accountsKey);
   if (accountsKey !== lastAccounts) {
     setLastAccounts(accountsKey);
-    if (form && current?.accounts?.length && !current.accounts.includes(form.project)) {
+    if (form && !typingProject && current?.accounts?.length && !current.accounts.includes(form.project)) {
       setForm({ ...form, project: current.default_account ?? '' });
     }
   }
+  const listed = !!current?.accounts && current.accounts.length > 0;
+  const typing = !listed || (current?.kind === 'tapis' && typingProject);
 
   const launch = useMutation({
     mutationFn: ({ request, key }: { request: AnnexLaunchRequest; key: string }) =>
@@ -142,6 +150,7 @@ export function LaunchForm({
               if (c) {
                 setForm(formFor(c, limits));
                 setErrors({});
+                setTypingProject(false);
               }
             }}
           >
@@ -240,12 +249,19 @@ export function LaunchForm({
 
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Allocation</span>
-          {current?.accounts && current.accounts.length > 0 ? (
+          {!typing && current?.accounts ? (
             <select
               aria-label="Allocation"
               className={INPUT}
               value={form.project}
-              onChange={(e) => set('project', e.target.value)}
+              onChange={(e) => {
+                if (e.target.value === ANOTHER) {
+                  setTypingProject(true);
+                  set('project', '');
+                  return;
+                }
+                set('project', e.target.value);
+              }}
               aria-invalid={!!errors.project}
             >
               {!current.default_account && (
@@ -260,6 +276,7 @@ export function LaunchForm({
                   </option>
                 );
               })}
+              {current.kind === 'tapis' && <option value={ANOTHER}>Another allocation…</option>}
             </select>
           ) : (
             <input
@@ -267,11 +284,23 @@ export function LaunchForm({
               className={INPUT}
               type="text"
               autoComplete="off"
-              placeholder="Your default"
+              placeholder={listed ? 'TG-ABC123456' : 'Your default'}
               value={form.project}
               onChange={(e) => set('project', e.target.value)}
               aria-invalid={!!errors.project}
             />
+          )}
+          {listed && typing && (
+            <button
+              type="button"
+              className="mt-1 text-xs text-blue-700 underline hover:text-blue-900"
+              onClick={() => {
+                setTypingProject(false);
+                set('project', current?.default_account ?? '');
+              }}
+            >
+              Choose from your allocations
+            </button>
           )}
           <span className="mt-1 block text-xs text-gray-500">
             Charged for each node while it runs.

@@ -3824,6 +3824,8 @@ export interface AnnexAccountLookup {
   job_status: number;
   running: boolean;
   failed?: boolean;
+  // Finished, with its result still being read: ask again shortly.
+  pending?: boolean;
   message: string;
   submitted_at?: string;
   finished_at?: string;

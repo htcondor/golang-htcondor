@@ -186,6 +186,32 @@ describe('a TACC account', () => {
     }
   });
 
+  it('offers a way out of a lookup the server would replace, and stops following it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const list = annexClustersFixture(NOW);
+      list.clusters[3].tapis!.account_lookup = {
+        ...annexLookupFixture(NOW),
+        submitted_at: new Date((NOW - 7200) * 1000).toISOString(),
+      };
+      m.clusters.mockResolvedValue(list);
+      m.lookUpAccount.mockResolvedValue(annexLookupFixture(NOW));
+      await renderPage();
+      const row = await screen.findByTestId('tacc-account-vista');
+      expect(row).toHaveTextContent('The lookup on Vista has not finished after 2h. Looking up again replaces it.');
+      expect(row).not.toHaveTextContent('This takes about a minute');
+      const before = m.clusters.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(m.clusters.mock.calls.length).toBe(before);
+      fireEvent.click(within(row).getByRole('button', { name: 'Look up again' }));
+      await waitFor(() => expect(m.lookUpAccount).toHaveBeenCalledWith({ cluster: 'tapis:vista', connector: 'site:tacc' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers the lookup on a connected cluster never looked up, and says why one failed', async () => {
     const list = annexClustersFixture(NOW);
     const vista = list.clusters[3];
@@ -326,6 +352,24 @@ describe('launching', () => {
       scratch: '/scratch/09876/e2e',
       tapis_system: 'vista-tapis-test',
     });
+  });
+
+  it('takes a TACC allocation the lookup did not list', async () => {
+    m.launch.mockResolvedValue({
+      cluster_id: 1253, job_ids: ['1253.0'], cluster: 'tapis:vista', annex_name: 'vista-e2e',
+      queue: 'gh', nodes: 1, hours: 4, cores: 72,
+    });
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:vista' } });
+    fireEvent.change(within(f).getByLabelText('Allocation'), { target: { value: '\u0000another' } });
+    const typed = within(f).getByLabelText('Allocation');
+    expect(typed.tagName).toBe('INPUT');
+    fireEvent.change(typed, { target: { value: 'TG-NEW000001' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ cluster: 'tapis:vista', project: 'TG-NEW000001' });
+    fireEvent.click(within(f).getByRole('button', { name: 'Choose from your allocations' }));
+    expect(within(f).getByLabelText('Allocation').tagName).toBe('SELECT');
   });
 
   it('takes the only allocation a lookup finds while the form is open', async () => {

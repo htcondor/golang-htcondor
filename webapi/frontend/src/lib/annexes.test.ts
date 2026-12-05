@@ -3,6 +3,10 @@ import { ApiError, type AnnexCluster } from './api';
 import {
   allocationLabel,
   annexesChatContext,
+  LOOKUP_STALE_MS,
+  lookupFollowing,
+  lookupStuck,
+  sentence,
   clusterState,
   formFor,
   installCommand,
@@ -94,6 +98,13 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(request?.project).toBeUndefined();
   });
 
+  it('lets a TACC launch name an allocation the lookup did not list, as the server does', () => {
+    const form = { ...formFor(vista, limits), project: 'TG-NEW000001' };
+    const { errors, request } = validateLaunch(form, vista, limits);
+    expect(errors.project).toBeUndefined();
+    expect(request?.project).toBe('TG-NEW000001');
+  });
+
   it('asks for a TACC allocation when the lookup found several', () => {
     const form = formFor(vista, limits);
     expect(form.project).toBe('');
@@ -109,9 +120,45 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(validateLaunch(form, vista, limits).request?.scratch).toBeUndefined();
     expect(validateLaunch({ ...form, scratch: 'scratch/e2e' }, vista, limits).errors.scratch).toMatch(/absolute path/);
     expect(validateLaunch({ ...form, scratch: '/scratch/$(Owner)' }, vista, limits).errors.scratch).toBeDefined();
+    expect(validateLaunch({ ...form, scratch: '/scratch/../etc' }, vista, limits).errors.scratch).toBeDefined();
+    expect(validateLaunch({ ...form, scratch: '/scratch//e2e' }, vista, limits).errors.scratch).toBeDefined();
     expect(validateLaunch({ ...form, tapisSystem: 'a b' }, vista, limits).errors.tapisSystem).toBeDefined();
     const agent = validateLaunch({ ...formFor(anvil, limits), scratch: '/scratch/x' }, anvil, limits).request;
     expect(agent?.scratch).toBeUndefined();
+  });
+});
+
+describe('a TACC account lookup', () => {
+  const withLookup = (running: boolean, submittedAgo: number, pending = false): AnnexCluster => ({
+    ...vista,
+    tapis: {
+      ...vista.tapis!,
+      account_lookup: {
+        job_id: '1.0',
+        cluster: vista.id,
+        job_status: running ? 1 : 4,
+        running,
+        pending,
+        message: '',
+        submitted_at: new Date(NOW * 1000 - submittedAgo).toISOString(),
+      },
+    },
+  });
+
+  it('is followed while it runs, until the server would replace it, and while its result is read', () => {
+    const now = NOW * 1000;
+    expect(lookupFollowing(withLookup(true, 60_000), now)).toBe(true);
+    expect(lookupStuck(withLookup(true, 60_000), now)).toBe(false);
+    expect(lookupFollowing(withLookup(true, LOOKUP_STALE_MS + 1000), now)).toBe(false);
+    expect(lookupStuck(withLookup(true, LOOKUP_STALE_MS + 1000), now)).toBe(true);
+    expect(lookupFollowing(withLookup(false, 60_000, true), now)).toBe(true);
+    expect(lookupFollowing(withLookup(false, 60_000), now)).toBe(false);
+    expect(lookupFollowing(anvil, now)).toBe(false);
+  });
+
+  it('ends a message with one period', () => {
+    expect(sentence('Found no allocations on Vista')).toBe('Found no allocations on Vista.');
+    expect(sentence('Run echo $SCRATCH (held).')).toBe('Run echo $SCRATCH (held).');
   });
 });
 

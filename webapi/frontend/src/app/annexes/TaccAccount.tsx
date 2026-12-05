@@ -6,7 +6,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type AnnexCluster, type AnnexClusterList } from '@/lib/api';
-import { allocationLabel, lookupRunning } from '@/lib/annexes';
+import { allocationLabel, lookupFollowing, lookupStuck, sentence } from '@/lib/annexes';
 import { timeAgo } from '@/lib/usage';
 
 export function TaccAccount({ cluster: c, now }: { cluster: AnnexCluster; now: number }) {
@@ -30,7 +30,8 @@ export function TaccAccount({ cluster: c, now }: { cluster: AnnexCluster; now: n
   const tapis = c.tapis;
   if (!tapis?.connected) return null;
   const lookup = tapis.account_lookup;
-  const running = lookupRunning(c) || lookUp.isPending;
+  const running = lookupFollowing(c, now) || lookUp.isPending;
+  const stuck = !lookUp.isPending && lookupStuck(c, now);
   const checked = !!tapis.account_checked_at;
 
   return (
@@ -56,7 +57,8 @@ export function TaccAccount({ cluster: c, now }: { cluster: AnnexCluster; now: n
           </p>
         </div>
       ) : (
-        !running && <p className="text-gray-700">Your allocations on {c.title} have not been looked up.</p>
+        !running &&
+        !stuck && <p className="text-gray-700">Your allocations on {c.title} have not been looked up.</p>
       )}
 
       {running && (
@@ -64,14 +66,20 @@ export function TaccAccount({ cluster: c, now }: { cluster: AnnexCluster; now: n
           Looking up your allocations on {c.title}. This takes about a minute and charges no allocation.
         </p>
       )}
+      {stuck && (
+        <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900" role="status">
+          The lookup on {c.title} has not finished after {timeAgo(lookup?.submitted_at, now).replace(/ ago$/, '')}.
+          Looking up again replaces it.
+        </p>
+      )}
       {!running && lookup?.failed && (
         <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900" role="status">
-          {lookup.message}.
+          {sentence(lookup.message)}
         </p>
       )}
       {!running && !lookup?.failed && lookup && (lookup.slurm_accounts?.length ?? 0) > 0 && (
         <p className="text-amber-900" role="status">
-          {lookup.message}.
+          {sentence(lookup.message)}
         </p>
       )}
 

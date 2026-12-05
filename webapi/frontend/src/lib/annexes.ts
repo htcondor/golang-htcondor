@@ -26,6 +26,12 @@ export const PROJECT_RE = /^[A-Za-z0-9._-]{0,64}$/;
 export const CLUSTER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
 // annex.ValidScratch and annex.ValidTapisSystem.
 export const SCRATCH_RE = /^\/[A-Za-z0-9._/-]{1,255}$/;
+
+// validScratch is an absolute path of SCRATCH_RE's letters with no
+// empty, "." or ".." part.
+export function validScratch(p: string): boolean {
+  return SCRATCH_RE.test(p) && p.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
 export const TAPIS_SYSTEM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A device code as an agent prints it: letters and digits, perhaps with
 // a dash. The server's format is configurable, so this only keeps out
@@ -103,10 +109,30 @@ export function allocationLabel(a: AnnexAllocation): string {
   return facts.length ? `${a.name} — ${facts.join(', ')}` : a.name;
 }
 
-// lookupRunning is whether a TACC cluster's account lookup has yet to
-// end.
-export function lookupRunning(c: AnnexCluster): boolean {
-  return !!c.tapis?.account_lookup?.running;
+// LOOKUP_STALE_MS is the server's annexAccountStale: a lookup waiting or
+// running longer than this is replaced by the next one asked for.
+export const LOOKUP_STALE_MS = 15 * 60 * 1000;
+
+// lookupStuck is a TACC account lookup still running past LOOKUP_STALE_MS.
+export function lookupStuck(c: AnnexCluster, now: number = Date.now()): boolean {
+  const l = c.tapis?.account_lookup;
+  if (!l?.running || !l.submitted_at) return false;
+  const at = Date.parse(l.submitted_at);
+  return !Number.isNaN(at) && now - at > LOOKUP_STALE_MS;
+}
+
+// lookupFollowing is whether the page waits on a TACC cluster's account
+// lookup: running and not stuck, or finished with its result still being
+// read.
+export function lookupFollowing(c: AnnexCluster, now: number = Date.now()): boolean {
+  const l = c.tapis?.account_lookup;
+  if (!l) return false;
+  return (l.running && !lookupStuck(c, now)) || !!l.pending;
+}
+
+// sentence ends text with a period, once.
+export function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 // mustChooseAllocation is a TACC cluster with several allocations: TACC
@@ -279,6 +305,7 @@ export function validateLaunch(
     project &&
     c.accounts &&
     c.accounts.length > 0 &&
+    c.kind === 'agent' &&
     !c.accounts.some((a) => a.toLowerCase() === project.toLowerCase())
   ) {
     errors.project = `${c.title} lists no allocation ${project} for you.`;
@@ -289,8 +316,8 @@ export function validateLaunch(
   const scratch = form.scratch.trim().replace(/\/+$/, '');
   const tapisSystem = form.tapisSystem.trim();
   if (c.kind === 'tapis') {
-    if (scratch && !SCRATCH_RE.test(scratch)) {
-      errors.scratch = '$SCRATCH directory: an absolute path of letters, digits, ".", "_", "-" and "/".';
+    if (scratch && !validScratch(scratch)) {
+      errors.scratch = '$SCRATCH directory: an absolute path of letters, digits, ".", "_", "-" and "/", with no "." or ".." part.';
     }
     if (tapisSystem && !TAPIS_SYSTEM_RE.test(tapisSystem)) {
       errors.tapisSystem = 'Tapis system: letters, digits, ".", "_" or "-".';
