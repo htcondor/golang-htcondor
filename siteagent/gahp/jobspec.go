@@ -475,13 +475,15 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 }
 
 // ExtraSubmit reads batch_extra_submit_args: sbatch options (ExtraArgs)
-// when it starts with -, else, when it holds an =, HTCondor submit lines
-// for a cluster that runs HTCondor (siteagent.SplitSubmitLines). The
-// GAHP does not know which batch system the cluster runs; the server and
-// the agent refuse the wrong kind.
+// when its first word, as SplitExtraArgs splits it, is an option; else,
+// when it holds an =, HTCondor submit lines for a cluster that runs
+// HTCondor (siteagent.SplitSubmitLines). The GAHP does not know which
+// batch system the cluster runs; the server and the agent refuse the
+// wrong kind.
 func ExtraSubmit(raw string) (args, lines []string, err error) {
 	t := strings.TrimSpace(raw)
-	if t == "" || strings.HasPrefix(t, "-") || !strings.Contains(t, "=") {
+	words, werr := blah.SplitArgsV2(t)
+	if t == "" || (werr == nil && len(words) > 0 && strings.HasPrefix(words[0], "-")) || !strings.Contains(t, "=") {
 		args, err = ExtraArgs(raw)
 		return args, nil, err
 	}

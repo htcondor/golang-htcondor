@@ -333,6 +333,11 @@ func TestExtraSubmit(t *testing.T) {
 	if _, _, err := ExtraSubmit("executable = /bin/sh"); err == nil || !strings.Contains(err.Error(), "the agent sets it") {
 		t.Fatalf("refused line: %v", err)
 	}
+	// Quoted options are options.
+	args, lines, err = ExtraSubmit(`'--comment=hello world' --qos=debug`)
+	if err != nil || lines != nil || !slices.Equal(args, []string{"--comment=hello world", "--qos=debug"}) {
+		t.Fatalf("quoted: %q %q %v", args, lines, err)
+	}
 	if _, _, err := ExtraSubmit("x"); err == nil {
 		t.Fatal("a word that is neither was accepted")
 	}
