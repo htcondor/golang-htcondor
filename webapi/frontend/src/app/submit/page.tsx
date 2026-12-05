@@ -3715,11 +3715,9 @@ function UploadSource({
               type="file"
               // webkitdirectory + multiple is the de-facto cross-
               // browser idiom for directory pickers. Chrome,
-              // Firefox, Safari, and Edge all support it. The
-              // ts-expect-error keeps tsc happy without a
-              // tsconfig DOM lib bump.
-              // @ts-expect-error -- webkitdirectory isn't in lib.dom yet
+              // Firefox, Safari, and Edge all support it.
               webkitdirectory=""
+              // @ts-expect-error -- the older, unprefixed spelling isn't in React's types
               directory=""
               multiple
               className="sr-only"
