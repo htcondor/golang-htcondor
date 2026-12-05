@@ -44,7 +44,7 @@ func TestSiteRelayTransferIsGoneWhenTheSenderIsAnswered(t *testing.T) {
 		received <- err
 	}()
 	send := func() error {
-		req := httptest.NewRequest(http.MethodPut, "/", bytes.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/", bytes.NewReader(body))
 		return r.send(httptest.NewRecorder(), req, tr)
 	}
 	if err := send(); err != nil {
