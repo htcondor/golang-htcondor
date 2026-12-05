@@ -3799,6 +3799,8 @@ export interface AnnexCluster {
     last_seen?: string;
     host?: string;
     probed_at?: string;
+    // What the agent found on the login node (slurm, htcondor, ...).
+    batch_system?: string;
   };
   tapis?: {
     connector: string;

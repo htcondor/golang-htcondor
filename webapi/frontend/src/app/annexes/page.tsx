@@ -37,6 +37,10 @@ import { Panel } from './Panel';
 const LIST_MS = 30_000;
 const CLUSTERS_WAITING_MS = 60_000;
 const LOOKUP_MS = 10_000;
+// Just after an approval, the agent signs in within seconds: look for
+// it often, for a while.
+const APPROVED_MS = 3_000;
+const APPROVED_FOR_MS = 120_000;
 
 export default function AnnexesPage() {
   const params = useSearchParams();
@@ -44,6 +48,7 @@ export default function AnnexesPage() {
   // What an approval on /annexes/approve did, read once: the query
   // then leaves the address bar, so a reload does not say it again.
   const [notice] = useState(() => approvalNotice(params));
+  const [noticeAt] = useState(() => Date.now());
   const noticeInURL = !!params && (params.has('added') || params.has('denied'));
   useEffect(() => {
     if (noticeInURL) router.replace('/annexes');
@@ -60,12 +65,18 @@ export default function AnnexesPage() {
     queryFn: api.annexes.clusters,
     enabled: offered,
     retry: false,
-    refetchInterval: (q) =>
-      q.state.data?.clusters.some((c) => lookupFollowing(c))
-        ? LOOKUP_MS
-        : q.state.data?.clusters.some((c) => clusterState(c).kind === 'no-partitions')
-          ? CLUSTERS_WAITING_MS
-          : false,
+    refetchInterval: (q) => {
+      const cs = q.state.data?.clusters ?? [];
+      const approved = notice?.cluster;
+      if (approved && Date.now() - noticeAt < APPROVED_FOR_MS && !cs.some((c) => c.name === approved && c.agent?.last_seen)) {
+        return APPROVED_MS;
+      }
+      const states = cs.map(clusterState);
+      if (cs.some((c) => lookupFollowing(c)) || states.some((s) => s.kind === 'no-partitions' && s.online)) {
+        return LOOKUP_MS;
+      }
+      return states.some((s) => s.kind === 'no-partitions') ? CLUSTERS_WAITING_MS : false;
+    },
   });
   const list = useQuery<AnnexGlideinList, Error>({
     queryKey: ['annexes', 'list'],

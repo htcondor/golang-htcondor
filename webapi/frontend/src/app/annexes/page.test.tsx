@@ -129,6 +129,30 @@ describe('the clusters', () => {
     await waitFor(() => expect(m.probe).toHaveBeenCalledWith('delta'));
   });
 
+  it("says a cluster that is not Slurm cannot have annexes, in the server's words", async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[1] = {
+      ...list.clusters[1],
+      not_ready: 'Annexes need Slurm, and cluster delta runs htcondor.',
+      agent: { ...list.clusters[1].agent!, online: true, batch_system: 'htcondor' },
+    };
+    m.clusters.mockResolvedValue(list);
+    await renderPage();
+    const delta = await screen.findByTestId('cluster-agent:delta');
+    expect(delta).toHaveTextContent('Annexes need Slurm, and cluster delta runs htcondor.');
+    expect(delta).not.toHaveTextContent('partitions yet');
+  });
+
+  it('waits for an agent that has never connected, with what to do if it does not', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[1].agent = { online: false };
+    m.clusters.mockResolvedValue(list);
+    await renderPage();
+    const delta = await screen.findByTestId('cluster-agent:delta');
+    expect(delta).toHaveTextContent('Waiting for the agent to connect. If it does not, start it on the login node with htcondor-site-agent start');
+    expect(delta).toHaveTextContent(`curl -fsSL ${INSTALL} | sh`);
+  });
+
   it('offers no install line to someone who may not enroll', async () => {
     session.current = { ...session.current, site_agent_install_url: undefined };
     await renderPage();

@@ -54,13 +54,16 @@ export function approvalNoticeQuery(r: SiteEnrollmentResult): string {
   return q.toString();
 }
 
-export function approvalNotice(params: URLSearchParams | null): { ok: boolean; text: string } | null {
+export function approvalNotice(
+  params: URLSearchParams | null,
+): { ok: boolean; text: string; cluster?: string } | null {
   if (!params) return null;
   if (params.get('denied')) return { ok: false, text: 'Denied: the agent was not signed in.' };
   const cluster = params.get('added') ?? '';
   if (!CLUSTER_NAME_RE.test(cluster)) return null;
   return {
     ok: true,
+    cluster,
     text: `Cluster ${cluster} added${params.get('replaced') ? ', replacing its previous agent' : ''}. Its partitions appear below once the agent reports them.`,
   };
 }
@@ -107,8 +110,10 @@ export function clusterState(c: AnnexCluster): ClusterState {
     return { kind: 'tacc-not-connected', connectURL: c.tapis.connect_url };
   }
   if (c.kind === 'agent' && c.agent) {
-    const { online, last_seen: lastSeen, host } = c.agent;
-    if (!c.ready && c.queues.length === 0) {
+    const { online, last_seen: lastSeen, host, batch_system: batch } = c.agent;
+    // A cluster that is not Slurm has no partitions to wait for: the
+    // server's reason says so.
+    if (!c.ready && c.queues.length === 0 && (!batch || batch === 'slurm')) {
       return { kind: 'no-partitions', online, lastSeen, host };
     }
     if (c.ready && !online) return { kind: 'agent-away', lastSeen, host };

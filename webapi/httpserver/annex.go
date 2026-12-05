@@ -121,6 +121,9 @@ type AnnexAgentStatus struct {
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 	Host     string     `json:"host,omitempty"`
 	ProbedAt *time.Time `json:"probed_at,omitempty"`
+	// BatchSystem is what the agent found on the login node (slurm,
+	// htcondor, ...), empty until it reports.
+	BatchSystem string `json:"batch_system,omitempty"`
 }
 
 // AnnexTapisStatus is a TACC cluster's connector and the caller's
@@ -513,7 +516,8 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	v := AnnexCluster{
 		ID: annex.ClusterID(annex.KindAgent, row.Name), Kind: annex.KindAgent, Name: row.Name, Title: row.Name,
 		DefaultAnnexName: annex.DefaultAnnexName(row.Name, owner), Queues: []annex.Queue{},
-		Agent: &AnnexAgentStatus{Online: row.online(now), LastSeen: row.LastSeen, Host: row.AgentHost, ProbedAt: row.ProbedAt},
+		Agent: &AnnexAgentStatus{Online: row.online(now), LastSeen: row.LastSeen, Host: row.AgentHost, ProbedAt: row.ProbedAt,
+			BatchSystem: row.BatchSystem},
 	}
 	var report siteagent.ProbeReport
 	haveReport := row.ProbeReport != "" && json.Unmarshal([]byte(row.ProbeReport), &report) == nil
