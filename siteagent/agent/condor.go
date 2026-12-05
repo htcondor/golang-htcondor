@@ -114,9 +114,12 @@ type HTCondor struct {
 	Limiter *Limiter
 
 	// mu guards ended: what condor_q showed of jobs that had ended but
-	// not yet left the queue, for accounting to answer from.
-	mu    sync.Mutex
-	ended map[string]Accounting
+	// not yet left the queue, for accounting to answer from; and the
+	// pending control requests, sent together.
+	mu      sync.Mutex
+	ended   map[string]Accounting
+	pending map[string][]*controlReq
+	flusher map[string]bool
 
 	// token makes a submit's token; random when nil.
 	token func() string
@@ -837,36 +840,114 @@ func (h *HTCondor) classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 
 // ---- control ---------------------------------------------------------------
 
-// control does op to job id with one condor_rm, condor_hold or
-// condor_release, at the control interval. A job already in the state
-// asked for counts as done: removed or gone for a cancel, held for a
-// hold, not held for a release.
+// condorControlBatch is the most job ids one control command carries.
+const condorControlBatch = 100
+
+// condorControlNames are the commands of the control operations.
+var condorControlNames = map[string]string{ctlCancel: "condor_rm", ctlHold: "condor_hold", ctlRelease: "condor_release"}
+
+// condorDone are what the control commands say of a job when it is in
+// the state asked for: done now, or already. The text follows
+// "Job <cluster>.<proc> ".
+var condorDone = map[string][]string{
+	ctlCancel:  {"marked for removal", "not found", "already marked for removal", "removed locally"},
+	ctlHold:    {"held", "already held"},
+	ctlRelease: {"released", "not held to be released"},
+}
+
+// control asks for op (cancel, hold, release) on job id, and returns
+// when the command that carried it has run. Requests are sent together,
+// up to condorControlBatch ids a command, at most one command per
+// control interval, like Slurm's. A job already in the state asked for
+// counts as done: removed or gone for a cancel, held for a hold, not
+// held for a release.
 func (h *HTCondor) control(ctx context.Context, op, id string) error {
 	if !condorIDPattern.MatchString(id) {
 		return fmt.Errorf("%q is not an HTCondor job id", id)
 	}
-	if err := h.Limiter.WaitUnpaused(ctx); err != nil {
-		return err
-	}
-	if err := h.Limiter.AllowOrWait(ctx, OpControl); err != nil {
-		return err
-	}
-	name := map[string]string{ctlCancel: "condor_rm", ctlHold: "condor_hold", ctlRelease: "condor_release"}[op]
-	if name == "" {
+	if condorControlNames[op] == "" {
 		return fmt.Errorf("no HTCondor command does %q", op)
 	}
-	stdout, stderr, err := h.run(ctx, true, name, id)
-	if err == nil || errors.Is(err, errCondorBusy) || errors.Is(err, errCondorPaused) {
+	req := &controlReq{id: id, done: make(chan error, 1)}
+	h.mu.Lock()
+	if h.pending == nil {
+		h.pending = map[string][]*controlReq{}
+		h.flusher = map[string]bool{}
+	}
+	h.pending[op] = append(h.pending[op], req)
+	start := !h.flusher[op]
+	h.flusher[op] = true
+	h.mu.Unlock()
+	if start {
+		go h.flush(op) //nolint:gosec // G118: the flush serves every caller, so no one caller's context bounds it
+	}
+	select {
+	case err := <-req.done:
 		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	said := stdout + "\n" + stderr
-	switch {
-	case op == ctlCancel && (strings.Contains(said, "not found") || strings.Contains(said, "already marked for removal")):
-		return nil
-	case op == ctlHold && strings.Contains(said, "already held"):
-		return nil
-	case op == ctlRelease && strings.Contains(said, "not held to be released"):
-		return nil
+}
+
+// flush sends the pending requests of op, in commands of up to
+// condorControlBatch ids, each after the control interval and any pause.
+func (h *HTCondor) flush(op string) {
+	ctx := context.Background()
+	for {
+		_ = h.Limiter.WaitUnpaused(ctx)
+		_ = h.Limiter.AllowOrWait(ctx, OpControl)
+		h.mu.Lock()
+		batch := h.pending[op]
+		if len(batch) > condorControlBatch {
+			h.pending[op] = slices.Clone(batch[condorControlBatch:])
+			batch = batch[:condorControlBatch]
+		} else {
+			delete(h.pending, op)
+		}
+		if len(batch) == 0 {
+			h.flusher[op] = false
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+		var ids []string
+		for _, r := range batch {
+			ids = appendNew(ids, r.id)
+		}
+		stdout, stderr, err := h.run(ctx, true, condorControlNames[op], ids...)
+		res := condorControlResults(op, ids, stdout+"\n"+stderr, err)
+		for _, r := range batch {
+			r.done <- res[r.id]
+		}
 	}
-	return err
+}
+
+// condorControlResults gives each id its result from the command that
+// carried them all, by the line it printed for the id ("Job 12.0 not
+// found"). An id with no line has the command's own result; so does
+// every id when HTCondor did not answer.
+func condorControlResults(op string, ids []string, said string, err error) map[string]error {
+	res := make(map[string]error, len(ids))
+	busy := errors.Is(err, errCondorBusy) || errors.Is(err, errCondorPaused)
+	lines := strings.Split(said, "\n")
+	for _, id := range ids {
+		res[id] = err
+		if busy {
+			continue
+		}
+		prefix := "Job " + id + " "
+		for _, l := range lines {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(l), prefix)
+			if !ok {
+				continue
+			}
+			if slices.Contains(condorDone[op], strings.TrimSpace(rest)) {
+				res[id] = nil
+			} else {
+				res[id] = fmt.Errorf("%s: %s", condorControlNames[op], strings.TrimSpace(l))
+			}
+			break
+		}
+	}
+	return res
 }

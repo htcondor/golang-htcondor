@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -891,4 +892,53 @@ func TestRefusedSubmitLinesTakeEffect(t *testing.T) {
 			t.Errorf("%q: condor_submit does not set %s (%v):\n%s", line, attr, err, out)
 		}
 	}
+}
+
+// Controls asked for while a command runs go together in the next one,
+// each id given its own result from the line the command printed for it.
+func TestCondorControlBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		r := &scriptRunner{answerCtx: func(ctx context.Context, name string, args []string) (string, string, error) {
+			sorted := slices.Sorted(slices.Values(args)) // the order the requests came in
+			switch strings.Join(append([]string{name}, sorted...), " ") {
+			case "condor_rm 1.0":
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return "", "", ctx.Err()
+				}
+				return "Job 1.0 marked for removal\n", "", nil
+			case "condor_rm 2.0 3.0 4.0 5.0":
+				return "Job 2.0 marked for removal\nJob 4.0 marked for removal\n",
+					"Job 3.0 not found\nJob 5.0 cannot be removed: Permission denied\n", errors.New("exit status 1")
+			case "condor_hold 6.0":
+				return "Job 6.0 held\n", "", nil
+			}
+			return "", "unexpected", errors.New("exit status 1")
+		}}
+		h := &HTCondor{Runner: r, Limiter: newLimiter(noLimits())}
+		results := map[string]chan error{}
+		ask := func(op, id string) {
+			ch := make(chan error, 1)
+			results[id] = ch
+			go func() { ch <- h.control(t.Context(), op, id) }()
+		}
+		ask(ctlCancel, "1.0")
+		synctest.Wait() // condor_rm 1.0 is running
+		for _, id := range []string{"2.0", "3.0", "4.0", "5.0"} {
+			ask(ctlCancel, id)
+		}
+		ask(ctlHold, "6.0")
+		synctest.Wait() // the cancels wait for the next command
+		close(release)
+		for id, ok := range map[string]bool{"1.0": true, "2.0": true, "3.0": true, "4.0": true, "5.0": false, "6.0": true} {
+			if err := <-results[id]; (err == nil) != ok {
+				t.Errorf("%s: %v", id, err)
+			}
+		}
+		if rm := r.callsOf("condor_rm"); len(rm) != 2 || len(rm[1]) != 4 {
+			t.Errorf("condor_rm calls: %q", rm)
+		}
+	})
 }
