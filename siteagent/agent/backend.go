@@ -69,8 +69,10 @@ type submission struct {
 	command []string
 	// stale are the files of an earlier submission, removed first.
 	stale []string
-	// args are the submit command's arguments.
+	// args are the submit command's arguments (Slurm).
 	args []string
+	// description is the submit description (HTCondor).
+	description string
 	// key, generation and token find the job in the queue after a
 	// submit that may or may not have gone through (HTCondor).
 	key, token string
@@ -134,7 +136,7 @@ func (b slurmBackend) takeEnded(string) (Accounting, bool) { return Accounting{}
 // agent found (Platform.BatchSystem): HTCondor, or Slurm for any other.
 func (m *jobManager) useBatchSystem(name string) {
 	if name == siteagent.BatchSystemHTCondor {
-		m.batch = &HTCondor{Runner: m.slurm.Runner, Limiter: m.limiter, log: m.log}
+		m.batch = &HTCondor{Limiter: m.limiter, log: m.log}
 		return
 	}
 	m.batch = slurmBackend{s: m.slurm, memoryUnrecorded: m.memoryUnrecorded}

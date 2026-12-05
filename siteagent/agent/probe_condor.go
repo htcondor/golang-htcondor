@@ -14,15 +14,20 @@
 
 package agent
 
-// batch.htcondor: the pool's slots, as the server offers them as
-// queues. An HTCondor pool has no partitions and no time limit; what a
-// glidein may ask for is bounded by the slots there are.
+// batch.htcondor: whether the agent can use the login node's schedd, and
+// the pool's slots, as the server offers them as queues. An HTCondor
+// pool has no partitions and no time limit; what a glidein may ask for
+// is bounded by the slots there are.
 
 import (
 	"context"
+	"fmt"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/PelicanPlatform/classad/classad"
+
+	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
 // CondorSlotShape is a kind of slot in the pool: partitionable slots
@@ -40,108 +45,114 @@ type CondorSlotShape struct {
 	Count   int    `json:"count"`
 }
 
-// condorStatusArgs list the pool's slots, leaving out dynamic slots
-// (the partitionable slot's total stands for them): arch, OS, cores,
-// memory (MB), disk (KB), GPUs and GPU model, a tab before each.
-var condorStatusArgs = []string{"-constraint", "DynamicSlot =!= true", "-af:t", "Arch", "OpSys",
-	"TotalSlotCpus ?: Cpus", "TotalSlotMemory ?: Memory", "TotalSlotDisk ?: Disk", "TotalSlotGPUs ?: GPUs ?: 0",
-	"GPUs_DeviceName ?: CUDADeviceName"}
+// condorSlotConstraint leaves out dynamic slots: the partitionable
+// slot's total stands for them.
+const condorSlotConstraint = "DynamicSlot =!= true"
+
+// condorSlotAttrs are what the probe reads of a slot: a partitionable
+// slot's TotalSlot* size, else a static slot's own.
+var condorSlotAttrs = []string{"Arch", "OpSys", "Cpus", "Memory", "Disk", "GPUs", "TotalSlotCpus",
+	"TotalSlotMemory", "TotalSlotDisk", "TotalSlotGPUs", "GPUs_DeviceName", "CUDADeviceName"}
 
 // maxSlotShapes bounds the shapes reported: the most common.
 const maxSlotShapes = 64
 
-// maxCondorStatusOutput bounds what condor_status may write for the
-// probe: a slot is under 100 bytes, so this holds over 150,000 of them.
-// The report keeps only the start of it as raw text.
-const maxCondorStatusOutput = maxSlurmOutput
-
-// outputBounder is a Runner that can keep more of a command's output.
-type outputBounder interface {
-	withMaxOutput(n int) Runner
-}
-
-func (r ExecRunner) withMaxOutput(n int) Runner {
-	r.MaxOutput = n
-	return r
+// condor is the prober's HTCondor client: the shared one unless a test
+// gave its own.
+func (p *Prober) condor() condorClient {
+	if p.Condor != nil {
+		return p.Condor
+	}
+	return defaultCondor()
 }
 
 func probeHTCondor(ctx context.Context, r *probeRun) (any, string, error) {
-	if _, ok := r.has("condor_status"); !ok {
+	if det := r.detect(ctx); !det.Systems["htcondor"].Present && det.Detected != siteagent.BatchSystemHTCondor {
 		return map[string]any{"present": false}, "", nil
 	}
+	client := r.condor()
 	data := map[string]any{"present": true}
-	if out, _, err := r.run(ctx, "condor_version"); err == nil {
-		data["version"] = strings.TrimSpace(firstLine(out))
+	// The agent submits as its own user through the library: whether
+	// the schedd lets it is what decides if the cluster can take jobs.
+	check, err := client.ping(ctx)
+	if check != (scheddCheck{}) {
+		data["schedd"] = check
 	}
-	// A pool's slots outgrow the probes' bound on output: this command
-	// alone gets a larger one.
-	large := *r.Prober
-	if b, ok := large.Runner.(outputBounder); ok {
-		large.Runner = b.withMaxOutput(maxCondorStatusOutput)
-	}
-	out, _, err := large.run(ctx, "condor_status", condorStatusArgs...)
 	if err != nil {
-		return data, out, err
+		data["not_ready"] = err.Error()
 	}
-	shapes, slots, cut := parseCondorSlots(out)
+	var g slotGroups
+	if err := client.slots(ctx, condorSlotConstraint, condorSlotAttrs, g.add); err != nil {
+		return data, g.raw.String(), fmt.Errorf("reading the pool's slots from the collector: %w", err)
+	}
+	shapes, slots := g.shapes()
 	data["slots"] = slots
 	data["slot_shapes"] = shapes
-	if cut {
-		data["truncated"] = true
-	}
-	return data, out, nil
+	return data, g.raw.String(), nil
 }
 
-// parseCondorSlots groups condor_status's slots into shapes, the most
-// common first, and counts the slots. An unterminated last line is
-// output cut at its bound, and is left out: cut says so.
-func parseCondorSlots(out string) (shapes []CondorSlotShape, slots int, cut bool) {
-	if i := strings.LastIndexByte(out, '\n'); i < len(out)-1 {
-		out, cut = out[:i+1], true
+// slotGroups groups slot ads into shapes, keeping the start of a
+// listing of them as the probe's raw output.
+type slotGroups struct {
+	groups map[slotKey]*CondorSlotShape
+	slots  int
+	raw    strings.Builder
+}
+
+type slotKey struct {
+	arch, opsys, gpuType string
+	cpus, gpus           int
+	mem                  int64
+}
+
+// slotSize is a slot's size: a partitionable slot's TotalSlot<name>, a
+// static slot's own <name>.
+func slotSize(ad *classad.ClassAd, name string) int64 {
+	if v, ok := ad.EvaluateAttrInt("TotalSlot" + name); ok {
+		return v
 	}
-	type key struct {
-		arch, opsys, gpuType string
-		cpus, gpus           int
-		mem                  int64
-	}
-	groups := map[key]*CondorSlotShape{}
-	for _, line := range strings.Split(out, "\n") {
-		c := strings.Split(strings.TrimPrefix(strings.TrimRight(line, "\r"), "\t"), "\t")
-		if len(c) < 6 {
-			continue
-		}
-		for i := range c {
-			c[i] = strings.TrimSpace(c[i])
-			if c[i] == "undefined" {
-				c[i] = ""
-			}
-		}
-		cpus, err1 := strconv.Atoi(c[2])
-		mem, err2 := strconv.ParseInt(c[3], 10, 64)
-		if err1 != nil || err2 != nil || cpus <= 0 || c[0] == "" {
-			continue
-		}
-		disk, _ := strconv.ParseInt(c[4], 10, 64)
-		gpus, _ := strconv.Atoi(c[5])
-		gpuType := ""
-		if len(c) > 6 && gpus > 0 {
-			gpuType = strings.Join(c[6:], " ")
-		}
-		slots++
-		k := key{arch: c[0], opsys: c[1], gpuType: gpuType, cpus: cpus, gpus: max(gpus, 0), mem: mem}
-		g := groups[k]
-		if g == nil {
-			g = &CondorSlotShape{Arch: k.arch, OpSys: k.opsys, CPUs: cpus, MemoryMB: mem, DiskKB: disk, GPUs: k.gpus, GPUType: gpuType}
-			groups[k] = g
-		}
-		g.Count++
-		if disk > 0 && (g.DiskKB <= 0 || disk < g.DiskKB) {
-			g.DiskKB = disk
+	v, _ := ad.EvaluateAttrInt(name)
+	return v
+}
+
+func (g *slotGroups) add(ad *classad.ClassAd) {
+	arch, _ := ad.EvaluateAttrString("Arch")
+	opsys, _ := ad.EvaluateAttrString("OpSys")
+	cpus, mem, disk := int(slotSize(ad, "Cpus")), slotSize(ad, "Memory"), slotSize(ad, "Disk")
+	gpus := max(int(slotSize(ad, "GPUs")), 0)
+	gpuType := ""
+	if gpus > 0 {
+		if gpuType, _ = ad.EvaluateAttrString("GPUs_DeviceName"); gpuType == "" {
+			gpuType, _ = ad.EvaluateAttrString("CUDADeviceName")
 		}
 	}
-	shapes = make([]CondorSlotShape, 0, len(groups))
-	for _, g := range groups {
-		shapes = append(shapes, *g)
+	if arch == "" || cpus <= 0 {
+		return
+	}
+	if g.raw.Len() < siteagent.MaxProbeRawBytes {
+		fmt.Fprintf(&g.raw, "%s\t%s\t%d\t%d\t%d\t%d\t%s\n", arch, opsys, cpus, mem, disk, gpus, gpuType)
+	}
+	g.slots++
+	if g.groups == nil {
+		g.groups = map[slotKey]*CondorSlotShape{}
+	}
+	k := slotKey{arch: arch, opsys: opsys, gpuType: gpuType, cpus: cpus, gpus: gpus, mem: mem}
+	s := g.groups[k]
+	if s == nil {
+		s = &CondorSlotShape{Arch: arch, OpSys: opsys, CPUs: cpus, MemoryMB: mem, DiskKB: disk, GPUs: gpus, GPUType: gpuType}
+		g.groups[k] = s
+	}
+	s.Count++
+	if disk > 0 && (s.DiskKB <= 0 || disk < s.DiskKB) {
+		s.DiskKB = disk
+	}
+}
+
+// shapes are the groups, the most common first, and the slots counted.
+func (g *slotGroups) shapes() ([]CondorSlotShape, int) {
+	shapes := make([]CondorSlotShape, 0, len(g.groups))
+	for _, s := range g.groups {
+		shapes = append(shapes, *s)
 	}
 	sort.Slice(shapes, func(i, j int) bool {
 		a, b := shapes[i], shapes[j]
@@ -162,5 +173,5 @@ func parseCondorSlots(out string) (shapes []CondorSlotShape, slots int, cut bool
 	if len(shapes) > maxSlotShapes {
 		shapes = shapes[:maxSlotShapes]
 	}
-	return shapes, slots, cut
+	return shapes, g.slots
 }

@@ -107,17 +107,13 @@ func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byt
 
 // commandEnv is the environment command name runs with: environ less
 // the variables that would change what the agent reads from a Slurm
-// command, or what sbatch submits, and less the _CONDOR_ overrides for
-// an HTCondor command (dropForCondor).
+// command, or what sbatch submits.
 func commandEnv(name string, environ []string) []string {
-	if !slurmCommands[name] && !condorCommands[name] {
+	if !slurmCommands[name] {
 		return environ
 	}
 	drop := dropForQuery
-	switch {
-	case condorCommands[name]:
-		drop = dropForCondor
-	case name == "sbatch":
+	if name == "sbatch" {
 		drop = dropForSbatch
 	}
 	out := make([]string, 0, len(environ))
@@ -217,6 +213,9 @@ type Prober struct {
 	// BatchSystem, when set, is the batch system jobs go to, whatever
 	// else is found (--batch-system).
 	BatchSystem string
+	// Condor is the login node's HTCondor for batch.htcondor; the
+	// shared client when nil.
+	Condor condorClient
 }
 
 // NewProber returns a prober for the real host.

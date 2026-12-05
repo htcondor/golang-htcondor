@@ -16,9 +16,10 @@ package agent
 
 // HTCondor: the batch system of a login node that is an HTCondor
 // access point. Each job becomes one vanilla-universe job of the login
-// node's own schedd, as the blahp's HTCondor backend makes it. Every
-// command runs from an argument list, never a shell, under the Limiter,
-// which spaces and pauses HTCondor's commands as it does Slurm's.
+// node's own schedd, as the blahp's HTCondor backend makes it, submitted
+// and followed through the golang-htcondor library (condorClient), under
+// the Limiter, which spaces and pauses these calls as it does Slurm's
+// commands.
 //
 // The job runs in its directory on execute nodes that share the login
 // node's filesystem (the same FileSystemDomain); elsewhere HTCondor
@@ -29,19 +30,22 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
+
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
@@ -60,32 +64,16 @@ const (
 	condorStderr = "_condor_stderr"
 )
 
-// The attributes that mark the agent's jobs: the job's key, and a token
-// for each submit, so a submit whose answer was lost finds its job.
+// The attributes that mark the agent's jobs: the job's key and
+// generation, and a token for each submit, so a submit whose answer was
+// lost finds its job.
 const (
 	condorKeyAttr   = siteagent.SiteAgentAttrPrefix + "Key"
 	condorGenAttr   = siteagent.SiteAgentAttrPrefix + "Generation"
 	condorTokenAttr = siteagent.SiteAgentAttrPrefix + "SubmitId"
 )
 
-// condorCommands are the HTCondor tools the agent runs.
-var condorCommands = map[string]bool{
-	"condor_submit": true, "condor_q": true, "condor_history": true, "condor_rm": true,
-	"condor_hold": true, "condor_release": true, "condor_status": true, "condor_version": true,
-}
-
-// dropForCondor reports the variables the agent's HTCondor commands run
-// without: every _CONDOR_ configuration override (HTCondor reads the
-// prefix in any case). They would make the agent follow its jobs in a
-// different schedd (_CONDOR_SCHEDD_NAME) or pool, or read different
-// output, depending on the shell the agent was started from: an agent
-// started by keepalive from cron has none of them. CONDOR_CONFIG, which
-// says where the configuration is, is kept.
-func dropForCondor(k string) bool {
-	return len(k) >= 8 && strings.EqualFold(k[:8], "_condor_")
-}
-
-// condorHistoryScanLimit bounds the history condor_history reads for
+// condorHistoryScanLimit bounds the history records the schedd reads for
 // jobs that left the queue: they left in the last cycles, so they are
 // among the newest.
 const condorHistoryScanLimit = 20000
@@ -100,23 +88,20 @@ var condorArchPattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}$`)
 var condorTokenPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 
 var (
-	errCondorPaused = errors.New("HTCondor commands are paused after HTCondor timed out or did not answer")
-	errCondorBusy   = errors.New("HTCondor is busy or not answering")
+	errCondorPaused = errors.New("HTCondor calls are paused after the schedd timed out or could not be reached")
+	errCondorBusy   = errors.New("the schedd is busy or not answering")
 )
 
-// condorBusyMarkers are what HTCondor's tools say when the schedd does
-// not answer.
-var condorBusyMarkers = []string{"Failed to connect to", "Failed to fetch ads", "Connection timed out",
-	"Timeout reading", "SECMAN:2007"}
-
-// HTCondor runs the batch commands for jobs on an HTCondor pool.
+// HTCondor runs the batch operations for jobs on an HTCondor pool.
 type HTCondor struct {
-	Runner  Runner
+	// Client is the login node's HTCondor; the shared defaultCondor
+	// when nil.
+	Client  condorClient
 	Limiter *Limiter
 
-	// mu guards ended: what condor_q showed of jobs that had ended but
-	// not yet left the queue, for accounting to answer from; and the
-	// pending control requests, sent together.
+	// mu guards ended: what the queue showed of jobs that had ended but
+	// not yet left it, for accounting to answer from; and the pending
+	// control requests, sent together.
 	mu      sync.Mutex
 	ended   map[string]Accounting
 	pending map[string][]*controlReq
@@ -124,27 +109,31 @@ type HTCondor struct {
 
 	// token makes a submit's token; random when nil.
 	token func() string
-	// log says why condor_history failed; nil logs nothing.
+	// log says why a history query failed; nil logs nothing.
 	log *slog.Logger
 }
 
-// noHistoryError is a schedd whose history cannot be read: no HISTORY
-// configured, or a history file condor_history cannot open. It is
+func (h *HTCondor) client() condorClient {
+	if h.Client != nil {
+		return h.Client
+	}
+	return defaultCondor()
+}
+
+// noHistoryError is a schedd with no job history to query. It is
 // errNoAccounting, so jobs are decided from the queue and their
 // directories.
-type noHistoryError struct{ msg string }
+type noHistoryError struct{ err error }
 
 func (e noHistoryError) Error() string {
-	return "condor_history cannot read this schedd's job history: " + e.msg
+	return "this schedd keeps no job history: " + e.err.Error()
 }
+
+func (e noHistoryError) Unwrap() error { return e.err }
 
 func (e noHistoryError) Is(target error) bool { return target == errNoAccounting }
 
-// noHistoryMarkers are what condor_history says when there is no
-// history to read.
-var noHistoryMarkers = []string{"configuration key HISTORY is unset", "Error opening history file"}
-
-// takeEnded returns, and forgets, what condor_q showed of job id ended.
+// takeEnded returns, and forgets, what the queue showed of job id ended.
 func (h *HTCondor) takeEnded(id string) (Accounting, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -156,49 +145,43 @@ func (h *HTCondor) takeEnded(id string) (Accounting, bool) {
 func (h *HTCondor) name() string           { return "HTCondor" }
 func (h *HTCondor) validID(id string) bool { return condorIDPattern.MatchString(id) }
 
-// run runs an HTCondor command under the pause and the command timeout.
-// A timeout, or a schedd that does not answer, pauses every batch
-// command when pause is set.
-func (h *HTCondor) run(ctx context.Context, pause bool, name string, args ...string) (stdout, stderr string, err error) {
+// call makes one call to the schedd or collector, under the pause and
+// the command timeout. A timeout, or a schedd that cannot be reached,
+// pauses every batch call when pause is set.
+func (h *HTCondor) call(ctx context.Context, pause bool, what string, fn func(context.Context) error) error {
 	if d := h.Limiter.Paused(); pause && d > 0 {
-		return "", "", fmt.Errorf("%w; they run again in %s", errCondorPaused, d.Round(time.Second))
-	}
-	path, err := h.Runner.LookPath(name)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return "", "", fmt.Errorf("%s is not on PATH on this login node", name)
-		}
-		return "", "", err
+		return fmt.Errorf("%w; they run again in %s", errCondorPaused, d.Round(time.Second))
 	}
 	cctx, cancel := context.WithTimeout(ctx, h.Limiter.Limits().CommandTimeout)
 	defer cancel()
-	o, e, err := h.Runner.Run(cctx, path, args...)
-	stdout, stderr = string(o), string(e)
+	err := fn(cctx)
 	if err == nil {
 		h.Limiter.SlurmOK()
-		return stdout, stderr, nil
+		return nil
 	}
 	if ctx.Err() != nil {
-		return stdout, stderr, ctx.Err()
+		return ctx.Err()
 	}
-	msg := commandMessage(stderr)
-	if msg == "" {
-		msg = commandMessage(stdout)
-	}
-	if cctx.Err() != nil || containsAny(stderr, condorBusyMarkers) {
+	if cctx.Err() != nil || unreachable(err) {
+		msg := err.Error()
 		if cctx.Err() != nil {
 			msg = fmt.Sprintf("did not answer within %s", h.Limiter.Limits().CommandTimeout)
 		}
 		if !pause {
-			return stdout, stderr, fmt.Errorf("%w: %s %s", errCondorBusy, name, msg)
+			return fmt.Errorf("%w: %s: %s", errCondorBusy, what, msg)
 		}
 		d := h.Limiter.SlurmBusy()
-		return stdout, stderr, fmt.Errorf("%w: %s %s; pausing HTCondor commands for %s", errCondorBusy, name, msg, d)
+		return fmt.Errorf("%w: %s: %s; pausing HTCondor calls for %s", errCondorBusy, what, msg, d)
 	}
-	if msg != "" {
-		return stdout, stderr, fmt.Errorf("%s: %s", name, msg)
-	}
-	return stdout, stderr, fmt.Errorf("%s: %w", name, err)
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+// unreachable reports an error that is the schedd or collector not
+// answering, not refusing: a refused or reset connection, or a timeout.
+func unreachable(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &ne) && ne.Timeout())
 }
 
 // ---- submit ----------------------------------------------------------------
@@ -212,12 +195,34 @@ func (h *HTCondor) prepare(_ context.Context, root *os.Root, dir, key string, ge
 	if err != nil {
 		return nil, err
 	}
+	// The submit parser that will submit it reads it first, so a line it
+	// refuses is the job's error now, before anything reaches the schedd.
+	if err := checkCondorSubmit(text, h.client().params()); err != nil {
+		return nil, err
+	}
 	if err := writeRootFile(root, condorSubmitName, []byte(text), 0o600); err != nil {
 		return nil, fmt.Errorf("writing the job's submit description: %w", err)
 	}
-	args := []string{"-terse", dir + "/" + condorSubmitName}
-	return &submission{command: append([]string{"condor_submit"}, args...), args: args, key: key, token: token, generation: gen,
+	return &submission{command: []string{"Schedd.Submit", dir + "/" + condorSubmitName}, description: text,
+		key: key, token: token, generation: gen,
 		stale: []string{siteagent.ExitStatusName, condorOutName, condorErrName, condorLogName}}, nil
+}
+
+// checkCondorSubmit reads a submit description as Schedd.Submit will,
+// and makes its job ad: it must be one job.
+func checkCondorSubmit(text string, params htcondor.SubmitParams) error {
+	sf, err := htcondor.ParseSubmitFileWithOptions(strings.NewReader(text), htcondor.SubmitParseOptions{Params: params})
+	if err != nil {
+		return fmt.Errorf("the job's submit description: %w", err)
+	}
+	res, err := sf.Submit(1)
+	if err != nil {
+		return fmt.Errorf("the job's submit description: %w", err)
+	}
+	if len(res.ProcAds) != 1 {
+		return fmt.Errorf("the job's submit description makes %d jobs; the agent tracks one", len(res.ProcAds))
+	}
+	return nil
 }
 
 func (h *HTCondor) newToken() string {
@@ -438,43 +443,6 @@ func condorOutputs(o siteagent.OutputSpec) ([]string, error) {
 	return append(names, siteagent.ExitStatusName), nil
 }
 
-// condorTersePattern is condor_submit -terse's answer: "<c>.<p> - <c>.<p>".
-var condorTersePattern = regexp.MustCompile(`^([0-9]{1,20})\.([0-9]{1,9}) - ([0-9]{1,20})\.([0-9]{1,9})$`)
-
-// condorSubmittedPattern is condor_submit's answer without -terse, as a
-// site's wrapper may print it.
-var condorSubmittedPattern = regexp.MustCompile(`\b([0-9]{1,9}) job\(s\) submitted to cluster ([0-9]{1,20})\.`)
-
-// errNoCondorID is condor_submit succeeding without printing one job.
-var errNoCondorID = errors.New("condor_submit succeeded but did not print one job id")
-
-// parseCondorSubmit reads condor_submit's answer: the one job it made,
-// among whatever else a site's wrapper prints.
-func parseCondorSubmit(out string) (string, error) {
-	var ids []string
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if m := condorTersePattern.FindStringSubmatch(line); m != nil {
-			if m[1] != m[3] || m[2] != m[4] {
-				return "", fmt.Errorf("condor_submit made more than one job (%s); the agent tracks one", line)
-			}
-			ids = appendNew(ids, m[1]+"."+m[2])
-		} else if m := condorSubmittedPattern.FindStringSubmatch(line); m != nil {
-			if m[1] != "1" {
-				return "", fmt.Errorf("condor_submit made %s jobs; the agent tracks one", m[1])
-			}
-			ids = appendNew(ids, m[2]+".0")
-		}
-	}
-	switch len(ids) {
-	case 1:
-		return ids[0], nil
-	case 0:
-		return "", fmt.Errorf("%w (it printed %s)", errNoCondorID, excerpt(out))
-	}
-	return "", fmt.Errorf("%w (it printed more than one: %s)", errNoCondorID, strings.Join(ids, ", "))
-}
-
 func appendNew(s []string, v string) []string {
 	if slices.Contains(s, v) {
 		return s
@@ -482,13 +450,12 @@ func appendNew(s []string, v string) []string {
 	return append(s, v)
 }
 
-// submit runs condor_submit, unless a job of this generation is in the
+// submit submits the job, unless a job of this generation is in the
 // queue already: a submit whose answer an agent before this one never
-// recorded. When condor_submit fails or finds the schedd busy but prints
-// a job's id all the same, that id is taken. When it succeeds without
-// printing one id, or times out or finds the schedd busy, the job may be
-// in the queue all the same: it is looked for by its key and this
-// submit's token, and a single match is taken as the one submitted.
+// recorded. When the submit times out or the schedd cannot be reached,
+// the job may be in the queue all the same: it is looked for by its key
+// and this submit's token, and a single match is taken as the one
+// submitted.
 func (h *HTCondor) submit(ctx context.Context, s *submission) (string, error) {
 	release, err := h.Limiter.AcquireSubmit(ctx)
 	if err != nil {
@@ -504,20 +471,20 @@ func (h *HTCondor) submit(ctx context.Context, s *submission) (string, error) {
 		case len(ids) == 1:
 			return ids[0], nil
 		case len(ids) > 1:
-			return "", fmt.Errorf("condor_q shows %d jobs of this submission already (%s); remove all but one, "+
+			return "", fmt.Errorf("the queue holds %d jobs of this submission already (%s); remove all but one, "+
 				"and release this job", len(ids), strings.Join(ids, ", "))
 		}
 	}
-	out, _, err := h.run(ctx, true, "condor_submit", s.args...)
-	id, perr := parseCondorSubmit(out)
-	switch {
-	case perr == nil:
-		return id, nil
-	case err == nil && !errors.Is(perr, errNoCondorID):
-		return "", perr
-	case err == nil:
-		err = perr
-	case !errors.Is(err, errCondorBusy):
+	var cluster int
+	err = h.call(ctx, true, "submitting to the schedd", func(ctx context.Context) error {
+		var err error
+		cluster, err = h.client().submit(ctx, s.description)
+		return err
+	})
+	if err == nil {
+		return strconv.Itoa(cluster) + ".0", nil
+	}
+	if !errors.Is(err, errCondorBusy) {
 		return "", err
 	}
 	id, lerr := h.findSubmitted(ctx, s.key, s.token)
@@ -530,7 +497,7 @@ func (h *HTCondor) submit(ctx context.Context, s *submission) (string, error) {
 }
 
 // findSubmitted returns the one job marked with key and token. It runs
-// even while the commands are paused, as part of the submit that paused
+// even while the calls are paused, as part of the submit that paused
 // them.
 func (h *HTCondor) findSubmitted(ctx context.Context, key, token string) (string, error) {
 	if !siteagent.ValidJobKey(key) || !condorTokenPattern.MatchString(token) {
@@ -544,25 +511,26 @@ func (h *HTCondor) findSubmitted(ctx context.Context, key, token string) (string
 	case 1:
 		return ids[0], nil
 	case 0:
-		return "", errors.New("condor_q shows no job with this submit's marks")
+		return "", errors.New("the queue holds no job with this submit's marks")
 	}
-	return "", fmt.Errorf("condor_q shows %d jobs with this submit's marks: %s", len(ids), strings.Join(ids, ", "))
+	return "", fmt.Errorf("the queue holds %d jobs with this submit's marks: %s", len(ids), strings.Join(ids, ", "))
 }
 
 // marked returns the ids of the user's jobs in the queue that match
-// constraint. pause says whether the commands' pause holds it back.
+// constraint. pause says whether the calls' pause holds it back.
 func (h *HTCondor) marked(ctx context.Context, pause bool, constraint string) ([]string, error) {
-	out, _, err := h.run(ctx, pause, "condor_q", "-json", "-attributes", "ClusterId,ProcId", "-constraint", constraint)
-	if err != nil {
-		return nil, err
-	}
-	ads, err := parseCondorJSON(out)
+	var ads []*classad.ClassAd
+	err := h.call(ctx, pause, "querying the schedd", func(ctx context.Context) error {
+		var err error
+		ads, err = h.client().jobs(ctx, constraint, []string{"ClusterId", "ProcId"})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
 	for _, ad := range ads {
-		if id, ok := ad.jobID(); ok {
+		if id, ok := jobIDOf(ad); ok {
 			ids = appendNew(ids, id)
 		}
 	}
@@ -571,61 +539,46 @@ func (h *HTCondor) marked(ctx context.Context, pause bool, constraint string) ([
 
 // ---- status ----------------------------------------------------------------
 
-// condorAd is a job ad as condor_q -json and condor_history -json write
-// it.
-type condorAd map[string]any
-
-// parseCondorJSON reads the ads of condor_q or condor_history -json:
-// a JSON array, among whatever else is printed around it; nothing when
-// there are no jobs.
-func parseCondorJSON(out string) ([]condorAd, error) {
-	start, end := strings.Index(out, "["), strings.LastIndex(out, "]")
-	if start < 0 || end < start {
-		if strings.TrimSpace(out) == "" {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("HTCondor printed no job list: %s", excerpt(out))
-	}
-	dec := json.NewDecoder(strings.NewReader(out[start : end+1]))
-	dec.UseNumber()
-	var ads []condorAd
-	if err := dec.Decode(&ads); err != nil {
-		return nil, fmt.Errorf("reading HTCondor's job list: %w", err)
-	}
-	return ads, nil
-}
-
-func (a condorAd) num(k string) (float64, bool) {
-	n, ok := a[k].(json.Number)
+// literalInt is ad's attribute k when it is a number in the ad itself,
+// not an expression to evaluate (RequestMemory often is one).
+func literalInt(ad *classad.ClassAd, k string) int64 {
+	e, ok := ad.Lookup(k)
 	if !ok {
-		return 0, false
+		return 0
 	}
-	f, err := n.Float64()
-	return f, err == nil
+	v, err := strconv.ParseFloat(strings.TrimSpace(e.String()), 64)
+	if err != nil {
+		return 0
+	}
+	return int64(v)
 }
 
-func (a condorAd) integer(k string) int64 {
-	f, _ := a.num(k)
-	return int64(f)
+func adInt(ad *classad.ClassAd, k string) int64 {
+	v, _ := ad.EvaluateAttrInt(k)
+	return v
 }
 
-func (a condorAd) str(k string) string {
-	s, _ := a[k].(string)
-	return s
+func adNum(ad *classad.ClassAd, k string) (float64, bool) {
+	return ad.EvaluateAttrNumber(k)
 }
 
-func (a condorAd) boolean(k string) bool {
-	b, _ := a[k].(bool)
-	return b
+func adStr(ad *classad.ClassAd, k string) string {
+	v, _ := ad.EvaluateAttrString(k)
+	return v
 }
 
-func (a condorAd) jobID() (string, bool) {
-	c, okc := a.num("ClusterId")
-	p, okp := a.num("ProcId")
+func adBool(ad *classad.ClassAd, k string) bool {
+	v, _ := ad.EvaluateAttrBool(k)
+	return v
+}
+
+func jobIDOf(ad *classad.ClassAd) (string, bool) {
+	c, okc := ad.EvaluateAttrInt("ClusterId")
+	p, okp := ad.EvaluateAttrInt("ProcId")
 	if !okc || !okp || c < 0 || p < 0 {
 		return "", false
 	}
-	return strconv.FormatInt(int64(c), 10) + "." + strconv.FormatInt(int64(p), 10), true
+	return strconv.FormatInt(c, 10) + "." + strconv.FormatInt(p, 10), true
 }
 
 // condorStates are JobStatus's values, as the agent names them.
@@ -634,10 +587,10 @@ var condorStates = map[int64]string{
 }
 
 // condorAttrs are what the agent reads of a job.
-var condorAttrs = strings.Join([]string{"ClusterId", "ProcId", "JobStatus", "HoldReason", "HoldReasonCode",
+var condorAttrs = []string{"ClusterId", "ProcId", "JobStatus", "HoldReason", "HoldReasonCode",
 	"HoldReasonSubCode", "RemoveReason", "RemoteHost", "LastRemoteHost", "ResidentSetSize", "ExitCode",
 	"ExitBySignal", "ExitSignal", "RemoteWallClockTime", "RemoteUserCpu", "RemoteSysCpu", "CpusProvisioned",
-	"MemoryProvisioned", "RequestCpus", "RequestMemory", condorKeyAttr}, ",")
+	"MemoryProvisioned", "RequestCpus", "RequestMemory", condorKeyAttr}
 
 // hostOf is the machine of a RemoteHost (slot1_1@node.example.org).
 func hostOf(remote string) string {
@@ -648,66 +601,76 @@ func hostOf(remote string) string {
 }
 
 // accountingOf is what an ended job's ad records.
-func accountingOf(id string, ad condorAd) Accounting {
-	a := Accounting{ID: id, State: condorStates[ad.integer("JobStatus")], MaxRSS: -1,
-		NodeList: hostOf(ad.str("LastRemoteHost")), Reason: ad.str("RemoveReason")}
+func accountingOf(id string, ad *classad.ClassAd) Accounting {
+	a := Accounting{ID: id, State: condorStates[adInt(ad, "JobStatus")], MaxRSS: -1,
+		NodeList: hostOf(adStr(ad, "LastRemoteHost")), Reason: adStr(ad, "RemoveReason")}
 	if a.NodeList == "" {
-		a.NodeList = hostOf(ad.str("RemoteHost"))
+		a.NodeList = hostOf(adStr(ad, "RemoteHost"))
 	}
-	if ad.boolean("ExitBySignal") {
-		a.Signal = int(ad.integer("ExitSignal"))
+	if adBool(ad, "ExitBySignal") {
+		a.Signal = int(adInt(ad, "ExitSignal"))
 	} else {
-		a.ExitCode = int(ad.integer("ExitCode"))
+		a.ExitCode = int(adInt(ad, "ExitCode"))
 	}
-	a.Elapsed, _ = ad.num("RemoteWallClockTime")
-	a.UserCPU, _ = ad.num("RemoteUserCpu")
-	a.SysCPU, _ = ad.num("RemoteSysCpu")
-	if r, ok := ad.num("ResidentSetSize"); ok && r > 0 {
+	a.Elapsed, _ = adNum(ad, "RemoteWallClockTime")
+	a.UserCPU, _ = adNum(ad, "RemoteUserCpu")
+	a.SysCPU, _ = adNum(ad, "RemoteSysCpu")
+	if r, ok := adNum(ad, "ResidentSetSize"); ok && r > 0 {
 		a.MaxRSS = int64(r) * 1024
 	}
-	a.AllocCPUs = int(ad.integer("CpusProvisioned"))
+	a.AllocCPUs = int(literalInt(ad, "CpusProvisioned"))
 	if a.AllocCPUs == 0 {
-		a.AllocCPUs = int(ad.integer("RequestCpus"))
+		a.AllocCPUs = int(literalInt(ad, "RequestCpus"))
 	}
-	a.ReqMemMB = ad.integer("MemoryProvisioned")
+	a.ReqMemMB = literalInt(ad, "MemoryProvisioned")
 	if a.ReqMemMB == 0 {
-		a.ReqMemMB = ad.integer("RequestMemory")
+		a.ReqMemMB = literalInt(ad, "RequestMemory")
 	}
 	return a
 }
 
-// queue runs one condor_q for ids. A job that has ended but is still in
-// the queue is kept for accounting, which answers for it from there.
+// idsConstraint selects the jobs of ids.
+func idsConstraint(ids []string) string {
+	clauses := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if c, p, ok := strings.Cut(id, "."); ok && condorIDPattern.MatchString(id) {
+			clauses = append(clauses, "(ClusterId == "+c+" && ProcId == "+p+")")
+		}
+	}
+	if len(clauses) == 0 {
+		return "false"
+	}
+	return strings.Join(clauses, " || ")
+}
+
+// queue asks the schedd once for the jobs of ids. A job that has ended
+// but is still in the queue is kept for accounting, which answers for
+// it from there.
 func (h *HTCondor) queue(ctx context.Context, ids []string) (map[string]QueueEntry, error) {
 	out := map[string]QueueEntry{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	args := []string{"-json", "-attributes", condorAttrs}
-	for _, id := range ids {
-		if condorIDPattern.MatchString(id) {
-			args = append(args, id)
-		}
-	}
-	stdout, _, err := h.run(ctx, true, "condor_q", args...)
-	if err != nil {
-		return nil, err
-	}
-	ads, err := parseCondorJSON(stdout)
+	var ads []*classad.ClassAd
+	err := h.call(ctx, true, "querying the schedd", func(ctx context.Context) error {
+		var err error
+		ads, err = h.client().jobs(ctx, idsConstraint(ids), condorAttrs)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, ad := range ads {
-		id, ok := ad.jobID()
+		id, ok := jobIDOf(ad)
 		if !ok || !slices.Contains(ids, id) {
 			continue
 		}
-		e := QueueEntry{ID: id, State: condorStates[ad.integer("JobStatus")], Reason: ad.str("HoldReason"),
-			Nodes:    hostOf(ad.str("RemoteHost")),
-			HoldCode: int(ad.integer("HoldReasonCode")), HoldSubCode: int(ad.integer("HoldReasonSubCode"))}
-		if r, ok := ad.num("ResidentSetSize"); ok && r > 0 {
+		e := QueueEntry{ID: id, State: condorStates[adInt(ad, "JobStatus")], Reason: adStr(ad, "HoldReason"),
+			Nodes:    hostOf(adStr(ad, "RemoteHost")),
+			HoldCode: int(adInt(ad, "HoldReasonCode")), HoldSubCode: int(adInt(ad, "HoldReasonSubCode"))}
+		if r, ok := adNum(ad, "ResidentSetSize"); ok && r > 0 {
 			e.RSS = int64(r) * 1024
 		}
 		if e.State == "" {
@@ -724,12 +687,12 @@ func (h *HTCondor) queue(ctx context.Context, ids []string) (map[string]QueueEnt
 	return out, nil
 }
 
-// accounting answers for jobs condor_q showed ended from what it
-// showed (decide forgets it), and for the rest from one condor_history.
-// A schedd without history is errNoAccounting; when condor_history
-// fails otherwise, short of HTCondor not answering, the rest have no
-// record this time, which counts against them, so they are decided from
-// their directories in the end.
+// accounting answers for jobs the queue showed ended from what it
+// showed (decide forgets it), and for the rest from one history query.
+// A schedd without history is errNoAccounting; when the query fails
+// otherwise, short of the schedd not answering, the rest have no record
+// this time, which counts against them, so they are decided from their
+// directories in the end.
 func (h *HTCondor) accounting(ctx context.Context, ids []string) (map[string]Accounting, error) {
 	out := map[string]Accounting{}
 	var rest []string
@@ -745,39 +708,33 @@ func (h *HTCondor) accounting(ctx context.Context, ids []string) (map[string]Acc
 	if len(rest) == 0 {
 		return out, nil
 	}
-	clauses := make([]string, 0, len(rest))
-	for _, id := range rest {
-		c, p, _ := strings.Cut(id, ".")
-		clauses = append(clauses, "(ClusterId == "+c+" && ProcId == "+p+")")
-	}
-	stdout, stderr, err := h.run(ctx, true, "condor_history", "-json", "-attributes", condorAttrs,
-		"-limit", strconv.Itoa(len(rest)), "-scanlimit", strconv.Itoa(condorHistoryScanLimit),
-		"-constraint", strings.Join(clauses, " || "))
-	var ads []condorAd
+	var ads []*classad.ClassAd
+	err := h.call(ctx, true, "querying the schedd's history", func(ctx context.Context) error {
+		var err error
+		ads, err = h.client().history(ctx, idsConstraint(rest), condorAttrs, len(rest), condorHistoryScanLimit)
+		return err
+	})
 	switch {
-	case err != nil && containsAny(stderr+stdout, noHistoryMarkers):
-		return out, noHistoryError{msg: commandMessage(stderr + "\n" + stdout)}
+	case errors.Is(err, htcondor.ErrHistoryNotConfigured):
+		return out, noHistoryError{err: err}
 	case errors.Is(err, errCondorBusy) || errors.Is(err, errCondorPaused) || ctx.Err() != nil:
 		return nil, err
-	case err == nil:
-		ads, err = parseCondorJSON(stdout)
-	}
-	if err != nil {
+	case err != nil:
 		if h.log != nil {
-			h.log.Warn("condor_history failed; the jobs it was asked about count it as no record", "jobs", len(rest),
+			h.log.Warn("the history query failed; the jobs it was asked about count it as no record", "jobs", len(rest),
 				"error", err)
 		}
 		return out, nil
 	}
 	for _, ad := range ads {
-		if id, ok := ad.jobID(); ok && slices.Contains(rest, id) {
+		if id, ok := jobIDOf(ad); ok && slices.Contains(rest, id) {
 			out[id] = accountingOf(id, ad)
 		}
 	}
 	return out, nil
 }
 
-// usage asks nothing: condor_q gives running jobs' memory.
+// usage asks nothing: the queue gives running jobs' memory.
 func (h *HTCondor) usage(context.Context, []string) (map[string]int64, error) {
 	return map[string]int64{}, nil
 }
@@ -869,24 +826,16 @@ func (h *HTCondor) classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 
 // ---- control ---------------------------------------------------------------
 
-// condorControlBatch is the most job ids one control command carries.
+// condorControlBatch is the most job ids one action carries.
 const condorControlBatch = 100
 
-// condorControlNames are the commands of the control operations.
-var condorControlNames = map[string]string{ctlCancel: "condor_rm", ctlHold: "condor_hold", ctlRelease: "condor_release"}
-
-// condorDone are what the control commands say of a job when it is in
-// the state asked for: done now, or already. The text follows
-// "Job <cluster>.<proc> ".
-var condorDone = map[string][]string{
-	ctlCancel:  {"marked for removal", "not found", "already marked for removal", "removed locally"},
-	ctlHold:    {"held", "already held"},
-	ctlRelease: {"released", "not held to be released"},
-}
+// condorActions are the schedd's job actions of the control operations.
+var condorActions = map[string]htcondor.JobAction{ctlCancel: htcondor.JA_REMOVE_JOBS, ctlHold: htcondor.JA_HOLD_JOBS,
+	ctlRelease: htcondor.JA_RELEASE_JOBS}
 
 // control asks for op (cancel, hold, release) on job id, and returns
-// when the command that carried it has run. Requests are sent together,
-// up to condorControlBatch ids a command, at most one command per
+// when the action that carried it has run. Requests are sent together,
+// up to condorControlBatch ids an action, at most one action per
 // control interval, like Slurm's. A job already in the state asked for
 // counts as done: removed or gone for a cancel, held for a hold, not
 // held for a release.
@@ -894,8 +843,8 @@ func (h *HTCondor) control(ctx context.Context, op, id string) error {
 	if !condorIDPattern.MatchString(id) {
 		return fmt.Errorf("%q is not an HTCondor job id", id)
 	}
-	if condorControlNames[op] == "" {
-		return fmt.Errorf("no HTCondor command does %q", op)
+	if condorActions[op] == 0 {
+		return fmt.Errorf("no HTCondor job action does %q", op)
 	}
 	req := &controlReq{id: id, done: make(chan error, 1)}
 	h.mu.Lock()
@@ -918,7 +867,7 @@ func (h *HTCondor) control(ctx context.Context, op, id string) error {
 	}
 }
 
-// flush sends the pending requests of op, in commands of up to
+// flush sends the pending requests of op, in actions of up to
 // condorControlBatch ids, each after the control interval and any pause.
 func (h *HTCondor) flush(op string) {
 	ctx := context.Background()
@@ -943,40 +892,54 @@ func (h *HTCondor) flush(op string) {
 		for _, r := range batch {
 			ids = appendNew(ids, r.id)
 		}
-		stdout, stderr, err := h.run(ctx, true, condorControlNames[op], ids...)
-		res := condorControlResults(op, ids, stdout+"\n"+stderr, err)
+		var got map[string]htcondor.ActionResult
+		err := h.call(ctx, true, op+" of HTCondor jobs", func(ctx context.Context) error {
+			var err error
+			got, err = h.client().act(ctx, condorActions[op], ids, condorReason)
+			return err
+		})
+		res := condorControlResults(op, ids, got, err)
 		for _, r := range batch {
 			r.done <- res[r.id]
 		}
 	}
 }
 
-// condorControlResults gives each id its result from the command that
-// carried them all, by the line it printed for the id ("Job 12.0 not
-// found"). An id with no line has the command's own result; so does
-// every id when HTCondor did not answer.
-func condorControlResults(op string, ids []string, said string, err error) map[string]error {
+// condorControlResults gives each id its result from the schedd's
+// answer for it. A job already in the state asked for counts as done:
+// removed or gone for a cancel, held for a hold, not held for a release.
+// An id the schedd did not answer for has the call's own result.
+func condorControlResults(op string, ids []string, got map[string]htcondor.ActionResult, err error) map[string]error {
 	res := make(map[string]error, len(ids))
-	busy := errors.Is(err, errCondorBusy) || errors.Is(err, errCondorPaused)
-	lines := strings.Split(said, "\n")
 	for _, id := range ids {
-		res[id] = err
-		if busy {
-			continue
-		}
-		prefix := "Job " + id + " "
-		for _, l := range lines {
-			rest, ok := strings.CutPrefix(strings.TrimSpace(l), prefix)
-			if !ok {
-				continue
-			}
-			if slices.Contains(condorDone[op], strings.TrimSpace(rest)) {
-				res[id] = nil
-			} else {
-				res[id] = fmt.Errorf("%s: %s", condorControlNames[op], strings.TrimSpace(l))
-			}
-			break
+		r, ok := got[id]
+		switch {
+		case err != nil:
+			res[id] = err
+		case !ok:
+			res[id] = fmt.Errorf("the schedd said nothing of job %s", id)
+		case r == htcondor.AR_SUCCESS || r == htcondor.AR_ALREADY_DONE,
+			op == ctlCancel && r == htcondor.AR_NOT_FOUND,
+			op == ctlRelease && r == htcondor.AR_BAD_STATUS:
+			res[id] = nil
+		default:
+			res[id] = fmt.Errorf("the schedd did not %s job %s: %s", op, id, actionResultText(r))
 		}
 	}
 	return res
+}
+
+// actionResultText is a job action's result in words.
+func actionResultText(r htcondor.ActionResult) string {
+	switch r {
+	case htcondor.AR_NOT_FOUND:
+		return "no such job"
+	case htcondor.AR_BAD_STATUS:
+		return "the job is not in a state that allows it"
+	case htcondor.AR_PERMISSION_DENIED:
+		return "permission denied"
+	case htcondor.AR_LIMIT_EXCEEDED:
+		return "a limit on such actions was reached"
+	}
+	return "error " + strconv.Itoa(int(r))
 }
