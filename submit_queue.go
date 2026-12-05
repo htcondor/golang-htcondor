@@ -435,31 +435,43 @@ func (a queueFileAccess) permit(path string) error {
 		"use the inline form (queue vars from (rows)) or an explicit item list instead", path)
 }
 
-// createIteratorFromQueue creates an appropriate iterator from a QueueStatement
 // expandQueueItems expands the macros in an inline item list and cuts the
 // result into items, which is the order condor_submit does it in.
 //
-// `queue ... in (...)` is one piece of text: it is expanded and then cut at
-// commas and whitespace. Cutting first and expanding each piece afterwards is
-// not the same thing, because expanding changes where the cuts fall. A macro
-// holding `x y` is two items there and one here; a macro holding nothing is
-// no item there and an empty one here, so `queue in(0 $())` queued one job
-// under condor_submit and two here.
+// The list is ONE piece of text: SubmitHash::parse_q_args expands the whole
+// of the queue line's arguments and only then hands them to
+// parse_queue_args, which cuts them up. Cutting first and expanding each
+// piece afterwards is not the same thing, because expanding changes where
+// the cuts fall. A macro holding `x y` is two items there and one here; a
+// macro holding nothing is no item there and an empty one here, so
+// `queue in(0 $())` queued one job under condor_submit and two here; and a
+// `$(X:a b)` default is one macro reference there and two half-references
+// here.
 //
-// An item whose expansion fails is kept as written, which is what the rest of
+// A `from` list is cut differently but expanded the same way: its one line is
+// one row of columns, so the expanded text is returned whole and the columns
+// come out of it afterwards. Not expanding it at all left `$()` in the row,
+// where the column split then saw the space beside it as a separator.
+//
+// Only an INLINE list reaches here. A list continued onto following lines is
+// read by getline_trim after the queue line has already been expanded, and
+// nothing expands it afterwards, so its items iterate as the literal text
+// they were written as.
+//
+// A list whose expansion fails is kept as written, which is what the rest of
 // the parser does with a value it cannot expand.
-func expandQueueItems(cfg *config.Config, items []string) []string {
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		expanded, _, err := cfg.SelectiveExpand(item, func(string) bool { return false })
-		if err != nil {
-			out = append(out, item)
-			continue
-		}
-		out = append(out, config.SplitQueueItems(expanded)...)
+func expandQueueItems(cfg *config.Config, text string, from bool) []string {
+	expanded, _, err := cfg.SelectiveExpand(text, func(string) bool { return false })
+	if err != nil {
+		expanded = text
 	}
-	return out
+	if from {
+		return []string{expanded}
+	}
+	return config.SplitQueueItems(expanded)
 }
+
+// createIteratorFromQueue creates an appropriate iterator from a QueueStatement
 
 func createIteratorFromQueue(qs *config.QueueStatement, access queueFileAccess) (SubmitIterator, error) {
 	count := qs.Count
