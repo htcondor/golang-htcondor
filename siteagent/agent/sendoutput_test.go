@@ -50,7 +50,7 @@ func outputServer(t *testing.T, statuses ...int) (*siteagent.Client, chan string
 		if status == http.StatusNoContent {
 			w.WriteHeader(status)
 		} else {
-			writeJSON(w, status, siteagent.Error{Error: http.StatusText(status), Message: "refused", Code: status})
+			writeRefusal(w, status)
 		}
 		bodies <- string(b)
 	})
@@ -59,6 +59,23 @@ func outputServer(t *testing.T, statuses ...int) (*siteagent.Client, chan string
 	cl := siteagent.NewClient(srv.URL, srv.Client())
 	cl.Tokens = siteagent.NewTokenSource(cl, nil, siteagent.Token{AccessToken: "access", Expiry: time.Now().Add(time.Hour)}, nil)
 	return cl, bodies
+}
+
+// otherConflict, as a status for outputServer or inputServer, is a 409
+// that is not a lapsed session.
+const otherConflict = 1409
+
+// writeRefusal answers status: 409 is the server's refusal of a session
+// not holding the cluster, otherConflict another 409.
+func writeRefusal(w http.ResponseWriter, status int) {
+	switch status {
+	case http.StatusConflict:
+		writeJSON(w, status, siteagent.Error{Error: siteagent.ErrorSessionNotHeld, Message: siteagent.SessionNotHeldMessage, Code: status})
+	case otherConflict:
+		writeJSON(w, http.StatusConflict, siteagent.Error{Error: "Conflict", Message: "The job is not being submitted (it is running)", Code: http.StatusConflict})
+	default:
+		writeJSON(w, status, siteagent.Error{Error: http.StatusText(status), Message: "refused", Code: status})
+	}
 }
 
 // sendOutputTask is a job.send_output task for a job directory holding
@@ -118,6 +135,16 @@ func TestSendOutputDoesNotWaitOnOtherRefusals(t *testing.T) {
 		t.Fatalf("%d sends for a 404", len(bodies))
 	}
 
+	// A 409 that is not a lapsed session: another request sends the file.
+	cl, bodies = outputServer(t, otherConflict, http.StatusNoContent)
+	m = testManager(cl, nil, base)
+	if res := m.handle(t.Context(), sendOutputTask(t, base, "x")); res.OK || !strings.Contains(res.Error, "409") {
+		t.Fatalf("another 409: %+v", res)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("%d sends for another 409", len(bodies))
+	}
+
 	cl, bodies = outputServer(t, http.StatusConflict, http.StatusConflict)
 	m = testManager(cl, nil, base)
 	m.sessionLapseWait = time.Millisecond
@@ -150,7 +177,7 @@ func inputServer(t *testing.T, body string, statuses ...int) (*siteagent.Client,
 			_, _ = io.WriteString(w, body)
 			return
 		}
-		writeJSON(w, status, siteagent.Error{Error: http.StatusText(status), Message: "This session does not hold the cluster", Code: status})
+		writeRefusal(w, status)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -206,5 +233,22 @@ func TestFetchInputLapseOutlastsTheWait(t *testing.T) {
 	}
 	if len(asked) != 1 {
 		t.Fatalf("%d requests with no session back", len(asked))
+	}
+}
+
+// A 409 that is not a lapsed session (the job is not being submitted)
+// fails the submit at once, without waiting for a session.
+func TestFetchInputOtherConflictFails(t *testing.T) {
+	base := t.TempDir()
+	cl, asked := inputServer(t, "x", otherConflict, http.StatusOK)
+	m := testManager(cl, sbatchRunner(), base)
+	// A wait would outlast the test.
+	m.sessionLapseWait = time.Hour
+	res := m.handle(t.Context(), submitWithInput(t, "x"))
+	if res.OK || !strings.Contains(res.Error, "not being submitted") {
+		t.Fatalf("result: %+v", res)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("%d requests for a final 409", len(asked))
 	}
 }

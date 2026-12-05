@@ -451,3 +451,24 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// Only the lease refusal is a lapsed session: by its code, or by its
+// message from a server that predates the code. Other 409s, and a
+// session conflict naming the holder, are not.
+func TestSessionNotHeld(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{&APIError{Status: http.StatusConflict, Body: Error{Error: ErrorSessionNotHeld}}, true},
+		{fmt.Errorf("input: %w", &APIError{Status: http.StatusConflict, Body: Error{Error: "Conflict", Message: SessionNotHeldMessage}}), true},
+		{&APIError{Status: http.StatusConflict, Body: Error{Error: "Conflict", Message: "The job is not being submitted (it is running)"}}, false},
+		{&APIError{Status: http.StatusConflict, Body: Error{Error: ErrorSessionNotHeld}, Conflict: &SessionConflict{Host: "h"}}, false},
+		{&APIError{Status: http.StatusBadRequest, Body: Error{Error: ErrorSessionNotHeld}}, false},
+		{errors.New("409"), false},
+	} {
+		if got := SessionNotHeld(c.err); got != c.want {
+			t.Errorf("%v: %v", c.err, got)
+		}
+	}
+}

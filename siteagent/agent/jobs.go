@@ -612,8 +612,8 @@ func (m *jobManager) sendOutputOnce(ctx context.Context, p siteagent.JobSendOutp
 }
 
 // whileSessionHeld runs call, a transfer under this runner's session.
-// A 409 is the session not holding the cluster for a moment -- its
-// lease ran out before a renewal got through -- and the runner opens it
+// A refusal for a session not holding the cluster is a moment's lapse
+// -- its lease ran out before a renewal got through -- and the runner opens it
 // again under the same ID while the server still waits for the file,
 // so call waits for that and goes again, up to sessionLapseWait. msg
 // and args are logged at each lapse.
@@ -623,7 +623,7 @@ func (m *jobManager) whileSessionHeld(ctx context.Context, call func() error, ms
 	for {
 		up := m.nextSession()
 		err := call()
-		if siteagent.StatusOf(err) != http.StatusConflict {
+		if !siteagent.SessionNotHeld(err) {
 			return err
 		}
 		m.log.Info(msg, args...)

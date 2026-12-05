@@ -309,6 +309,15 @@ func TestSiteAgentEnrollAndServe(t *testing.T) { //nolint:gocyclo // one scenari
 	if status != http.StatusOK || len(claimed.Tasks) != 1 || claimed.Tasks[0].Kind != siteagent.TaskProbe || claimed.Tasks[0].Attempt != 1 {
 		t.Fatalf("claim: %d %s", status, body)
 	}
+	// A claim from a session not holding the cluster is refused with
+	// the code agents tell a lapsed lease by.
+	status, body = f.asAgent(t, access, http.MethodPost, siteagent.PathAgentClaim,
+		siteagent.ClaimRequest{SessionID: sessionB, Kinds: []string{siteagent.TaskProbe}, Max: 1, WaitSeconds: 1})
+	var refusal siteagent.Error
+	_ = json.Unmarshal(body, &refusal)
+	if status != http.StatusConflict || refusal.Error != siteagent.ErrorSessionNotHeld || refusal.Message != siteagent.SessionNotHeldMessage {
+		t.Fatalf("claim from another session: %d %s", status, body)
+	}
 	resultPath := siteagent.PathAgentTasks + "/" + claimed.Tasks[0].ID + "/result"
 	if status, body := f.asAgent(t, access, http.MethodPost, resultPath, siteagent.TaskResult{SessionID: sessionB, OK: true}); status != http.StatusConflict {
 		t.Fatalf("result from the wrong session: %d %s", status, body)
