@@ -213,7 +213,7 @@ func TestSubmitFindsJobByName(t *testing.T) {
 		})
 	}
 	// A refusal is not looked up: sbatch said no.
-	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+	r := &scriptRunner{answer: func(string, []string) (string, string, error) {
 		return "", "sbatch: error: invalid partition specified: nope\n", errors.New("exit status 1")
 	}}
 	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
@@ -503,7 +503,7 @@ func TestParseSelectType(t *testing.T) {
 // A GPU job asks scontrol once which select plugin runs; with cons_res
 // the GPUs go as --gres, and a job without GPUs never asks.
 func TestSubmitGPUsByGres(t *testing.T) {
-	r := &scriptRunner{answer: func(name string, args []string) (string, string, error) {
+	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
 		switch name {
 		case "scontrol":
 			return "SelectType              = select/cons_res\n", "", nil
