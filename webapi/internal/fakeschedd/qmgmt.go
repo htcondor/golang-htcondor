@@ -60,6 +60,9 @@ func (f *Schedd) SetJobAttr(cluster, proc int, name, value string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A spool handler still running releases its jobs when it ends,
+	// which would undo a JobStatus set here first.
+	f.waitSpoolsLocked()
 	for _, ad := range f.jobs {
 		c, _ := ad.EvaluateAttrInt("ClusterId")
 		p, _ := ad.EvaluateAttrInt("ProcId")
@@ -131,10 +134,15 @@ func (f *Schedd) SubmittedJobs() []Submitted {
 func (f *Schedd) Spools() []Spool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.waitSpoolsLocked()
+	return append([]Spool(nil), f.spools...)
+}
+
+// waitSpoolsLocked waits, f.mu held, until no spool handler is running.
+func (f *Schedd) waitSpoolsLocked() {
 	for f.spooling > 0 {
 		f.spoolIdleCond().Wait()
 	}
-	return append([]Spool(nil), f.spools...)
 }
 
 // spoolIdleCond returns the condition Spools waits on. f.mu is held.
