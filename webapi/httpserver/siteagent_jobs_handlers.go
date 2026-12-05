@@ -245,7 +245,7 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 			fmt.Sprintf("Could not read the job description; it may be over %d bytes", siteagent.MaxJobDescriptionBytes))
 		return
 	}
-	desc, err := siteagent.ParseJobDescription(raw)
+	desc, err := parseSiteJobDescription(raw, c.BatchSystem)
 	if err != nil {
 		h.writeError(w, http.StatusBadRequest, "The job description is not valid: "+err.Error())
 		return
@@ -287,6 +287,19 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		return
 	}
 	h.writeJSON(w, status, j.view())
+}
+
+// parseSiteJobDescription reads a job description for a cluster whose
+// agent found batchSystem: its extra options must be that system's.
+func parseSiteJobDescription(raw []byte, batchSystem string) (*siteagent.JobDescription, error) {
+	desc, err := siteagent.ParseJobDescription(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := desc.Batch.CheckFor(batchSystem); err != nil {
+		return nil, err
+	}
+	return desc, nil
 }
 
 // handleSiteJobAction serves POST .../hold and .../release.

@@ -190,6 +190,13 @@ func (h *HTCondor) newToken() string {
 	return hex.EncodeToString(b)
 }
 
+// CondorSubmitDescription is the submit description the agent writes
+// for job key in dir on an HTCondor cluster, with token as its submit's
+// token.
+func CondorSubmitDescription(dir, key, token string, d *siteagent.JobDescription) (string, error) {
+	return condorSubmitDescription(dir, key, token, d)
+}
+
 // condorSubmitDescription is the submit description of a job: the
 // wrapper as a vanilla job in dir, its resources and run time from the
 // directives, the marks that find it again, and the job's extra lines.

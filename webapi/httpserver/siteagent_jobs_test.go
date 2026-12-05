@@ -217,6 +217,39 @@ func TestSiteJobCreateIdempotent(t *testing.T) {
 	}
 }
 
+// A job's extra options are the cluster's batch system's: sbatch
+// options for Slurm, submit lines for HTCondor.
+func TestSiteJobExtraOptionsByBatchSystem(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	f.enrollAs(t, "alice", "anvil", sessionA)
+	f.enrollAs(t, "alice", "ap2002", sessionB)
+	if _, err := f.server.db.ExecContext(t.Context(),
+		`UPDATE site_clusters SET batch_system = 'htcondor' WHERE name = 'ap2002'`); err != nil {
+		t.Fatal(err)
+	}
+	lines := simpleJob([]byte("echo hi\n"))
+	lines.Batch.SubmitLines = []string{`+ProjectName = "chtc"`}
+	sbatch := simpleJob([]byte("echo hi\n"))
+	sbatch.Batch.ExtraArgs = []string{"--qos=low"}
+	for _, c := range []struct {
+		cluster string
+		desc    siteagent.JobDescription
+		want    int
+		says    string
+	}{
+		{"ap2002", lines, http.StatusCreated, ""},
+		{"ap2002", sbatch, http.StatusBadRequest, "runs HTCondor"},
+		{"anvil", lines, http.StatusBadRequest, "runs slurm"},
+		{"anvil", sbatch, http.StatusCreated, ""},
+	} {
+		key := fmt.Sprintf("job-key-%s-%d", c.cluster, len(c.desc.Batch.ExtraArgs))
+		status, body := f.asUser(t, "alice", http.MethodPut, siteagent.JobPath(c.cluster, key), c.desc)
+		if status != c.want || !strings.Contains(string(body), c.says) {
+			t.Errorf("%s %+v: %d %s, want %d %q", c.cluster, c.desc.Batch, status, body, c.want, c.says)
+		}
+	}
+}
+
 // What a user can create or hold open is bounded.
 func TestSiteJobLimits(t *testing.T) {
 	t.Run("active jobs", func(t *testing.T) {

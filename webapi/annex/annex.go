@@ -32,6 +32,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
 // Kinds of cluster.
@@ -119,20 +121,21 @@ const (
 // Shapes of every value that goes into a submit file or the glidein's
 // arguments: none can carry a quote, a space, a newline or a $ macro.
 var (
-	annexNamePattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	projectPattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
-	queuePattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	tarballPattern    = regexp.MustCompile(`^(https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+)?$`)
-	scheddPattern     = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,255}$`)
-	poolPattern       = regexp.MustCompile(`^[\[\]A-Za-z0-9._:<>?&=,-]+$`)
-	ownerPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	servicePattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-	tenantPattern     = regexp.MustCompile(`^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
-	systemPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	requestIDPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	archPattern       = regexp.MustCompile(`^[A-Za-z0-9_]{0,32}$`)
-	clusterPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	siteServerPattern = regexp.MustCompile(`^(https?://[A-Za-z0-9._\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
+	annexNamePattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	projectPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
+	queuePattern       = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	tarballPattern     = regexp.MustCompile(`^(https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+)?$`)
+	scheddPattern      = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,255}$`)
+	poolPattern        = regexp.MustCompile(`^[\[\]A-Za-z0-9._:<>?&=,-]+$`)
+	ownerPattern       = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	servicePattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	tenantPattern      = regexp.MustCompile(`^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+	systemPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	requestIDPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	archPattern        = regexp.MustCompile(`^[A-Za-z0-9_]{0,32}$`)
+	clusterPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	siteServerPattern  = regexp.MustCompile(`^(https?://[A-Za-z0-9._\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
+	batchSystemPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 )
 
 // ValidAnnexName reports whether name can name an annex.
@@ -378,8 +381,11 @@ type Launch struct {
 
 	Queue   string
 	Project string
-	Nodes   int
-	Hours   int
+	// BatchSystem is an agent cluster's batch system, as the agent found
+	// it: siteagent.BatchSystemHTCondor, or "" or slurm for Slurm.
+	BatchSystem string
+	Nodes       int
+	Hours       int
 	// IdleMinutes is how long a glidein stays up with no claim.
 	IdleMinutes int
 	// Cores is what each glidein asks the batch system for.
@@ -452,6 +458,11 @@ func (l *Launch) Validate() error {
 		{ownerPattern.MatchString(l.Owner), "owner " + strconv.Quote(l.Owner)},
 		{siteServerPattern.MatchString(l.SiteServer), "server URL " + strconv.Quote(l.SiteServer)},
 	}
+	condor := l.BatchSystem == siteagent.BatchSystemHTCondor
+	checks = append(checks,
+		check{l.BatchSystem == "" || (l.Kind == KindAgent && batchSystemPattern.MatchString(l.BatchSystem)),
+			"batch system " + strconv.Quote(l.BatchSystem)},
+		check{!condor || l.Project == "", "allocation " + strconv.Quote(l.Project) + " on an HTCondor pool"})
 	if l.Kind == KindTapis {
 		checks = append(checks,
 			check{tenantPattern.MatchString(l.TapisTenant), "Tapis tenant " + strconv.Quote(l.TapisTenant)},
@@ -466,7 +477,7 @@ func (l *Launch) Validate() error {
 			return fmt.Errorf("the %s cannot be passed to a glidein", c.what)
 		}
 	}
-	checked, err := l.Customize.Check(l.Kind)
+	checked, err := l.Customize.CheckFor(l.Kind, l.BatchSystem)
 	if err != nil {
 		return err
 	}
@@ -522,8 +533,8 @@ func (l *Launch) Arguments() []string {
 		args = append(args, "--memory", strconv.FormatInt(l.GlideinMemoryMB, 10))
 	}
 	if l.Kind == KindAgent {
-		// Slurm gives the glidein these GPUs and no others, even on a
-		// node that has more; zero is none.
+		// The batch system gives the glidein these GPUs and no others,
+		// even on a node that has more; zero is none.
 		args = append(args, "--gpus", strconv.Itoa(l.GPUs))
 	}
 	if l.TarballURL != "" {
@@ -573,21 +584,28 @@ func (l *Launch) SubmitFile() (string, error) {
 	if l.Project != "" {
 		lines = append(lines, "batch_project = "+l.Project)
 	}
-	if l.Customize.BatchArgs != "" {
+	condor := l.BatchSystem == siteagent.BatchSystemHTCondor
+	switch {
+	case l.Customize.BatchArgs != "" && condor:
+		// HTCondor submit lines, \n between them, as siteagent_gahp
+		// splits BatchExtraSubmitArgs; checked to hold no backslash.
+		lines = append(lines, "batch_extra_submit_args = "+strings.ReplaceAll(l.Customize.BatchArgs, "\n", `\n`))
+	case l.Customize.BatchArgs != "":
 		// siteagent_gahp's sbatch options (BatchExtraSubmitArgs).
 		lines = append(lines, "batch_extra_submit_args = "+l.Customize.BatchArgs)
 	}
 	memory := l.MemoryMB
-	if memory <= 0 {
+	if memory <= 0 && !condor {
 		// Slurm's --mem. Where memory is not recorded (Vista records its
 		// nodes as 1 MB, and refuses more) the glidein takes the whole
 		// node whatever this asks.
 		memory = 1
 	}
-	lines = append(lines,
-		"+remote_RequestCpus = "+strconv.Itoa(l.Cores),
-		"+remote_RequestMemory = "+strconv.FormatInt(memory, 10),
-	)
+	lines = append(lines, "+remote_RequestCpus = "+strconv.Itoa(l.Cores))
+	if memory > 0 {
+		// An HTCondor pool with no memory to go on gets its own default.
+		lines = append(lines, "+remote_RequestMemory = "+strconv.FormatInt(memory, 10))
+	}
 	if l.GPUs > 0 {
 		lines = append(lines, "+remote_RequestGPUs = "+strconv.Itoa(l.GPUs))
 	}

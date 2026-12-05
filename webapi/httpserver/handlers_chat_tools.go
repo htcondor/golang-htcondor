@@ -614,9 +614,10 @@ What the page shows, and the page context reports, in three panels:
     the $SCRATCH directory and the public Tapis system to copy. Customize, saved for the annex
     and used by its later launches: glidein job attributes (one Name = value per line, such as
     ProjectName = "..." where the access point requires one), extra sbatch options on the
-    user's own clusters (not those the form or the server sets: partition, account, time,
+    user's own Slurm clusters (not those the form or the server sets: partition, account, time,
     nodes, cores, memory, GPUs, job name, output/error/chdir, array, wait, clusters, wrap,
-    test-only, quiet, hold, help, usage, version), and execute-point configuration, read
+    test-only, quiet, hold, help, usage, version), or extra submit lines (one name = value per
+    line) on a cluster whose login node runs HTCondor, and execute-point configuration, read
     after the glidein's own.
   - Your annexes: each glidein's job id, annex name, cluster, queue, state in words, and the
     error of a failed one, with a Remove button. Each annex has a Customize button: saving

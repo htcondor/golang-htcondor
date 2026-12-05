@@ -58,7 +58,8 @@ type AnnexCustomization struct {
 	// JobAttributes are ClassAd expressions by attribute name, set on
 	// each glidein job as +Name = value.
 	JobAttributes map[string]string `json:"job_attributes"`
-	// BatchArgs are extra sbatch options (agent clusters only).
+	// BatchArgs are extra sbatch options, or on a cluster that runs
+	// HTCondor extra submit lines, one per line (agent clusters only).
 	BatchArgs string `json:"batch_args"`
 	// ExecuteConfig is HTCondor configuration the glidein's execute
 	// point reads after its own.
@@ -224,9 +225,14 @@ func (h *Handler) handleAnnexCustomize(w http.ResponseWriter, r *http.Request, c
 	}
 	// Only a cluster the caller is offered, as GET /annexes/clusters
 	// lists them.
-	if _, refusal := h.findAnnexTarget(c, cluster, ""); refusal != nil {
+	target, refusal := h.findAnnexTarget(c, cluster, "")
+	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)
 		return
+	}
+	batchSystem := ""
+	if target.view.Agent != nil {
+		batchSystem = target.view.Agent.BatchSystem
 	}
 	if r.Method == http.MethodGet {
 		saved, at, err := store.get(c.ctx, c.owner, cluster, annexName)
@@ -243,7 +249,7 @@ func (h *Handler) handleAnnexCustomize(w http.ResponseWriter, r *http.Request, c
 	if !h.readAnnexJSON(w, r, &req) {
 		return
 	}
-	checked, err := req.Check(kind)
+	checked, err := req.CheckFor(kind, batchSystem)
 	if err != nil {
 		h.writeCustomizeError(w, err, "")
 		return
@@ -327,7 +333,7 @@ func (h *Handler) editQueuedGlideins(c *annexCaller, cluster, annexName string, 
 // request brought it, so it is to be saved once the launch succeeds.
 func (h *Handler) launchCustomization(c *annexCaller, req AnnexLaunchRequest, l *annex.Launch) (custom annex.Customization, save bool, err error) {
 	if req.Customize != nil {
-		checked, err := req.Customize.Check(l.Kind)
+		checked, err := req.Customize.CheckFor(l.Kind, l.BatchSystem)
 		return checked, true, err
 	}
 	store := h.annexCustomizations()
@@ -338,6 +344,6 @@ func (h *Handler) launchCustomization(c *annexCaller, req AnnexLaunchRequest, l 
 	if err != nil || saved == nil {
 		return annex.Customization{}, false, err
 	}
-	checked, err := saved.Check(l.Kind)
+	checked, err := saved.CheckFor(l.Kind, l.BatchSystem)
 	return checked, false, err
 }
