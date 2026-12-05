@@ -65,5 +65,5 @@ server, not yours. Set what the job needs with `environment = "NAME=value OTHER=
 
 ## Looking things up
 
-doc_submit_syntax finds any submit command in the condor_submit manual page;
+doc_submit_syntax finds any submit command in the HTCondor manual;
 doc_job_attributes explains the job attribute a command turns into.

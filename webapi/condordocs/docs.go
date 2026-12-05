@@ -65,7 +65,7 @@ func pageLayouts() map[Page]pageLayout {
 	return map[Page]pageLayout{
 		PageJobAttributes:     {kind: "file", path: "job-attributes.rst"},
 		PageMachineAttributes: {kind: "file", path: "machine-attributes.rst"},
-		PageSubmitSyntax:      {kind: "file", path: "condor-submit.rst"},
+		PageSubmitSyntax:      {kind: "dir", path: "submit"},
 		PageConfigVariables:   {kind: "dir", path: "config"},
 	}
 }
@@ -80,7 +80,7 @@ func PageDescription(p Page) string {
 	case PageMachineAttributes:
 		return "ClassAd attributes that describe an execute slot / machine (e.g. Cpus, Memory, OpSys, START expression context)."
 	case PageSubmitSyntax:
-		return "The condor_submit man page: submit-file commands and CLI flags (executable, arguments, transfer_input_files, queue, +Custom, etc.)."
+		return "The submit description file commands (executable, arguments, transfer_input_files, queue, +Custom, etc.) and the condor_submit command-line flags. Two sub-files: htcondor-jdl.rst and condor_submit.rst."
 	case PageConfigVariables:
 		return "HTCondor daemon/system configuration macros (CONDOR_HOST, COLLECTOR_HOST, START, NEGOTIATOR_*, etc.). Many sub-files, one per subsystem."
 	default:
