@@ -167,8 +167,14 @@ type SubmitFile struct {
 	submitTime int64
 
 	// Queue statement information
-	queueCount    int
-	queueVars     []string
+	queueCount int
+	queueVars  []string
+	// boundLoopVars holds the upper-cased name of every queue loop
+	// variable pushMacroContext has given a value. A loop variable is a
+	// macro like any other, so a submit command looked up by the same
+	// name finds it -- `queue arguments in (1 2)` sets each job's
+	// arguments. See assignedCommand.
+	boundLoopVars map[string]bool
 	queueIterator SubmitIterator
 	// queueStmt is the queue statement as parsed, kept because a late
 	// materialization digest has to write the statement back out for the
@@ -4854,6 +4860,10 @@ func (sf *SubmitFile) pushMacroContext(jobID JobID, queueVars map[string]string)
 	for _, name := range sf.queueVars {
 		if v, ok := queueVars[name]; ok {
 			sf.cfg.Set(name, v)
+			if sf.boundLoopVars == nil {
+				sf.boundLoopVars = make(map[string]bool, len(sf.queueVars))
+			}
+			sf.boundLoopVars[strings.ToUpper(name)] = true
 		}
 	}
 
@@ -5296,6 +5306,15 @@ func (sf *SubmitFile) assignedCommand(key string) (string, bool) {
 		return "", false
 	}
 	upper := strings.ToUpper(key)
+	// A queue loop variable named after a submit command is that command.
+	// condor_submit binds loop variables into the same macro set the
+	// commands are read from, so `queue arguments in (1 2)` gives the jobs
+	// Args "1" and "2", and the loop value replaces an `arguments = x` the
+	// file also wrote. Only once bound: before the first row there is no
+	// such macro, and cfg would answer with a same-named knob's default.
+	if sf.boundLoopVars[upper] {
+		return sf.cfg.Get(key)
+	}
 	if _, ok := sf.assigned[upper]; !ok {
 		return "", false
 	}

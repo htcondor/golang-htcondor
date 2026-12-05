@@ -388,6 +388,19 @@ var seeds = []seedCase{
 	{input: "executable = /bin/sleep\nqueue name in (alice bob)\n"},
 	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (a b, c d)\n"},
 	{input: "executable = /bin/sleep\narguments = $(x) $(y)\nqueue x, y in (1 2, 3 4)\n"},
+	// A loop variable named after a submit command sets that command, and
+	// outranks the file's own assignment of it.
+	{input: "executable = /bin/sleep\nqueue arguments in (1 2 3)\n"},
+	{input: "executable = /bin/sleep\nqueue Arguments in (1, 2)\n"},
+	{input: "executable = /bin/sleep\narguments = x\nqueue arguments in (1 2)\n"},
+	{input: "executable = /bin/sleep\nargs = old\nqueue arguments in (1 2)\n"},
+	{input: "executable = /bin/sleep\narguments = keep\nqueue args in (1 2)\n"},
+	{input: "executable = /bin/sleep\nif false\narguments = never\nendif\nqueue arguments in (1 2)\n"},
+	{input: "executable = /bin/sleep\narguments = [$(n)]\nqueue n,ARGUMENTS in (1 2)\n"},
+	{input: "executable = /bin/sleep\nqueue input,arguments from (\n  in1.txt, 5\n  in2.txt, 7 8\n)\n"},
+	{input: "executable = /bin/sleep\nqueue n,arguments from (\n a, x$(n)y\n b, z\n)\n"},
+	{input: "transfer_executable = false\nqueue executable in (/bin/sleep /bin/echo)\n"},
+	{input: "executable = /bin/sleep\nqueue universe in (vanilla local)\n"},
 	// The list ends at the last ')' on the line, so the first one here is an
 	// item rather than a syntax error.
 	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in(A  ))\n"},
