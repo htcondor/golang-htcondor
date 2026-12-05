@@ -189,14 +189,18 @@ embed-site-agent: build-site-agent ## Stage gzipped site agent builds for a serv
 build-frontend: ## Build Next.js static export into frontend/out
 	cd $(FRONTEND_DIR) && NODE_ENV=production npm run build
 
+# More build tags for build-prod. rpm-prod adds package_rpm, which makes
+# HTTP_API_SITE_AGENT_DIR default to where the RPM installs the agent builds.
+PROD_EXTRA_TAGS ?=
+
 .PHONY: build-prod
 build-prod: build-frontend build-jupyter-helper stage-condor-docs ## Build htcondor-api with embedded frontend + JupyterLab helper + HTCondor docs
 	@echo "Staging frontend export into $(WEBUI_DIST)..."
 	rm -rf $(WEBUI_DIST)
 	cp -r $(FRONTEND_DIR)/out $(WEBUI_DIST)
-	@echo "Building htcondor-api with -tags embed_frontend,embed_jupyter_helper,embed_condor_docs..."
+	@echo "Building htcondor-api with -tags embed_frontend,embed_jupyter_helper,embed_condor_docs $(PROD_EXTRA_TAGS)..."
 	mkdir -p bin
-	cd webapi && CGO_ENABLED=0 GOWORK=off go build -tags "embed_frontend embed_jupyter_helper embed_condor_docs" -ldflags "$(LDFLAGS)" -o $(CURDIR)/bin/htcondor-api ./cmd/htcondor-api
+	cd webapi && CGO_ENABLED=0 GOWORK=off go build -tags "embed_frontend embed_jupyter_helper embed_condor_docs $(PROD_EXTRA_TAGS)" -ldflags "$(LDFLAGS)" -o $(CURDIR)/bin/htcondor-api ./cmd/htcondor-api
 	@echo "Built bin/htcondor-api"
 
 .PHONY: clean-frontend
@@ -458,7 +462,12 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), 
 		exit 1; }
 	@test -f "$(PKG_BINARY)" || { \
 		echo "No binary at $(PKG_BINARY)."; \
-		echo "Build one first (make build-prod for a release binary), or set PKG_BINARY."; \
+		echo "Build one first (make rpm-prod builds it), or set PKG_BINARY."; \
+		exit 1; }
+	@grep -qaF /usr/share/htcondor-api/site-agent "$(PKG_BINARY)" || { \
+		echo "$(PKG_BINARY) was not built with -tags package_rpm, so it would not"; \
+		echo "find the site agent builds this package installs."; \
+		echo "Build it with make rpm-prod, or make build-prod PROD_EXTRA_TAGS=package_rpm."; \
 		exit 1; }
 	@for target in $(SITE_AGENT_TARGETS); do \
 		f="$(PKG_SITE_AGENT_DIR)/htcondor-site-agent-$${target%/*}-$${target#*/}"; \
@@ -490,5 +499,6 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), 
 	@ls -1 $(PKG_DIR)/*.rpm
 
 .PHONY: rpm-prod
-rpm-prod: build-prod build-site-agent build-site-gahp ## Build the production binary, the site agents and the site GAHP, then package them
+rpm-prod: build-site-agent build-site-gahp ## Build the production binary, the site agents and the site GAHP, then package them
+	@$(MAKE) build-prod PROD_EXTRA_TAGS=package_rpm
 	@$(MAKE) rpm PKG_BINARY=bin/htcondor-api

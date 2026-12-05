@@ -1704,6 +1704,15 @@ func annexEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// siteAgentDir is HTTP_API_SITE_AGENT_DIR, or where this build's
+// package installs the agent builds.
+func siteAgentDir(cfg *config.Config) string {
+	if dir := knobs.SiteAgentDir.Get(cfg); dir != "" {
+		return dir
+	}
+	return packagedSiteAgentDir
+}
+
 // loadSiteAgentConfig reads HTTP_API_SITE_AGENT*. Like
 // HTTP_API_RESERVATIONS, a value of HTTP_API_SITE_AGENT that is not a
 // boolean is fatal: the two ways to misread it are "offered" and "not
@@ -1723,7 +1732,7 @@ func loadSiteAgentConfig(cfg *config.Config) httpserver.SiteAgentConfig {
 		SelfBuild:             true,
 		Enabled:               enabled,
 		Groups:                knobs.SiteAgentGroups.Get(cfg),
-		Dir:                   knobs.SiteAgentDir.Get(cfg),
+		Dir:                   siteAgentDir(cfg),
 		MinVersion:            knobs.SiteAgentMinVersion.Get(cfg),
 		Lease:                 knobs.SiteAgentLease.Get(cfg),
 		MaxClustersPerUser:    int(knobs.SiteAgentMaxClustersPerUser.Get(cfg)),
