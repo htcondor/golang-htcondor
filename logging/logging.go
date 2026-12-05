@@ -568,7 +568,8 @@ func parseDestination(dest string) (Destination, bool) {
 //     Example: "cedar:debug, http:info" or "cedar:2 http:1"
 //     Levels: error, warn, info, debug (or integers: 0=off, 1=info, 2=debug)
 //     Default level for all destinations is warn if not specified.
-//   - MAX_<DAEMON>_LOG: Maximum log file size in bytes before rotation. Default: 10 MB
+//   - MAX_<DAEMON>_LOG: Size before rotation (see ParseLogSize). Default:
+//     MAX_DEFAULT_LOG, else 10 MB
 //   - MAX_NUM_<DAEMON>_LOG: Number of rotated logs to keep. Default: 1
 //   - TRUNC_<DAEMON>_LOG_ON_OPEN: If true, truncate log on startup. Default: false
 //   - TOUCH_LOG_INTERVAL: Time interval in seconds between log file touches. Default: 60
@@ -635,21 +636,8 @@ func FromConfigWithDaemon(daemonName string, cfg *config.Config) (*Logger, error
 	destinationLevels := ParseDestinationLevels(daemonName, cfg)
 
 	// Parse rotation parameters
-	maxLogSize := int64(DefaultMaxLogSize)
-	maxLogParam := "MAX_" + strings.ToUpper(daemonName) + "_LOG"
-	if maxLogStr, ok := cfg.Get(maxLogParam); ok && maxLogStr != "" {
-		if size, err := strconv.ParseInt(maxLogStr, 10, 64); err == nil && size > 0 {
-			maxLogSize = size
-		}
-	}
-
-	maxNumLogs := DefaultMaxNumLogs
-	maxNumParam := "MAX_NUM_" + strings.ToUpper(daemonName) + "_LOG"
-	if maxNumStr, ok := cfg.Get(maxNumParam); ok && maxNumStr != "" {
-		if num, err := strconv.Atoi(maxNumStr); err == nil && num > 0 {
-			maxNumLogs = num
-		}
-	}
+	maxLogSize := MaxLogSizeFromConfig(cfg, daemonName)
+	maxNumLogs := MaxNumLogsFromConfig(cfg, daemonName)
 
 	truncateOnOpen := false
 	truncParam := "TRUNC_" + strings.ToUpper(daemonName) + "_LOG_ON_OPEN"
