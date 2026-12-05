@@ -128,3 +128,83 @@ func TestSendOutputDoesNotWaitOnOtherRefusals(t *testing.T) {
 		t.Fatalf("%d sends with no session back", len(bodies))
 	}
 }
+
+// inputServer answers each input GET with the next status of statuses,
+// sending body with a 200, and reports each request on asked.
+func inputServer(t *testing.T, body string, statuses ...int) (*siteagent.Client, chan struct{}) {
+	t.Helper()
+	asked := make(chan struct{}, len(statuses)+1)
+	next := make(chan int, len(statuses))
+	for _, s := range statuses {
+		next <- s
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+siteagent.PathAgentJobs+"/{key}/inputs/{n}", func(w http.ResponseWriter, _ *http.Request) {
+		status := http.StatusInternalServerError
+		select {
+		case status = <-next:
+		default:
+		}
+		asked <- struct{}{}
+		if status == http.StatusOK {
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		writeJSON(w, status, siteagent.Error{Error: http.StatusText(status), Message: "This session does not hold the cluster", Code: status})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cl := siteagent.NewClient(srv.URL, srv.Client())
+	cl.Tokens = siteagent.NewTokenSource(cl, nil, siteagent.Token{AccessToken: "access", Expiry: time.Now().Add(time.Hour)}, nil)
+	return cl, asked
+}
+
+func submitWithInput(t *testing.T, body string) siteagent.Task {
+	t.Helper()
+	sum := sha256.Sum256([]byte(body))
+	return submitTask(t, "job-key-0001", 1, siteagent.JobDescription{
+		Wrapper: "#!/bin/sh\nsh analyze.sh\n",
+		Inputs:  []siteagent.InputFile{{Name: "analyze.sh", Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:]), Mode: 0o755}},
+		Batch:   siteagent.BatchDirectives{WalltimeMinutes: 5},
+	})
+}
+
+// An input refused because the session lapsed is asked for again once
+// the runner has the session back, and the submit goes on.
+func TestFetchInputWaitsForALapsedSession(t *testing.T) {
+	base := t.TempDir()
+	cl, asked := inputServer(t, "echo analyzed\n", http.StatusConflict, http.StatusOK)
+	m := testManager(cl, sbatchRunner(), base)
+	done := make(chan siteagent.TaskResult, 1)
+	go func() { done <- m.handle(t.Context(), submitWithInput(t, "echo analyzed\n")) }()
+
+	<-asked
+	m.sessionOpened()
+	select {
+	case <-asked:
+	case res := <-done:
+		t.Fatalf("the submit ended without asking again: %+v", res)
+	}
+	res := <-done
+	if id := batchID(t, res); id == "" {
+		t.Fatalf("result: %+v", res)
+	}
+	got, err := os.ReadFile(filepath.Join(base, "job-key-0001", "analyze.sh")) //nolint:gosec // the test's own file
+	if err != nil || string(got) != "echo analyzed\n" {
+		t.Fatalf("input: %q %v", got, err)
+	}
+}
+
+// A lapse that outlasts the wait fails the submit with the refusal.
+func TestFetchInputLapseOutlastsTheWait(t *testing.T) {
+	base := t.TempDir()
+	cl, asked := inputServer(t, "x", http.StatusConflict, http.StatusConflict)
+	m := testManager(cl, sbatchRunner(), base)
+	m.sessionLapseWait = time.Millisecond
+	if res := m.handle(t.Context(), submitWithInput(t, "x")); res.OK || !strings.Contains(res.Error, "409") {
+		t.Fatalf("a lapse with no session: %+v", res)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("%d requests with no session back", len(asked))
+	}
+}

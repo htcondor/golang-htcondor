@@ -492,7 +492,8 @@ func (m *jobManager) fetchInput(ctx context.Context, root *os.Root, key string, 
 	bo := backoff{max: 30 * time.Second}
 	var last error
 	for attempt := 1; ; attempt++ {
-		ferr := m.fetchInputOnce(ctx, root, key, n, in)
+		ferr := m.whileSessionHeld(ctx, func() error { return m.fetchInputOnce(ctx, root, key, n, in) },
+			"the session lapsed while receiving an input; asking again when the session is back", "job", key, "input", in.Name)
 		if ferr == nil {
 			return nil
 		}
@@ -602,22 +603,30 @@ func (m *jobManager) sendOutput(ctx context.Context, t siteagent.Task) siteagent
 	return okResult(nil)
 }
 
-// sendOutputOnce sends the output. A 409 is this session not holding
-// the cluster for a moment -- its lease ran out before a renewal got
-// through -- and the runner opens it again under the same ID while the
-// server still waits for the file, so the send waits for that and goes
-// again, up to sessionLapseWait.
+// sendOutputOnce sends the output, again after a lapsed session.
 func (m *jobManager) sendOutputOnce(ctx context.Context, p siteagent.JobSendOutputTask, root *os.Root) error {
+	return m.whileSessionHeld(ctx, func() error {
+		return m.cl.SendOutput(ctx, m.sessionID, p, func() (io.ReadCloser, error) { return openOutput(root, p.Output) })
+	}, "the session lapsed while sending an output; sending it again when the session is back",
+		"job", p.Key, "output", p.Output.Name)
+}
+
+// whileSessionHeld runs call, a transfer under this runner's session.
+// A 409 is the session not holding the cluster for a moment -- its
+// lease ran out before a renewal got through -- and the runner opens it
+// again under the same ID while the server still waits for the file,
+// so call waits for that and goes again, up to sessionLapseWait. msg
+// and args are logged at each lapse.
+func (m *jobManager) whileSessionHeld(ctx context.Context, call func() error, msg string, args ...any) error {
 	deadline := time.NewTimer(m.sessionLapseWait)
 	defer deadline.Stop()
 	for {
 		up := m.nextSession()
-		err := m.cl.SendOutput(ctx, m.sessionID, p, func() (io.ReadCloser, error) { return openOutput(root, p.Output) })
+		err := call()
 		if siteagent.StatusOf(err) != http.StatusConflict {
 			return err
 		}
-		m.log.Info("the session lapsed while sending an output; sending it again when the session is back",
-			"job", p.Key, "output", p.Output.Name)
+		m.log.Info(msg, args...)
 		select {
 		case <-up:
 		case <-deadline.C:
