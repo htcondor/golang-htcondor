@@ -765,6 +765,10 @@ export interface DegradedSource {
   schedd: string;
   state: string; // stale | absent | untrusted | retiring
   staleness_seconds?: number;
+  // True when staleness_seconds bounds how far behind the rows are.
+  // Otherwise it is only the age of the access point's last heartbeat
+  // (its jobs stream may be replaying), and `reason` says why.
+  staleness_bounded?: boolean;
   last_seen?: string;
   reason?: string;
 }
@@ -780,8 +784,17 @@ export interface AccessPoint {
     state: string;
     reason?: string;
     staleness_seconds?: number;
+    // As in DegradedSource.
+    staleness_bounded?: boolean;
     last_seen?: string;
     last_reset?: string;
+  };
+  // Whether the access point accepts this server's tokens.
+  trust?: {
+    state: string; // trusted | untrusted | unknown
+    reason?: string;
+    checked_at?: string;
+    actions?: boolean;
   };
   // Whether the caller may submit here (home or alternate), and which is
   // home.

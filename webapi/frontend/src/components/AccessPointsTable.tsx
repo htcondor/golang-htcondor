@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ApiError } from '@/lib/api';
-import { useAccessPoints } from '@/lib/multiap';
+import { describeFreshness, useAccessPoints } from '@/lib/multiap';
 
 const STATE_CLS: Record<string, string> = {
   fresh: 'bg-green-100 text-green-800',
@@ -21,7 +21,8 @@ const STATE_LABEL: Record<string, string> = {
 };
 
 // AccessPointsTable lists the access points this server fronts and how
-// current each one's jobs are.
+// current each one's jobs are: how far behind, when the hub's figure
+// bounds it, and otherwise why not (describeFreshness).
 export function AccessPointsTable() {
   const { data, error, isLoading } = useAccessPoints(true);
   if (isLoading) return <p className="text-gray-400">Loading…</p>;
@@ -46,7 +47,7 @@ export function AccessPointsTable() {
             <tr>
               <th className="px-3 py-2">Access point</th>
               <th className="px-3 py-2">Job data</th>
-              <th className="px-3 py-2">Behind by</th>
+              <th className="px-3 py-2">Details</th>
               <th className="px-3 py-2">Advertised</th>
               <th className="px-3 py-2"></th>
             </tr>
@@ -82,7 +83,7 @@ export function AccessPointsTable() {
                     </span>
                   </td>
                   <td className="px-3 py-2 text-xs text-gray-700 tabular-nums">
-                    {ap.hub.staleness_seconds !== undefined ? `${ap.hub.staleness_seconds} s` : '—'}
+                    {describeFreshness(ap.hub, ap.trust) || '—'}
                   </td>
                   <td className="px-3 py-2 text-xs text-gray-700">
                     {ap.in_collector

@@ -524,7 +524,10 @@ func TestHubSourcesAndAPs(t *testing.T) {
 	s := newService(t, hub, newFakeRegistry("ap1.example.org", "ap3.example.org"))
 	aps := s.APs(context.Background())
 	if len(aps) != 2 || aps[0].Hub.State != StateFresh || aps[1].Hub.State != StateAbsent {
-		t.Errorf("APs = %+v", aps)
+		t.Fatalf("APs = %+v", aps)
+	}
+	if aps[0].Hub.StalenessSeconds == nil || !aps[0].Hub.StalenessBounded {
+		t.Errorf("fresh AP: staleness %v, bounded %v; want a bounding figure", aps[0].Hub.StalenessSeconds, aps[0].Hub.StalenessBounded)
 	}
 	if st := s.Hub.Status(); !st.Reachable || st.Sources != 2 {
 		t.Errorf("hub status = %+v", st)

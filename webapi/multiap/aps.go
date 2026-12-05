@@ -10,6 +10,11 @@ type APHubState struct {
 	State            string `json:"state"`
 	Reason           string `json:"reason,omitempty"`
 	StalenessSeconds *int64 `json:"staleness_seconds,omitempty"`
+	// StalenessBounded is true when StalenessSeconds bounds how far the
+	// hub's copy of the AP's jobs is behind (Source.StalenessBounded).
+	// Otherwise a StalenessSeconds present is only the age of the AP's
+	// last heartbeat, and Reason says why the copy is not current.
+	StalenessBounded bool   `json:"staleness_bounded,omitempty"`
 	LastSeen         string `json:"last_seen,omitempty"`
 	LastReset        string `json:"last_reset,omitempty"`
 }
@@ -83,6 +88,7 @@ func (s *Service) APs(ctx context.Context) []APInfo {
 			if src.StalenessKnown {
 				st := src.Staleness
 				info.Hub.StalenessSeconds = &st
+				info.Hub.StalenessBounded = src.StalenessBounded()
 			}
 		case !reachable:
 			info.Hub = APHubState{State: StateStale, Reason: "the federation hub is not answering"}

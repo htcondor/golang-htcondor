@@ -1,15 +1,56 @@
 import { describe, expect, it } from 'vitest';
-import { describeDegraded } from './multiap';
+import { describeDegraded, describeFreshness } from './multiap';
 import { jobIdOf, scheddOf } from './api';
 
 describe('describeDegraded', () => {
-  it('names the staleness when the hub measured it', () => {
-    expect(describeDegraded({ schedd: 'ap17', state: 'stale', staleness_seconds: 412 })).toBe(
-      'ap17 (stale, 412 s behind)',
-    );
+  it('names the staleness when it bounds the copy', () => {
+    expect(
+      describeDegraded({ schedd: 'ap17', state: 'stale', staleness_seconds: 412, staleness_bounded: true }),
+    ).toBe('ap17 (stale, 412 s behind)');
+  });
+  it('gives the reason, not the heartbeat age, while the jobs stream catches up', () => {
+    expect(
+      describeDegraded({
+        schedd: 'ap2002',
+        state: 'stale',
+        staleness_seconds: 9,
+        reason: 'the jobs stream is catching up',
+      }),
+    ).toBe('ap2002 (stale, the jobs stream is catching up)');
   });
   it('falls back to the last sighting', () => {
     expect(describeDegraded({ schedd: 'ap31', state: 'absent' })).toBe('ap31 (absent)');
+    expect(describeDegraded({ schedd: 'ap31', state: 'absent', last_seen: '2026-01-01T00:00:00Z' })).toMatch(
+      /^ap31 \(absent, last seen /,
+    );
+  });
+});
+
+describe('describeFreshness', () => {
+  it('shows the figure for a current access point', () => {
+    expect(describeFreshness({ state: 'fresh', staleness_seconds: 7, staleness_bounded: true })).toBe('7 s behind');
+  });
+  it('never shows a heartbeat age next to a stream reason', () => {
+    const got = describeFreshness({ state: 'stale', staleness_seconds: 7, reason: 'the jobs stream is catching up' });
+    expect(got).toBe('the jobs stream is catching up');
+    expect(got).not.toMatch(/7 s/);
+  });
+  it('says the lag was not measured', () => {
+    expect(describeFreshness({ state: 'stale', reason: 'no heartbeat with a measured lag received yet' })).toBe(
+      'no heartbeat with a measured lag received yet',
+    );
+    expect(describeFreshness({ state: 'stale' })).toBe('lag not measured');
+  });
+  it('says no htcondordb runs on an access point the hub has no spoke for, and that it is untrusted', () => {
+    expect(
+      describeFreshness(
+        { state: 'absent', reason: 'no spoke advertises MirroredScheddName for this schedd' },
+        { state: 'untrusted', reason: 'DENIED' },
+      ),
+    ).toBe("no htcondordb runs on this access point; it does not trust this server's tokens (DENIED)");
+  });
+  it('is empty for a current access point with no figure', () => {
+    expect(describeFreshness({ state: 'fresh' })).toBe('');
   });
 });
 

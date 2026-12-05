@@ -365,7 +365,7 @@ export const adminLogsFixture: AdminLogsResponse = {
 export const multiAPSources = {
   aps: 2,
   fresh: 1,
-  degraded: [{ schedd: 'ap2.smoke.example', state: 'stale', staleness_seconds: 412 }],
+  degraded: [{ schedd: 'ap2.smoke.example', state: 'stale', staleness_seconds: 412, staleness_bounded: true }],
 };
 
 export const multiAPJobsFixture: JobListResponse = {
@@ -412,8 +412,8 @@ export const multiAPAssignment = {
 export const multiAPAccessPointsFixture: AccessPointsResponse = {
   constraint: 'regexp("smoke", Name)',
   aps: [
-    { schedd: 'ap1.smoke.example', in_collector: true, hub: { state: 'fresh', staleness_seconds: 3 }, submit: true, home: true },
-    { schedd: 'ap2.smoke.example', in_collector: true, hub: { state: 'stale', staleness_seconds: 412 }, submit: true },
+    { schedd: 'ap1.smoke.example', in_collector: true, hub: { state: 'fresh', staleness_seconds: 3, staleness_bounded: true }, submit: true, home: true },
+    { schedd: 'ap2.smoke.example', in_collector: true, hub: { state: 'stale', staleness_seconds: 412, staleness_bounded: true }, submit: true },
   ],
   sources: multiAPSources,
   hub: { reachable: true },
