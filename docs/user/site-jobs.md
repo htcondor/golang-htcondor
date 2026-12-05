@@ -101,8 +101,10 @@ directives.
 The job runs in its directory on the login node's filesystem where the
 execute node shares it (the same `FileSystemDomain`). Elsewhere HTCondor
 copies the inputs and wrapper to the execute node and the new files
-back (`should_transfer_files = IF_NEEDED`). A job held by the pool is
-held here with the pool's reason and code.
+back (`should_transfer_files = IF_NEEDED`). It runs with the pool's
+environment, not the login node's; `getenv = PATH, HOME` in the extra
+lines brings those along. A job held by the pool is held here with the
+pool's reason and code.
 
 ### Files
 
