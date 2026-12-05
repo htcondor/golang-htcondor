@@ -147,6 +147,13 @@ var seeds = []seedCase{
 	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\nx#a\\\nb c\n)\n"},
 	{input: "executable = /bin/sleep\nX = #a\\\nb\narguments = [$(X)]\nqueue\n"},
 
+	// --- parity: proc ads chain to the cluster ad. With retries on,
+	// SetJobRetries leaves an OnExitRemove that is already on the ad alone,
+	// so proc 0's expansion of $(Process) is what every proc carries.
+	{input: "executable = /bin/sleep\nmax_retries = 0\non_exit_remove = ($(Process) == JobStatus)\nqueue 2\n"},
+	{input: "executable = /bin/sleep\non_exit_remove = ($(Process) == JobStatus)\nqueue 2\n"},
+	{input: "executable = /bin/sleep\nmax_retries = 0\noutput = out.$(Process)\nqueue 2\n"},
+
 	// --- parity: path resolution ---
 	// A relative executable or log is resolved to an absolute path, and
 	// initialdir moves the log but NOT the executable. Both parsers run

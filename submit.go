@@ -139,6 +139,20 @@ type SubmitFile struct {
 	// back to BEARER_TOKEN_FILE. That is the same host access the option
 	// gates for $ENV() and `include command`, so it answers for it too.
 	localAccess bool
+	// baseAd is proc 0's job ad, which every later proc's ad starts from.
+	//
+	// condor_submit folds the first proc's ad into its base ad
+	// (SubmitHash::fold_job_into_base_ad) and CHAINS every later proc ad to
+	// it, so a `job->Lookup` in the Set* functions sees what proc 0 settled
+	// on. Several of them act on that: SetJobRetries, for one, leaves
+	// OnExitRemove alone once it is on the ad, so proc 0's expression --
+	// $(Process) and all -- is the one the whole cluster gets.
+	//
+	// Starting each ad from a copy is the same thing as the chain: the
+	// build overwrites every attribute it computes, and what it does not
+	// compute is exactly what the chain would have supplied.
+	baseAd *classad.ClassAd
+
 	// submitTime is the QDate every proc of one submission shares, in Unix
 	// seconds, or 0 before the submission has been stamped.
 	//
@@ -583,7 +597,7 @@ func (sf *SubmitFile) stampSubmitTime() int64 {
 // This is the main transformation from submit file to job ClassAd
 // queueVars contains variable substitutions from the queue statement
 func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*classad.ClassAd, error) {
-	ad := classad.New()
+	ad := sf.newJobAd()
 
 	// condor_submit's abort_code: a boolean submit command whose value is
 	// not a boolean refuses the whole submission, so the record is cleared
@@ -4661,6 +4675,7 @@ func literalNumberTruncated(value string) (int64, bool) {
 func (sf *SubmitFile) Submit(clusterID int) (*SubmitResult, error) {
 	// One submission, one QDate: see stampSubmitTime.
 	sf.submitTime = 0
+	sf.baseAd = nil
 
 	result := &SubmitResult{
 		ClusterID: clusterID,
@@ -4681,12 +4696,28 @@ func (sf *SubmitFile) Submit(clusterID int) (*SubmitResult, error) {
 
 		if proc == 0 {
 			result.ClusterAd = procAd
+			sf.baseAd = procAd
 		}
 		result.ProcAds = append(result.ProcAds, procAd)
 		proc++
 	}
 
 	return result, nil
+}
+
+// newJobAd is the ad a proc's build starts from: empty for the first proc,
+// and a copy of the first proc's ad for every one after it. See baseAd.
+func (sf *SubmitFile) newJobAd() *classad.ClassAd {
+	ad := classad.New()
+	if sf.baseAd == nil {
+		return ad
+	}
+	for _, name := range sf.baseAd.GetAttributes() {
+		if expr, ok := sf.baseAd.Lookup(name); ok && expr != nil {
+			ad.InsertExpr(name, expr)
+		}
+	}
+	return ad
 }
 
 // pushMacroContext sets up live macros for job ad creation
