@@ -86,6 +86,33 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(withQueue({ ...form, hours: '1' }, anvil, 'debug', limits).hours).toBe('1');
   });
 
+  it('asks for GPUs only on a queue whose nodes have them, and no more than they have', () => {
+    const form = withQueue(formFor(anvil, limits), anvil, 'gpu', limits);
+    expect(form.gpus).toBe('');
+    expect(validateLaunch(form, anvil, limits).request?.gpus).toBeUndefined();
+    expect(validateLaunch({ ...form, gpus: '0' }, anvil, limits).request?.gpus).toBeUndefined();
+    expect(validateLaunch({ ...form, gpus: '2' }, anvil, limits).request).toMatchObject({ queue: 'gpu', gpus: 2 });
+    expect(validateLaunch({ ...form, gpus: '5' }, anvil, limits).errors.gpus).toBe(
+      'GPUs per node on gpu: a whole number from 0 to 4.',
+    );
+    expect(validateLaunch({ ...form, gpus: '1.5' }, anvil, limits).errors.gpus).toMatch(/from 0 to 4/);
+    expect(validateLaunch({ ...form, gpus: '-1' }, anvil, limits).errors.gpus).toMatch(/from 0 to 4/);
+    // A queue without GPUs.
+    const shared = formFor(anvil, limits);
+    expect(validateLaunch({ ...shared, gpus: '1' }, anvil, limits).errors.gpus).toBe('The nodes of shared have no GPUs.');
+    // Moving to another queue clears the GPUs asked for.
+    expect(withQueue({ ...form, gpus: '2' }, anvil, 'shared', limits).gpus).toBe('');
+  });
+
+  it('sends no GPU count where the GPUs come with the node', () => {
+    const c = connected(stampede);
+    const form = { ...withQueue(formFor(c, limits), c, 'pvc', limits), gpus: '9' };
+    const { errors, request } = validateLaunch(form, c, limits);
+    expect(errors).toEqual({});
+    expect(request).toMatchObject({ queue: 'pvc' });
+    expect(request?.gpus).toBeUndefined();
+  });
+
   it('names the TACC connector, and leaves the allocation to TACC when blank', () => {
     const c = connected(stampede);
     const { request } = validateLaunch(formFor(c, limits), c, limits);
@@ -132,6 +159,8 @@ describe('what the assistant is told', () => {
     expect(text).toContain('Stampede3 [TACC');
     expect(text).toContain('not ready: the TACC account is not connected');
     expect(text).toContain('job 1230.0, annex anvil-e2e on anvil (debug): Glidein failed (exit 1)');
+    expect(text).toContain('gpu (≤16 nodes, ≤48 h, ≤4 GPUs per node (a100))');
+    expect(text).toContain('pvc (≤4 nodes, ≤48 h, 4 GPUs (Intel Max 1550) per node not offered to jobs that request GPUs)');
     // Nothing the page does not show.
     expect(text).not.toContain('/api/v1/');
   });
