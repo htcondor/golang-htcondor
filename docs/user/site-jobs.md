@@ -65,7 +65,7 @@ queue
 | `batch_queue` | Slurm partition (`--partition`). |
 | `batch_project` | Slurm account (`--account`). |
 | `batch_runtime` | Seconds of walltime, as whole minutes rounded up (`--time`). |
-| `batch_extra_submit_args` | More `sbatch` options, such as `--qos debug`. Each must start with `-`. Not allowed: `-M`/`--clusters`, `-a`/`--array`, `-W`/`--wait`, `-D`/`--chdir`, `-o`/`--output`, `-e`/`--error`, `-J`/`--job-name`, `--wrap`, `--test-only`. |
+| `batch_extra_submit_args` | More `sbatch` options, such as `--qos debug`. Each must start with `-`. Not allowed: `-M`/`--clusters`, `-a`/`--array`, `-W`/`--wait`, `-D`/`--chdir`, `-o`/`--output`, `-e`/`--error`, `-J`/`--job-name`, `-Q`/`--quiet`, `--wrap`, `--test-only`. |
 | `+remote_NodeNumber`, `+remote_HostNumber`, `+remote_SMPGranularity` | Cores in all, nodes, and cores per node, for a job on more than one node. |
 
 Without `batch_queue`, `batch_project` or `batch_runtime`, Slurm's
@@ -138,6 +138,10 @@ Slurm's state and reason.
 `condor_release` submits a held job again, as a new batch job: holding a
 job cancels its batch job and removes its directory on the cluster.
 `condor_rm` does the same.
+
+A hold through the API server holds the batch job in Slurm instead. A
+job already running is stopped and requeued held; when released, it
+runs again from the start.
 
 While the cluster's agent is away, the job keeps the state the agent
 last reported. Start the agent again on the login node

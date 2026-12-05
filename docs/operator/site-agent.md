@@ -51,9 +51,10 @@ defaults, such as `SBATCH_ACCOUNT`, apply.
 
 `sbatch` output is read for the `--parsable` job id or `Submitted batch
 job N` on any line, so a site's wrapper that prints more is fine. When
-`sbatch` prints no id, times out, or finds Slurm busy, the agent looks
-for the job by its name (`htcondor-<key>`) and takes a single match. A
-failed command is reported by its first `error:` line.
+`sbatch` prints no single id, times out, or finds Slurm busy, the agent
+looks for a pending or running job of its name in the job's directory,
+submitted since `sbatch` began, and takes a single match. A failed
+command is reported by its first `error:` line.
 
 `--slurm-bin-dir DIR` runs the Slurm commands from `DIR` instead,
 bypassing a wrapper that breaks the agent:
@@ -63,7 +64,7 @@ htcondor-site-agent start --slurm-bin-dir /usr/bin
 ```
 
 `run`, `start`, `enroll` and `keepalive` take it, as they take
-`--cache-limit`.
+`--cache-limit`; `keepalive` also finds `scrontab` there.
 
 GPUs go to `sbatch` as `--gpus=[type:]N`. Where Slurm's select plugin is
 not `select/cons_tres` (`scontrol show config`, asked once), they go as
