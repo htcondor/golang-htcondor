@@ -667,13 +667,13 @@ RequestCpus = 2
 		return string(out)
 	}
 
-	shapes, n := parseCondorSlots(run("condor_status", append([]string{"-ads", slots}, condorStatusArgs...)...))
+	shapes, n, cut := parseCondorSlots(run("condor_status", append([]string{"-ads", slots}, condorStatusArgs...)...))
 	want := []CondorSlotShape{
 		{Arch: "X86_64", OpSys: "LINUX", CPUs: 64, MemoryMB: 257000, DiskKB: 400000000, GPUs: 2, GPUType: "NVIDIA A100-SXM4-80GB", Count: 1},
 		{Arch: "aarch64", OpSys: "LINUX", CPUs: 1, MemoryMB: 2048, DiskKB: 100, Count: 1},
 	}
-	if n != 2 || !slices.Equal(shapes, want) {
-		t.Fatalf("slots %d, shapes %+v", n, shapes)
+	if n != 2 || cut || !slices.Equal(shapes, want) {
+		t.Fatalf("slots %d (cut %v), shapes %+v", n, cut, shapes)
 	}
 
 	ads, err := parseCondorJSON(run("condor_q", "-jobads", jobs, "-json", "-attributes", condorAttrs, "7.0", "8.0"))
@@ -716,5 +716,49 @@ func TestCondorStreams(t *testing.T) {
 			(err != nil && !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%+v: %q %q %v", c.o, stdout, stderr, err)
 		}
+	}
+}
+
+// boundedFake is a fakeRunner that records the output bound asked of it.
+type boundedFake struct {
+	*fakeRunner
+	max *int
+}
+
+func (b boundedFake) withMaxOutput(n int) Runner { *b.max = n; return b }
+
+// condor_status gets a bound of its own, far past the probes' 64 KiB,
+// and a last line cut at the bound is left out and said to be.
+func TestHTCondorProbeOutputBound(t *testing.T) {
+	r := condorHost()
+	full := r.outputs["condor_status "+strings.Join(condorStatusArgs, " ")].stdout
+	var got int
+	p := testProber(r, nil)
+	p.Runner = boundedFake{fakeRunner: r, max: &got}
+	rep := p.Run(t.Context(), []string{"batch.htcondor"})
+	if got != maxCondorStatusOutput || got <= siteagent.MaxProbeRawBytes {
+		t.Fatalf("condor_status bound %d", got)
+	}
+	if res := rep.Probes["batch.htcondor"]; !res.OK || strings.Contains(string(res.Data), "truncated") {
+		t.Fatalf("whole output: %+v", res)
+	}
+	if e, ok := (ExecRunner{}).withMaxOutput(maxCondorStatusOutput).(ExecRunner); !ok || e.MaxOutput != maxCondorStatusOutput {
+		t.Fatalf("ExecRunner bound: %+v", e)
+	}
+
+	// Cut in the middle of the GPU slot's line: its "12" cores must not
+	// be read as a slot of 12 cores.
+	i := strings.Index(full, "128\t1031000")
+	shapes, n, cut := parseCondorSlots(full[:i+2])
+	if !cut || n != 2 || len(shapes) != 1 || shapes[0].CPUs != 64 {
+		t.Fatalf("cut output: %d slots, cut %v, %+v", n, cut, shapes)
+	}
+	r.set("condor_status "+strings.Join(condorStatusArgs, " "), full[:i+2])
+	rep = testProber(r, nil).Run(t.Context(), []string{"batch.htcondor"})
+	if res := rep.Probes["batch.htcondor"]; !res.OK || !strings.Contains(string(res.Data), `"truncated":true`) {
+		t.Fatalf("cut probe: %+v", res)
+	}
+	if _, n, cut := parseCondorSlots(""); n != 0 || cut {
+		t.Fatalf("empty: %d %v", n, cut)
 	}
 }

@@ -50,6 +50,21 @@ var condorStatusArgs = []string{"-constraint", "DynamicSlot =!= true", "-af:t", 
 // maxSlotShapes bounds the shapes reported: the most common.
 const maxSlotShapes = 64
 
+// maxCondorStatusOutput bounds what condor_status may write for the
+// probe: a slot is under 100 bytes, so this holds over 150,000 of them.
+// The report keeps only the start of it as raw text.
+const maxCondorStatusOutput = maxSlurmOutput
+
+// outputBounder is a Runner that can keep more of a command's output.
+type outputBounder interface {
+	withMaxOutput(n int) Runner
+}
+
+func (r ExecRunner) withMaxOutput(n int) Runner {
+	r.MaxOutput = n
+	return r
+}
+
 func probeHTCondor(ctx context.Context, r *probeRun) (any, string, error) {
 	if _, ok := r.has("condor_status"); !ok {
 		return map[string]any{"present": false}, "", nil
@@ -58,26 +73,38 @@ func probeHTCondor(ctx context.Context, r *probeRun) (any, string, error) {
 	if out, _, err := r.run(ctx, "condor_version"); err == nil {
 		data["version"] = strings.TrimSpace(firstLine(out))
 	}
-	out, _, err := r.run(ctx, "condor_status", condorStatusArgs...)
+	// A pool's slots outgrow the probes' bound on output: this command
+	// alone gets a larger one.
+	large := *r.Prober
+	if b, ok := large.Runner.(outputBounder); ok {
+		large.Runner = b.withMaxOutput(maxCondorStatusOutput)
+	}
+	out, _, err := large.run(ctx, "condor_status", condorStatusArgs...)
 	if err != nil {
 		return data, out, err
 	}
-	shapes, slots := parseCondorSlots(out)
+	shapes, slots, cut := parseCondorSlots(out)
 	data["slots"] = slots
 	data["slot_shapes"] = shapes
+	if cut {
+		data["truncated"] = true
+	}
 	return data, out, nil
 }
 
 // parseCondorSlots groups condor_status's slots into shapes, the most
-// common first, and counts the slots.
-func parseCondorSlots(out string) ([]CondorSlotShape, int) {
+// common first, and counts the slots. An unterminated last line is
+// output cut at its bound, and is left out: cut says so.
+func parseCondorSlots(out string) (shapes []CondorSlotShape, slots int, cut bool) {
+	if i := strings.LastIndexByte(out, '\n'); i < len(out)-1 {
+		out, cut = out[:i+1], true
+	}
 	type key struct {
 		arch, opsys, gpuType string
 		cpus, gpus           int
 		mem                  int64
 	}
 	groups := map[key]*CondorSlotShape{}
-	slots := 0
 	for _, line := range strings.Split(out, "\n") {
 		c := strings.Split(strings.TrimPrefix(strings.TrimRight(line, "\r"), "\t"), "\t")
 		if len(c) < 6 {
@@ -112,7 +139,7 @@ func parseCondorSlots(out string) ([]CondorSlotShape, int) {
 			g.DiskKB = disk
 		}
 	}
-	shapes := make([]CondorSlotShape, 0, len(groups))
+	shapes = make([]CondorSlotShape, 0, len(groups))
 	for _, g := range groups {
 		shapes = append(shapes, *g)
 	}
@@ -135,5 +162,5 @@ func parseCondorSlots(out string) ([]CondorSlotShape, int) {
 	if len(shapes) > maxSlotShapes {
 		shapes = shapes[:maxSlotShapes]
 	}
-	return shapes, slots
+	return shapes, slots, cut
 }
