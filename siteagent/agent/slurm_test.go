@@ -230,7 +230,7 @@ func TestSubmitFindsJobByName(t *testing.T) {
 		})
 	}
 	// A refusal is not looked up: sbatch said no.
-	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+	r := &scriptRunner{answer: func(string, []string) (string, string, error) {
 		return "", "sbatch: error: invalid partition specified: nope\n", errors.New("exit status 1")
 	}}
 	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
