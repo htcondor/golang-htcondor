@@ -59,13 +59,21 @@ func GoMakeAds(text string) (res GoResult) {
 	if err != nil {
 		return GoResult{Err: err.Error()}
 	}
-	sub, err := sf.Submit(ClusterID)
-	if err != nil {
-		return GoResult{Err: err.Error()}
-	}
-
+	// SubmitEach rather than Submit, because the comparison only ever
+	// looks at the first MaxProcs ads and the C++ shim likewise stops
+	// building at its own cap. Submit would build every proc the queue
+	// statement asks for before this loop could discard the surplus, so
+	// `queue 4000000000` cost four billion ads here and eight there --
+	// which is not a difference in the parsers, and killed the worker
+	// before it could be one. Submit's MAX_JOBS_PER_SUBMISSION limit is
+	// skipped for the same reason: refusing what the oracle truncates
+	// would be a divergence this harness invented.
 	ads := Ads{ByKey: make(map[AdKey]map[string]string)}
-	for proc, ad := range sub.ProcAds {
+	proc := 0
+	for ad, err := range sf.SubmitEach(ClusterID) {
+		if err != nil {
+			return GoResult{Err: err.Error()}
+		}
 		if proc >= MaxProcs {
 			ads.Truncated = true
 			break
@@ -84,6 +92,7 @@ func GoMakeAds(text string) (res GoResult) {
 			attrs[name] = expr.Unparse()
 		}
 		ads.ByKey[AdKey{Cluster: ClusterID, Proc: proc}] = attrs
+		proc++
 	}
 	return GoResult{OK: true, Ads: ads}
 }

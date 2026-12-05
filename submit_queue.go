@@ -3,6 +3,7 @@ package htcondor
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,8 +207,31 @@ func splitItemColumns(item string, numCols int) []string {
 	return values
 }
 
+// queueTotal is rows * repeats, saturated at math.MaxInt instead of
+// wrapping.
+//
+// Both factors come from the submit file -- the rows from its item list,
+// the repeats from the N of `queue N` -- so their product is a number the
+// file chooses, and int multiplication wraps rather than saturating:
+// `queue 4000000000000000000 in (a b c)` produced a count of about
+// -6.4e18. A negative count is worse than a huge one, because every guard
+// written as "more than the limit" lets it through, and it reaches make()
+// as a negative capacity.
+//
+// Saturating keeps it a count that is too big, which the callers already
+// have to handle.
+func queueTotal(rows, repeats int) int {
+	if rows <= 0 || repeats <= 0 {
+		return 0
+	}
+	if rows > math.MaxInt/repeats {
+		return math.MaxInt
+	}
+	return rows * repeats
+}
+
 func (l *listIterator) Count() int {
-	return len(l.items) * l.count
+	return queueTotal(len(l.items), l.count)
 }
 
 // fileIterator implements SubmitIterator for "queue from file" statements
@@ -325,7 +349,7 @@ func (f *fileIterator) Values() map[string]string {
 }
 
 func (f *fileIterator) Count() int {
-	return len(f.lines) * f.count
+	return queueTotal(len(f.lines), f.count)
 }
 
 // matchingIterator implements SubmitIterator for "queue matching pattern" statements
@@ -406,7 +430,7 @@ func (m *matchingIterator) Values() map[string]string {
 }
 
 func (m *matchingIterator) Count() int {
-	return len(m.files) * m.count
+	return queueTotal(len(m.files), m.count)
 }
 
 // queueFileAccess says which local paths a queue statement may read.

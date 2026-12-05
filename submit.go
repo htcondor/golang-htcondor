@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"math"
 	"os"
 	"os/user"
@@ -4670,39 +4671,128 @@ func literalNumberTruncated(value string) (int64, bool) {
 	return int64(f), true
 }
 
-// Submit submits the jobs from this submit file
-// Returns the cluster ID and number of procs created
+// defaultMaxJobsPerSubmission is HTCondor's own default for
+// MAX_JOBS_PER_SUBMISSION (src/condor_utils/param_info.in), described there
+// as a "circuit breaker to prevent an excessive number of jobs in a single
+// submission".
+//
+// The schedd applies it in NewProc and answers NEWJOB_ERR_MAX_JOBS_PER_
+// SUBMISSION, which condor_submit reports; condor_submit does not check it
+// itself, because it never holds more than one proc ad at a time. Submit
+// does hold them all, so it checks before building any.
+const defaultMaxJobsPerSubmission = 20000
+
+// procAdPreallocCap bounds the capacity Submit reserves up front, however
+// many jobs the queue statement asks for.
+//
+// The count comes from the submit file, so sizing the slice by it hands a
+// number in a text file straight to make(): `queue 4000000000` reserved 32GB
+// before building a single ad. A slice grows on its own, so the reservation
+// was only ever a hint, and a wrong hint costs one copy rather than the
+// address space.
+const procAdPreallocCap = 4096
+
+// maxJobsPerSubmission is the most procs Submit will materialize: the
+// MAX_JOBS_PER_SUBMISSION the submission's configuration gives, or
+// HTCondor's own default. A value that does not parse is ignored in favour
+// of the default, the way param_integer falls back.
+func (sf *SubmitFile) maxJobsPerSubmission() int {
+	if sf == nil || sf.params == nil {
+		return defaultMaxJobsPerSubmission
+	}
+	v, ok := sf.params.Get("MAX_JOBS_PER_SUBMISSION")
+	if !ok {
+		return defaultMaxJobsPerSubmission
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return defaultMaxJobsPerSubmission
+	}
+	return n
+}
+
+// Submit builds every job ad the submit file's queue statement asks for.
+//
+// It REFUSES a submission of more than MAX_JOBS_PER_SUBMISSION procs rather
+// than building them, because the result holds all of them at once and the
+// count is a number in the submit file: `queue 4000000000` asked this
+// function for four billion ads, and sizing anything by that is sizing it
+// by text. The schedd would refuse the submission at the same limit, so the
+// refusal arrives earlier and with a better message rather than after the
+// ads exist. SubmitEach has no such limit, because it holds one ad at a
+// time.
+//
+// The queue statement's iterator is consumed, so a SubmitFile submits once.
 func (sf *SubmitFile) Submit(clusterID int) (*SubmitResult, error) {
-	// One submission, one QDate: see stampSubmitTime.
-	sf.submitTime = 0
-	sf.baseAd = nil
+	// queueTotal saturates rather than wrapping, so a count this large is
+	// a count and not a wrapped negative; the <= 0 arm is belt and braces
+	// for a count that reached here some other way, since a negative one
+	// passes "more than the limit" and then reaches make() as a capacity.
+	if limit := sf.maxJobsPerSubmission(); sf.queueCount > limit || sf.queueCount < 0 {
+		return nil, fmt.Errorf(
+			"queue statement asks for %d jobs, more than MAX_JOBS_PER_SUBMISSION (%d); "+
+				"use SubmitEach to build a submission this size one proc at a time",
+			sf.queueCount, limit)
+	}
 
 	result := &SubmitResult{
 		ClusterID: clusterID,
 		NumProcs:  sf.queueCount,
-		ProcAds:   make([]*classad.ClassAd, 0, sf.queueCount),
+		ProcAds:   make([]*classad.ClassAd, 0, min(sf.queueCount, procAdPreallocCap)),
 	}
 
-	// Iterate through queue items to create job ads
-	proc := 0
-	for sf.queueIterator.Next() {
-		queueVars := sf.queueIterator.Values()
-
-		jobID := JobID{Cluster: clusterID, Proc: proc}
-		procAd, err := sf.MakeJobAd(jobID, queueVars)
+	for procAd, err := range sf.SubmitEach(clusterID) {
 		if err != nil {
-			return nil, fmt.Errorf("failed to create proc %d ad: %w", proc, err)
+			return nil, err
 		}
-
-		if proc == 0 {
+		if len(result.ProcAds) == 0 {
 			result.ClusterAd = procAd
-			sf.baseAd = procAd
 		}
 		result.ProcAds = append(result.ProcAds, procAd)
-		proc++
 	}
 
 	return result, nil
+}
+
+// SubmitEach builds the submit file's job ads one at a time, yielding each
+// with the error that ended the submission, if any.
+//
+// It is what Submit is built on, and what a caller that does not need every
+// ad at once should use: the ads are produced lazily, so stopping the range
+// stops the work, and a queue statement asking for more jobs than will fit
+// in memory costs only the ads actually taken. Submit cannot offer that --
+// its result holds them all -- which is why it has a limit and this does
+// not.
+//
+// The yielded error is non-nil only on the last iteration, and the ad is
+// then nil. Ranging to the end without seeing one means every proc was
+// built.
+//
+// The queue statement's iterator is consumed, so a SubmitFile submits once.
+func (sf *SubmitFile) SubmitEach(clusterID int) iter.Seq2[*classad.ClassAd, error] {
+	return func(yield func(*classad.ClassAd, error) bool) {
+		// One submission, one QDate: see stampSubmitTime. Reset here
+		// rather than in Submit so a caller that ranges directly gets
+		// the same single submission time.
+		sf.submitTime = 0
+		sf.baseAd = nil
+
+		proc := 0
+		for sf.queueIterator.Next() {
+			procAd, err := sf.MakeJobAd(JobID{Cluster: clusterID, Proc: proc}, sf.queueIterator.Values())
+			if err != nil {
+				yield(nil, fmt.Errorf("failed to create proc %d ad: %w", proc, err))
+				return
+			}
+			if proc == 0 {
+				sf.baseAd = procAd
+			}
+			if !yield(procAd, nil) {
+				return
+			}
+			proc++
+		}
+	}
 }
 
 // newJobAd is the ad a proc's build starts from: empty for the first proc,
