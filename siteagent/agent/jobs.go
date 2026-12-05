@@ -423,14 +423,6 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	if err := writeRootFile(root, siteagent.WrapperName, []byte(d.Wrapper), 0o700); err != nil {
 		return failed("writing the job's wrapper: %v", err)
 	}
-	if err := writeRecord(root, jobRecord{Key: p.Key, Generation: p.Generation, Inputs: inputs, Outputs: d.Outputs,
-		WalltimeMinutes: d.Batch.WalltimeMinutes, MemoryMB: d.Batch.MemoryMB}); err != nil {
-		return failed("writing the job's record: %v", err)
-	}
-	for _, stale := range []string{siteagent.ExitStatusName, slurmOutName, slurmErrName} {
-		_ = root.Remove(stale)
-	}
-
 	if err := m.limiter.WaitUnpaused(ctx); err != nil {
 		return failed("Slurm was paused, and the submit's time ran out waiting: %v", err)
 	}
@@ -439,6 +431,14 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		opts.gresGPUs = m.slurm.gresGPUs(ctx)
 	}
 	args := submitArgs(m.dirs.path(p.Key), p.Key, d.Batch, opts)
+	if err := writeRecord(root, jobRecord{Key: p.Key, Generation: p.Generation, Inputs: inputs, Outputs: d.Outputs,
+		WalltimeMinutes: d.Batch.WalltimeMinutes, MemoryMB: d.Batch.MemoryMB,
+		SubmitCommand: append([]string{"sbatch"}, args...)}); err != nil {
+		return failed("writing the job's record: %v", err)
+	}
+	for _, stale := range []string{siteagent.ExitStatusName, slurmOutName, slurmErrName} {
+		_ = root.Remove(stale)
+	}
 	id, err := m.slurm.Submit(ctx, args)
 	if err != nil {
 		m.log.Warn("submit failed", "job", p.Key, "error", err)

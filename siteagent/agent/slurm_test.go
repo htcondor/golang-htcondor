@@ -17,6 +17,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -557,5 +558,106 @@ func TestCommandMessage(t *testing.T) {
 	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
 	if _, err := s.Submit(t.Context(), []string{"--job-name=x"}); err == nil || err.Error() != "sbatch: error: invalid partition specified: nope" {
 		t.Fatalf("Submit: %v", err)
+	}
+}
+
+// Holding a job that has started: scontrol hold refuses it as no
+// longer pending, and scontrol requeuehold holds it.
+func TestHoldRunningJobRequeues(t *testing.T) {
+	r := &scriptRunner{answer: func(name string, args []string) (string, string, error) {
+		if name == "scontrol" && args[0] == "hold" {
+			return "", "Job is no longer pending execution for job 5\n", errors.New("exit status 1")
+		}
+		return "", "", nil
+	}}
+	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
+	if err := s.Control(t.Context(), ctlHold, "5"); err != nil {
+		t.Fatal(err)
+	}
+	if calls := r.callsOf("scontrol"); len(calls) != 2 || !slices.Equal(calls[1], []string{"requeuehold", "5"}) {
+		t.Fatalf("scontrol calls %q", calls)
+	}
+	// A release that fails fails.
+	r.answer = func(string, []string) (string, string, error) {
+		return "", "scontrol: error: Invalid job id specified for job 6\n", errors.New("exit status 1")
+	}
+	if err := s.Control(t.Context(), ctlRelease, "6"); err == nil || !strings.Contains(err.Error(), "Invalid job id") {
+		t.Fatalf("release: %v", err)
+	}
+}
+
+// One id that fails in a call carrying many fails alone: the ids its
+// stderr names are tried again alone, the others went through; when
+// stderr names none, each is tried alone. Busy fails them all.
+func TestControlBatchPartialFailure(t *testing.T) {
+	fail := map[string]string{} // id -> stderr when scontrol is given it alone
+	r := &scriptRunner{answer: func(_ string, args []string) (string, string, error) {
+		if e, ok := fail[args[1]]; ok && args[0] != "requeuehold" {
+			return "", e, errors.New("exit status 1")
+		}
+		return "", "", nil
+	}}
+	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
+	check := func(res map[string]error, ok, bad []string) {
+		t.Helper()
+		for _, id := range ok {
+			if res[id] != nil {
+				t.Errorf("%s: %v", id, res[id])
+			}
+		}
+		for _, id := range bad {
+			if res[id] == nil {
+				t.Errorf("%s did not fail", id)
+			}
+		}
+	}
+
+	// The batch's stderr names 12; 1 and 123 went through.
+	fail["12"] = "Invalid job id specified for job 12\n"
+	res := s.settle(t.Context(), ctlHold, []string{"1", "12", "123"}, fail["12"], errors.New("scontrol: Invalid job id"))
+	check(res, []string{"1", "123"}, []string{"12"})
+	if calls := r.callsOf("scontrol"); len(calls) != 1 || !slices.Equal(calls[0], []string{"hold", "12"}) {
+		t.Fatalf("hold retried %q", calls)
+	}
+
+	// Named and running: requeuehold for that one.
+	r.calls = nil
+	fail = map[string]string{"21": "Job is no longer pending execution for job 21\n"}
+	res = s.settle(t.Context(), ctlHold, []string{"20", "21"}, fail["21"], errors.New("scontrol: no longer pending"))
+	check(res, []string{"20", "21"}, nil)
+	if calls := r.callsOf("scontrol"); len(calls) != 2 || !slices.Equal(calls[1], []string{"requeuehold", "21"}) {
+		t.Fatalf("scontrol calls %q", calls)
+	}
+
+	// Nothing named: each alone.
+	r.calls = nil
+	fail = map[string]string{"8": "scontrol: error: Job not held\n"}
+	res = s.settle(t.Context(), ctlRelease, []string{"7", "8"}, "scontrol: error: something\n", errors.New("scontrol: error"))
+	check(res, []string{"7"}, []string{"8"})
+	if calls := r.callsOf("scontrol"); len(calls) != 2 {
+		t.Fatalf("scontrol calls %q", calls)
+	}
+
+	// Slurm busy: every id fails, nothing is tried again.
+	r.calls = nil
+	busy := fmt.Errorf("%w: scontrol did not answer", errSlurmBusy)
+	res = s.settle(t.Context(), ctlRelease, []string{"7", "8"}, "", busy)
+	check(res, nil, []string{"7", "8"})
+	if calls := r.callsOf("scontrol"); len(calls) != 0 {
+		t.Fatalf("retried while busy: %q", calls)
+	}
+}
+
+func TestMentionsID(t *testing.T) {
+	for _, c := range []struct {
+		s, id string
+		want  bool
+	}{
+		{"for job 12\n", "12", true}, {"for job 123\n", "12", false}, {"for job 312", "12", false},
+		{"12: Invalid", "12", true}, {"job 4123 and 12", "12", true}, {"", "1", false},
+	} {
+		if got := mentionsID(c.s, c.id); got != c.want {
+			t.Errorf("mentionsID(%q, %q) = %v", c.s, c.id, got)
+		}
 	}
 }

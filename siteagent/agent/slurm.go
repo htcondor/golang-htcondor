@@ -639,14 +639,78 @@ func (s *Slurm) flush(op string) {
 		}
 		name, args := controlCommand(op, ids)
 		_, stderr, err := s.run(ctx, name, args...)
-		if err != nil && op == ctlCancel && alreadyGone(stderr) {
-			err = nil
-		}
+		res := s.settle(ctx, op, ids, stderr, err)
 		for _, r := range batch {
-			r.done <- err
+			r.done <- res[r.id]
 		}
 	}
 }
+
+// settle gives each id its result from the call that carried them all.
+// When the call failed, only the ids its stderr names failed; the others
+// went through. Those, or every id when stderr names none, are tried
+// again alone, so one bad id does not fail the rest.
+func (s *Slurm) settle(ctx context.Context, op string, ids []string, stderr string, err error) map[string]error {
+	res := make(map[string]error, len(ids))
+	switch {
+	case len(ids) == 1:
+		res[ids[0]] = s.settleOne(ctx, op, ids[0], stderr, err)
+	case err == nil || (op == ctlCancel && alreadyGone(stderr)):
+		for _, id := range ids {
+			res[id] = nil
+		}
+	case errors.Is(err, errSlurmBusy) || errors.Is(err, errSlurmPaused) || ctx.Err() != nil:
+		for _, id := range ids {
+			res[id] = err
+		}
+	default:
+		named := slices.ContainsFunc(ids, func(id string) bool { return mentionsID(stderr, id) })
+		for _, id := range ids {
+			if named && !mentionsID(stderr, id) {
+				res[id] = nil
+				continue
+			}
+			name, args := controlCommand(op, []string{id})
+			_, e1, err1 := s.run(ctx, name, args...)
+			res[id] = s.settleOne(ctx, op, id, e1, err1)
+		}
+	}
+	return res
+}
+
+// settleOne is the result of op on id from the call that carried it
+// alone. A cancel of a job already gone succeeds; a hold of a job that
+// has started, which scontrol hold refuses as no longer pending, is
+// done with scontrol requeuehold, which requeues the job held.
+func (s *Slurm) settleOne(ctx context.Context, op, id, stderr string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case op == ctlCancel && alreadyGone(stderr):
+		return nil
+	case op == ctlHold && strings.Contains(strings.ToLower(stderr), "no longer pending"):
+		_, _, err = s.run(ctx, "scontrol", "requeuehold", id)
+		return err
+	}
+	return err
+}
+
+// mentionsID reports whether s names job id, as a whole number.
+func mentionsID(s, id string) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], id)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(id)
+		if (start == 0 || !isDigit(s[start-1])) && (end == len(s) || !isDigit(s[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // alreadyGone reports whether scancel failed only because the jobs had
 // already ended, which is what a cancel wanted.
