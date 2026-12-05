@@ -73,9 +73,16 @@ func (r ExecRunner) LookPath(name string) (string, error) {
 	p := filepath.Join(r.SlurmBinDir, name)
 	fi, err := os.Stat(p)
 	if err != nil || fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("%s is not an executable in %s, the Slurm commands' directory (--slurm-bin-dir)", name, r.SlurmBinDir)
+		return "", &binDirError{name: name, dir: r.SlurmBinDir}
 	}
 	return p, nil
+}
+
+// binDirError is a Slurm command missing from --slurm-bin-dir.
+type binDirError struct{ name, dir string }
+
+func (e *binDirError) Error() string {
+	return fmt.Sprintf("%s is not an executable in %s, the Slurm commands' directory (--slurm-bin-dir)", e.name, e.dir)
 }
 
 // Run implements Runner.
@@ -120,12 +127,12 @@ func commandEnv(name string, environ []string) []string {
 }
 
 // dropForQuery reports the variables that make squeue, sacct, sstat,
-// sinfo, scontrol and scancel filter, reformat or retarget what they
+// sinfo, scontrol, scancel, sacctmgr, sshare and sprio filter, reformat or retarget what they
 // print: their own input variables (SQUEUE_FORMAT, SACCT_FORMAT,
 // SQUEUE_STATES, SQUEUE_PARTITION, ...), the cluster to ask, and the
 // time format.
 func dropForQuery(k string) bool {
-	for _, p := range []string{"SQUEUE_", "SACCT_", "SINFO_", "SSTAT_", "SCONTROL_", "SCANCEL_", "SACCTMGR_"} {
+	for _, p := range []string{"SQUEUE_", "SACCT_", "SINFO_", "SSTAT_", "SCONTROL_", "SCANCEL_", "SACCTMGR_", "SSHARE_", "SPRIO_"} {
 		if strings.HasPrefix(k, p) {
 			return true
 		}
@@ -236,7 +243,11 @@ func (p *Prober) getenv(k string) string {
 // command timeout (Slurm commands get SlurmCommandTimeout) within ctx.
 func (p *Prober) run(ctx context.Context, name string, args ...string) (stdout, stderr string, err error) {
 	path, err := p.Runner.LookPath(name)
-	if err != nil {
+	var bde *binDirError
+	switch {
+	case errors.As(err, &bde):
+		return "", "", err
+	case err != nil:
 		return "", "", fmt.Errorf("%s is not on PATH", name)
 	}
 	if d := commandTimeout(name); d > 0 {
@@ -259,8 +270,15 @@ func (p *Prober) run(ctx context.Context, name string, args ...string) (stdout, 
 	return string(o), string(e), err
 }
 
+// has finds name on PATH. A Slurm command missing from --slurm-bin-dir
+// counts as there, at the path it should have, so that running it
+// reports the directory rather than Slurm reading as absent.
 func (p *Prober) has(name string) (string, bool) {
 	path, err := p.Runner.LookPath(name)
+	var bde *binDirError
+	if errors.As(err, &bde) {
+		return filepath.Join(bde.dir, bde.name), true
+	}
 	return path, err == nil
 }
 

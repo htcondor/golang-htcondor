@@ -136,7 +136,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 			return daemonCommand(cmd, d, store, "", stdout, stderr)
 		}
 		if cmd == "keepalive" && fl.remove {
-			return fail(stderr, NewKeepalive(stateDir, nil, stdout).Remove(context.Background()))
+			k := NewKeepalive(stateDir, nil, stdout)
+			k.SlurmBinDir = fl.slurmBinDir
+			return fail(stderr, k.Remove(context.Background()))
 		}
 		_, _ = fmt.Fprintf(stderr, "%s: no server given, and none remembered. Enroll first:\n\n    %s enroll --server https://your-access-point\n", commandName, commandName)
 		return exitUsage
@@ -196,6 +198,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		command = append(command, fl.carried()...)
 		k := NewKeepalive(stateDir, command, stdout)
 		k.Use = fl.use
+		k.SlurmBinDir = fl.slurmBinDir
 		if fl.remove {
 			return fail(stderr, k.Remove(ctx))
 		}

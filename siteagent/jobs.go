@@ -331,7 +331,7 @@ func (b *BatchDirectives) Validate() error {
 		return fmt.Errorf("%d extra arguments; at most %d", len(b.ExtraArgs), MaxExtraArgs)
 	}
 	for _, a := range b.ExtraArgs {
-		if !strings.HasPrefix(a, "-") || len(a) > 256 ||
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || len(a) > 256 ||
 			strings.ContainsFunc(a, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 			return fmt.Errorf("extra argument %q: each must be an option (starting with -), printable, at most 256 bytes", a)
 		}
@@ -363,6 +363,7 @@ var refusedOptions = []refusedOption{
 	{"job-name", 'J', "the agent names the batch job, to find it again"},
 	{"wrap", 0, "it replaces the job's script"},
 	{"test-only", 0, "it submits nothing"},
+	{"quiet", 'Q', "sbatch then prints no job id"},
 	{"help", 'h', "it submits nothing"},
 	{"usage", 'u', "it submits nothing"},
 	{"version", 'V', "it submits nothing"},

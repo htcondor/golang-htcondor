@@ -277,3 +277,30 @@ func TestKeepalivePrefersCrontab(t *testing.T) {
 		t.Fatalf("crontab:\n%s\nscrontab:\n%s", table(t, dir, "crontab"), table(t, dir, "scrontab"))
 	}
 }
+
+// With --slurm-bin-dir, scrontab comes from the directory, not PATH;
+// missing there, the reason names the directory.
+func TestKeepaliveScrontabFromBinDir(t *testing.T) {
+	cronDir := cronFixture(t) // no crontab or scrontab on PATH
+	slurmBin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(slurmBin, "scrontab"), []byte(fakeTable), 0o755); err != nil { //nolint:gosec // a fake tool, executable
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	k := testKeepalive(t, &out)
+	k.SlurmBinDir = slurmBin
+	if err := k.Add(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if tab := table(t, cronDir, "scrontab"); keepaliveBlocks(tab) != 1 {
+		t.Fatalf("scrontab:\n%s\noutput: %s", tab, out.String())
+	}
+	out.Reset()
+	k.SlurmBinDir = t.TempDir()
+	if err := k.Add(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "scrontab is not an executable in "+k.SlurmBinDir) {
+		t.Fatalf("output: %s", out.String())
+	}
+}

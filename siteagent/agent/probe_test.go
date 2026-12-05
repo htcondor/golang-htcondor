@@ -350,7 +350,7 @@ func TestCommandEnv(t *testing.T) {
 		"SLURM_MEM_PER_NODE=4000", "SLURM_MEM_PER_GPU=1000", "SLURM_NODELIST=c001", "SLURM_TASKS_PER_NODE=1",
 		"SLURM_NTASKS=4", "SLURM_NPROCS=4", "SLURM_CPUS_ON_NODE=4", "SLURM_CPUS_PER_TASK=4", "SLURM_GPUS_ON_NODE=1",
 		"SLURM_ARRAY_TASK_ID=3", "SBATCH_ACCOUNT=abc123", "SBATCH_PARTITION=shared", "SBATCH_CLUSTERS=other",
-		"SBATCH_ARRAY_INX=1-3", "SBATCH_WAIT=1", "SLURM_EXIT_ERROR=3",
+		"SBATCH_ARRAY_INX=1-3", "SBATCH_WAIT=1", "SLURM_EXIT_ERROR=3", "SSHARE_FORMAT=x", "SPRIO_FORMAT=x",
 	}
 	keep := func(name string) map[string]bool {
 		m := map[string]bool{}
@@ -360,9 +360,9 @@ func TestCommandEnv(t *testing.T) {
 		}
 		return m
 	}
-	for _, q := range []string{"squeue", "sacct", "sstat", "sinfo", "scontrol", "scancel"} {
+	for _, q := range []string{"squeue", "sacct", "sstat", "sinfo", "scontrol", "scancel", "sshare", "sprio"} {
 		got := keep(q)
-		for _, k := range []string{"SQUEUE_FORMAT", "SQUEUE_STATES", "SQUEUE_PARTITION", "SACCT_FORMAT", "SINFO_FORMAT",
+		for _, k := range []string{"SSHARE_FORMAT", "SPRIO_FORMAT", "SQUEUE_FORMAT", "SQUEUE_STATES", "SQUEUE_PARTITION", "SACCT_FORMAT", "SINFO_FORMAT",
 			"SSTAT_FORMAT", "SCONTROL_FEDERATION", "SCANCEL_INTERACTIVE", "SLURM_CLUSTERS", "SLURM_TIME_FORMAT"} {
 			if got[k] {
 				t.Errorf("%s keeps %s", q, k)
@@ -425,5 +425,21 @@ func TestExecRunnerFiltersSlurmEnv(t *testing.T) {
 	}
 	if env := run("sbatch"); strings.Contains(env, "\nSLURM_JOB_ID=") || !strings.Contains(env, "\nSBATCH_ACCOUNT=abc123\n") {
 		t.Errorf("sbatch ran with:%s", env)
+	}
+}
+
+// With --slurm-bin-dir naming a directory without Slurm, the Slurm
+// probes fail naming it, rather than reporting no Slurm or PATH.
+func TestProbeSlurmBinDirWrong(t *testing.T) {
+	dir := t.TempDir()
+	p := testProber(newFakeRunner(), nil)
+	p.Runner = ExecRunner{SlurmBinDir: dir}
+	rep := p.Run(t.Context(), []string{"batch.slurm"})
+	res := rep.Probes["batch.slurm"]
+	if res.OK || !strings.Contains(res.Error, "sinfo is not an executable in "+dir) {
+		t.Fatalf("batch.slurm: %+v", res)
+	}
+	if _, _, err := p.run(t.Context(), "sbatch", "--version"); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("run: %v", err)
 	}
 }

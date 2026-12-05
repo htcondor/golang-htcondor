@@ -272,6 +272,7 @@ func TestParseRefuses(t *testing.T) {
 		{"extra args, array", `; BatchExtraSubmitArgs = "--array=1-4"`, "-a/--array is not allowed"},
 		{"extra args, output", `; BatchExtraSubmitArgs = "-o /tmp/x"`, "-o/--output is not allowed"},
 		{"extra args, job name", `; BatchExtraSubmitArgs = "-J mine"`, "-J/--job-name is not allowed"},
+		{"extra args, quiet", `; BatchExtraSubmitArgs = "--qos debug -Q"`, "-Q/--quiet is not allowed"},
 		{"relative cmd off the cluster", `; StageCmd = false; Cmd = "bin/x"`, "absolute path"},
 		{"missing input", `; TransferInput = "nope.txt"`, "nope.txt"},
 		{"no iwd", `; Iwd = undefined`, "absolute Iwd"},

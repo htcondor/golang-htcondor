@@ -58,6 +58,8 @@ func TestJobDescriptionValidate(t *testing.T) {
 		"negative memory":    func(d *JobDescription) { d.Batch.MemoryMB = -1 },
 		"extra not option":   func(d *JobDescription) { d.Batch.ExtraArgs = []string{"rm"} },
 		"extra with newline": func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--x\n--y"} },
+		"extra bare dash":    func(d *JobDescription) { d.Batch.ExtraArgs = []string{"-"} },
+		"extra bare dashes":  func(d *JobDescription) { d.Batch.ExtraArgs = []string{"--"} },
 		"empty output name":  func(d *JobDescription) { d.Outputs.Files = []string{""} },
 		"gpu type colon":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100:2" },
 		"gpu type comma":     func(d *JobDescription) { d.Batch.GPUs, d.Batch.GPUType = 1, "a100,mic" },
@@ -80,6 +82,7 @@ func TestRefusedExtraArg(t *testing.T) {
 		"--array=1-10", "-a1-10", "--wait", "-W", "-vW", "--chdir=/tmp", "-D/tmp", "--workdir=/tmp",
 		"--output=/tmp/o", "--out=/tmp/o", "-o/tmp/o", "--error=/tmp/e", "-e/tmp/e", "--wrap=hostname",
 		"--test-only", "--test", "--job-name=x", "-Jx", "--help", "-h", "--usage", "--version", "-V",
+		"-Q", "--quiet", "-vQ",
 	} {
 		if err := RefusedExtraArg(a); err == nil {
 			t.Errorf("%q was not refused", a)
