@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -147,6 +148,12 @@ const anvilProbe = `{"present":true,"partitions":[
 // addAgentCluster gives owner a site-agent cluster with a probe report.
 func (f *annexFixture) addAgentCluster(t *testing.T, owner, name, arch, slurm string) {
 	t.Helper()
+	f.addAgentClusterProbes(t, owner, name, arch, slurm, nil)
+}
+
+// addAgentClusterProbes is addAgentCluster with more probe results.
+func (f *annexFixture) addAgentClusterProbes(t *testing.T, owner, name, arch, slurm string, more map[string]siteagent.ProbeResult) {
+	t.Helper()
 	store := f.s.siteAgents()
 	enroll, _ := json.Marshal(testReport("login1."+name+".example.edu", name))
 	if _, err := store.bindGrant(t.Context(), owner, name, "grant-"+owner+"-"+name, string(enroll), time.Now()); err != nil {
@@ -164,6 +171,7 @@ func (f *annexFixture) addAgentCluster(t *testing.T, owner, name, arch, slurm st
 			"batch.slurm.accounts": {OK: true, Data: json.RawMessage(`{"present":true,"default_account":"abc123","accounts":["abc123","xyz789"]}`)},
 		},
 	}
+	maps.Copy(report.Probes, more)
 	raw, _ := json.Marshal(report)
 	if err := store.saveProbe(t.Context(), row.ID, raw, "slurm", time.Now()); err != nil {
 		t.Fatal(err)
@@ -756,6 +764,50 @@ func TestAnnexListStatusAndErrors(t *testing.T) {
 	}
 	if g := got[ids[1]]; g.Error != "could not download https://example.org/c.tgz" {
 		t.Errorf("error %q", g.Error)
+	}
+}
+
+// An agent cluster's Arch is its compute nodes', not its login node's:
+// each queue's own, and the cluster's when every partition agrees.
+func TestAnnexClusterArchIsTheComputeNodes(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	archs := func(text string) map[string]siteagent.ProbeResult {
+		return map[string]siteagent.ProbeResult{"batch.slurm.arch": {OK: true, Data: json.RawMessage(text)}}
+	}
+	// An x86 login node over Arm compute nodes.
+	f.addAgentClusterProbes(t, "alice", "armonly", "amd64", anvilProbe, archs(`{"present":true,"partitions":[
+		{"name":"shared","archs":["aarch64"]},{"name":"debug","archs":["aarch64"]},
+		{"name":"gh","archs":["aarch64"]},{"name":"down","archs":[]}]}`))
+	// Both kinds, and a partition of both.
+	f.addAgentClusterProbes(t, "alice", "mixed", "amd64", anvilProbe, archs(`{"present":true,"partitions":[
+		{"name":"shared","archs":["x86_64"]},{"name":"debug","archs":["aarch64","x86_64"]},
+		{"name":"gh","archs":["aarch64"]}]}`))
+
+	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodGet, annexClustersPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, raw)
+	}
+	byID := map[string]AnnexCluster{}
+	for _, c := range decodeAs[AnnexClusterList](t, raw).Clusters {
+		byID[c.ID] = c
+	}
+	queueArch := func(c AnnexCluster) map[string]string {
+		out := map[string]string{}
+		for _, q := range c.Queues {
+			out[q.Name] = q.Arch
+		}
+		return out
+	}
+	if c := byID["agent:anvil"]; c.Arch != "X86_64" {
+		t.Errorf("anvil, with no arch probe, keeps its login node's: %q", c.Arch)
+	}
+	if c := byID["agent:armonly"]; c.Arch != "aarch64" || queueArch(c)["shared"] != "aarch64" || queueArch(c)["down"] != "" {
+		t.Errorf("armonly: %q, queues %v", c.Arch, queueArch(c))
+	}
+	c := byID["agent:mixed"]
+	if q := queueArch(c); c.Arch != "" || q["shared"] != "X86_64" || q["gh"] != "aarch64" || q["debug"] != "" {
+		t.Errorf("mixed: %q, queues %v", c.Arch, q)
 	}
 }
 
