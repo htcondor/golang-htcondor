@@ -578,7 +578,8 @@ func (sf *SubmitFile) appendTransferRequirements(ad *classad.ClassAd, refs map[s
 		_, hasCommonFiles := ad.Lookup("CommonInputFiles")
 		_, hasCommonCatalogs := ad.Lookup("CommonInputCatalogs")
 		usesCommonFiles := hasCommonFiles || hasCommonCatalogs
-		cfgDefault, _ := sf.cfg.Get("SUBMIT_DEFAULT_REQUIRE_COMMON_FILES")
+		// Through param: a configuration knob, not a submit-file macro.
+		cfgDefault, _ := sf.param("SUBMIT_DEFAULT_REQUIRE_COMMON_FILES")
 		requireCommon := parseBool(cfgDefault, false)
 		requireCommon = sf.submitBool("require_common_files", sf.submitParam("require_common_files", ""), requireCommon)
 		if requireCommon && usesCommonFiles {

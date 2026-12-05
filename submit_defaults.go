@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/config"
 )
 
 // SubmitParams is where the submit engine reads the configuration knobs
@@ -98,7 +99,12 @@ func (sf *SubmitFile) param(name string) (string, bool) {
 			return v, true
 		}
 	}
-	return sf.cfg.DefaultValue(name)
+	// config.BuiltinDefault, not sf.cfg.DefaultValue: the submit macro set
+	// is scoped to HTCondor's submit table and holds no param_info defaults
+	// to read one out of. These are configuration knobs condor_submit reads
+	// with param(), which is a different question from what $(NAME) means
+	// inside a submit file.
+	return config.BuiltinDefault(name)
 }
 
 // usesDefaultResourceParams reports whether the JOB_DEFAULT_REQUEST*
@@ -186,7 +192,7 @@ func (sf *SubmitFile) defaultMemoryEvaluates(ad *classad.ClassAd) error {
 	if ad.EvaluateAttr("RequestMemory").IsNumber() {
 		return nil
 	}
-	builtin, ok := sf.cfg.DefaultValue("JOB_DEFAULT_REQUESTMEMORY")
+	builtin, ok := config.BuiltinDefault("JOB_DEFAULT_REQUESTMEMORY")
 	if !ok {
 		return fmt.Errorf("RequestMemory: the configured default %q does not evaluate to a number "+
 			"for this job, and there is no built-in default to use instead", sf.defaultMemory)
@@ -234,7 +240,7 @@ func (sf *SubmitFile) defaultDiskEvaluates(ad *classad.ClassAd) error {
 	if ad.EvaluateAttr("RequestDisk").IsNumber() {
 		return nil
 	}
-	builtin, ok := sf.cfg.DefaultValue("JOB_DEFAULT_REQUESTDISK")
+	builtin, ok := config.BuiltinDefault("JOB_DEFAULT_REQUESTDISK")
 	if !ok {
 		return fmt.Errorf("RequestDisk: the configured default %q does not evaluate to a number "+
 			"for this job, and there is no built-in default to use instead", sf.defaultDisk)

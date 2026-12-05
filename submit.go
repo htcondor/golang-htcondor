@@ -350,7 +350,7 @@ func ParseSubmitFileWithOptions(r io.Reader, opts SubmitParseOptions) (*SubmitFi
 	}
 
 	// Create config and execute non-queue statements
-	cfg := config.NewEmptyWithOptions(config.ConfigOptions{NoLocalAccess: !opts.AllowLocalAccess})
+	cfg := config.NewSubmitMacroSet(config.ConfigOptions{NoLocalAccess: !opts.AllowLocalAccess})
 	if err := cfg.ExecuteStatements(configStmts); err != nil {
 		return nil, fmt.Errorf("failed to execute submit file: %w", err)
 	}
@@ -4815,7 +4815,32 @@ func (sf *SubmitFile) pushMacroContext(jobID JobID, queueVars map[string]string)
 	sf.cfg.Set("Process", strconv.Itoa(jobID.Proc))
 	sf.cfg.Set("ProcId", strconv.Itoa(jobID.Proc))       // Alias for Process
 	sf.cfg.Set("ClusterId", strconv.Itoa(jobID.Cluster)) // Alias for Cluster
-	sf.cfg.Set("Node", strconv.Itoa(jobID.Proc))         // Alias for Process (parallel universe)
+
+	// $(Node) is NOT the proc. condor_submit leaves it unset except under
+	// the two universes that run a job across several nodes, where it is a
+	// placeholder the starter substitutes per node, not a number submit
+	// knows (SubmitHash::make_job_ad).
+	switch sf.universe {
+	case UniverseParallel:
+		sf.cfg.Set("Node", "#pArAlLeLnOdE#")
+	case UniverseMPI:
+		sf.cfg.Set("Node", "#MpInOdE#")
+	}
+
+	// The submission's clock, under the names HTCondor's submit macro table
+	// gives them. $(Day), $(Month) and $(Year) are the calendar date, NOT
+	// the SECOND/MINUTE/HOUR/DAY time constants a configuration file has --
+	// those are not in a submit file's scope at all.
+	submitTime := sf.stampSubmitTime()
+	t := time.Unix(submitTime, 0).UTC()
+	sf.cfg.Set("SUBMIT_TIME", strconv.FormatInt(submitTime, 10))
+	sf.cfg.Set("Year", strconv.Itoa(t.Year()))
+	sf.cfg.Set("Month", strconv.Itoa(int(t.Month())))
+	sf.cfg.Set("Day", strconv.Itoa(t.Day()))
+
+	// $(TaskId) belongs to the task-based iterators; a submit file reaches
+	// no shape where condor_submit gives it anything but 0.
+	sf.cfg.Set("TaskId", "0")
 
 	// Conveniences HTCondor defines as macros over the two above, so a
 	// submit file -- or the ORGANIZED_OUTPUT_PATTERN default -- can spell a

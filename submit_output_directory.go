@@ -88,7 +88,18 @@ func (sf *SubmitFile) organizedOutputDirectory() (dir, pattern string, err error
 	}
 
 	if pattern == "" {
-		pattern, _ = sf.cfg.Get("ORGANIZED_OUTPUT_PATTERN")
+		// Through param, not the macro set: ORGANIZED_OUTPUT_PATTERN is a
+		// configuration knob, and a submit file's $(NAME) does not reach
+		// the configuration. The value arrives raw, so expand it here --
+		// its default spells $(ClusterId) and $(JobId), which are live.
+		raw, _ := sf.param("ORGANIZED_OUTPUT_PATTERN")
+		if raw != "" {
+			if v, _, err := sf.cfg.SelectiveExpand(raw, func(string) bool { return false }); err == nil {
+				pattern = v
+			} else {
+				pattern = raw
+			}
+		}
 	}
 	if pattern == "" {
 		return "", "", fmt.Errorf("cannot do organized_output because organized_output_pattern is not defined")

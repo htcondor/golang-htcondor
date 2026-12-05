@@ -166,8 +166,94 @@ func NewEmptyWithOptions(opts ConfigOptions) *Config {
 	}
 
 	// Initialize with built-in macros and param defaults
-	cfg.initBuiltins()
+	if !opts.SkipDefaults {
+		cfg.initBuiltins()
+	}
 
+	return cfg
+}
+
+// submitScopeMacro is one entry of HTCondor's SubmitMacroDefaults table
+// (src/condor_utils/submit_utils.cpp) whose value does not change from job
+// to job. The live half -- Cluster, Process, Row, Day, SUBMIT_TIME and the
+// rest -- is set per proc by the submit parser, which is the only thing
+// that knows the job.
+type submitScopeMacro struct {
+	name  string
+	value func() string
+}
+
+var submitScopeMacros = []submitScopeMacro{
+	{"ARCH", func() string { return detectPlatform().Arch }},
+	{"OPSYS", func() string { return detectPlatform().Opsys }},
+	{"OPSYSANDVER", func() string { return detectPlatform().AndVer }},
+	{"OPSYSMAJORVER", func() string { return positiveMacro(detectPlatform().MajorVer) }},
+	{"OPSYSVER", func() string { return positiveMacro(detectPlatform().Ver) }},
+	{"IsLinux", func() string { return boolMacro(runtime.GOOS == "linux") }},
+	{"IsWindows", func() string { return boolMacro(isWindows()) }},
+	{"SPOOL", spoolDefault},
+}
+
+// positiveMacro renders a detected version, or nothing when detection
+// found none -- HTCondor defines no such macro rather than one reading 0.
+func positiveMacro(v int) string {
+	if v > 0 {
+		return fmt.Sprintf("%d", v)
+	}
+	return ""
+}
+
+// boolMacro renders a submit-scope boolean the way HTCondor's macro table
+// does, as "1" or "0" rather than Go's "true"/"false".
+func boolMacro(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+// spoolDefault expands HTCondor's built-in SPOOL default ($(LOCAL_DIR)/spool,
+// itself $(TILDE)/spool) without the rest of the param table in scope.
+func spoolDefault() string {
+	tilde := getCondorUserHomeDir()
+	local, ok := BuiltinDefault("LOCAL_DIR")
+	if !ok {
+		local = "$(TILDE)"
+	}
+	local = strings.ReplaceAll(local, "$(TILDE)", tilde)
+	spool, ok := BuiltinDefault("SPOOL")
+	if !ok {
+		spool = "$(LOCAL_DIR)/spool"
+	}
+	return strings.ReplaceAll(spool, "$(LOCAL_DIR)", local)
+}
+
+// NewSubmitMacroSet returns the macro set a submit file is expanded against.
+//
+// A submit file is NOT expanded against the configuration. condor_submit
+// resolves $(NAME) in the submit macro set and then in one fixed table of
+// about thirty entries (SubmitMacroDefaults in submit_utils.cpp) -- never in
+// param_info. So $(LOG), $(JAVA), $(RELEASE_DIR) and the ~950 other knob
+// names expand to nothing there, and seeding them here made a submit file
+// mean something different than it does under condor_submit.
+//
+// Only the entries that do not change from job to job are set here. The live
+// ones -- Cluster, Process, Row, ItemIndex, Day, Month, Year, SUBMIT_TIME,
+// Node and so on -- belong to whoever knows the job, and the submit parser
+// sets them per proc.
+func NewSubmitMacroSet(opts ConfigOptions) *Config {
+	opts.SkipDefaults = true
+	cfg := NewEmptyWithOptions(opts)
+	for _, m := range submitScopeMacros {
+		if v := m.value(); v != "" {
+			// putValue, not Set: these are HTCondor's defaults table, not
+			// something the submit file assigned. Set would record them as
+			// assigned and they would turn up in a late-materialization
+			// digest, which carries only what the submission itself said.
+			cfg.putValue(m.name, v)
+		}
+	}
+	cfg.snapshotBuiltins()
 	return cfg
 }
 
