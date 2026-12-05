@@ -17,6 +17,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +36,9 @@ type scriptRunner struct {
 	mu     sync.Mutex
 	calls  [][]string
 	answer func(name string, args []string) (stdout, stderr string, err error)
+	// answerCtx, when set, answers in answer's place, given the call's
+	// context.
+	answerCtx func(ctx context.Context, name string, args []string) (stdout, stderr string, err error)
 }
 
 func (s *scriptRunner) LookPath(name string) (string, error) { return "/usr/bin/" + name, nil }
@@ -41,10 +48,14 @@ func (s *scriptRunner) Run(ctx context.Context, path string, args ...string) ([]
 	s.mu.Lock()
 	s.calls = append(s.calls, append([]string{name}, args...))
 	s.mu.Unlock()
-	if s.answer == nil {
+	answer := s.answer
+	if s.answerCtx != nil {
+		answer = func(name string, args []string) (string, string, error) { return s.answerCtx(ctx, name, args) }
+	}
+	if answer == nil {
 		return nil, nil, nil
 	}
-	o, e, err := s.answer(name, args)
+	o, e, err := answer(name, args)
 	if err == nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -93,19 +104,136 @@ func TestSubmitArgs(t *testing.T) {
 }
 
 func TestParseSbatch(t *testing.T) {
-	for in, want := range map[string]string{"12345\n": "12345", "  42  ": "42"} {
+	for in, want := range map[string]string{
+		"12345\n": "12345",
+		"  42  ":  "42",
+		// A site's wrapper of sbatch, talking before and after.
+		"Welcome to Anvil!\nYour allocation abc123 has 1000 SUs left.\n4242\nGood luck.\n": "4242",
+		// A wrapper that drops --parsable.
+		"Submitted batch job 777\n":                                    "777",
+		"NOTICE: jobs over 48h are refused\nSubmitted batch job 778\n": "778",
+		// The same id twice is one job.
+		"Submitted batch job 9\n9\n": "9",
+	} {
 		if got, err := parseSbatch(in); err != nil || got != want {
 			t.Errorf("parseSbatch(%q) = %q, %v", in, got, err)
 		}
 	}
-	// A job on another cluster would vanish from squeue and sacct here.
-	if got, err := parseSbatch("678;anvil\n"); err == nil || !strings.Contains(err.Error(), "scancel -M anvil 678") {
-		t.Errorf("parseSbatch of a job on another cluster = %q, %v", got, err)
-	}
-	for _, bad := range []string{"", "Submitted batch job 12", "12; rm -rf /", "abc"} {
-		if got, err := parseSbatch(bad); err == nil {
-			t.Errorf("parseSbatch(%q) = %q, want an error", bad, got)
+	for _, bad := range []string{"12; rm -rf /", "abc", "Your job is 12 minutes", "Welcome\n"} {
+		if got, err := parseSbatch(bad); !errors.Is(err, errNoJobID) {
+			t.Errorf("parseSbatch(%q) = %q, %v; want errNoJobID", bad, got, err)
 		}
+	}
+	if got, err := parseSbatch("12\nSubmitted batch job 13\n"); err == nil || errors.Is(err, errNoJobID) ||
+		!strings.Contains(err.Error(), "more than one job id (12, 13)") {
+		t.Errorf("two ids: %q, %v", got, err)
+	}
+	// A job on another cluster would vanish from squeue and sacct here.
+	for _, in := range []string{"678;anvil\n", "banner\n678;anvil\n", "Submitted batch job 678 on cluster anvil\n"} {
+		if got, err := parseSbatch(in); err == nil || !strings.Contains(err.Error(), "scancel -M anvil 678") {
+			t.Errorf("parseSbatch(%q) of a job on another cluster = %q, %v", in, got, err)
+		}
+	}
+}
+
+// When sbatch succeeds without an id, or times out, the job may be in
+// the queue anyway: one job of its name is taken; none or several fail
+// with what to look for. The lookup runs although the timeout paused
+// the Slurm commands.
+func TestSubmitFindsJobByName(t *testing.T) {
+	args := SubmitArgs("/d", "key-0001", siteagent.BatchDirectives{}, false)
+	cases := []struct {
+		name   string
+		sbatch func(ctx context.Context) (string, string, error)
+		squeue string
+		want   string // the id, or part of the error
+		ok     bool
+	}{
+		{"no id, one match", func(context.Context) (string, string, error) { return "Thanks for using Anvil\n", "", nil },
+			"4242\n", "4242", true},
+		{"no id, no match", func(context.Context) (string, string, error) { return "Thanks for using Anvil\n", "", nil },
+			"", "squeue shows no job by that name): look for a job named htcondor-key-0001 in squeue", false},
+		{"no id, two matches", func(context.Context) (string, string, error) { return "", "", nil },
+			"4242\n4243\n", "squeue shows 2 jobs by that name: 4242, 4243", false},
+		{"timed out, one match", func(ctx context.Context) (string, string, error) {
+			<-ctx.Done()
+			return "", "", ctx.Err()
+		}, "4244\n", "4244", true},
+		{"busy, no match", func(context.Context) (string, string, error) {
+			return "", "sbatch: error: Batch job submission failed: Socket timed out on send/recv operation\n", errors.New("exit status 1")
+		}, "", "may or may not have been submitted", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := &scriptRunner{answerCtx: func(ctx context.Context, name string, _ []string) (string, string, error) {
+				switch name {
+				case "sbatch":
+					return c.sbatch(ctx)
+				case "squeue":
+					return c.squeue, "", nil
+				}
+				return "", "", nil
+			}}
+			lim := noLimits()
+			lim.CommandTimeout = 100 * time.Millisecond
+			s := &Slurm{Runner: r, Limiter: newLimiter(lim)}
+			id, err := s.Submit(t.Context(), args)
+			if c.ok && (err != nil || id != c.want) {
+				t.Fatalf("Submit = %q, %v; want %q", id, err, c.want)
+			}
+			if !c.ok && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("Submit = %q, %v; want an error with %q", id, err, c.want)
+			}
+			q := r.callsOf("squeue")
+			if len(q) != 1 || !slices.Equal(q[0], []string{"--me", "-a", "--name=htcondor-key-0001", "-h", "-o", "%i"}) {
+				t.Fatalf("squeue calls %q", q)
+			}
+		})
+	}
+	// A refusal is not looked up: sbatch said no.
+	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+		return "", "sbatch: error: invalid partition specified: nope\n", errors.New("exit status 1")
+	}}
+	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
+	if _, err := s.Submit(t.Context(), args); err == nil || len(r.callsOf("squeue")) != 0 {
+		t.Fatalf("refused submit: %v, squeue %q", err, r.callsOf("squeue"))
+	}
+}
+
+// --slurm-bin-dir: the Slurm commands come from the directory, others
+// from PATH; a command missing there is named with the directory.
+func TestExecRunnerSlurmBinDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sbatch"), []byte("#!/bin/sh\necho 17\n"), 0o755); err != nil { //nolint:gosec // a fake sbatch, executable
+		t.Fatal(err)
+	}
+	r := ExecRunner{SlurmBinDir: dir}
+	if p, err := r.LookPath("sbatch"); err != nil || p != filepath.Join(dir, "sbatch") {
+		t.Fatalf("sbatch: %q %v", p, err)
+	}
+	if _, err := r.LookPath("squeue"); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("squeue missing from the directory: %v", err)
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		if p, err := r.LookPath("sh"); err != nil || p != sh {
+			t.Fatalf("sh: %q %v, want %q from PATH", p, err, sh)
+		}
+	}
+	t.Setenv("PATH", t.TempDir()) // no sbatch on PATH: the directory is used all the same
+	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
+	if id, err := s.Submit(t.Context(), []string{"--parsable"}); err != nil || id != "17" {
+		t.Fatalf("Submit = %q, %v", id, err)
+	}
+}
+
+func TestSlurmBinDirFlag(t *testing.T) {
+	var stderr strings.Builder
+	if _, code, done := parseCommand("start", []string{"--slurm-bin-dir", "opt/slurm/bin"}, "", io.Discard, &stderr); !done || code != exitUsage {
+		t.Fatalf("a relative directory: %d %v", code, done)
+	}
+	fl, _, done := parseCommand("keepalive", []string{"--slurm-bin-dir", "/opt/slurm/bin", "--cache-limit", "1G"}, "", io.Discard, &stderr)
+	if done || !slices.Equal(fl.carried(), []string{"--cache-limit", "1G", "--slurm-bin-dir", "/opt/slurm/bin"}) {
+		t.Fatalf("carried %q (%s)", fl.carried(), stderr.String())
 	}
 }
 

@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -58,10 +59,24 @@ type Runner interface {
 type ExecRunner struct {
 	// MaxOutput bounds each stream; zero is siteagent.MaxProbeRawBytes.
 	MaxOutput int
+	// SlurmBinDir, when set, is where the Slurm commands are, in place
+	// of PATH: it passes over a site's wrapper of sbatch that breaks
+	// the agent (--slurm-bin-dir).
+	SlurmBinDir string
 }
 
 // LookPath implements Runner.
-func (ExecRunner) LookPath(name string) (string, error) { return exec.LookPath(name) }
+func (r ExecRunner) LookPath(name string) (string, error) {
+	if r.SlurmBinDir == "" || !slurmCommands[name] {
+		return exec.LookPath(name)
+	}
+	p := filepath.Join(r.SlurmBinDir, name)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("%s is not an executable in %s, the Slurm commands' directory (--slurm-bin-dir)", name, r.SlurmBinDir)
+	}
+	return p, nil
+}
 
 // Run implements Runner.
 func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byte, []byte, error) {

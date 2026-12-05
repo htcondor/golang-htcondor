@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -72,9 +73,19 @@ func (s *Slurm) run(ctx context.Context, name string, args ...string) (stdout, s
 	if d := s.Limiter.Paused(); d > 0 {
 		return "", "", fmt.Errorf("%w; they run again in %s", errSlurmPaused, d.Round(time.Second))
 	}
+	return s.runNow(ctx, true, name, args...)
+}
+
+// runNow runs a Slurm command under the command timeout, paused or
+// not. pause says whether a timeout or a busy answer pauses the Slurm
+// commands.
+func (s *Slurm) runNow(ctx context.Context, pause bool, name string, args ...string) (stdout, stderr string, err error) {
 	path, err := s.Runner.LookPath(name)
 	if err != nil {
-		return "", "", fmt.Errorf("%s is not on PATH on this login node", name)
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", "", fmt.Errorf("%s is not on PATH on this login node", name)
+		}
+		return "", "", err
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.Limiter.Limits().CommandTimeout)
 	defer cancel()
@@ -89,11 +100,14 @@ func (s *Slurm) run(ctx context.Context, name string, args ...string) (stdout, s
 	}
 	msg := firstLine(strings.TrimSpace(stderr))
 	if cctx.Err() != nil || containsAny(stderr, busyMarkers) {
-		pause := s.Limiter.SlurmBusy()
 		if cctx.Err() != nil {
 			msg = fmt.Sprintf("did not answer within %s", s.Limiter.Limits().CommandTimeout)
 		}
-		return stdout, stderr, fmt.Errorf("%w: %s %s; pausing Slurm commands for %s", errSlurmBusy, name, msg, pause)
+		if !pause {
+			return stdout, stderr, fmt.Errorf("%w: %s %s", errSlurmBusy, name, msg)
+		}
+		d := s.Limiter.SlurmBusy()
+		return stdout, stderr, fmt.Errorf("%w: %s %s; pausing Slurm commands for %s", errSlurmBusy, name, msg, d)
 	}
 	if msg != "" {
 		return stdout, stderr, fmt.Errorf("%s: %s", name, msg)
@@ -164,22 +178,75 @@ var batchIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 // another cluster: "<id>;<cluster>".
 var otherClusterPattern = regexp.MustCompile(`^([0-9]{1,20});([A-Za-z0-9_.-]{1,64})$`)
 
-// parseSbatch reads sbatch --parsable's answer: "<id>". A job sbatch
-// put on another cluster ("<id>;<cluster>") is an error: squeue and
-// sacct on this cluster would never show it.
+// submittedPattern is sbatch's answer without --parsable, as a site's
+// wrapper of sbatch may print it: "Submitted batch job <id>", and " on
+// cluster <name>" for a job on another cluster.
+var submittedPattern = regexp.MustCompile(`Submitted batch job ([0-9]{1,20})\b(?: on cluster ([A-Za-z0-9_.-]{1,64}))?`)
+
+// errNoJobID is sbatch succeeding without printing a job id.
+var errNoJobID = errors.New("sbatch succeeded but printed no job id")
+
+// parseSbatch reads sbatch's answer: a line that is the job id, as
+// --parsable prints it, or "Submitted batch job <id>", among whatever
+// else a site's wrapper of sbatch prints before or after. More than one
+// id is an error, and so is a job sbatch put on another cluster: squeue
+// and sacct on this cluster would never show it.
 func parseSbatch(out string) (string, error) {
-	line := firstLine(strings.TrimSpace(out))
-	if m := otherClusterPattern.FindStringSubmatch(line); m != nil {
-		return "", fmt.Errorf("sbatch submitted batch job %s to Slurm cluster %s, not this login node's own cluster, "+
-			"where the agent cannot follow it; cancel it with: scancel -M %s %s", m[1], m[2], m[2], m[1])
+	var ids []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		id, cluster := "", ""
+		if m := otherClusterPattern.FindStringSubmatch(line); m != nil {
+			id, cluster = m[1], m[2]
+		} else if m := submittedPattern.FindStringSubmatch(line); m != nil {
+			id, cluster = m[1], m[2]
+		} else if batchIDPattern.MatchString(line) {
+			id = line
+		}
+		if cluster != "" {
+			return "", fmt.Errorf("sbatch submitted batch job %s to Slurm cluster %s, not this login node's own cluster, "+
+				"where the agent cannot follow it; cancel it with: scancel -M %s %s", id, cluster, cluster, id)
+		}
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
-	if !batchIDPattern.MatchString(line) {
-		return "", fmt.Errorf("sbatch printed %q, not a job id", line)
+	switch len(ids) {
+	case 1:
+		return ids[0], nil
+	case 0:
+		return "", fmt.Errorf("%w (it printed %s)", errNoJobID, excerpt(out))
 	}
-	return line, nil
+	return "", fmt.Errorf("sbatch printed more than one job id (%s)", strings.Join(ids, ", "))
 }
 
-// Submit runs sbatch for the job in dir and returns its id.
+// excerpt is a command's output for a message: on one line, at most
+// maxExcerpt bytes, quoted.
+func excerpt(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > maxExcerpt {
+		s = s[:maxExcerpt] + "..."
+	}
+	return strconv.Quote(s)
+}
+
+// maxExcerpt bounds a command's output quoted in a message.
+const maxExcerpt = 512
+
+// jobNameArg is sbatch's job name in args, as SubmitArgs writes it.
+func jobNameArg(args []string) string {
+	for _, a := range args {
+		if n, ok := strings.CutPrefix(a, "--job-name="); ok {
+			return n
+		}
+	}
+	return ""
+}
+
+// Submit runs sbatch for the job in dir and returns its id. When sbatch
+// succeeds without printing an id, or times out or finds Slurm busy, the
+// job may be in the queue all the same: it is looked for by its name,
+// and a single job of that name is taken as the one submitted.
 func (s *Slurm) Submit(ctx context.Context, args []string) (string, error) {
 	release, err := s.Limiter.AcquireSubmit(ctx)
 	if err != nil {
@@ -187,10 +254,48 @@ func (s *Slurm) Submit(ctx context.Context, args []string) (string, error) {
 	}
 	defer release()
 	out, _, err := s.run(ctx, "sbatch", args...)
+	if err == nil {
+		id, perr := parseSbatch(out)
+		if !errors.Is(perr, errNoJobID) {
+			return id, perr
+		}
+		err = perr
+	} else if !errors.Is(err, errSlurmBusy) {
+		return "", err
+	}
+	name := jobNameArg(args)
+	if name == "" {
+		return "", err
+	}
+	id, lerr := s.findByName(ctx, name)
+	if lerr != nil {
+		return "", fmt.Errorf("%w. The job may or may not have been submitted (%v): look for a job named %s in squeue, "+
+			"cancel it if it is there, and release this job", err, lerr, name)
+	}
+	return id, nil
+}
+
+// findByName returns the one job of the user's in the queue named
+// name. It runs even while the Slurm commands are paused, as part of
+// the submit that paused them.
+func (s *Slurm) findByName(ctx context.Context, name string) (string, error) {
+	out, _, err := s.runNow(ctx, false, "squeue", "--me", "-a", "--name="+name, "-h", "-o", "%i")
 	if err != nil {
 		return "", err
 	}
-	return parseSbatch(out)
+	var ids []string
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); batchIDPattern.MatchString(line) && !slices.Contains(ids, line) {
+			ids = append(ids, line)
+		}
+	}
+	switch len(ids) {
+	case 1:
+		return ids[0], nil
+	case 0:
+		return "", errors.New("squeue shows no job by that name")
+	}
+	return "", fmt.Errorf("squeue shows %d jobs by that name: %s", len(ids), strings.Join(ids, ", "))
 }
 
 // QueueEntry is a job as squeue shows it.

@@ -437,13 +437,8 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	}
 	id, err := m.slurm.Submit(ctx, args)
 	if err != nil {
-		msg := err.Error()
-		if errors.Is(err, errSlurmBusy) {
-			msg += ". The job may or may not have been submitted: look for a job named " +
-				strings.TrimPrefix(args[1], "--job-name=") + " in squeue, cancel it if it is there, and release this job."
-		}
-		m.log.Warn("submit failed", "job", p.Key, "error", msg)
-		return failed("%s", msg)
+		m.log.Warn("submit failed", "job", p.Key, "error", err)
+		return failed("%v", err)
 	}
 	if err := writeMarker(root, marker{BatchJobID: id, Generation: p.Generation, SubmittedAt: time.Now().UTC()}); err != nil {
 		// The batch job exists; not recording it only costs a repeated
