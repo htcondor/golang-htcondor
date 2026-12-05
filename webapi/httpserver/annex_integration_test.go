@@ -62,7 +62,7 @@ func TestAnnexUnderTheGridmanager(t *testing.T) { //nolint:gocyclo // one story,
 	h := htcondor.SetupCondorHarnessWithConfig(t, fmt.Sprintf(`
 DAEMON_LIST = MASTER, COLLECTOR, SCHEDD
 SITE_GAHP = %s
-SITE_GAHP_SERVER_URL = %s
+SITE_GAHP_SERVERS = %s
 SITE_GAHP_STATE_DIR = %s
 SITE_GAHP_LOG = %s
 SITE_GAHP_LOG_LEVEL = debug
@@ -155,7 +155,8 @@ GRIDMANAGER_RESOURCE_PROBE_INTERVAL = 5
 	}
 	job := launched.JobIDs[0]
 
-	// The glidein reaches Slurm as the launch asked.
+	// The glidein names this server as its SiteServer, which
+	// SITE_GAHP_SERVERS lists, and reaches Slurm as the launch asked.
 	var sbatch []string
 	for deadline := time.Now().Add(2 * time.Minute); len(sbatch) == 0; {
 		if all := e.slurm.sbatchArgs(); len(all) > 0 {

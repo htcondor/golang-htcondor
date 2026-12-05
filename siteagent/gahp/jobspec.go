@@ -55,6 +55,9 @@ const devNull = "/dev/null"
 type Spec struct {
 	// Cluster is the site cluster the job runs on (SiteCluster).
 	Cluster string
+	// Server is the API server the job names (SiteServer), as written;
+	// empty for the GAHP's first.
+	Server string
 	// Iwd is the job's initial directory. Every input but the
 	// executable, and every output, is inside it.
 	Iwd string
@@ -141,6 +144,7 @@ func Parse(ad *classad.ClassAd) (*Spec, error) { //nolint:gocyclo // one attribu
 	case !siteagent.ValidClusterName(s.Cluster):
 		return nil, submitError("SiteCluster %q is not a cluster name", s.Cluster)
 	}
+	s.Server = strings.TrimSpace(str(ad, "SiteServer"))
 	s.Iwd = str(ad, "Iwd")
 	if s.Iwd == "" || !filepath.IsAbs(s.Iwd) {
 		return nil, submitError("The submit ad needs an absolute Iwd, got %q", s.Iwd)

@@ -113,7 +113,8 @@ HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
 ```
 universe              = grid
 grid_resource         = batch site            # or: batch tapis
-+remote_SiteCluster   = "anvil"               # batch site only
++remote_SiteServer    = "https://ap.example.edu"   # batch site only: this server
++remote_SiteCluster   = "anvil"                    # batch site only
 executable            = glidein.sh
 arguments             = "--schedd 'ap.example.edu' --pool '<annex collector>' --owner 'alice' --token idtoken ..."
 transfer_input_files  = idtoken

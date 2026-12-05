@@ -71,6 +71,35 @@ func newFakeServer(t *testing.T) *fakeServer {
 	return f
 }
 
+// host is the server's host:port, as in the GAHP's job ids.
+func (f *fakeServer) host() string { return ServerHost(f.ts.URL) }
+
+// sid is the server's id of a job, from the GAHP's.
+func (f *fakeServer) sid(id string) string {
+	_, cluster, key, ok := siteagent.ParseGridJobID(id)
+	if !ok {
+		f.t.Fatalf("job id %q", id)
+	}
+	return siteagent.JobID(cluster, key)
+}
+
+// total is the number of requests the server got.
+func (f *fakeServer) total() int { return f.count("any") }
+
+// count is the number of requests of one kind.
+func (f *fakeServer) count(kind string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests[kind]
+}
+
+// forget drops a job, as a server that cleaned it up long ago.
+func (f *fakeServer) forget(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.jobs, f.sid(id))
+}
+
 func (f *fakeServer) client() *siteagent.UserClient {
 	return siteagent.NewUserClient(f.ts.URL, f.ts.Client(), func(r *http.Request) {
 		r.Header.Set("Authorization", "Bearer test")
@@ -90,6 +119,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // every endpoint of the fake
+	f.bump("any")
 	if r.Header.Get("Authorization") != "Bearer test" {
 		writeErr(w, http.StatusUnauthorized, "no credential")
 		return
@@ -295,6 +325,7 @@ func (f *fakeServer) serveJob(w http.ResponseWriter, r *http.Request, cluster, k
 
 // set changes a job.
 func (f *fakeServer) set(id string, change func(*fakeJob)) {
+	id = f.sid(id)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	j := f.jobs[id]
@@ -306,6 +337,7 @@ func (f *fakeServer) set(id string, change func(*fakeJob)) {
 
 // job returns a copy of a job.
 func (f *fakeServer) job(id string) *fakeJob {
+	id = f.sid(id)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if j := f.jobs[id]; j != nil {
@@ -335,13 +367,14 @@ func (f *fakeServer) wantAll(id string) {
 		if in.URL != "" {
 			continue
 		}
-		ws = append(ws, siteagent.WantedInput{Transfer: id + "-" + strconv.Itoa(n), Cluster: j.view.Cluster, Key: j.view.Key,
+		ws = append(ws, siteagent.WantedInput{Transfer: f.sid(id) + "-" + strconv.Itoa(n), Cluster: j.view.Cluster, Key: j.view.Key,
 			N: n, Name: in.Name, Size: in.Size, SHA256: in.SHA256, Expires: time.Now().Add(time.Minute)})
 	}
 	f.want(ws...)
 }
 
 func (f *fakeServer) got(id string, n int) ([]byte, bool) {
+	id = f.sid(id)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.received[id][n]

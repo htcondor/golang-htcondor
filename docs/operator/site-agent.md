@@ -166,17 +166,35 @@ web interface the code is approved through the endpoint above.
 ## Jobs from the access point
 
 HTCondor's gridmanager runs `grid_resource = batch site` jobs through
-`siteagent_gahp`, which calls this server as each job's owner; see
+`siteagent_gahp`, which calls the job's server as the job's owner; see
 [Running jobs on your own cluster](../user/site-jobs.md) for the submit
 file. The package installs it and names it:
 
 ```
-SITE_GAHP            = /usr/libexec/condor/siteagent_gahp
-SITE_GAHP_SERVER_URL = https://ap.example.edu
+SITE_GAHP         = /usr/libexec/condor/siteagent_gahp
+SITE_GAHP_SERVERS = https://ap.example.edu
 ```
 
-`SITE_GAHP_SERVER_URL` is this server's URL. Unset, every such job is
-held with `The site GAHP is not set up: SITE_GAHP_SERVER_URL is not set`.
+`SITE_GAHP_SERVERS` lists the API servers jobs may use, separated by
+commas or spaces. Each is an `http` or `https` URL with a host and an
+optional path, without a user name, query or fragment; no two may share
+a host and port. A job names its server in `+remote_SiteServer`; one
+that names none goes to the first listed. An access point with more
+than one server, such as a development and a production server, lists
+each:
+
+```
+SITE_GAHP_SERVERS = https://ap.example.edu, https://hub.example.edu
+```
+
+A job names the server its cluster's agent is enrolled with. A job
+naming a server not listed is held with `SiteServer "..." is not one of
+this access point's site servers`, and that server is not contacted.
+
+Unset, every such job is held with `The site GAHP is not set up:
+SITE_GAHP_SERVERS is not set`. `SITE_GAHP_SERVER_URL` is not read; set
+without `SITE_GAHP_SERVERS`, every such job is held saying to set
+`SITE_GAHP_SERVERS` instead.
 
 The gridmanager runs one GAHP per user, as that user. To authenticate,
 the GAHP asks the local schedd for an IDTOKEN naming its user, as
@@ -205,24 +223,24 @@ gridmanager copies into its own log.
 
 | Setting | Default | |
 |---|---|---|
-| `SITE_GAHP_SERVER_URL` | | this server |
+| `SITE_GAHP_SERVERS` | | the servers jobs may name, the first the default |
 | `SITE_GAHP_STATE_DIR` | `~/.siteagent_gahp` | job records and the input digest cache |
 | `SITE_GAHP_LOG` | stderr | a log file instead |
 | `SITE_GAHP_LOG_LEVEL` | `warn` on stderr, `info` to a file | `debug`, `info`, `warn`, `error` |
 | `SITE_GAHP_STATUS_CACHE_TTL` | 30 | seconds a job's status is reused; one request refreshes every job's |
 | `SITE_GAHP_SUBMIT_WAIT` | 60 | seconds a submit waits for the agent's answer, at most 60 |
 | `SITE_GAHP_MAX_TRANSFERS` | 4 | files sent or fetched at once |
-| `SITE_GAHP_MAX_REQUESTS_PER_SECOND` | 10 | requests to this server |
+| `SITE_GAHP_MAX_REQUESTS_PER_SECOND` | 10 | requests to the servers, together |
 | `SITE_GAHP_MAX_REQUESTS_IN_FLIGHT` | 32 | |
 | `SITE_GAHP_TOKEN_LIFETIME` | 3600 | seconds each IDTOKEN lasts |
 | `SITE_GAHP_TOKEN_AUTHZ` | | authorization levels each IDTOKEN is limited to, such as `READ, WRITE` |
 | `SITE_GAHP_USE_CREDD` | false | read the token from the credd |
 | `SITE_GAHP_CREDD_SERVICE`, `SITE_GAHP_CREDD_HANDLE` | `siteagent`, none | which credd credential |
 | `SITE_GAHP_TOKEN_FILE` | | read the token from this file |
-| `SITE_GAHP_CA_FILE` | | certificates to trust for this server, besides the system's |
+| `SITE_GAHP_CA_FILE` | | certificates to trust for the servers, besides the system's |
 
 Each is also read from the environment, and from a flag of the same name
-without the prefix (`siteagent_gahp -server-url ...`).
+without the prefix (`siteagent_gahp -servers ...`).
 
 The GAHP sends only the files each job's record lists, and writes
 outputs only to the paths the job declares, inside its initial

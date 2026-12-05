@@ -18,10 +18,10 @@
 // server.
 //
 // Submit translates the job (jobspec.go), records its manifest in the
-// state directory and creates the remote job, waiting up to a minute
-// for the agent's verdict. Inputs go out in the background, answering
+// state directory and creates the remote job on the API server the job
+// names (servers.go), waiting up to a minute for the agent's verdict. Inputs go out in the background, answering
 // the server's transfers/wanted long-poll with only the files the
-// manifest lists. Status answers from one bulk call per cycle; once
+// manifest lists. Status answers from one bulk call per server per cycle; once
 // the remote job has finished, the outputs are fetched into the job's
 // Iwd, its memory use is given to the schedd, and only then does the
 // job report 4. Cancel deletes the remote job.
@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,8 +60,10 @@ type UsageSetter interface {
 
 // Config configures a Backend.
 type Config struct {
-	// Client calls the server as the job owner.
-	Client *siteagent.UserClient
+	// Servers call the API servers a job may name in SiteServer, as the
+	// job owner; a job that names none goes to the first. Each one's
+	// BaseURL is its server's URL, which NormalizeServerURL accepts.
+	Servers []*siteagent.UserClient
 	// StateDir holds the job records and the digest cache.
 	StateDir string
 	// Usage, when set, receives each finished job's memory use.
@@ -106,7 +109,8 @@ const (
 // Backend is the GAHP's blah.Backend, blah.BulkStatuser and blah.Holder.
 type Backend struct {
 	cfg     Config
-	c       *siteagent.UserClient
+	servers []*server
+	byHost  map[string]*server
 	log     *slog.Logger
 	store   recordStore
 	digests *digestCache
@@ -116,13 +120,11 @@ type Backend struct {
 	wg     sync.WaitGroup
 	sem    chan struct{}
 
-	mu          sync.Mutex
-	records     map[string]*jobRecord
-	fetching    map[string]bool
-	cleaning    map[string]bool
-	sending     map[string]bool
-	wantedRuns  bool
-	wantedNudge chan struct{}
+	mu       sync.Mutex
+	records  map[string]*jobRecord // by GridJobID
+	fetching map[string]bool
+	cleaning map[string]bool
+	sending  map[string]bool
 }
 
 var (
@@ -135,7 +137,7 @@ var (
 // the state directory. A job whose inputs may still be wanted has them
 // offered again.
 func New(cfg Config) (*Backend, error) {
-	if cfg.Client == nil && cfg.Unavailable == nil {
+	if len(cfg.Servers) == 0 && cfg.Unavailable == nil {
 		return nil, errors.New("gahp: no server client")
 	}
 	if cfg.StateDir == "" {
@@ -167,25 +169,44 @@ func New(cfg Config) (*Backend, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Backend{
-		cfg:         cfg,
-		c:           cfg.Client,
-		log:         cfg.Logger,
-		store:       recordStore{dir: cfg.StateDir},
-		digests:     &digestCache{path: filepath.Join(cfg.StateDir, "digests.json")},
-		ctx:         ctx,
-		cancel:      cancel,
-		sem:         make(chan struct{}, cfg.MaxTransfers),
-		fetching:    map[string]bool{},
-		cleaning:    map[string]bool{},
-		sending:     map[string]bool{},
-		wantedNudge: make(chan struct{}, 1),
+		cfg:      cfg,
+		byHost:   map[string]*server{},
+		log:      cfg.Logger,
+		store:    recordStore{dir: cfg.StateDir},
+		digests:  &digestCache{path: filepath.Join(cfg.StateDir, "digests.json")},
+		ctx:      ctx,
+		cancel:   cancel,
+		sem:      make(chan struct{}, cfg.MaxTransfers),
+		fetching: map[string]bool{},
+		cleaning: map[string]bool{},
+		sending:  map[string]bool{},
 	}
-	records, errs := b.store.loadAll(time.Now().Add(-cfg.KeepRecords))
+	for _, c := range cfg.Servers {
+		u, err := NormalizeServerURL(c.BaseURL)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("gahp: server: %w", err)
+		}
+		srv := &server{url: u, host: ServerHost(u), c: c, wantedNudge: make(chan struct{}, 1)}
+		if b.byHost[srv.host] != nil {
+			cancel()
+			return nil, fmt.Errorf("gahp: two servers have the host %s", srv.host)
+		}
+		b.byHost[srv.host] = srv
+		b.servers = append(b.servers, srv)
+	}
+	defaultHost := ""
+	if len(b.servers) > 0 {
+		defaultHost = b.servers[0].host
+	}
+	records, errs := b.store.loadAll(time.Now().Add(-cfg.KeepRecords), defaultHost)
 	for _, err := range errs {
 		b.log.Warn("reading the GAHP's state", "err", err)
 	}
 	b.records = records
-	b.startWanted()
+	for _, srv := range b.servers {
+		b.startWanted(srv)
+	}
 	return b, nil
 }
 
@@ -212,6 +233,69 @@ func (b *Backend) saveLocked(r *jobRecord) {
 	}
 }
 
+// ---- servers ----
+
+// jobRef is a job id resolved: the job's server, its cluster and key,
+// and the id its record is under.
+type jobRef struct {
+	srv          *server
+	cluster, key string
+	id           string
+}
+
+// route resolves a job id. An id from before ids named the server is
+// the first server's; an id naming a server not listed is refused.
+func (b *Backend) route(id string) (jobRef, error) {
+	host, cluster, key, ok := siteagent.ParseGridJobID(id)
+	if !ok {
+		return jobRef{}, blah.Errorf(2, "Malformed job id %q", id)
+	}
+	var srv *server
+	switch {
+	case len(b.servers) == 0:
+		return jobRef{}, fmt.Errorf("the site GAHP is not set up: %w", b.cfg.Unavailable)
+	case host == "":
+		srv = b.servers[0]
+	default:
+		if srv = b.byHost[host]; srv == nil {
+			return jobRef{}, fmt.Errorf("job %s is on the server %s, which is not one of this access point's site servers (SITE_GAHP_SERVERS)", id, host)
+		}
+	}
+	return jobRef{srv: srv, cluster: cluster, key: key, id: siteagent.GridJobID(srv.host, cluster, key)}, nil
+}
+
+// serverFor is the server a job's SiteServer names, the first when it
+// names none. A job may name only a listed server.
+func (b *Backend) serverFor(named string) (*server, error) {
+	if len(b.servers) == 0 {
+		return nil, submitError("The site GAHP is not set up: no servers")
+	}
+	if named == "" {
+		return b.servers[0], nil
+	}
+	if u, err := NormalizeServerURL(named); err == nil {
+		for _, srv := range b.servers {
+			if srv.url == u {
+				return srv, nil
+			}
+		}
+	}
+	urls := make([]string, len(b.servers))
+	for i, srv := range b.servers {
+		urls[i] = srv.url
+	}
+	return nil, submitError("SiteServer %q is not one of this access point's site servers (SITE_GAHP_SERVERS: %s)",
+		named, strings.Join(urls, ", "))
+}
+
+// client calls the server with host[:port] host, or is nil.
+func (b *Backend) client(host string) *siteagent.UserClient {
+	if srv := b.byHost[host]; srv != nil {
+		return srv.c
+	}
+	return nil
+}
+
 // ---- submit ----
 
 // Submit creates the remote job for the gridmanager's submit ad.
@@ -220,6 +304,10 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 		return "", submitError("The site GAHP is not set up: %v", b.cfg.Unavailable)
 	}
 	spec, err := Parse(ad)
+	if err != nil {
+		return "", err
+	}
+	srv, err := b.serverFor(spec.Server)
 	if err != nil {
 		return "", err
 	}
@@ -235,11 +323,11 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 	}
 
 	for attempt := 0; ; attempt++ {
-		gen, err := b.pickGeneration(ctx, spec.Cluster, hash)
+		gen, err := b.pickGeneration(ctx, srv, spec.Cluster, hash)
 		if err != nil {
-			return "", submitError("Reaching the HTCondor API server: %v", err)
+			return "", submitError("Reaching the HTCondor API server %s: %v", srv.url, err)
 		}
-		rec := newRecord(spec, hash, gen)
+		rec := newRecord(spec, srv.host, hash, gen)
 		b.mu.Lock()
 		if old := b.records[rec.id()]; old != nil && !old.Cancelled {
 			// The same job submitted again: keep what was done for it.
@@ -249,16 +337,16 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 		b.records[rec.id()] = rec
 		b.saveLocked(rec)
 		b.mu.Unlock()
-		b.startWanted()
+		b.startWanted(srv)
 
-		v, err := b.create(ctx, spec, rec.Key)
+		v, err := b.create(ctx, srv, spec, rec.Key)
 		if siteagent.StatusOf(err) == http.StatusConflict && attempt == 0 {
 			// The key names a live job with another description (an
 			// input changed while the gridmanager was away). It is
 			// not this job any more: cancel it and make a new one.
 			b.log.Warn("a remote job with this key has another description; replacing it", "job", rec.id())
 			b.markCancelled(rec.id())
-			_, _ = b.c.DeleteJob(ctx, spec.Cluster, rec.Key, 0)
+			_, _ = srv.c.DeleteJob(ctx, spec.Cluster, rec.Key, 0)
 			continue
 		}
 		if err != nil {
@@ -273,7 +361,7 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 				defer b.guard("cleanup of a refused job")
 				ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
 				defer cancel()
-				_, _ = b.c.DeleteJob(ctx, spec.Cluster, rec.Key, 0)
+				_, _ = srv.c.DeleteJob(ctx, spec.Cluster, rec.Key, 0)
 			}()
 			reason := v.Ad.HoldReason
 			if reason == "" {
@@ -286,9 +374,9 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 	}
 }
 
-func newRecord(spec *Spec, hash string, gen int) *jobRecord {
+func newRecord(spec *Spec, server, hash string, gen int) *jobRecord {
 	r := &jobRecord{
-		Cluster: spec.Cluster, Key: jobKey(hash, gen), SubmitHash: hash, Generation: gen,
+		Server: server, Cluster: spec.Cluster, Key: jobKey(hash, gen), SubmitHash: hash, Generation: gen,
 		Iwd: spec.Iwd, Executable: spec.Executable, Outputs: spec.Outputs, Remaps: spec.Remaps,
 		NewFiles:  spec.Description.Outputs.NewFiles,
 		ClusterID: spec.ClusterID, ProcID: spec.ProcID, HaveProcID: spec.HaveProcID,
@@ -342,11 +430,11 @@ func adoptable(state string) bool {
 // pickGeneration finds the generation of the remote job this submit
 // is: the newest one this GAHP knows of that is still alive, else the
 // next one that the server does not have.
-func (b *Backend) pickGeneration(ctx context.Context, cluster, hash string) (int, error) {
+func (b *Backend) pickGeneration(ctx context.Context, srv *server, cluster, hash string) (int, error) {
 	gen := 1
 	b.mu.Lock()
 	for _, r := range b.records {
-		if r.SubmitHash == hash && r.Cluster == cluster && r.Generation > gen {
+		if r.SubmitHash == hash && r.Server == srv.host && r.Cluster == cluster && r.Generation > gen {
 			gen = r.Generation
 		}
 	}
@@ -354,13 +442,13 @@ func (b *Backend) pickGeneration(ctx context.Context, cluster, hash string) (int
 	for ; gen <= maxGenerations; gen++ {
 		key := jobKey(hash, gen)
 		b.mu.Lock()
-		r := b.records[siteagent.JobID(cluster, key)]
+		r := b.records[siteagent.GridJobID(srv.host, cluster, key)]
 		cancelled := r != nil && r.Cancelled
 		b.mu.Unlock()
 		if cancelled {
 			continue
 		}
-		v, err := b.c.Job(ctx, cluster, key)
+		v, err := srv.c.Job(ctx, cluster, key)
 		switch {
 		case siteagent.StatusOf(err) == http.StatusNotFound:
 			return gen, nil
@@ -375,10 +463,10 @@ func (b *Backend) pickGeneration(ctx context.Context, cluster, hash string) (int
 
 // create creates the job and waits for the agent's verdict, retrying
 // a server that is briefly unavailable or asks to slow down.
-func (b *Backend) create(ctx context.Context, spec *Spec, key string) (*siteagent.JobView, error) {
+func (b *Backend) create(ctx context.Context, srv *server, spec *Spec, key string) (*siteagent.JobView, error) {
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
-		v, err := b.c.CreateJob(ctx, spec.Cluster, key, spec.Description, b.cfg.SubmitWait)
+		v, err := srv.c.CreateJob(ctx, spec.Cluster, key, spec.Description, b.cfg.SubmitWait)
 		if err == nil {
 			return v, nil
 		}
@@ -428,52 +516,54 @@ func (b *Backend) setAwaiting(id string, on bool) {
 
 // ---- inputs ----
 
-func (b *Backend) awaitingLocked() bool {
+// awaitingLocked says whether a job on server host may want inputs.
+func (b *Backend) awaitingLocked(host string) bool {
 	cutoff := time.Now().Add(-awaitingFor)
 	for _, r := range b.records {
-		if r.AwaitingInputs && !r.Cancelled && r.Created.After(cutoff) {
+		if r.Server == host && r.AwaitingInputs && !r.Cancelled && r.Created.After(cutoff) {
 			return true
 		}
 	}
 	return false
 }
 
-// startWanted starts the wanted loop if a job may want inputs, or
-// nudges the running one.
-func (b *Backend) startWanted() {
+// startWanted starts a server's wanted loop if a job there may want
+// inputs, or nudges the running one.
+func (b *Backend) startWanted(srv *server) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.wantedRuns {
+	if srv.wantedRuns {
 		select {
-		case b.wantedNudge <- struct{}{}:
+		case srv.wantedNudge <- struct{}{}:
 		default:
 		}
 		return
 	}
-	if !b.awaitingLocked() || b.ctx.Err() != nil {
+	if !b.awaitingLocked(srv.host) || b.ctx.Err() != nil {
 		return
 	}
-	b.wantedRuns = true
+	srv.wantedRuns = true
 	b.wg.Add(1)
-	go b.wantedLoop()
+	go b.wantedLoop(srv)
 }
 
-// wantedLoop polls transfers/wanted while any job may still want its
-// inputs, and sends each one asked for that its manifest lists.
-func (b *Backend) wantedLoop() {
+// wantedLoop polls a server's transfers/wanted while any job there may
+// still want its inputs, and sends each one asked for that its manifest
+// lists.
+func (b *Backend) wantedLoop(srv *server) {
 	defer b.wg.Done()
 	defer func() {
 		b.mu.Lock()
-		b.wantedRuns = false
+		srv.wantedRuns = false
 		b.mu.Unlock()
 	}()
 	defer b.guard("the transfers/wanted loop")
 	backoff := time.Second
 	for {
 		b.mu.Lock()
-		more := b.awaitingLocked()
+		more := b.awaitingLocked(srv.host)
 		if !more || b.ctx.Err() != nil {
-			b.wantedRuns = false
+			srv.wantedRuns = false
 			b.mu.Unlock()
 			return
 		}
@@ -481,29 +571,31 @@ func (b *Backend) wantedLoop() {
 		// The server answers within the wait; a connection that does
 		// not is given up on.
 		pctx, cancel := context.WithTimeout(b.ctx, b.cfg.WantedWait+time.Minute)
-		wanted, err := b.c.Wanted(pctx, b.cfg.WantedWait)
+		wanted, err := srv.c.Wanted(pctx, b.cfg.WantedWait)
 		cancel()
 		if err != nil {
 			if b.ctx.Err() != nil {
 				return
 			}
 			wait := max(siteagent.RetryAfterOf(err), backoff)
-			b.log.Warn("asking the server which inputs are wanted", "err", err, "retry_in", wait)
+			b.log.Warn("asking the server which inputs are wanted", "server", srv.url, "err", err, "retry_in", wait)
 			backoff = min(2*backoff, time.Minute)
 			select {
 			case <-b.ctx.Done():
 				return
 			case <-time.After(wait):
-			case <-b.wantedNudge:
+			case <-srv.wantedNudge:
 			}
 			continue
 		}
 		backoff = time.Second
 		for _, w := range wanted {
+			// Transfer ids are the server's own.
+			tid := srv.host + " " + w.Transfer
 			b.mu.Lock()
-			busy := b.sending[w.Transfer]
+			busy := b.sending[tid]
 			if !busy {
-				b.sending[w.Transfer] = true
+				b.sending[tid] = true
 			}
 			b.mu.Unlock()
 			if busy {
@@ -514,11 +606,11 @@ func (b *Backend) wantedLoop() {
 				defer b.wg.Done()
 				defer func() {
 					b.mu.Lock()
-					delete(b.sending, w.Transfer)
+					delete(b.sending, tid)
 					b.mu.Unlock()
 				}()
 				defer b.guard("sending an input")
-				b.sendInput(w)
+				b.sendInput(srv, w)
 			}()
 		}
 	}
@@ -528,13 +620,14 @@ func (b *Backend) wantedLoop() {
 // another of the user's GAHPs (another schedd) may have.
 var errNotOurs = errors.New("not a job this GAHP submitted")
 
-// InputPath is the local file to send for a wanted input, or why it
-// must not be sent: only a file in the job's own manifest, matching
-// it, inside the job's Iwd (or its executable).
-func (b *Backend) InputPath(w siteagent.WantedInput) (string, error) {
+// InputPath is the local file to send for an input the server with
+// host[:port] server wants, or why it must not be sent: only a file in
+// the manifest of the job on that server, matching it, inside the
+// job's Iwd (or its executable).
+func (b *Backend) InputPath(server string, w siteagent.WantedInput) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	r := b.records[siteagent.JobID(w.Cluster, w.Key)]
+	r := b.records[siteagent.GridJobID(server, w.Cluster, w.Key)]
 	switch {
 	case r == nil:
 		return "", errNotOurs
@@ -556,15 +649,16 @@ func (b *Backend) InputPath(w siteagent.WantedInput) (string, error) {
 	return in.Path, nil
 }
 
-// sendInput sends one wanted input, if the manifest allows it.
-func (b *Backend) sendInput(w siteagent.WantedInput) {
-	p, err := b.InputPath(w)
+// sendInput sends one input a server wants, if the manifest allows it.
+func (b *Backend) sendInput(srv *server, w siteagent.WantedInput) {
+	id := siteagent.GridJobID(srv.host, w.Cluster, w.Key)
+	p, err := b.InputPath(srv.host, w)
 	if errors.Is(err, errNotOurs) {
-		b.log.Debug("an input of another GAHP's job is wanted", "job", siteagent.JobID(w.Cluster, w.Key), "n", w.N)
+		b.log.Debug("an input of another GAHP's job is wanted", "job", id, "n", w.N)
 		return
 	}
 	if err != nil {
-		b.log.Warn("refused to send an input", "job", siteagent.JobID(w.Cluster, w.Key), "n", w.N, "name", w.Name, "why", err)
+		b.log.Warn("refused to send an input", "job", id, "n", w.N, "name", w.Name, "why", err)
 		return
 	}
 	select {
@@ -575,37 +669,37 @@ func (b *Backend) sendInput(w siteagent.WantedInput) {
 	}
 	f, err := os.Open(p) //nolint:gosec // checked against the job's manifest
 	if err != nil {
-		b.log.Warn("opening an input", "job", siteagent.JobID(w.Cluster, w.Key), "path", p, "err", err)
+		b.log.Warn("opening an input", "job", id, "path", p, "err", err)
 		return
 	}
 	defer func() { _ = f.Close() }()
 	if fi, err := f.Stat(); err != nil || fi.Size() != w.Size {
 		b.log.Warn("an input changed after the job was submitted; not sending it",
-			"job", siteagent.JobID(w.Cluster, w.Key), "path", p)
+			"job", id, "path", p)
 		return
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, 5*time.Minute+time.Duration(w.Size/(256<<10))*time.Second)
 	defer cancel()
-	if err := b.c.SendInput(ctx, w, f); err != nil {
+	if err := srv.c.SendInput(ctx, w, f); err != nil {
 		if b.ctx.Err() == nil {
-			b.log.Warn("sending an input", "job", siteagent.JobID(w.Cluster, w.Key), "path", p, "err", err)
+			b.log.Warn("sending an input", "job", id, "path", p, "err", err)
 		}
 		return
 	}
-	b.log.Debug("sent an input", "job", siteagent.JobID(w.Cluster, w.Key), "path", p, "bytes", w.Size)
+	b.log.Debug("sent an input", "job", id, "path", p, "bytes", w.Size)
 }
 
 // ---- status ----
 
 // Status reads one job.
 func (b *Backend) Status(ctx context.Context, id string) (*classad.ClassAd, error) {
-	cluster, key, ok := siteagent.ParseJobID(id)
-	if !ok {
-		return nil, blah.Errorf(2, "Malformed job id %q", id)
+	ref, err := b.route(id)
+	if err != nil {
+		return nil, err
 	}
-	v, err := b.c.Job(ctx, cluster, key)
+	v, err := ref.srv.c.Job(ctx, ref.cluster, ref.key)
 	if siteagent.StatusOf(err) == http.StatusNotFound {
-		if ad := b.finalAd(id); ad != nil {
+		if ad := b.finalAd(ref.id); ad != nil {
 			return ad, nil
 		}
 		return nil, fmt.Errorf("the server has no job %s", id)
@@ -613,31 +707,78 @@ func (b *Backend) Status(ctx context.Context, id string) (*classad.ClassAd, erro
 	if err != nil {
 		return nil, err
 	}
-	return b.statusAd(v), nil
+	return b.statusAd(ref.id, v), nil
 }
 
-// StatusMany reads many jobs in one call per thousand.
+// StatusMany reads many jobs in one call per server per thousand. The
+// jobs of a server that fails are left out, for Status to answer; the
+// error is returned only when every server failed.
 func (b *Backend) StatusMany(ctx context.Context, ids []string) (map[string]*classad.ClassAd, error) {
-	out := map[string]*classad.ClassAd{}
-	valid := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, _, ok := siteagent.ParseJobID(id); ok {
-			valid = append(valid, id)
-		}
+	type asked struct {
+		record string   // the record's id
+		ids    []string // the ids asked for
 	}
-	for chunk := range slices.Chunk(valid, siteagent.MaxBulkStatus) {
-		resp, err := b.c.JobsStatus(ctx, chunk)
+	type group struct {
+		serverIDs []string // the server's ids, in order
+		asked     map[string]*asked
+	}
+	groups := map[*server]*group{}
+	for _, id := range ids {
+		ref, err := b.route(id)
 		if err != nil {
-			return out, err
+			continue
 		}
-		for i := range resp.Jobs {
-			out[resp.Jobs[i].ID] = b.statusAd(&resp.Jobs[i])
+		g := groups[ref.srv]
+		if g == nil {
+			g = &group{asked: map[string]*asked{}}
+			groups[ref.srv] = g
 		}
-		for _, id := range resp.Missing {
-			if ad := b.finalAd(id); ad != nil {
-				out[id] = ad
+		sid := siteagent.JobID(ref.cluster, ref.key)
+		a := g.asked[sid]
+		if a == nil {
+			a = &asked{record: ref.id}
+			g.asked[sid] = a
+			g.serverIDs = append(g.serverIDs, sid)
+		}
+		a.ids = append(a.ids, id)
+	}
+	out := map[string]*classad.ClassAd{}
+	var failed error
+	answered := false
+	for _, srv := range b.servers {
+		g := groups[srv]
+		if g == nil {
+			continue
+		}
+		for chunk := range slices.Chunk(g.serverIDs, siteagent.MaxBulkStatus) {
+			resp, err := srv.c.JobsStatus(ctx, chunk)
+			if err != nil {
+				b.log.Warn("asking a server for its jobs' status", "server", srv.url, "err", err)
+				failed = err
+				break
+			}
+			answered = true
+			for i := range resp.Jobs {
+				if a := g.asked[resp.Jobs[i].ID]; a != nil {
+					ad := b.statusAd(a.record, &resp.Jobs[i])
+					for _, id := range a.ids {
+						out[id] = ad
+					}
+				}
+			}
+			for _, sid := range resp.Missing {
+				if a := g.asked[sid]; a != nil {
+					if ad := b.finalAd(a.record); ad != nil {
+						for _, id := range a.ids {
+							out[id] = ad
+						}
+					}
+				}
 			}
 		}
+	}
+	if failed != nil && !answered {
+		return out, failed
 	}
 	return out, nil
 }
@@ -651,12 +792,13 @@ func (b *Backend) finalAd(id string) *classad.ClassAd {
 	return nil
 }
 
-// statusAd is the status the gridmanager gets for a job, starting the
-// output fetch or the clean-up the job's state calls for.
-func (b *Backend) statusAd(v *siteagent.JobView) *classad.ClassAd {
+// statusAd is the status the gridmanager gets for the job whose record
+// is under id, starting the output fetch or the clean-up the job's
+// state calls for.
+func (b *Backend) statusAd(id string, v *siteagent.JobView) *classad.ClassAd {
 	ad := v.Ad
 	b.mu.Lock()
-	r := b.records[v.ID]
+	r := b.records[id]
 	if r != nil && r.AwaitingInputs && v.State != siteagent.JobCreated && v.State != siteagent.JobSubmitting {
 		r.AwaitingInputs = false
 		b.saveLocked(r)
@@ -905,7 +1047,11 @@ func (b *Backend) fetchOne(r *jobRecord, o siteagent.OutputFile, local string) e
 	// sending; after that, allow the file 256 KiB/s.
 	ctx, cancel := context.WithTimeout(b.ctx, 5*time.Minute+time.Duration(o.Size/(256<<10))*time.Second)
 	defer cancel()
-	body, _, err := b.c.FetchOutput(ctx, r.Cluster, r.Key, o.N)
+	c := b.client(r.Server)
+	if c == nil {
+		return fmt.Errorf("the server %s is not one of this access point's site servers (SITE_GAHP_SERVERS)", r.Server)
+	}
+	body, _, err := c.FetchOutput(ctx, r.Cluster, r.Key, o.N)
 	if err != nil {
 		return err
 	}
@@ -946,7 +1092,8 @@ func (b *Backend) fetchOne(r *jobRecord, o siteagent.OutputFile, local string) e
 // cleanupLocked asks the server once to remove a completed job's
 // directory on the cluster.
 func (b *Backend) cleanupLocked(r *jobRecord) {
-	if r.CleanupRequested || b.cleaning[r.id()] || b.ctx.Err() != nil {
+	c := b.client(r.Server)
+	if r.CleanupRequested || b.cleaning[r.id()] || c == nil || b.ctx.Err() != nil {
 		return
 	}
 	b.cleaning[r.id()] = true
@@ -956,7 +1103,7 @@ func (b *Backend) cleanupLocked(r *jobRecord) {
 		defer b.wg.Done()
 		defer b.guard("cleaning up a job")
 		ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
-		_, err := b.c.DeleteJob(ctx, cluster, key, 0)
+		_, err := c.DeleteJob(ctx, cluster, key, 0)
 		cancel()
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -977,36 +1124,36 @@ func (b *Backend) cleanupLocked(r *jobRecord) {
 // Cancel deletes the remote job: cancels it if it is active, and
 // removes its directory on the cluster.
 func (b *Backend) Cancel(ctx context.Context, id string) error {
-	cluster, key, ok := siteagent.ParseJobID(id)
-	if !ok {
-		return blah.Errorf(2, "Malformed job id %q", id)
+	ref, err := b.route(id)
+	if err != nil {
+		return err
 	}
-	b.markCancelled(id)
-	_, err := b.c.DeleteJob(ctx, cluster, key, b.cfg.CancelWait)
+	b.markCancelled(ref.id)
+	_, err = ref.srv.c.DeleteJob(ctx, ref.cluster, ref.key, b.cfg.CancelWait)
 	if err != nil && siteagent.StatusOf(err) != http.StatusNotFound {
 		return fmt.Errorf("cancelling %s: %w", id, err)
 	}
-	b.log.Info("cancelled", "job", id)
+	b.log.Info("cancelled", "job", ref.id)
 	return nil
 }
 
 // Hold holds the job in the batch system.
 func (b *Backend) Hold(ctx context.Context, id string) error {
-	return b.action(ctx, id, b.c.Hold)
+	return b.action(ctx, id, (*siteagent.UserClient).Hold)
 }
 
 // Resume releases it.
 func (b *Backend) Resume(ctx context.Context, id string) error {
-	return b.action(ctx, id, b.c.Release)
+	return b.action(ctx, id, (*siteagent.UserClient).Release)
 }
 
 func (b *Backend) action(ctx context.Context, id string,
-	do func(context.Context, string, string, time.Duration) (*siteagent.JobView, error)) error {
-	cluster, key, ok := siteagent.ParseJobID(id)
-	if !ok {
-		return blah.Errorf(2, "Malformed job id %q", id)
+	do func(*siteagent.UserClient, context.Context, string, string, time.Duration) (*siteagent.JobView, error)) error {
+	ref, err := b.route(id)
+	if err != nil {
+		return err
 	}
-	v, err := do(ctx, cluster, key, b.cfg.CancelWait)
+	v, err := do(ref.srv.c, ctx, ref.cluster, ref.key, b.cfg.CancelWait)
 	if err != nil {
 		return err
 	}
@@ -1016,14 +1163,19 @@ func (b *Backend) action(ctx context.Context, id string,
 	return nil
 }
 
-// Ping succeeds when the server answers this GAHP's credential. Every
-// cluster shares the one resource, so a cluster whose agent is away
-// does not fail it; its jobs say so.
+// Ping succeeds when a server answers this GAHP's credential. Every
+// server and cluster shares the one resource, so a server or a
+// cluster's agent that is away does not fail it; its jobs say so.
 func (b *Backend) Ping(ctx context.Context, _ string) error {
 	if b.cfg.Unavailable != nil {
 		// Let the submits fail, so the jobs are held with the reason.
 		return nil
 	}
-	_, err := b.c.JobsStatus(ctx, []string{})
+	var err error
+	for _, srv := range b.servers {
+		if _, err = srv.c.JobsStatus(ctx, []string{}); err == nil {
+			return nil
+		}
+	}
 	return err
 }

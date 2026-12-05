@@ -1155,6 +1155,11 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
+	if launch.Kind == annex.KindAgent {
+		// The glidein runs through this server, whichever site server
+		// the access point lists first.
+		launch.SiteServer = h.publicBaseURLFor(r)
+	}
 	launch.RequestID = "annex-" + strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatUint(uint64(rand.Uint32()), 36) //nolint:gosec // tells launches apart; not a secret
 	if target.def != nil {
 		launch.TapisTenant = target.view.Tapis.Tenant

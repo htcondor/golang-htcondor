@@ -419,6 +419,27 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 	}
 }
 
+// An agent glidein names this server's public base URL as its
+// SiteServer: HTTP_API_BASE_URL when set.
+func TestAnnexGlideinNamesThisServer(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, func(c *Config) { c.HTTPBaseURL = "https://ap.example.org/htc/" })
+	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath, AnnexLaunchRequest{
+		Cluster: "agent:anvil", Queue: "shared", Nodes: 1, Hours: 2, Cores: 64,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	resp := decodeAs[AnnexLaunchResponse](t, raw)
+	ads := submittedAds(t, f.schedd.SubmittedJobs())
+	if len(resp.JobIDs) != 1 || ads[resp.JobIDs[0]] == nil {
+		t.Fatalf("jobs %v, submitted %v", resp.JobIDs, ads)
+	}
+	if got := annexAdStr(ads[resp.JobIDs[0]], "remote_SiteServer"); got != "https://ap.example.org/htc" {
+		t.Fatalf("remote_SiteServer = %q", got)
+	}
+}
+
 // A launch on alice's own cluster is one grid job per node, submitted
 // as alice: batch site on anvil, its partition, account and walltime,
 // the cores and memory of the smaller node that has 64 cores, the marker, and the glidein's
@@ -457,7 +478,7 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 			t.Fatalf("no submitted job %s in %v", id, ads)
 		}
 		for name, want := range map[string]string{
-			"GridResource": "batch site", "remote_SiteCluster": "anvil", "BatchQueue": "shared",
+			"GridResource": "batch site", "remote_SiteCluster": "anvil", "remote_SiteServer": f.ts.URL, "BatchQueue": "shared",
 			"BatchProject": "xyz789", "SiteAnnexName": "anvil-alice", "SiteAnnexCluster": "agent:anvil",
 			"SiteAnnexKind": "agent", "TransferInput": "idtoken",
 		} {

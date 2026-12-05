@@ -54,21 +54,44 @@ func JobPath(cluster, key string) string {
 	return PathClusters + "/" + url.PathEscape(cluster) + "/jobs/" + url.PathEscape(key)
 }
 
-// JobID is the GAHP's id for a remote job: site/<cluster>/<key>.
+// JobID is the server's id for a remote job: site/<cluster>/<key>.
 func JobID(cluster, key string) string { return "site/" + cluster + "/" + key }
 
 // ParseJobID splits an id made by JobID.
 func ParseJobID(id string) (cluster, key string, ok bool) {
-	rest, found := strings.CutPrefix(id, "site/")
-	if !found {
+	parts := strings.Split(id, "/")
+	if len(parts) != 3 || parts[0] != "site" || !ValidClusterName(parts[1]) || !ValidJobKey(parts[2]) {
 		return "", "", false
 	}
-	cluster, key, found = strings.Cut(rest, "/")
-	if !found || !ValidClusterName(cluster) || !ValidJobKey(key) {
-		return "", "", false
-	}
-	return cluster, key, true
+	return parts[1], parts[2], true
 }
+
+// GridJobID is the GAHP's id for a remote job, which the gridmanager
+// keeps in GridJobId: site/<server>/<cluster>/<key>, server being the
+// API server's host[:port], lowercase.
+func GridJobID(server, cluster, key string) string {
+	return "site/" + server + "/" + cluster + "/" + key
+}
+
+// ParseGridJobID splits an id made by GridJobID. It also takes an id
+// made by JobID, of a job submitted before ids named the server, with
+// server empty.
+func ParseGridJobID(id string) (server, cluster, key string, ok bool) {
+	parts := strings.Split(id, "/")
+	switch {
+	case len(parts) == 3:
+		cluster, key, ok = ParseJobID(id)
+		return "", cluster, key, ok
+	case len(parts) != 4 || parts[0] != "site" || !ValidServerHost(parts[1]) ||
+		!ValidClusterName(parts[2]) || !ValidJobKey(parts[3]):
+		return "", "", "", false
+	}
+	return parts[1], parts[2], parts[3], true
+}
+
+// ValidServerHost reports whether host can be the server of a GridJobID:
+// a lowercase host[:port].
+func ValidServerHost(host string) bool { return serverHostPattern.MatchString(host) }
 
 // Limits on jobs. The server enforces them; clients keep within them.
 const (
@@ -98,9 +121,10 @@ const (
 )
 
 var (
-	jobKeyPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	sha256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	batchWordRegexp = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	jobKeyPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	serverHostPattern = regexp.MustCompile(`^[a-z0-9._\[\]:-]{1,300}$`)
+	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	batchWordRegexp   = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
 )
 
 // ValidJobKey reports whether key can name a remote job: 8 to 64
