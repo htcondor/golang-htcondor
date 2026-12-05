@@ -820,7 +820,7 @@ func (h *HTCondor) classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 		return hold(fmt.Sprintf("The cluster's HTCondor job ended (%s) without the job wrapper recording an exit status, "+
 			"so the job may not have started. Releasing the job submits it again.", state))
 	}
-	return hold("The cluster's HTCondor job left the queue, condor_history has no record of it, and the job wrapper " +
+	return hold("The cluster's HTCondor job left the queue, the schedd's history has no record of it, and the job wrapper " +
 		"recorded no exit status. Releasing the job submits it again.")
 }
 
