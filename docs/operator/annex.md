@@ -138,6 +138,14 @@ batch_runtime         = 21600
 queue 2
 ```
 
+A user's [customization](../user/annex.md#customizing-an-annex) of an
+annex adds its job attributes as more `+Name = value` lines, its batch
+options as `batch_extra_submit_args`, and its configuration as the
+input file `annex-config`, which `glidein.sh --config` writes into the
+execute point's configuration directory after its own. Customizations
+are kept in the application database (`annex_customizations`), one per
+user, cluster and annex name.
+
 Each node's slots carry `hpc_annex_request_id = "<SiteAnnexRequestId>.<ProcId>"`,
 from `--request-id`, so the server can tell which glideins have joined
 the pool. It reads the slots from the collector as the user.
