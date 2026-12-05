@@ -58,7 +58,8 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
       "agent": {"online": true, "host": "login03.anvil.rcac.purdue.edu"}
     }
   ],
-  "notes": ["TACC's clusters are offered to a browser session only: ..."],
+  "notes": [{"code": "tapis_needs_browser",
+             "text": "TACC's clusters are offered to a browser session only: ..."}],
   "limits": {"max_nodes": 32, "max_idle_minutes": 1440, "max_hours": 168,
              "max_token_lifetime_seconds": 604800}
 }

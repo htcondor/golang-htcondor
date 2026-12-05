@@ -252,7 +252,12 @@
             "type": "array",
             "description": "Why a kind of cluster is not listed",
             "items": {
-              "type": "string"
+              "type": "object",
+              "required": ["code", "text"],
+              "properties": {
+                "code": {"type": "string", "enum": ["site_agents_off", "tapis_needs_browser", "tapis_connector_unknown", "no_tapis_connector"], "description": "Stable, for a program to act on"},
+                "text": {"type": "string", "description": "For a person"}
+              }
             }
           },
           "limits": {

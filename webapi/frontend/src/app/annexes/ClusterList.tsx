@@ -1,6 +1,6 @@
 'use client';
 
-// The clusters a person can launch on, both kinds in one list, each with
+// The clusters a person can launch on (the list in the Clusters panel), both kinds in one list, each with
 // what is missing when it is not ready and the one thing to do about it.
 //
 // The server's not_ready text is written for API callers (it names the
@@ -18,7 +18,7 @@ import { CopyLine } from './CopyLine';
 
 const PILL = 'inline-flex rounded-full px-2 py-0.5 text-xs font-medium';
 
-export function ClustersSection({
+export function ClusterList({
   data,
   isLoading,
   error,
@@ -33,17 +33,7 @@ export function ClustersSection({
 }) {
   const clusters = data?.clusters ?? [];
   return (
-    <section className="space-y-3" aria-labelledby="clusters-heading">
-      <div>
-        <h2 id="clusters-heading" className="text-lg font-semibold text-gray-900">
-          Clusters
-        </h2>
-        <p className="mt-1 text-sm text-gray-500">
-          Clusters where you can start nodes: your own, through an agent on the login node,
-          and TACC&apos;s, through your TACC account.
-        </p>
-      </div>
-
+    <div className="space-y-3">
       {isLoading && <p className="text-sm text-gray-500">Loading…</p>}
       {error && (
         <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
@@ -65,17 +55,17 @@ export function ClustersSection({
         </ul>
       )}
 
-      {/* Why a kind of cluster is missing, when the server says. Not the
-          one that site agents are off: it names a setting, and means
-          nothing to someone who was never offered one. */}
+      {/* Why a kind of cluster is missing, when the server says. Not that
+          site agents are off: the text names a setting, and means nothing
+          to someone who was never offered one. */}
       {(data?.notes ?? [])
-        .filter((n) => !/site agents/i.test(n))
+        .filter((n) => n.code !== 'site_agents_off')
         .map((n) => (
-          <p key={n} className="text-xs text-gray-500">
-            {n}
+          <p key={n.code} className="text-xs text-gray-500">
+            {n.text}
           </p>
         ))}
-    </section>
+    </div>
   );
 }
 
@@ -254,7 +244,7 @@ function AgentAway({
         <>
           <CopyLine text={installCommand(installURL)} />
           <p className="text-xs text-gray-500">
-            Installing again prints a new code: approve it below as cluster{' '}
+            Installing again prints a new link: approve the agent there as cluster{' '}
             <code className="font-mono">{c.name}</code>.
           </p>
         </>
