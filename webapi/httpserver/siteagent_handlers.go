@@ -328,7 +328,7 @@ func siteAgentReport(request fosite.Requester) (siteagent.EnrollmentReport, bool
 
 // siteAgentApprovePath is the web UI page that approves a site agent's
 // code: it shows what the agent reported and asks for the cluster's name.
-const siteAgentApprovePath = "/annexes"
+const siteAgentApprovePath = "/annexes/approve"
 
 func isSiteAgentRequest(request fosite.Requester) bool {
 	return request != nil && request.GetClient() != nil && request.GetClient().GetID() == siteagent.ClientID
