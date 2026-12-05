@@ -49,6 +49,25 @@ var defaultProtectedAttrs = map[string]bool{
 	"NumShadowStarts":       true,
 }
 
+func init() {
+	// The tables are spelled as HTCondor spells the attributes; they are
+	// looked up by attrKey.
+	defaultImmutableAttrs = byAttrKey(defaultImmutableAttrs)
+	defaultProtectedAttrs = byAttrKey(defaultProtectedAttrs)
+}
+
+func byAttrKey(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[attrKey(k)] = v
+	}
+	return out
+}
+
+// attrKey is an attribute name as the immutable and protected tables
+// hold it.
+func attrKey(name string) string { return strings.ToLower(name) }
+
 // EditJobOptions contains options for editing jobs
 type EditJobOptions struct {
 	// AllowProtectedAttrs allows editing of protected attributes (requires superuser privileges)
@@ -65,13 +84,16 @@ func ValidateAttributeForEdit(attrName string, opts *EditJobOptions) error {
 		opts = &EditJobOptions{}
 	}
 
+	// Attribute names are case-insensitive, as ClassAds' are.
+	key := attrKey(attrName)
+
 	// Check if attribute is immutable
-	if defaultImmutableAttrs[attrName] {
+	if defaultImmutableAttrs[key] {
 		return fmt.Errorf("attribute %s is immutable and cannot be changed", attrName)
 	}
 
 	// Check if attribute is protected and we're not allowing protected changes
-	if !opts.AllowProtectedAttrs && defaultProtectedAttrs[attrName] {
+	if !opts.AllowProtectedAttrs && defaultProtectedAttrs[key] {
 		return fmt.Errorf("attribute %s is protected and can only be changed by queue superusers", attrName)
 	}
 
