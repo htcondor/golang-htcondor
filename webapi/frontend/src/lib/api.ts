@@ -3683,6 +3683,10 @@ export const api = {
     // The newest test job, or the one named. 404 when there is none.
     test: (jobID?: string): Promise<AnnexTestJob> =>
       fetchJSON(`${BASE}/annexes/test${jobID ? `?job=${encodeURIComponent(jobID)}` : ""}`),
+    // Looks up the TACC account on one of TACC's clusters: its $SCRATCH
+    // and allocations. A lookup already running is answered instead.
+    lookUpAccount: (body: AnnexAccountRequest): Promise<AnnexAccountLookup> =>
+      fetchJSON(`${BASE}/annexes/account`, { method: "POST", body: JSON.stringify(body) }),
   },
 
   // The caller's own clusters, served by site agents.
@@ -3787,12 +3791,16 @@ export interface AnnexCluster {
   default_queue?: string;
   accounts?: string[];
   default_account?: string;
+  // A TACC cluster's accounts with what the account lookup found.
+  allocations?: AnnexAllocation[];
   default_annex_name: string;
   agent?: {
     online: boolean;
     last_seen?: string;
     host?: string;
     probed_at?: string;
+    // What the agent found on the login node (slurm, htcondor, ...).
+    batch_system?: string;
   };
   tapis?: {
     connector: string;
@@ -3803,7 +3811,43 @@ export interface AnnexCluster {
     system?: string;
     token_stored?: boolean;
     token_expires_at?: string;
+    // From the newest account lookup that finished, and when.
+    scratch?: string;
+    account_checked_at?: string;
+    // The newest account lookup, finished or not.
+    account_lookup?: AnnexAccountLookup;
   };
+}
+
+export interface AnnexAllocation {
+  name: string;
+  // Service units left and the end date, as TACC reports them.
+  sus?: string;
+  expires?: string;
+}
+
+export interface AnnexAccountRequest {
+  cluster: string;
+  connector?: string;
+  scratch?: string;
+  tapis_system?: string;
+}
+
+export interface AnnexAccountLookup {
+  job_id: string;
+  cluster: string;
+  job_status: number;
+  running: boolean;
+  failed?: boolean;
+  // Finished, with its result still being read: ask again shortly.
+  pending?: boolean;
+  message: string;
+  submitted_at?: string;
+  finished_at?: string;
+  scratch?: string;
+  allocations?: AnnexAllocation[];
+  slurm_accounts?: string[];
+  existing?: boolean;
 }
 
 export interface AnnexLimits {
@@ -3837,6 +3881,9 @@ export interface AnnexLaunchRequest {
   annex_name?: string;
   require_target?: boolean;
   cores?: number;
+  // TACC only.
+  scratch?: string;
+  tapis_system?: string;
   gpus?: number;
   tarball_url?: string;
 }

@@ -412,6 +412,32 @@ func TestPoolDrainEndpoint(t *testing.T) {
 	}
 }
 
+// A refresh that fails before the request that started it is answered
+// is not that request's to report: it is served the last answer as it
+// was. The refresh runs inline here, so it has always failed by then.
+func TestPoolDrainEndpointRefreshFailingFirst(t *testing.T) {
+	f := twoOwnerScheddServer(t)
+	slots := mixedSlots()
+	jobs := &fakeDrainJobs{ads: []*classad.ClassAd{runningJob(t)}}
+	p, advance := testPoolDrain(t, slots, jobs, drainEstimator(t), "ap2001.chtc.wisc.edu")
+	f.s.poolDrainVal = p
+	if code, _ := f.drain(t, "", f.bearer(t, "bob")); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+
+	advance(poolDrainSoftAge + 5*time.Second)
+	slots.setErr(errors.New("collector unreachable"))
+	p.spawn = func(run func()) { run() }
+	code, body := f.drain(t, "", f.bearer(t, "alice"))
+	if code != http.StatusOK || body.Stale || body.Error != "" {
+		t.Errorf("starting the refresh: %d %+v", code, body.Response)
+	}
+	code, body = f.drain(t, "", f.bearer(t, "alice"))
+	if code != http.StatusOK || !body.Stale || body.Error == "" {
+		t.Errorf("after it failed: %d %+v", code, body.Response)
+	}
+}
+
 // No collector: nothing to describe.
 func TestPoolDrainEndpointNoCollector(t *testing.T) {
 	f := twoOwnerScheddServer(t)

@@ -209,12 +209,21 @@
           },
           "accounts": {
             "type": "array",
+            "description": "Allocations the batch system lists for you: from the agent on an agent cluster, from the newest account lookup on one of TACC's",
             "items": {
               "type": "string"
             }
           },
           "default_account": {
-            "type": "string"
+            "type": "string",
+            "description": "The agent's default account, or the only allocation an account lookup found"
+          },
+          "allocations": {
+            "type": "array",
+            "description": "A TACC cluster's accounts with the SUs left and the expiry, from the newest account lookup",
+            "items": {
+              "$ref": "#/components/schemas/AnnexAllocation"
+            }
           },
           "default_annex_name": {
             "type": "string",
@@ -236,6 +245,10 @@
               "probed_at": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "batch_system": {
+                "type": "string",
+                "description": "What the agent found on the login node (slurm, htcondor, ...); absent until it reports."
               }
             }
           },
@@ -266,6 +279,18 @@
               "token_expires_at": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "scratch": {
+                "type": "string",
+                "description": "Your $SCRATCH on the cluster, from the newest account lookup that finished"
+              },
+              "account_checked_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When that lookup finished"
+              },
+              "account_lookup": {
+                "$ref": "#/components/schemas/AnnexAccountLookup"
               }
             }
           }
@@ -364,6 +389,14 @@
           "tarball_url": {
             "type": "string",
             "description": "HTCondor tarball the glidein runs; default the current release"
+          },
+          "scratch": {
+            "type": "string",
+            "description": "TACC only: your $SCRATCH directory, to make your Tapis system with when Tapis cannot find it"
+          },
+          "tapis_system": {
+            "type": "string",
+            "description": "TACC only: the public Tapis system to copy; default the cluster's"
           }
         }
       },
@@ -527,6 +560,114 @@
           },
           "existing": {
             "type": "boolean"
+          }
+        }
+      },
+      "AnnexAllocation": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sus": {
+            "type": "string",
+            "description": "Service units left, as TACC reports them"
+          },
+          "expires": {
+            "type": "string",
+            "description": "When the allocation ends, as TACC reports it"
+          }
+        }
+      },
+      "AnnexAccountRequest": {
+        "type": "object",
+        "required": [
+          "cluster"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "One of TACC's clusters, as GET /annexes/clusters names it"
+          },
+          "connector": {
+            "type": "string",
+            "description": "The Tapis connector, when there are several"
+          },
+          "scratch": {
+            "type": "string",
+            "description": "Your $SCRATCH directory, to make your Tapis system with when Tapis cannot find it"
+          },
+          "tapis_system": {
+            "type": "string",
+            "description": "The public Tapis system to copy; default the cluster's"
+          }
+        }
+      },
+      "AnnexAccountLookup": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "cluster",
+          "job_status",
+          "running",
+          "message"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "job_status": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Set until it finished, was held or was removed"
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "It ended without what it looks up; message says why"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "It finished and its output is still being read; ask again shortly"
+          },
+          "message": {
+            "type": "string"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scratch": {
+            "type": "string",
+            "description": "Your $SCRATCH on the cluster"
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnexAllocation"
+            }
+          },
+          "slurm_accounts": {
+            "type": "array",
+            "description": "The names Slurm lists, when TACC's own list could not be read; TACC's batch system refuses them as spelled",
+            "items": {
+              "type": "string"
+            }
+          },
+          "existing": {
+            "type": "boolean",
+            "description": "A lookup already running was returned instead of a new one"
           }
         }
       },
@@ -3166,6 +3307,201 @@
         }
       }
     },
+    "/annexes/account": {
+      "get": {
+        "summary": "Follow an account lookup",
+        "operationId": "getAnnexAccountLookup",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Your newest account lookup on one of TACC's clusters, or on the one named, with its state and, once it finished, your $SCRATCH and allocations.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A TACC cluster's id, or its name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lookup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexAccountLookup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no account lookup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Look up your TACC account",
+        "operationId": "submitAnnexAccountLookup",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Stores your Tapis token in the credd, then submits, as you, a Tapis FORK job on a login node of the cluster that reports your $SCRATCH and allocations; it charges no allocation and makes your Tapis system there if you have none. A finished lookup stays in your queue until the next one replaces it, and GET /annexes/clusters lists what the newest finished one found. A lookup still waiting or running is returned instead (200, existing), and the request's scratch and tapis_system are then ignored; one waiting or running for more than 15 minutes is replaced. Browser session only, as for a TACC launch.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnexAccountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A lookup already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexAccountLookup"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexAccountLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one of TACC's clusters, or a $SCRATCH or Tapis system that is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You have no such cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Your TACC account is not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/annexes/{job}": {
       "delete": {
         "summary": "Remove or clear a glidein",
@@ -3173,7 +3509,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Removes one of your glideins or test jobs: a running glidein stops, and a finished one leaves the list.",
+        "description": "Removes one of your glideins, test jobs or account lookups: a running glidein stops, and a finished one leaves the list.",
         "security": [
           {
             "sessionCookie": []

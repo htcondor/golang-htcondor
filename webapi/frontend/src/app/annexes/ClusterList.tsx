@@ -15,6 +15,7 @@ import { api, ApiError, type AnnexCluster, type AnnexClusterList } from '@/lib/a
 import { clusterState, installCommand, lastSeenText, type ClusterState } from '@/lib/annexes';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { CopyLine } from './CopyLine';
+import { TaccAccount } from './TaccAccount';
 
 const PILL = 'inline-flex rounded-full px-2 py-0.5 text-xs font-medium';
 
@@ -89,6 +90,7 @@ function ClusterRow({ cluster: c, installURL, now }: { cluster: AnnexCluster; in
         <ClusterActions cluster={c} state={state} />
       </div>
       <Guidance cluster={c} state={state} installURL={installURL} />
+      {c.kind === 'tapis' && <TaccAccount cluster={c} now={now} />}
     </li>
   );
 }
@@ -116,7 +118,8 @@ function ClusterFacts({ cluster: c, now }: { cluster: AnnexCluster; now: number 
     );
   }
   if (c.queues.length > 0) facts.push(`${c.queues.length} ${c.queues.length === 1 ? 'queue' : 'queues'}`);
-  if (c.accounts && c.accounts.length > 0) facts.push(`allocations ${c.accounts.join(', ')}`);
+  // TACC's are listed with what the lookup found.
+  if (c.kind === 'agent' && c.accounts && c.accounts.length > 0) facts.push(`allocations ${c.accounts.join(', ')}`);
   if (c.arch) facts.push(c.arch);
   if (facts.length === 0) return null;
   return <div className="mt-1 text-xs text-gray-500">{facts.join(' · ')}</div>;
@@ -234,9 +237,12 @@ function AgentAway({
   return (
     <div className="mt-2 space-y-2 text-sm text-gray-700">
       <p>
-        {!lastSeen && 'The agent has not connected yet. '}
-        {away && 'Nodes you launch wait until the agent is back. '}
-        Start it again on {host ?? 'the login node'} with{' '}
+        {lastSeen ? (
+          <>{away && 'Nodes you launch wait until the agent is back. '}Start it again on </>
+        ) : (
+          'Waiting for the agent to connect. If it does not, start it on '
+        )}
+        {host ?? 'the login node'} with{' '}
         <code className="font-mono text-xs">htcondor-site-agent start</code>
         {installURL ? ', or install it again:' : '.'}
       </p>

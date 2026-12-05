@@ -248,6 +248,9 @@ func (r *siteRelay) receive(ctx context.Context, w http.ResponseWriter, t *siteT
 		return false, ctx.Err()
 	}
 	wrote, err = pipe(w, rc, s, t.size, t.sha256)
+	// A transfer is used once: gone before the sender hears, so a
+	// second send finds no transfer rather than this one still taken.
+	r.close(t)
 	s.done <- err
 	return wrote, err
 }

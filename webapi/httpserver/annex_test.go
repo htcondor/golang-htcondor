@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -950,11 +951,18 @@ func TestAnnexClusterArchIsTheComputeNodes(t *testing.T) {
 	}
 }
 
-// A running glidein says whether its node is in the pool, found by the
-// request id its slots carry; others say nothing.
+// A running glidein says whether its node joined, found by the request
+// id its slots carry in the collector it reports to -- the access
+// point's annex collector, not the pool's; others say nothing.
 func TestAnnexListSaysWhichNodesJoined(t *testing.T) {
 	t.Parallel()
 	f := newAnnexFixture(t, nil)
+	annexColl := fakeschedd.Start(t, f.keyFile, "test.domain")
+	var asked atomic.Value
+	f.s.annexCollector = func(pool string) *htcondor.Collector {
+		asked.Store(pool)
+		return htcondor.NewCollector(annexColl.Addr())
+	}
 	alice := f.session(t, "alice", "users")
 	status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Nodes: 3})
 	if status != http.StatusCreated {
@@ -976,7 +984,10 @@ func TestAnnexListSaysWhichNodesJoined(t *testing.T) {
 		}
 		return ad
 	}
+	// Proc 1's node, in the pool's collector only: not where it reports.
 	f.schedd.AddStartds(
+		slot(`IsAnnex = true; Machine = "a346.anvil"; hpc_annex_request_id = "` + annex.NodeRequestID(req, 1) + `"`))
+	annexColl.AddStartds(
 		// Proc 0's node: its partitionable slot and a dynamic one.
 		slot(`IsAnnex = true; Machine = "a345.anvil"; Name = "slot1@a345.anvil"; hpc_annex_request_id = "`+annex.NodeRequestID(req, 0)+`"`),
 		slot(`IsAnnex = true; Machine = "a345.anvil"; Name = "slot1_1@a345.anvil"; hpc_annex_request_id = "`+annex.NodeRequestID(req, 0)+`"`),
@@ -1001,6 +1012,9 @@ func TestAnnexListSaysWhichNodesJoined(t *testing.T) {
 	}
 	if g := got[ids[2]]; g.Joined != nil || g.Machine != "" {
 		t.Errorf("proc 2 is idle: joined %v on %q, want nothing said", g.Joined, g.Machine)
+	}
+	if pool, _ := asked.Load().(string); pool != "ap.example.org:9618?sock=ap_collector" {
+		t.Errorf("asked collector %q, want the schedd's annex collector", pool)
 	}
 }
 
