@@ -261,9 +261,24 @@ const (
 // then, and each links to the other. A request served an answer it did
 // not compute links to the computation that produced it.
 func (p *poolDrain) get(ctx context.Context) (*drainest.Response, error) {
+	served, err := p.serve(ctx)
+	return served.resp, err
+}
+
+// drainServed is an answer, and the computation failure that was the
+// latest when it was taken, read under the same lock: a refresh that
+// fails after the answer is taken is not this answer's to report.
+type drainServed struct {
+	resp     *drainest.Response
+	failedAt time.Time
+	failure  error
+}
+
+// serve is get, with the failure that goes with the answer.
+func (p *poolDrain) serve(ctx context.Context) (drainServed, error) {
 	ctx, span := startSpan(ctx, "pool_drain.get")
 	defer span.End()
-	outcome, resp, link, err := p.answer(ctx)
+	outcome, served, link, err := p.answer(ctx)
 	if span.IsRecording() {
 		span.SetAttributes(attribute.String("pool_drain.cache", outcome))
 		if link.IsValid() {
@@ -271,53 +286,58 @@ func (p *poolDrain) get(ctx context.Context) (*drainest.Response, error) {
 		}
 	}
 	tracing.SetError(span, err)
-	return resp, err
+	return served, err
 }
 
-// answer is get without its span: the outcome, the answer, and the
+// answer is serve without its span: the outcome, the answer, and the
 // computation to link to.
-func (p *poolDrain) answer(ctx context.Context) (string, *drainest.Response, trace.SpanContext, error) {
+func (p *poolDrain) answer(ctx context.Context) (string, drainServed, trace.SpanContext, error) {
 	p.mu.Lock()
 	if p.resp != nil && p.now().Sub(p.at) < poolDrainMaxAge {
-		resp, link := p.resp, p.respSpan
+		served, link := p.servedLocked(), p.respSpan
 		if p.inflight != nil || p.now().Sub(p.at) < poolDrainSoftAge || p.base().Err() != nil {
 			p.mu.Unlock()
-			return drainHit, resp, link, nil
+			return drainHit, served, link, nil
 		}
 		run, started := p.beginLocked(ctx, true)
 		p.mu.Unlock()
 		p.spawn(run)
-		return drainRefreshing, resp, started, nil
+		return drainRefreshing, served, started, nil
 	}
 	if ch := p.inflight; ch != nil {
 		p.mu.Unlock()
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			return drainWaited, nil, trace.SpanContext{}, ctx.Err()
+			return drainWaited, drainServed{}, trace.SpanContext{}, ctx.Err()
 		}
-		resp, link, err := p.result()
-		return drainWaited, resp, link, err
+		served, link, err := p.result()
+		return drainWaited, served, link, err
 	}
 	run, _ := p.beginLocked(ctx, false)
 	p.mu.Unlock()
 	run()
-	resp, _, err := p.result()
-	return drainComputed, resp, trace.SpanContext{}, err
+	served, _, err := p.result()
+	return drainComputed, served, trace.SpanContext{}, err
+}
+
+// servedLocked is the last answer and the latest failure. p.mu is held.
+func (p *poolDrain) servedLocked() drainServed {
+	return drainServed{resp: p.resp, failedAt: p.lastErrAt, failure: p.lastErr}
 }
 
 // result is the answer after a computation, and the span of the one that
 // produced it: the last good answer, else the error that left none.
-func (p *poolDrain) result() (*drainest.Response, trace.SpanContext, error) {
+func (p *poolDrain) result() (drainServed, trace.SpanContext, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.resp != nil {
-		return p.resp, p.respSpan, nil
+		return p.servedLocked(), p.respSpan, nil
 	}
 	if p.lastErr != nil {
-		return nil, trace.SpanContext{}, p.lastErr
+		return drainServed{}, trace.SpanContext{}, p.lastErr
 	}
-	return nil, trace.SpanContext{}, errors.New("the pool drain computation ended without an answer")
+	return drainServed{}, trace.SpanContext{}, errors.New("the pool drain computation ended without an answer")
 }
 
 // beginLocked marks a computation in flight and returns the function that
@@ -483,7 +503,7 @@ func (h *Handler) handlePoolDrainEstimates(w http.ResponseWriter, r *http.Reques
 	}
 
 	// The request's context bounds only how long this caller waits.
-	resp, err := pd.get(r.Context())
+	served, err := pd.serve(r.Context())
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			h.writeError(w, http.StatusGatewayTimeout, "Drain estimates did not finish in time; try again shortly")
@@ -495,15 +515,15 @@ func (h *Handler) handlePoolDrainEstimates(w http.ResponseWriter, r *http.Reques
 
 	var out *drainest.Response
 	if m := strings.TrimSpace(r.URL.Query().Get("machine")); m != "" {
-		out = resp.ForMachine(m)
+		out = served.resp.ForMachine(m)
 	} else {
-		out = resp.WithoutSlots()
+		out = served.resp.WithoutSlots()
 	}
 	now := pd.now()
 	out.AgeSeconds = max(0, now.Sub(out.GeneratedAt).Truncate(time.Second).Seconds())
-	if at, lastErr := pd.lastFailure(); lastErr != nil && at.After(out.GeneratedAt) {
+	if served.failure != nil && served.failedAt.After(out.GeneratedAt) {
 		out.Stale = true
-		out.Error = "The latest refresh failed; this answer is from the last one that worked: " + lastErr.Error()
+		out.Error = "The latest refresh failed; this answer is from the last one that worked: " + served.failure.Error()
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }

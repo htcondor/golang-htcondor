@@ -271,6 +271,7 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 		r.log.Warn("could not record the cluster name with the credentials", "error", err)
 	}
 	r.applySettings(sr.Settings)
+	r.jobs.sessionOpened()
 	if !siteagent.VersionAtLeast(ReportedVersion(), sr.Settings.MinAgentVersion) {
 		return true, classify(r.serveOutdated(ctx, sr))
 	}

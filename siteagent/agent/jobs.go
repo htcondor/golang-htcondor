@@ -141,6 +141,32 @@ type jobManager struct {
 	nudge chan struct{}
 	// workers counts tasks under way, so Run waits for them.
 	workers sync.WaitGroup
+
+	// sessionUp is closed, and replaced, each time the runner opens
+	// its session, so a send refused while the session had lapsed can
+	// wait for it to be back. sessionLapseWait bounds that wait.
+	sessionMu        sync.Mutex
+	sessionUp        chan struct{}
+	sessionLapseWait time.Duration
+}
+
+// sessionLapseWait is how long a send waits for a lapsed session to
+// be opened again: as long as the server waits for a sender.
+const sessionLapseWait = 2 * time.Minute
+
+// sessionOpened wakes the sends waiting for the session.
+func (m *jobManager) sessionOpened() {
+	m.sessionMu.Lock()
+	defer m.sessionMu.Unlock()
+	close(m.sessionUp)
+	m.sessionUp = make(chan struct{})
+}
+
+// nextSession is closed when the session is next opened.
+func (m *jobManager) nextSession() <-chan struct{} {
+	m.sessionMu.Lock()
+	defer m.sessionMu.Unlock()
+	return m.sessionUp
 }
 
 func newJobManager(log *slog.Logger, cl *siteagent.Client, sessionID string, runner Runner, limiter *Limiter,
@@ -156,6 +182,8 @@ func newJobManager(log *slog.Logger, cl *siteagent.Client, sessionID string, run
 		jobs:             map[string]*tracked{},
 		locks:            map[string]*keyLock{},
 		nudge:            make(chan struct{}, 1),
+		sessionUp:        make(chan struct{}),
+		sessionLapseWait: sessionLapseWait,
 	}
 }
 
@@ -568,11 +596,37 @@ func (m *jobManager) sendOutput(ctx context.Context, t siteagent.Task) siteagent
 		return failed("%v", err)
 	}
 	defer func() { _ = root.Close() }()
-	err = m.cl.SendOutput(ctx, m.sessionID, p, func() (io.ReadCloser, error) { return openOutput(root, p.Output) })
+	err = m.sendOutputOnce(ctx, p, root)
 	if err != nil {
 		return failed("sending output %q: %v", p.Output.Name, err)
 	}
 	return okResult(nil)
+}
+
+// sendOutputOnce sends the output. A 409 is this session not holding
+// the cluster for a moment -- its lease ran out before a renewal got
+// through -- and the runner opens it again under the same ID while the
+// server still waits for the file, so the send waits for that and goes
+// again, up to sessionLapseWait.
+func (m *jobManager) sendOutputOnce(ctx context.Context, p siteagent.JobSendOutputTask, root *os.Root) error {
+	deadline := time.NewTimer(m.sessionLapseWait)
+	defer deadline.Stop()
+	for {
+		up := m.nextSession()
+		err := m.cl.SendOutput(ctx, m.sessionID, p, func() (io.ReadCloser, error) { return openOutput(root, p.Output) })
+		if siteagent.StatusOf(err) != http.StatusConflict {
+			return err
+		}
+		m.log.Info("the session lapsed while sending an output; sending it again when the session is back",
+			"job", p.Key, "output", p.Output.Name)
+		select {
+		case <-up:
+		case <-deadline.C:
+			return err
+		case <-ctx.Done():
+			return err
+		}
+	}
 }
 
 // cleanup removes the job's directory and stops tracking it.

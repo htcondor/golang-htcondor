@@ -104,6 +104,12 @@ HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
 - The queues and their limits are those of the Tapis systems
   `stampede3-tapis` and `vista-tapis`, which Tapis enforces; the server
   holds launches to them.
+- A user's account lookup is a Tapis FORK job (`+remote_TapisJobType =
+  "FORK"`) marked `+SiteAnnexAccountLookup = true`, which prints the
+  user's `$SCRATCH` and allocations (from `taccinfo`, or Slurm's
+  `sacctmgr`). It is submitted and read as the user, and kept in the
+  user's queue once finished (`leave_in_queue = JobStatus == 4`) until
+  the user's next lookup replaces it. The server keeps no record of its own.
 - A TACC glidein has the whole node. It offers the node's NVIDIA GPUs
   (Vista's `gh` nodes have one), found by their device files. It does
   not offer Stampede3 `pvc`'s Intel GPUs.

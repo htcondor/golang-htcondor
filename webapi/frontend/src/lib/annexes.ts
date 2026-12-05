@@ -8,6 +8,7 @@
 // as it comes.
 
 import type {
+  AnnexAllocation,
   AnnexCluster,
   AnnexClusterList,
   AnnexGlidein,
@@ -24,6 +25,15 @@ import { timeAgo } from './usage';
 export const ANNEX_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 export const PROJECT_RE = /^[A-Za-z0-9._-]{0,64}$/;
 export const CLUSTER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+// annex.ValidScratch and annex.ValidTapisSystem.
+export const SCRATCH_RE = /^\/[A-Za-z0-9._/-]{1,255}$/;
+
+// validScratch is an absolute path of SCRATCH_RE's letters with no
+// empty, "." or ".." part.
+export function validScratch(p: string): boolean {
+  return SCRATCH_RE.test(p) && p.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
+export const TAPIS_SYSTEM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // annex.ValidTarballURL: an http(s) URL of characters the glidein's
 // arguments can carry.
 export const TARBALL_URL_RE = /^https?:\/\/[A-Za-z0-9._~:/?#@!&()*+,;=%-]+$/;
@@ -117,6 +127,47 @@ export function lastSeenText(lastSeen: string | undefined, now: number = Date.no
   return lastSeen ? `last seen ${timeAgo(lastSeen, now)}` : 'not seen yet';
 }
 
+// allocationLabel is an allocation as a choice reads: its name, and the
+// SUs left and its expiry when the lookup found them.
+export function allocationLabel(a: AnnexAllocation): string {
+  const facts: string[] = [];
+  if (a.sus) facts.push(`${a.sus} SUs`);
+  if (a.expires) facts.push(`expires ${a.expires}`);
+  return facts.length ? `${a.name} — ${facts.join(', ')}` : a.name;
+}
+
+// LOOKUP_STALE_MS is the server's annexAccountStale: a lookup waiting or
+// running longer than this is replaced by the next one asked for.
+export const LOOKUP_STALE_MS = 15 * 60 * 1000;
+
+// lookupStuck is a TACC account lookup still running past LOOKUP_STALE_MS.
+export function lookupStuck(c: AnnexCluster, now: number = Date.now()): boolean {
+  const l = c.tapis?.account_lookup;
+  if (!l?.running || !l.submitted_at) return false;
+  const at = Date.parse(l.submitted_at);
+  return !Number.isNaN(at) && now - at > LOOKUP_STALE_MS;
+}
+
+// lookupFollowing is whether the page waits on a TACC cluster's account
+// lookup: running and not stuck, or finished with its result still being
+// read.
+export function lookupFollowing(c: AnnexCluster, now: number = Date.now()): boolean {
+  const l = c.tapis?.account_lookup;
+  if (!l) return false;
+  return (l.running && !lookupStuck(c, now)) || !!l.pending;
+}
+
+// sentence ends text with a period, once.
+export function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+// mustChooseAllocation is a TACC cluster with several allocations: TACC
+// charges none of them unless one is named.
+export function mustChooseAllocation(c: AnnexCluster): boolean {
+  return c.kind === 'tapis' && !c.default_account && (c.accounts?.length ?? 0) > 1;
+}
+
 // installCommand is the line a person runs on a login node.
 export function installCommand(installURL: string): string {
   return `curl -fsSL ${installURL} | sh`;
@@ -140,6 +191,9 @@ export interface LaunchForm {
   // release's.
   tarballURL: string;
   requireTarget: boolean;
+  // TACC only: the $SCRATCH directory and the Tapis system to copy.
+  scratch: string;
+  tapisSystem: string;
 }
 
 export type LaunchField = Exclude<keyof LaunchForm, 'requireTarget'>;
@@ -199,6 +253,8 @@ export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
     annexName: c.default_annex_name,
     tarballURL: '',
     requireTarget: false,
+    scratch: '',
+    tapisSystem: '',
   };
 }
 
@@ -309,9 +365,23 @@ export function validateLaunch(
     project &&
     c.accounts &&
     c.accounts.length > 0 &&
+    c.kind === 'agent' &&
     !c.accounts.some((a) => a.toLowerCase() === project.toLowerCase())
   ) {
     errors.project = `${c.title} lists no allocation ${project} for you.`;
+  } else if (!project && mustChooseAllocation(c)) {
+    errors.project = 'Choose the allocation to charge.';
+  }
+
+  const scratch = form.scratch.trim().replace(/\/+$/, '');
+  const tapisSystem = form.tapisSystem.trim();
+  if (c.kind === 'tapis') {
+    if (scratch && !validScratch(scratch)) {
+      errors.scratch = '$SCRATCH directory: an absolute path of letters, digits, ".", "_", "-" and "/", with no "." or ".." part.';
+    }
+    if (tapisSystem && !TAPIS_SYSTEM_RE.test(tapisSystem)) {
+      errors.tapisSystem = 'Tapis system: letters, digits, ".", "_" or "-".';
+    }
   }
 
   const tarballURL = form.tarballURL.trim();
@@ -334,6 +404,8 @@ export function validateLaunch(
   if (project) request.project = project;
   if (tarballURL) request.tarball_url = tarballURL;
   if (form.requireTarget) request.require_target = true;
+  if (c.kind === 'tapis' && scratch) request.scratch = scratch;
+  if (c.kind === 'tapis' && tapisSystem) request.tapis_system = tapisSystem;
   return { errors, request };
 }
 
@@ -409,6 +481,10 @@ export function annexesChatContext({
         default:
           state = `not ready: ${s.reason}`;
       }
+      const allocations = c.allocations?.length
+        ? c.allocations.map(allocationLabel).join('; ')
+        : c.accounts?.join(', ');
+      const lookup = c.tapis?.account_lookup;
       const queues = c.queues
         .map((q) => {
           let gpus = '';
@@ -423,7 +499,10 @@ export function annexesChatContext({
       lines.push(
         `  - ${c.title} [${c.kind === 'agent' ? 'own cluster' : 'TACC'}, id ${c.id}${c.arch ? `, Arch ${c.arch}` : ''}]: ${state}.` +
           (queues ? ` Queues: ${queues}.` : '') +
-          (c.accounts?.length ? ` Allocations: ${c.accounts.join(', ')}.` : ''),
+          (allocations ? ` Allocations: ${allocations}.` : '') +
+          (c.tapis?.scratch ? ` $SCRATCH: ${c.tapis.scratch}.` : '') +
+          (lookup?.running ? ' Looking up the TACC account now.' : '') +
+          (lookup?.failed ? ` The last account lookup: ${lookup.message}.` : ''),
       );
     }
   }
