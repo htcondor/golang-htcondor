@@ -419,6 +419,14 @@
               "server",
               "site-app"
             ]
+          },
+          "joined": {
+            "type": "boolean",
+            "description": "Whether a running glidein's node is in the pool. Absent when not known: the glidein is not running, was launched before this was recorded, or the collector could not be read"
+          },
+          "machine": {
+            "type": "string",
+            "description": "The node's Machine in the pool, when joined"
           }
         }
       },

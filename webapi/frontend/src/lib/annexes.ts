@@ -360,7 +360,8 @@ export function annexesChatContext({
     for (const g of glideins.slice(0, 30)) {
       lines.push(
         `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +
-          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : ''),
+          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : '') +
+          (g.joined === undefined ? '' : g.joined ? ` Joined${g.machine ? ` as ${g.machine}` : ''}.` : ' Not joined yet.'),
       );
     }
   }

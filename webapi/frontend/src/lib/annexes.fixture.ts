@@ -111,6 +111,8 @@ export function annexGlideinsFixture(now: number): AnnexGlideinList {
         job_status: 2,
         message: 'Running on anvil',
         launcher: 'server',
+        joined: true,
+        machine: 'a345.anvil.rcac.purdue.edu',
       },
       {
         job_id: '1230.0',

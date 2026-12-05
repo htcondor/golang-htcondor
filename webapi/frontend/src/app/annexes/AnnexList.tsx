@@ -1,7 +1,8 @@
 'use client';
 
 // Your annexes: one row per node, newest first, with its state in the
-// server's words and, for a failed one, why. Remove asks first.
+// server's words, whether a running one has joined, and, for a failed
+// one, why. Remove asks first.
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, displayJobStatus, type AnnexGlidein } from '@/lib/api';
@@ -87,6 +88,7 @@ export function AnnexList({
                       {g.error && !g.message.includes(g.error) && (
                         <div className="mt-1 text-xs text-red-700">{g.error}</div>
                       )}
+                      {g.joined !== undefined && <div className="mt-1 text-xs">{joinedText(g)}</div>}
                     </td>
                     <td className="px-3 py-2 text-right">
                       <ConfirmButton
@@ -111,5 +113,14 @@ export function AnnexList({
         </p>
       )}
     </section>
+  );
+}
+
+function joinedText(g: AnnexGlidein) {
+  if (!g.joined) return <span className="text-gray-500">Not joined yet</span>;
+  return (
+    <span className="text-green-800">
+      Joined{g.machine ? <> as <span className="font-mono">{g.machine}</span></> : null}
+    </span>
   );
 }

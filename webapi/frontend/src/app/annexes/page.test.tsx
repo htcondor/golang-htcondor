@@ -256,6 +256,17 @@ describe('your annexes', () => {
     expect(within(failed).getByRole('button', { name: 'Clear node 1230.0' })).toBeInTheDocument();
   });
 
+  it('says whether a running node has joined', async () => {
+    const list = annexGlideinsFixture(NOW);
+    list.glideins.push({ ...list.glideins[0], job_id: '1234.1', joined: false, machine: undefined });
+    m.list.mockResolvedValue(list);
+    await renderPage();
+    expect(await screen.findByTestId('annex-1234.0')).toHaveTextContent('Joined as a345.anvil.rcac.purdue.edu');
+    expect(screen.getByTestId('annex-1234.1')).toHaveTextContent('Not joined yet');
+    expect(screen.getByTestId('annex-1230.0')).not.toHaveTextContent(/joined/i);
+    await waitFor(() => expect(chatPanelProps().pageContext).toContain('Joined as a345.anvil.rcac.purdue.edu.'));
+  });
+
   it('runs a test job on an annex and shows its output', async () => {
     m.startTest.mockResolvedValue({
       job_id: '1240.0',

@@ -72,6 +72,11 @@ const (
 	annexReadMax = 64 << 10
 	// annexListMax is the most glideins one listing returns.
 	annexListMax = 500
+	// annexPoolTimeout bounds a listing's look in the collector for
+	// the glideins' nodes.
+	annexPoolTimeout = 5 * time.Second
+	// annexJobRunning is JobStatus Running.
+	annexJobRunning = 2
 )
 
 // AnnexCluster is a cluster the caller can launch an annex on, of
@@ -202,6 +207,11 @@ type AnnexGlidein struct {
 	// Launcher is "server" for a glidein this server launched, and
 	// "site-app" for one the TACC Annex site app did.
 	Launcher string `json:"launcher"`
+	// Joined is whether a running glidein's node is in the pool, and
+	// Machine its name there. Absent when not known: the glidein is not
+	// running, predates this, or the collector could not be read.
+	Joined  *bool  `json:"joined,omitempty"`
+	Machine string `json:"machine,omitempty"`
 }
 
 // AnnexGlideinList answers GET /api/v1/annexes.
@@ -1124,7 +1134,7 @@ func (h *Handler) removeAnnexCluster(ctx context.Context, c *annexCaller, cluste
 var annexListProjection = []string{
 	"ClusterId", "ProcId", "JobStatus", "HoldReason", "HoldReasonCode", "QDate", "GridJobId", "ExitCode",
 	"BatchQueue", "Owner", "Err",
-	annex.Marker, annex.MarkerName, annex.MarkerCluster, annex.MarkerKind,
+	annex.Marker, annex.MarkerName, annex.MarkerCluster, annex.MarkerKind, annex.MarkerRequestID,
 	annex.TapisMarker, annex.TapisMarkerName, annex.TapisMarkerCluster,
 }
 
@@ -1184,8 +1194,14 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 	}
 	out := AnnexGlideinList{Glideins: make([]AnnexGlidein, 0, len(ads))}
 	reads := 0
+	// The running glideins whose nodes can be looked for in the pool,
+	// by the request id their slots carry.
+	byNode := map[string]int{}
 	for _, ad := range ads {
 		g, j := glideinOf(ad)
+		if req, _ := ad.EvaluateAttrString(annex.MarkerRequestID); req != "" && g.JobStatus == annexJobRunning {
+			byNode[annex.NodeRequestID(req, adIntOf(ad, "ProcId"))] = len(out.Glideins)
+		}
 		if j.Failed() && reads < annexStderrReads {
 			reads++
 			errFile, _ := ad.EvaluateAttrString("Err")
@@ -1204,6 +1220,13 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 		g.Message = annex.Status(j)
 		out.Glideins = append(out.Glideins, g)
 	}
+	if machines, ok := h.annexNodesInPool(c.ctx, byNode); ok {
+		for node, i := range byNode {
+			m, joined := machines[node]
+			out.Glideins[i].Joined = &joined
+			out.Glideins[i].Machine = m
+		}
+	}
 	slices.SortStableFunc(out.Glideins, func(a, b AnnexGlidein) int {
 		if a.SubmittedAt != nil && b.SubmittedAt != nil && !a.SubmittedAt.Equal(*b.SubmittedAt) {
 			return b.SubmittedAt.Compare(*a.SubmittedAt)
@@ -1211,6 +1234,42 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 		return strings.Compare(a.JobID, b.JobID)
 	})
 	h.writeJSON(w, http.StatusOK, out)
+}
+
+// annexNodesInPool reads from the collector, as the caller, which of
+// nodes (hpc_annex_request_id values) have slots in the pool, and the
+// machine of each. ok is false when it could not tell.
+func (h *Handler) annexNodesInPool(ctx context.Context, nodes map[string]int) (machines map[string]string, ok bool) {
+	if len(nodes) == 0 || h.collector == nil {
+		return nil, false
+	}
+	ids := make([]string, 0, len(nodes))
+	for id := range nodes {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	// Request ids are [A-Za-z0-9._-], so no list separator or quote.
+	constraint := "IsAnnex =?= true && stringListMember(hpc_annex_request_id, " + classadString(strings.Join(ids, ",")) + ")"
+	qctx, cancel := context.WithTimeout(ctx, annexPoolTimeout)
+	defer cancel()
+	ads, _, err := h.collector.QueryAdsWithOptions(qctx, "StartdAd", constraint, &htcondor.QueryOptions{
+		Limit: -1, Projection: []string{"hpc_annex_request_id", "Machine"},
+	})
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Reading annex nodes from the collector failed", "error", err)
+		return nil, false
+	}
+	machines = map[string]string{}
+	for _, ad := range ads {
+		id, _ := ad.EvaluateAttrString("hpc_annex_request_id")
+		if _, want := nodes[id]; !want {
+			continue
+		}
+		if m, _ := ad.EvaluateAttrString("Machine"); m != "" || machines[id] == "" {
+			machines[id] = m
+		}
+	}
+	return machines, true
 }
 
 func adIntOf(ad *classad.ClassAd, name string) int64 {

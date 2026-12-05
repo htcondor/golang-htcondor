@@ -46,6 +46,7 @@ test('annexes: clusters, then a launch whose nodes are listed', async ({ page })
     '/api/v1/connect/site:tacc',
   );
   await expect(page.getByTestId('annex-1230.0')).toContainText('Disk quota exceeded');
+  await expect(page.getByTestId('annex-1234.0')).toContainText('Joined as a345.anvil.rcac.purdue.edu');
   await expect(page.getByTestId('annex-test')).toContainText('Ran on a345.anvil.rcac.purdue.edu');
   await shoot(page, 'annexes');
 

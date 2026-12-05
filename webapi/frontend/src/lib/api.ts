@@ -3848,6 +3848,10 @@ export interface AnnexGlidein {
   error?: string;
   hold_reason?: string;
   launcher?: "server" | "site-app";
+  // Whether a running node is in the pool, and its name there. Absent
+  // when not known.
+  joined?: boolean;
+  machine?: string;
 }
 
 export interface AnnexGlideinList {
