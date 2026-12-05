@@ -157,6 +157,10 @@ Each glidein has its job id, annex, cluster, queue, `job_status` and a
 | Stopped: *reason* | the job is held; see [the site job holds](site-jobs.md#holds), or for TACC the reason Tapis gave |
 | Finished | the glidein exited normally |
 
+A running glidein also says whether its node has joined the pool:
+`joined` is true or false, and `machine` is the node's name once it
+has. It is absent for a glidein that is not running.
+
 Glideins launched from the TACC Annex site app are listed too
 (`launcher: "site-app"`).
 

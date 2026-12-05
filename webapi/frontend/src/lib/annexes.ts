@@ -24,6 +24,9 @@ import { timeAgo } from './usage';
 export const ANNEX_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 export const PROJECT_RE = /^[A-Za-z0-9._-]{0,64}$/;
 export const CLUSTER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+// annex.ValidTarballURL: an http(s) URL of characters the glidein's
+// arguments can carry.
+export const TARBALL_URL_RE = /^https?:\/\/[A-Za-z0-9._~:/?#@!&()*+,;=%-]+$/;
 // A device code as an agent prints it: letters and digits, perhaps with
 // a dash. The server's format is configurable, so this only keeps out
 // what cannot be one.
@@ -132,6 +135,9 @@ export interface LaunchForm {
   idleMinutes: string;
   project: string;
   annexName: string;
+  // An HTCondor tarball to run instead of the release's; "" for the
+  // release's.
+  tarballURL: string;
   requireTarget: boolean;
 }
 
@@ -178,6 +184,7 @@ export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
     idleMinutes: String(DEFAULT_IDLE_MINUTES),
     project: c.default_account ?? '',
     annexName: c.default_annex_name,
+    tarballURL: '',
     requireTarget: false,
   };
 }
@@ -278,6 +285,11 @@ export function validateLaunch(
     errors.project = `${c.title} lists no allocation ${project} for you.`;
   }
 
+  const tarballURL = form.tarballURL.trim();
+  if (tarballURL && !TARBALL_URL_RE.test(tarballURL)) {
+    errors.tarballURL = 'HTCondor tarball: an http:// or https:// URL, with no spaces or quotes.';
+  }
+
   if (Object.keys(errors).length > 0) return { errors };
   const request: AnnexLaunchRequest = {
     cluster: c.id,
@@ -290,6 +302,7 @@ export function validateLaunch(
   if (c.tapis?.connector) request.connector = c.tapis.connector;
   if (cores !== undefined) request.cores = cores;
   if (project) request.project = project;
+  if (tarballURL) request.tarball_url = tarballURL;
   if (form.requireTarget) request.require_target = true;
   return { errors, request };
 }
@@ -384,7 +397,8 @@ export function annexesChatContext({
     for (const g of glideins.slice(0, 30)) {
       lines.push(
         `  - job ${g.job_id}, annex ${g.annex_name} on ${g.title}${g.queue ? ` (${g.queue})` : ''}: ${g.message}` +
-          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : ''),
+          (g.error && !g.message.includes(g.error) ? ` Error: ${g.error}` : '') +
+          (g.joined === undefined ? '' : g.joined ? ` Joined${g.machine ? ` as ${g.machine}` : ''}.` : ' Not joined yet.'),
       );
     }
   }
