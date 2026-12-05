@@ -115,7 +115,7 @@ require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/gorilla/websocket v1.5.3
 	github.com/hashicorp/yamux v0.1.2
-	github.com/htcondor/cedar v0.7.19
+	github.com/htcondor/cedar v0.7.20-0.20261205221519-08d6742a50a8
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 	github.com/htcondor/golang-htcondor/siteagent v0.0.0-00010101000000-000000000000
 	github.com/modelcontextprotocol/go-sdk v1.8.0
