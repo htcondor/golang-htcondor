@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -304,5 +305,204 @@ func TestAnnexLaunchTapisOverrides(t *testing.T) {
 	status, raw = f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Scratch: "/scratch/alice"})
 	if status != http.StatusBadRequest || !strings.Contains(string(raw), "TACC") {
 		t.Errorf("an agent launch with a $SCRATCH: %d %s", status, raw)
+	}
+}
+
+func (f *annexFixture) submitLookup(t *testing.T, auth func(*http.Request), cluster string) AnnexAccountLookup {
+	t.Helper()
+	status, raw := f.do(t, auth, http.MethodPost, annexAccountPath, AnnexAccountRequest{Cluster: cluster})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	return decodeAs[AnnexAccountLookup](t, raw)
+}
+
+// setJob sets attributes of a queued job by its id.
+func (f *annexFixture) setJob(t *testing.T, jobID string, attrs map[string]string) {
+	t.Helper()
+	var cluster, proc int
+	if _, err := fmt.Sscanf(jobID, "%d.%d", &cluster, &proc); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range attrs {
+		if err := f.schedd.SetJobAttr(cluster, proc, name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Output written to fill the listing puts at most annex.AccountMax
+// allocations on it, and a message of a few names.
+func TestAnnexAccountLookupOutputIsBounded(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	var taccinfo, slurm strings.Builder
+	for i := 0; taccinfo.Len() < annexReadMax; i++ {
+		fmt.Fprintf(&taccinfo, "allocation=A%d|1|1\n", i)
+		fmt.Fprintf(&slurm, "allocation=account-with-a-long-name-%d||\n", i)
+	}
+	f.finishLookup(t, f.submitLookup(t, alice, "tapis:stampede3").JobID, 1_790_000_000, taccinfo.String())
+	f.finishLookup(t, f.submitLookup(t, alice, "tapis:vista").JobID, 1_790_000_000, slurm.String())
+	if c := f.tapisCluster(t, alice, "tapis:stampede3"); len(c.Allocations) != annex.AccountMax || len(c.Accounts) != annex.AccountMax {
+		t.Errorf("%d allocations and %d accounts listed", len(c.Allocations), len(c.Accounts))
+	}
+	v := f.tapisCluster(t, alice, "tapis:vista").Tapis.AccountLookup
+	if v == nil || len(v.SlurmAccounts) != annex.AccountMax || len(v.Message) > 1024 ||
+		!strings.Contains(v.Message, fmt.Sprintf("and %d more", annex.AccountMax-annexAccountMessageNames)) {
+		t.Errorf("the Slurm lookup: %+v", v)
+	}
+}
+
+// A finished lookup whose output cannot be read is not read again on
+// every listing.
+func TestAnnexAccountFailedReadIsNotRetriedAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	// Finished, with no output in its sandbox.
+	f.setJob(t, f.submitLookup(t, alice, "tapis:stampede3").JobID, map[string]string{"JobStatus": "4", "CompletionDate": "1790000000"})
+	for range 5 {
+		if l := f.tapisCluster(t, alice, "tapis:stampede3").Tapis.AccountLookup; l == nil || !l.Failed {
+			t.Fatalf("the unreadable lookup: %+v", l)
+		}
+	}
+	if n := len(f.schedd.Transfers()); n != 1 {
+		t.Errorf("5 listings read the same finished lookup %d times, want 1", n)
+	}
+}
+
+// blockedReader gives its text once release is closed.
+type blockedReader struct {
+	release <-chan struct{}
+	r       io.Reader
+}
+
+func (b *blockedReader) Read(p []byte) (int, error) {
+	<-b.release
+	return b.r.Read(p)
+}
+
+func (b *blockedReader) Close() error { return nil }
+
+// A read of a lookup's output that is slow does not hold up the
+// listing: the lookup is listed as pending, and the read, done once,
+// serves the next request.
+func TestAnnexAccountSlowReadDoesNotHoldTheListing(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	l := f.submitLookup(t, alice, "tapis:stampede3")
+	f.setJob(t, l.JobID, map[string]string{"JobStatus": "4", "CompletionDate": "1790000000"})
+	release := make(chan struct{})
+	var cluster, proc int
+	_, _ = fmt.Sscanf(l.JobID, "%d.%d", &cluster, &proc)
+	f.schedd.AddSandbox(cluster, proc, fakeschedd.SandboxFile{Name: annex.AccountOutputFile, Size: int64(len(taccinfoOutput)),
+		Open: func() io.ReadCloser { return &blockedReader{release, strings.NewReader(taccinfoOutput)} }})
+	setBudget := func(d time.Duration) {
+		f.s.annexAccounts.mu.Lock()
+		f.s.annexAccounts.budget = d
+		f.s.annexAccounts.mu.Unlock()
+	}
+
+	// The read cannot finish until release is closed, so this listing
+	// answered without it.
+	setBudget(time.Millisecond)
+	c := f.tapisCluster(t, alice, "tapis:stampede3")
+	if lk := c.Tapis.AccountLookup; lk == nil || !lk.Pending || lk.Failed || lk.Running || len(c.Accounts) != 0 {
+		t.Errorf("while its output is read: %+v %+v", lk, c.Accounts)
+	}
+
+	close(release)
+	setBudget(time.Minute)
+	status, raw := f.do(t, alice, http.MethodGet, annexAccountPath+"?cluster=tapis:stampede3", nil)
+	if got := decodeAs[AnnexAccountLookup](t, raw); status != http.StatusOK || got.Pending || len(got.Allocations) != 2 {
+		t.Errorf("once read: %d %s", status, raw)
+	}
+	if n := len(f.schedd.Transfers()); n != 1 {
+		t.Errorf("the output was read %d times, want 1", n)
+	}
+}
+
+// Requests sent at once submit one lookup; the others answer it.
+func TestAnnexAccountConcurrentRequestsSubmitOne(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	var wg sync.WaitGroup
+	statuses := make([]int, 5)
+	for i := range statuses {
+		wg.Go(func() {
+			statuses[i], _ = f.do(t, alice, http.MethodPost, annexAccountPath, AnnexAccountRequest{Cluster: "tapis:stampede3"})
+		})
+	}
+	wg.Wait()
+	slices.Sort(statuses)
+	if n := len(submittedAds(t, f.schedd.SubmittedJobs())); n != 1 ||
+		!slices.Equal(statuses, []int{http.StatusOK, http.StatusOK, http.StatusOK, http.StatusOK, http.StatusCreated}) {
+		t.Errorf("%d lookups submitted; statuses %v", n, statuses)
+	}
+}
+
+// The newest lookup is found among many.
+func TestAnnexAccountNewestOfManyLookups(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	// The fake schedd answers in this order; the newest is last.
+	for i := range 60 {
+		ad := fakeschedd.JobAd(500+i, 0, "alice", 4)
+		ad.InsertAttrBool(annex.AccountMarker, true)
+		ad.InsertAttrString(annex.MarkerCluster, "tapis:stampede3")
+		ad.InsertAttr("QDate", int64(1_790_000_000+i))
+		ad.InsertAttr("CompletionDate", int64(1_790_000_060+i))
+		f.schedd.AddJobs(ad)
+		out := "allocation=OLD000001|1|2027-01-01\n"
+		if i == 59 {
+			out = taccinfoOutput
+		}
+		f.schedd.AddSandbox(500+i, 0, fakeschedd.SandboxFile{Name: annex.AccountOutputFile, Size: int64(len(out)),
+			Open: func() io.ReadCloser { return io.NopCloser(strings.NewReader(out)) }})
+	}
+	c := f.tapisCluster(t, alice, "tapis:stampede3")
+	if lk := c.Tapis.AccountLookup; lk == nil || lk.JobID != "559.0" || !slices.Equal(c.Accounts, []string{"TG-ABC123456", "CDA24001"}) {
+		t.Errorf("listed %+v with %v, want 559.0's", lk, c.Accounts)
+	}
+}
+
+// GET follows the newest lookup of the cluster named, by id or name; a
+// lookup held for its input is still running.
+func TestAnnexAccountGetByClusterAndSpoolingHold(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	stampede := f.submitLookup(t, alice, "tapis:stampede3")
+	vista := f.submitLookup(t, alice, "tapis:vista")
+	for query, want := range map[string]string{
+		"?cluster=tapis:stampede3": stampede.JobID, "?cluster=stampede3": stampede.JobID,
+		"?cluster=vista": vista.JobID, "": vista.JobID,
+	} {
+		status, raw := f.do(t, alice, http.MethodGet, annexAccountPath+query, nil)
+		if got := decodeAs[AnnexAccountLookup](t, raw); status != http.StatusOK || got.JobID != want {
+			t.Errorf("GET %q: %d %s, want job %s", query, status, raw, want)
+		}
+	}
+	if status, raw := f.do(t, alice, http.MethodGet, annexAccountPath+"?cluster=tapis:frontera", nil); status != http.StatusNotFound {
+		t.Errorf("GET of a cluster with no lookup: %d %s", status, raw)
+	}
+
+	f.setJob(t, stampede.JobID, map[string]string{"JobStatus": "5", "HoldReasonCode": "16"})
+	if l := f.tapisCluster(t, alice, "tapis:stampede3").Tapis.AccountLookup; l == nil || !l.Running || l.Failed {
+		t.Errorf("held for its input: %+v", l)
+	}
+	status, raw := f.do(t, alice, http.MethodPost, annexAccountPath, AnnexAccountRequest{Cluster: "tapis:stampede3"})
+	if got := decodeAs[AnnexAccountLookup](t, raw); status != http.StatusOK || !got.Existing || got.JobID != stampede.JobID {
+		t.Errorf("a lookup while one is held for its input: %d %s", status, raw)
 	}
 }

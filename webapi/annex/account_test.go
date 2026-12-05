@@ -16,9 +16,11 @@ package annex
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 func accountLookup() AccountLookup {
@@ -142,6 +144,48 @@ func TestParseAccount(t *testing.T) {
 	} {
 		if got := ParseAccount(c.text); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// Output written to fill the listing keeps at most AccountMax of each,
+// and nothing it keeps holds on to the text it came from.
+func TestParseAccountIsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(strings.Repeat("x", 64<<10) + "\nscratch=/scratch/1/alice\n")
+	for i := 0; i < 2*AccountMax; i++ {
+		fmt.Fprintf(&b, "allocation=A%d|1|2027-01-01\nallocation=s%d||\n", i, i)
+	}
+	text := b.String()
+	got := ParseAccount(text)
+	if len(got.Allocations) != AccountMax || got.SlurmAccounts != nil {
+		t.Errorf("%d allocations and %d Slurm accounts kept", len(got.Allocations), len(got.SlurmAccounts))
+	}
+	slurm := ParseAccount(strings.ReplaceAll(text, "|1|2027-01-01", "||"))
+	if len(slurm.SlurmAccounts) != AccountMax {
+		t.Errorf("%d Slurm accounts kept, want %d", len(slurm.SlurmAccounts), AccountMax)
+	}
+	start := uintptr(unsafe.Pointer(unsafe.StringData(text)))
+	inText := func(s string) bool {
+		p := uintptr(unsafe.Pointer(unsafe.StringData(s)))
+		return p >= start && p < start+uintptr(len(text))
+	}
+	a := got.Allocations[0]
+	for _, s := range []string{got.Scratch, a.Name, a.SUs, a.Expires, slurm.SlurmAccounts[0]} {
+		if inText(s) {
+			t.Errorf("%q points into the lookup's output", s)
+		}
+	}
+}
+
+func TestValidScratch(t *testing.T) {
+	for p, want := range map[string]bool{
+		"": true, "/scratch/01234/alice": true, "/a": true,
+		"/": false, "//": false, "/scratch//alice": false, "/scratch/../etc": false, "/..": false, "/./x": false,
+		"scratch/alice": false, "/scratch/$(Owner)": false,
+	} {
+		if got := ValidScratch(p); got != want {
+			t.Errorf("ValidScratch(%q) = %v, want %v", p, got, want)
 		}
 	}
 }

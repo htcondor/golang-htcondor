@@ -551,6 +551,13 @@
       },
       "AnnexAccountLookup": {
         "type": "object",
+        "required": [
+          "job_id",
+          "cluster",
+          "job_status",
+          "running",
+          "message"
+        ],
         "properties": {
           "job_id": {
             "type": "string"
@@ -568,6 +575,10 @@
           "failed": {
             "type": "boolean",
             "description": "It ended without what it looks up; message says why"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "It finished and its output is still being read; ask again shortly"
           },
           "message": {
             "type": "string"
@@ -3328,7 +3339,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Stores your Tapis token in the credd, then submits, as you, a Tapis FORK job on a login node of the cluster that reports your $SCRATCH and allocations; it charges no allocation and makes your Tapis system there if you have none. A finished lookup stays in your queue until the next one replaces it, and GET /annexes/clusters lists what the newest finished one found. A lookup still waiting or running is returned instead (200, existing). Browser session only, as for a TACC launch.",
+        "description": "Stores your Tapis token in the credd, then submits, as you, a Tapis FORK job on a login node of the cluster that reports your $SCRATCH and allocations; it charges no allocation and makes your Tapis system there if you have none. A finished lookup stays in your queue until the next one replaces it, and GET /annexes/clusters lists what the newest finished one found. A lookup still waiting or running is returned instead (200, existing), and the request's scratch and tapis_system are then ignored; one waiting or running for more than 15 minutes is replaced. Browser session only, as for a TACC launch.",
         "security": [
           {
             "sessionCookie": []

@@ -154,9 +154,18 @@ for a launch. Like a TACC launch, it needs a signed-in browser session.
 
 A finished lookup stays in your queue, finished, until the next one
 replaces it: it is the record of what was found, and the cluster
-listing reads it. Removing it (`DELETE /api/v1/annexes/<job id>`)
-forgets what it found. A second `POST` while one is waiting or running
-answers that one (`existing: true`).
+listing reads it. A new lookup keeps the newest finished one until it
+finishes itself, and if it fails, the listing still shows what the
+finished one found. Removing a lookup
+(`DELETE /api/v1/annexes/<job id>`) takes it out of the listing, which
+then shows the next finished one, if any.
+
+A second `POST` while one is waiting or running answers that one
+(`existing: true`) and ignores the new request's `scratch` and
+`tapis_system`. A lookup still waiting or running after 15 minutes is
+replaced by the next `POST`. A lookup that finished moments ago may
+come back with `pending: true` while its output is read; ask again
+shortly. The listing keeps at most 32 allocations from one lookup.
 
 When TACC's own list of your allocations cannot be read, the lookup
 lists what Slurm has in `slurm_accounts`. Slurm spells them in

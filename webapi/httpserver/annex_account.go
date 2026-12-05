@@ -24,10 +24,13 @@ package httpserver
 // on this server: the listing finds the newest lookup of each cluster
 // with a query as the caller and reads its output from the sandbox,
 // also as the caller. A finished job's output does not change, so what
-// was read is kept in memory by job.
+// was read is kept in memory by job; a read that failed is not tried
+// again for a while. The listing waits a short time for reads, and a
+// read still going then finishes in the background for the next one.
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -50,6 +53,15 @@ const (
 	annexAccountStale = 15 * time.Minute
 	// annexAccountCacheMax is the most lookups' output kept in memory.
 	annexAccountCacheMax = 4096
+	// annexAccountRetry is how long a failed read of a lookup's output
+	// stands before it is tried again.
+	annexAccountRetry = 5 * time.Minute
+	// annexAccountReadBudget is how long a request waits for lookups'
+	// output to be read.
+	annexAccountReadBudget = 3 * time.Second
+	// annexAccountMessageNames is the most Slurm account names a message
+	// spells out.
+	annexAccountMessageNames = 8
 )
 
 // AnnexAccountRequest is POST /api/v1/annexes/account.
@@ -71,9 +83,11 @@ type AnnexAccountLookup struct {
 	Cluster   string `json:"cluster"`
 	JobStatus int64  `json:"job_status"`
 	// Running is set until it finished, was held or was removed; Failed
-	// when it ended without what it looks up.
+	// when it ended without what it looks up. Pending is a finished
+	// lookup whose output is still being read: ask again shortly.
 	Running     bool       `json:"running"`
 	Failed      bool       `json:"failed,omitempty"`
+	Pending     bool       `json:"pending,omitempty"`
 	Message     string     `json:"message"`
 	SubmittedAt *time.Time `json:"submitted_at,omitempty"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`
@@ -89,26 +103,92 @@ type AnnexAccountLookup struct {
 	Existing bool `json:"existing,omitempty"`
 }
 
-// annexAccountCache is lookups' parsed output, by owner, job and QDate.
+// annexAccountRead is one read of a lookup's output, by owner, job and
+// QDate. done is closed once acct or err is set.
+type annexAccountRead struct {
+	done chan struct{}
+	acct annex.Account
+	err  error
+	at   time.Time
+}
+
+// annexAccountCache is lookups' output: read once per job, a failure
+// kept for annexAccountRetry, and one read at a time per job.
 type annexAccountCache struct {
-	mu sync.Mutex
-	m  map[string]annex.Account
+	mu    sync.Mutex
+	reads map[string]*annexAccountRead
+	// budget, when set, replaces annexAccountReadBudget.
+	budget time.Duration
+	// locks serialize the lookups one owner submits on one cluster.
+	locks map[string]*annexAccountLock
 }
 
-func (a *annexAccountCache) get(key string) (annex.Account, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	v, ok := a.m[key]
-	return v, ok
+type annexAccountLock struct {
+	mu    sync.Mutex
+	users int
 }
 
-func (a *annexAccountCache) put(key string, v annex.Account) {
+// read is the read of key: the one kept or going, or a new one that read
+// starts in the background.
+func (a *annexAccountCache) read(key string, read func() (annex.Account, error)) *annexAccountRead {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.m == nil || len(a.m) >= annexAccountCacheMax {
-		a.m = map[string]annex.Account{}
+	if r := a.reads[key]; r != nil {
+		select {
+		case <-r.done:
+			if r.err == nil || time.Since(r.at) < annexAccountRetry {
+				return r
+			}
+		default:
+			return r
+		}
 	}
-	a.m[key] = v
+	if a.reads == nil || len(a.reads) >= annexAccountCacheMax {
+		a.reads = map[string]*annexAccountRead{}
+	}
+	r := &annexAccountRead{done: make(chan struct{})}
+	a.reads[key] = r
+	go func() {
+		acct, err := read()
+		a.mu.Lock()
+		r.acct, r.err, r.at = acct, err, time.Now()
+		a.mu.Unlock()
+		close(r.done)
+	}()
+	return r
+}
+
+func (a *annexAccountCache) readBudget() time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.budget > 0 {
+		return a.budget
+	}
+	return annexAccountReadBudget
+}
+
+// lock holds key's lock; the function it returns lets it go.
+func (a *annexAccountCache) lock(key string) func() {
+	a.mu.Lock()
+	if a.locks == nil {
+		a.locks = map[string]*annexAccountLock{}
+	}
+	l := a.locks[key]
+	if l == nil {
+		l = &annexAccountLock{}
+		a.locks[key] = l
+	}
+	l.users++
+	a.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.mu.Lock()
+		if l.users--; l.users == 0 {
+			delete(a.locks, key)
+		}
+		a.mu.Unlock()
+	}
 }
 
 var annexAccountProjection = []string{
@@ -122,8 +202,9 @@ func (h *Handler) annexAccountJobs(c *annexCaller) ([]*classad.ClassAd, error) {
 	if err != nil {
 		return nil, err
 	}
+	// All of them: the newest is found by sorting.
 	ads, _, err := h.scheddFor(c.ctx).QueryWithOptions(c.ctx, constraint, &htcondor.QueryOptions{
-		Projection: annexAccountProjection, Limit: 50,
+		Projection: annexAccountProjection, Limit: -1,
 	})
 	if err != nil {
 		return nil, err
@@ -170,9 +251,41 @@ func adTimeOf(ad *classad.ClassAd, name string) *time.Time {
 	return nil
 }
 
+// readLookups reads the output of the finished lookups among ads, at
+// once, and waits for them at most the read budget. A read not done by
+// then is left out, and goes on for the next request.
+func (h *Handler) readLookups(c *annexCaller, ads []*classad.ClassAd) map[string]*annexAccountRead {
+	out := map[string]*annexAccountRead{}
+	for _, ad := range ads {
+		if adIntOf(ad, "JobStatus") != 4 {
+			continue
+		}
+		key := c.owner + "/" + jobIDOf(ad) + "/" + strconv.FormatInt(adIntOf(ad, "QDate"), 10)
+		out[jobIDOf(ad)] = h.annexAccounts.read(key, func() (annex.Account, error) { return h.readAccountLookup(c, ad) })
+	}
+	deadline := time.NewTimer(h.annexAccounts.readBudget())
+	defer deadline.Stop()
+wait:
+	for _, r := range out {
+		select {
+		case <-r.done:
+		case <-deadline.C:
+			break wait
+		}
+	}
+	for id, r := range out {
+		select {
+		case <-r.done:
+		default:
+			delete(out, id)
+		}
+	}
+	return out
+}
+
 // accountLookupView is a lookup job's state, with what it found once it
-// finished.
-func (h *Handler) accountLookupView(c *annexCaller, ad *classad.ClassAd) AnnexAccountLookup {
+// finished: read is its output, nil when it is still being read.
+func accountLookupView(ad *classad.ClassAd, read *annexAccountRead) AnnexAccountLookup {
 	id := jobIDOf(ad)
 	cluster := lookupClusterOf(ad)
 	title := tapisTitleOf(cluster)
@@ -197,11 +310,15 @@ func (h *Handler) accountLookupView(c *annexCaller, ad *classad.ClassAd) AnnexAc
 		v.Failed, v.Message = true, annex.AccountHoldMessage(title, reason)
 		return v
 	}
-	acct, err := h.readAccountLookup(c, ad)
-	if err != nil {
-		v.Failed, v.Message = true, fmt.Sprintf("The lookup finished, but its output could not be read: %v", err)
+	if read == nil {
+		v.Pending, v.Message = true, "The lookup finished; its result is still being read"
 		return v
 	}
+	if read.err != nil {
+		v.Failed, v.Message = true, fmt.Sprintf("The lookup finished, but its output could not be read: %v", read.err)
+		return v
+	}
+	acct := read.acct
 	v.Scratch, v.Allocations, v.SlurmAccounts = acct.Scratch, acct.Allocations, acct.SlurmAccounts
 	switch {
 	case len(acct.Allocations) > 0:
@@ -211,20 +328,21 @@ func (h *Handler) accountLookupView(c *annexCaller, ad *classad.ClassAd) AnnexAc
 		}
 		v.Message = fmt.Sprintf("Found %d %s on %s", len(acct.Allocations), noun, title)
 	case len(acct.SlurmAccounts) > 0:
+		names := acct.SlurmAccounts
+		listed := strings.Join(names[:min(len(names), annexAccountMessageNames)], ", ")
+		if more := len(names) - annexAccountMessageNames; more > 0 {
+			listed += fmt.Sprintf(" and %d more", more)
+		}
 		v.Message = fmt.Sprintf("TACC's list of your allocations on %s could not be read; Slurm lists %s. "+
-			"Give the allocation as TACC spells it, such as TG-ABC123456", title, strings.Join(acct.SlurmAccounts, ", "))
+			"Give the allocation as TACC spells it, such as TG-ABC123456", title, listed)
 	default:
 		v.Message = "Found no allocations on " + title
 	}
 	return v
 }
 
-// readAccountLookup is a finished lookup's output, parsed.
+// readAccountLookup reads and parses a finished lookup's output.
 func (h *Handler) readAccountLookup(c *annexCaller, ad *classad.ClassAd) (annex.Account, error) {
-	key := c.owner + "/" + jobIDOf(ad) + "/" + strconv.FormatInt(adIntOf(ad, "QDate"), 10)
-	if v, ok := h.annexAccounts.get(key); ok {
-		return v, nil
-	}
 	out, _ := ad.EvaluateAttrString("Out")
 	if out == "" {
 		out = annex.AccountOutputFile
@@ -234,23 +352,42 @@ func (h *Handler) readAccountLookup(c *annexCaller, ad *classad.ClassAd) (annex.
 	if err != nil {
 		return annex.Account{}, err
 	}
-	text, err := h.readSandboxFile(c.ctx, jc, out, annexReadMax)
+	// It may outlive the request that started it.
+	text, err := h.readSandboxFile(context.WithoutCancel(c.ctx), jc, out, annexReadMax)
 	if err != nil {
 		return annex.Account{}, err
 	}
-	v := annex.ParseAccount(text)
-	h.annexAccounts.put(key, v)
-	return v, nil
+	return annex.ParseAccount(text), nil
+}
+
+// newestLookups are a cluster's newest lookup and the newest finished
+// one before it, either nil.
+func newestLookups(jobs []*classad.ClassAd, cluster string) (latest, prevDone *classad.ClassAd) {
+	for _, ad := range jobs {
+		if lookupClusterOf(ad) != cluster {
+			continue
+		}
+		if latest == nil {
+			latest = ad
+			continue
+		}
+		if adIntOf(ad, "JobStatus") == 4 {
+			return latest, ad
+		}
+	}
+	return latest, nil
 }
 
 // attachAccountLookups puts each connected TACC cluster's newest lookup,
 // and what the newest finished one found, on the listing.
 func (h *Handler) attachAccountLookups(c *annexCaller, targets []*annexTarget) {
-	want := false
+	var mine []*annexTarget
 	for _, t := range targets {
-		want = want || (t.def != nil && t.view.Tapis != nil && t.view.Tapis.Connected)
+		if t.def != nil && t.view.Tapis != nil && t.view.Tapis.Connected {
+			mine = append(mine, t)
+		}
 	}
-	if !want {
+	if len(mine) == 0 {
 		return
 	}
 	jobs, err := h.annexAccountJobs(c)
@@ -258,35 +395,38 @@ func (h *Handler) attachAccountLookups(c *annexCaller, targets []*annexTarget) {
 		h.logger.Warn(logging.DestinationHTTP, "Reading account lookups failed", "owner", c.owner, "error", err)
 		return
 	}
-	for _, t := range targets {
-		if t.def == nil || t.view.Tapis == nil || !t.view.Tapis.Connected {
+	type pair struct{ latest, prevDone *classad.ClassAd }
+	pairs := make([]pair, len(mine))
+	var ads []*classad.ClassAd
+	for i, t := range mine {
+		latest, prevDone := newestLookups(jobs, t.view.ID)
+		pairs[i] = pair{latest, prevDone}
+		for _, ad := range []*classad.ClassAd{latest, prevDone} {
+			if ad != nil {
+				ads = append(ads, ad)
+			}
+		}
+	}
+	reads := h.readLookups(c, ads)
+	for i, t := range mine {
+		p := pairs[i]
+		if p.latest == nil {
 			continue
 		}
-		var found *AnnexAccountLookup
-		for _, ad := range jobs {
-			if lookupClusterOf(ad) != t.view.ID {
-				continue
-			}
-			if t.view.Tapis.AccountLookup == nil {
-				v := h.accountLookupView(c, ad)
-				t.view.Tapis.AccountLookup = &v
-				if v.JobStatus == 4 && !v.Failed {
-					found = &v
-					break
-				}
-				continue
-			}
-			if adIntOf(ad, "JobStatus") == 4 {
-				if v := h.accountLookupView(c, ad); !v.Failed {
-					found = &v
-					break
+		v := accountLookupView(p.latest, reads[jobIDOf(p.latest)])
+		t.view.Tapis.AccountLookup = &v
+		found := &v
+		if v.JobStatus != 4 || v.Failed || v.Pending {
+			found = nil
+			if p.prevDone != nil {
+				if prev := accountLookupView(p.prevDone, reads[jobIDOf(p.prevDone)]); !prev.Failed && !prev.Pending {
+					found = &prev
 				}
 			}
 		}
-		if found == nil {
-			continue
+		if found != nil {
+			applyAccount(&t.view, found)
 		}
-		applyAccount(&t.view, found)
 	}
 }
 
@@ -320,7 +460,8 @@ func (h *Handler) handleAnnexAccount(w http.ResponseWriter, r *http.Request, c *
 	}
 	for _, ad := range jobs {
 		if cl := lookupClusterOf(ad); want == "" || cl == want || cl == annex.ClusterID(annex.KindTapis, want) {
-			h.writeJSON(w, http.StatusOK, h.accountLookupView(c, ad))
+			reads := h.readLookups(c, []*classad.ClassAd{ad})
+			h.writeJSON(w, http.StatusOK, accountLookupView(ad, reads[jobIDOf(ad)]))
 			return
 		}
 	}
@@ -362,6 +503,9 @@ func (h *Handler) submitAccountLookup(w http.ResponseWriter, r *http.Request, c 
 		return
 	}
 
+	// One at a time per cluster: a second request finds the first's job.
+	unlock := h.annexAccounts.lock(c.owner + "/" + target.view.ID)
+	defer unlock()
 	jobs, err := h.annexAccountJobs(c)
 	if err != nil {
 		h.writeError(w, http.StatusBadGateway, "Could not list your account lookups: "+err.Error())
@@ -376,7 +520,7 @@ func (h *Handler) submitAccountLookup(w http.ResponseWriter, r *http.Request, c 
 		}
 		switch {
 		case lookupRunning(ad) && now.Sub(time.Unix(adIntOf(ad, "QDate"), 0)) < annexAccountStale:
-			v := h.accountLookupView(c, ad)
+			v := accountLookupView(ad, nil)
 			v.Existing = true
 			h.writeJSON(w, http.StatusOK, v)
 			return
@@ -431,9 +575,10 @@ func tapisOverrides(scratch, system, from string) (string, string, *annexError) 
 	if t := strings.TrimRight(scratch, "/"); t != "" {
 		scratch = t
 	}
-	if scratch != "" && (!strings.HasPrefix(scratch, "/") || scratch == "/" || !annex.ValidScratch(scratch)) {
+	if scratch != "" && !annex.ValidScratch(scratch) {
 		return "", "", annexRefusal(http.StatusBadRequest,
-			"The $SCRATCH directory %q is not valid: an absolute path of letters, digits, '.', '_', '-' and '/'", scratch)
+			"The $SCRATCH directory %q is not valid: an absolute path of letters, digits, '.', '_', '-' and '/', "+
+				"with no empty, '.' or '..' part", scratch)
 	}
 	system = strings.TrimSpace(system)
 	if !annex.ValidTapisSystem(system) {

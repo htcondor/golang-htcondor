@@ -51,8 +51,25 @@ var (
 )
 
 // ValidScratch reports whether p can be given as the $SCRATCH directory
-// (empty is none).
-func ValidScratch(p string) bool { return p == "" || scratchPattern.MatchString(p) }
+// (empty is none): an absolute path with no empty, "." or ".." part.
+func ValidScratch(p string) bool {
+	if p == "" {
+		return true
+	}
+	if !scratchPattern.MatchString(p) {
+		return false
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// AccountMax is the most allocations, and the most Slurm accounts, a
+// lookup's output may list; the rest are ignored.
+const AccountMax = 32
 
 // ValidTapisSystem reports whether s can name the Tapis system to copy
 // (empty is the cluster's own).
@@ -138,8 +155,9 @@ type Account struct {
 }
 
 // ParseAccount reads a lookup job's output: scratch=<path> and
-// allocation=<name>|<SUs>|<expires>. Anything else, or a value of the
-// wrong shape, is ignored.
+// allocation=<name>|<SUs>|<expires>. Anything else, a value of the wrong
+// shape, and anything past AccountMax are ignored. What it keeps is
+// copied out of text.
 func ParseAccount(text string) Account {
 	var out Account
 	seen := map[string]bool{}
@@ -147,8 +165,8 @@ func ParseAccount(text string) Account {
 		line = strings.TrimRight(line, "\r")
 		if v, ok := strings.CutPrefix(line, "scratch="); ok {
 			s := strings.TrimRight(strings.TrimSpace(v), "/")
-			if s != "" && scratchPattern.MatchString(s) {
-				out.Scratch = s
+			if s != "" && ValidScratch(s) {
+				out.Scratch = strings.Clone(s)
 			}
 			continue
 		}
@@ -170,14 +188,17 @@ func ParseAccount(text string) Account {
 			if !allocationFactPattern.MatchString(s) {
 				return ""
 			}
-			return s
+			return strings.Clone(s)
 		}
-		a := Allocation{Name: name, SUs: fact(parts[1]), Expires: fact(parts[2])}
-		if a.SUs == "" && a.Expires == "" {
-			out.SlurmAccounts = append(out.SlurmAccounts, name)
-			continue
+		a := Allocation{Name: strings.Clone(name), SUs: fact(parts[1]), Expires: fact(parts[2])}
+		switch {
+		case a.SUs == "" && a.Expires == "":
+			if len(out.SlurmAccounts) < AccountMax {
+				out.SlurmAccounts = append(out.SlurmAccounts, a.Name)
+			}
+		case len(out.Allocations) < AccountMax:
+			out.Allocations = append(out.Allocations, a)
 		}
-		out.Allocations = append(out.Allocations, a)
 	}
 	if len(out.Allocations) > 0 {
 		out.SlurmAccounts = nil
