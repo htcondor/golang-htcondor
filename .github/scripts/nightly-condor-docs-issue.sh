@@ -55,7 +55,7 @@ trap 'rm -f "$body"' EXIT
 	echo "**The likely cause is an upstream path move.** \`make stage-condor-docs\`"
 	echo "copies named files (\`classad-attributes/job-classad-attributes.rst\`,"
 	echo "\`classad-attributes/machine-classad-attributes.rst\`,"
-	echo "\`man-pages/condor_submit.rst\`) and globs"
+	echo "\`man-pages/condor_submit.rst\`, and \`man-pages/htcondor-jdl.rst\` if present) and globs"
 	echo "\`admin-manual/configuration/*.rst\`. A renamed file fails the copy; a moved"
 	echo "directory empties the glob and fails the TestEmbedded_* assertions instead."
 	echo
