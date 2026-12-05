@@ -6,9 +6,9 @@
 // join this access point for their jobs only.
 //
 // Three panels: Clusters (each with what it lacks, then adding one of
-// your own), Launch, and Your annexes (then a test job on one). An
-// agent's code is approved on /annexes/approve, which comes back here
-// saying what happened.
+// your own), Launch, and Your annexes (then customizing one, and a test
+// job on one). An agent's code is approved on /annexes/approve, which
+// comes back here saying what happened.
 
 // Refreshing: the annex list every 30 s while the tab is visible (React
 // Query pauses it in the background), the clusters on focus, every 10 s
@@ -32,6 +32,7 @@ import { AddCluster } from './AddCluster';
 import { LaunchForm } from './LaunchForm';
 import { AnnexList } from './AnnexList';
 import { TestSection } from './TestSection';
+import { CustomizeSection } from './CustomizeSection';
 import { Panel } from './Panel';
 
 const LIST_MS = 30_000;
@@ -175,6 +176,7 @@ export default function AnnexesPage() {
           </Panel>
           <Panel id="annexes" title="Your annexes">
             <AnnexList glideins={list.data?.glideins} isLoading={list.isLoading} error={list.error} now={now} />
+            <CustomizeSection glideins={list.data?.glideins ?? []} />
             <TestSection glideins={list.data?.glideins ?? []} />
           </Panel>
         </>

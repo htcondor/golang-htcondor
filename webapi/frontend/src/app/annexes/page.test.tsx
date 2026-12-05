@@ -33,6 +33,8 @@ const m = vi.hoisted(() => ({
   lookUpAccount: vi.fn(),
   probe: vi.fn(),
   removeCluster: vi.fn(),
+  customization: vi.fn(),
+  saveCustomization: vi.fn(),
 }));
 
 vi.mock('@/lib/api', async () => {
@@ -51,6 +53,8 @@ vi.mock('@/lib/api', async () => {
         test: (id?: string) => m.test(id),
         startTest: (b: unknown) => m.startTest(b),
         lookUpAccount: (b: unknown) => m.lookUpAccount(b),
+        customization: (c: string, a: string) => m.customization(c, a),
+        saveCustomization: (c: string, a: string, b: unknown) => m.saveCustomization(c, a, b),
       },
       clusters: {
         probe: (n: string) => m.probe(n),
@@ -88,7 +92,17 @@ beforeEach(() => {
   m.clusters.mockResolvedValue(annexClustersFixture(NOW));
   m.list.mockResolvedValue(annexGlideinsFixture(NOW));
   m.test.mockRejectedValue(new ApiError(404, 'You have no annex test job'));
+  m.customization.mockImplementation((cluster: string, annex: string) =>
+    Promise.resolve({ cluster, annex_name: annex, job_attributes: {}, batch_args: '', execute_config: '' }),
+  );
 });
+
+// fieldError is a server refusal of one field of a customization.
+function fieldError(field: string, message: string): ApiError {
+  const err = new ApiError(400, message);
+  err.field = field;
+  return err;
+}
 
 describe('the clusters', () => {
   it('shows each state and what to do about it', async () => {
@@ -487,6 +501,156 @@ describe('launching', () => {
   });
 });
 
+describe('customizing at launch', () => {
+  const launched = {
+    cluster_id: 1252,
+    job_ids: ['1252.0'],
+    cluster: 'agent:anvil',
+    annex_name: 'anvil-e2e',
+    queue: 'shared',
+    nodes: 1,
+    hours: 4,
+    cores: 128,
+  };
+  async function form() {
+    await renderPage();
+    return screen.findByRole('form', { name: 'Launch an annex' });
+  }
+
+  it("fills Customize with what is saved for the annex, and sends nothing of it unchanged", async () => {
+    m.customization.mockImplementation((cluster: string, annex: string) =>
+      Promise.resolve({
+        cluster,
+        annex_name: annex,
+        job_attributes: annex === 'anvil-e2e' ? { ProjectName: '"PATh-Thing"' } : {},
+        batch_args: annex === 'anvil-e2e' ? '--qos=high' : '',
+        execute_config: annex === 'anvil-e2e' ? 'A = 1\n' : '',
+        updated_at: annex === 'anvil-e2e' ? '2026-12-01T00:00:00Z' : undefined,
+      }),
+    );
+    m.launch.mockResolvedValue({ ...launched, customize: { job_attributes: { ProjectName: '"PATh-Thing"' }, batch_args: '--qos=high' } });
+    const f = await form();
+    await waitFor(() => expect(within(f).getByLabelText('Glidein job attributes')).toHaveValue('ProjectName = "PATh-Thing"'));
+    expect(m.customization).toHaveBeenCalledWith('agent:anvil', 'anvil-e2e');
+    expect(within(f).getByLabelText('Extra sbatch options')).toHaveValue('--qos=high');
+    expect(within(f).getByLabelText('Execute-point configuration')).toHaveValue('A = 1');
+    expect(f).toHaveTextContent('Customize (saved for anvil-e2e: 1 job attribute, extra batch options, execute-point configuration)');
+
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText(/With this annex's customization: 1 job attribute, extra batch options/)).toBeInTheDocument();
+    expect(m.launch.mock.calls[0][0]).not.toHaveProperty('customize');
+
+    // Another annex name has its own, here none.
+    fireEvent.change(within(f).getByLabelText('Annex name'), { target: { value: 'other' } });
+    await waitFor(() => expect(within(f).getByLabelText('Glidein job attributes')).toHaveValue(''));
+    expect(m.customization).toHaveBeenCalledWith('agent:anvil', 'other');
+  });
+
+  it('sends a changed customization whole, checked first', async () => {
+    m.launch.mockResolvedValue(launched);
+    const f = await form();
+    const attrs = within(f).getByLabelText('Glidein job attributes');
+    fireEvent.change(attrs, { target: { value: 'ProjectName "x"' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText('Line 1: write it as Name = value.')).toBeInTheDocument();
+    expect(attrs).toHaveAttribute('aria-invalid', 'true');
+    expect(m.launch).not.toHaveBeenCalled();
+
+    fireEvent.change(attrs, { target: { value: 'ProjectName = "PATh-Thing"\n\n# a note\nWeight = 2' } });
+    fireEvent.change(within(f).getByLabelText('Extra sbatch options'), { target: { value: ' --qos=high ' } });
+    fireEvent.change(within(f).getByLabelText('Execute-point configuration'), { target: { value: 'A = 1' } });
+    expect(f).toHaveTextContent('Customize (changed; saved for this annex when you launch)');
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0].customize).toEqual({
+      job_attributes: { ProjectName: '"PATh-Thing"', Weight: '2' },
+      batch_args: '--qos=high',
+      execute_config: 'A = 1',
+    });
+  });
+
+  it("shows the server's refusal at the field it names", async () => {
+    m.launch.mockRejectedValueOnce(fieldError('batch_args', 'Extra batch options: --partition is not allowed: set the queue with the launch\'s queue'));
+    const f = await form();
+    const batch = within(f).getByLabelText('Extra sbatch options');
+    fireEvent.change(batch, { target: { value: '--partition=debug' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    const msg = await within(f).findByText(/--partition is not allowed/);
+    expect(msg).toHaveAttribute('role', 'alert');
+    expect(msg.closest('label')).toContainElement(batch);
+    expect(batch).toHaveAttribute('aria-invalid', 'true');
+    // Changing the field clears it.
+    fireEvent.change(batch, { target: { value: '--qos=high' } });
+    expect(within(f).queryByText(/--partition is not allowed/)).not.toBeInTheDocument();
+  });
+
+  it("offers no sbatch options on TACC's clusters", async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[3] = { ...list.clusters[3], ready: true, not_ready: undefined, tapis: { ...list.clusters[3].tapis!, connected: true } };
+    m.clusters.mockResolvedValue(list);
+    const f = await form();
+    expect(within(f).getByLabelText('Extra sbatch options')).toBeInTheDocument();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:vista' } });
+    expect(within(f).queryByLabelText('Extra sbatch options')).not.toBeInTheDocument();
+    expect(within(f).getByLabelText('Execute-point configuration')).toBeInTheDocument();
+  });
+});
+
+describe('customizing an annex', () => {
+  it('loads what is saved, saves the change, and says how many queued nodes took it', async () => {
+    m.customization.mockResolvedValue({
+      cluster: 'agent:anvil',
+      annex_name: 'anvil-e2e',
+      job_attributes: { ProjectName: '"Old"' },
+      batch_args: '',
+      execute_config: '',
+      updated_at: '2026-12-01T00:00:00Z',
+    });
+    m.saveCustomization.mockResolvedValue({
+      cluster: 'agent:anvil',
+      annex_name: 'anvil-e2e',
+      job_attributes: { ProjectName: '"PATh-Thing"' },
+      batch_args: '',
+      execute_config: '',
+      updated_at: '2026-12-05T00:00:00Z',
+      queued_updated: 2,
+      note: 'Nodes already running keep what they started with.',
+    });
+    await renderPage();
+    const section = await screen.findByRole('region', { name: 'Customize an annex' });
+    const row = await within(section).findByTestId('customize-anvil-e2e');
+    fireEvent.click(within(row).getByRole('button', { name: 'Customize annex anvil-e2e' }));
+    const editor = within(row).getByRole('form', { name: 'Customize annex anvil-e2e' });
+    const attrs = within(editor).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(attrs).toHaveValue('ProjectName = "Old"'));
+    expect(m.customization).toHaveBeenCalledWith('agent:anvil', 'anvil-e2e');
+
+    fireEvent.change(attrs, { target: { value: 'ProjectName = "PATh-Thing"' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
+    expect(await within(editor).findByRole('status')).toHaveTextContent('Saved; 2 queued nodes updated.');
+    expect(m.saveCustomization).toHaveBeenCalledWith('agent:anvil', 'anvil-e2e', {
+      job_attributes: { ProjectName: '"PATh-Thing"' },
+      batch_args: '',
+      execute_config: '',
+    });
+  });
+
+  it("shows the server's refusal at the field it names", async () => {
+    m.saveCustomization.mockRejectedValue(fieldError('job_attributes', 'TargetAnnexName cannot be set on glidein jobs: the server sets it on every glidein job'));
+    await renderPage();
+    const row = await screen.findByTestId('customize-anvil-e2e');
+    fireEvent.click(within(row).getByRole('button', { name: 'Customize annex anvil-e2e' }));
+    const editor = within(row).getByRole('form', { name: 'Customize annex anvil-e2e' });
+    const attrs = within(editor).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(m.customization).toHaveBeenCalled());
+    fireEvent.change(attrs, { target: { value: 'TargetAnnexName = "x"' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
+    const msg = await within(editor).findByText(/TargetAnnexName cannot be set/);
+    expect(msg.closest('label')).toContainElement(attrs);
+    expect(within(editor).queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
 describe('your annexes', () => {
   it('shows a failed node with its error, and removes only after confirming', async () => {
     m.remove.mockResolvedValue(undefined);
@@ -566,5 +730,6 @@ describe('the layout', () => {
     expect(panels).toEqual(['Clusters', 'Launch', 'Your annexes']);
     const annexesPanel = screen.getByRole('region', { name: 'Your annexes' });
     expect(within(annexesPanel).getByRole('heading', { level: 3, name: 'Test an annex' })).toBeInTheDocument();
+    expect(within(annexesPanel).getByRole('heading', { level: 3, name: 'Customize an annex' })).toBeInTheDocument();
   });
 });
