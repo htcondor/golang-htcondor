@@ -103,6 +103,10 @@
           "available": {
             "type": "string"
           },
+          "arch": {
+            "type": "string",
+            "description": "HTCondor's Arch of the queue's nodes, when they share one and it is known"
+          },
           "nodes": {
             "type": "array",
             "description": "Kinds of node",
@@ -157,7 +161,7 @@
           },
           "arch": {
             "type": "string",
-            "description": "HTCondor's Arch of the nodes; for an agent cluster, its login node's"
+            "description": "HTCondor's Arch of the nodes. For an agent cluster, the compute nodes' when every partition's share one; absent when they differ; the login node's when the agent has not reported them"
           },
           "ready": {
             "type": "boolean"

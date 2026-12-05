@@ -3757,6 +3757,8 @@ export interface AnnexQueue {
   default?: boolean;
   // The partition's state as the batch system reports it ("up").
   available?: string;
+  // HTCondor's Arch of the queue's nodes, when they share one.
+  arch?: string;
   nodes?: AnnexNodeKind[];
 }
 

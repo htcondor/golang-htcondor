@@ -88,7 +88,9 @@ type AnnexCluster struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	// Arch is HTCondor's Arch of the cluster's nodes, when known. For an
-	// agent cluster it is the login node's, which the agent reports.
+	// agent cluster it is the compute nodes' when every partition's
+	// share one, none when they differ, and the login node's until the
+	// agent reports them (applyComputeArch).
 	Arch string `json:"arch,omitempty"`
 	// Ready is whether a launch can go ahead now; NotReady says why not.
 	Ready    bool   `json:"ready"`
@@ -426,9 +428,49 @@ type annexSlurmNodes struct {
 	Gres     string `json:"gres"`
 }
 
+// annexArchProbe is batch.slurm.arch: each partition's compute-node
+// architectures, as uname -m names them.
+type annexArchProbe struct {
+	Partitions []struct {
+		Name  string   `json:"name"`
+		Archs []string `json:"archs"`
+	} `json:"partitions"`
+}
+
 type annexAccountsProbe struct {
 	DefaultAccount string   `json:"default_account"`
 	Accounts       []string `json:"accounts"`
+}
+
+// applyComputeArch sets each queue's Arch from its compute nodes, and
+// the cluster's: the one Arch every partition's nodes share, or none
+// when they differ. Without the probe the cluster keeps the login
+// node's.
+func applyComputeArch(v *AnnexCluster, data annexArchProbe) {
+	byPart := map[string][]string{}
+	all := map[string]bool{}
+	for _, p := range data.Partitions {
+		for _, a := range p.Archs {
+			if ha := annex.HTCondorArch(a); ha != "" {
+				byPart[p.Name] = append(byPart[p.Name], ha)
+				all[ha] = true
+			}
+		}
+	}
+	for i := range v.Queues {
+		if a := byPart[v.Queues[i].Name]; len(a) == 1 {
+			v.Queues[i].Arch = a[0]
+		}
+	}
+	switch len(all) {
+	case 0:
+	case 1:
+		for a := range all {
+			v.Arch = a
+		}
+	default:
+		v.Arch = ""
+	}
 }
 
 // agentTarget makes a launch target of an agent cluster from its probe
@@ -467,6 +509,12 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 						v.DefaultQueue = q.Name
 					}
 				}
+			}
+		}
+		if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
+			var data annexArchProbe
+			if json.Unmarshal(p.Data, &data) == nil {
+				applyComputeArch(&v, data)
 			}
 		}
 		if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
