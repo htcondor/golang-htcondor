@@ -1,8 +1,16 @@
 import type { Page, Request } from '@playwright/test';
-import type { AnnexGlidein, AnnexLaunchRequest, AnnexLaunchResponse, Session } from '../../src/lib/api';
+import type {
+  AnnexAccountRequest,
+  AnnexClusterList,
+  AnnexGlidein,
+  AnnexLaunchRequest,
+  AnnexLaunchResponse,
+  Session,
+} from '../../src/lib/api';
 import {
   annexClustersFixture,
   annexGlideinsFixture,
+  annexLookupFixture,
   annexTestFixture,
   siteEnrollmentFixture,
 } from '../../src/lib/annexes.fixture';
@@ -15,7 +23,8 @@ import { SMOKE_NOW } from './clock';
 //
 // Stateful: a launch adds its nodes to the list, so the page's whole
 // flow -- launch, then see the nodes -- is exercised, and a launch that
-// sent the wrong body would show the wrong rows.
+// sent the wrong body would show the wrong rows. An account lookup
+// shows as running on its cluster from then on.
 
 export const annexSession: Session = {
   ...sessionFixture,
@@ -26,17 +35,25 @@ export const annexSession: Session = {
 export interface AnnexFixtureState {
   launches: { body: AnnexLaunchRequest; key: string | null }[];
   decisions: { code: string; body: unknown }[];
+  lookups: AnnexAccountRequest[];
 }
 
 export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureState> {
-  const state: AnnexFixtureState = { launches: [], decisions: [] };
+  const state: AnnexFixtureState = { launches: [], decisions: [], lookups: [] };
+  const clusters: AnnexClusterList = annexClustersFixture(SMOKE_NOW);
   const glideins: AnnexGlidein[] = annexGlideinsFixture(SMOKE_NOW).glideins;
   let nextCluster = 1250;
 
   await page.route('**/api/v1/auth/me', (route) => route.fulfill({ json: annexSession }));
-  await page.route('**/api/v1/annexes/clusters', (route) =>
-    route.fulfill({ json: annexClustersFixture(SMOKE_NOW) }),
-  );
+  await page.route('**/api/v1/annexes/clusters', (route) => route.fulfill({ json: clusters }));
+  await page.route('**/api/v1/annexes/account', async (route, req: Request) => {
+    const body = req.postDataJSON() as AnnexAccountRequest;
+    state.lookups.push(body);
+    const lookup = { ...annexLookupFixture(SMOKE_NOW), cluster: body.cluster };
+    const c = clusters.clusters.find((x) => x.id === body.cluster);
+    if (c?.tapis) c.tapis.account_lookup = lookup;
+    await route.fulfill({ status: 201, json: lookup });
+  });
   await page.route('**/api/v1/annexes/test', (route) => route.fulfill({ json: annexTestFixture }));
   await page.route('**/api/v1/annexes', async (route, req: Request) => {
     if (req.method() !== 'POST') {

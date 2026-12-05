@@ -20,9 +20,11 @@ import {
   type AnnexLimits,
 } from '@/lib/api';
 import {
+  allocationLabel,
   coreLimit,
   formFor,
   hourLimit,
+  mustChooseAllocation,
   newIdempotencyKey,
   nodeLimit,
   queueOf,
@@ -55,6 +57,16 @@ export function LaunchForm({
   if (first && (!form || !current)) {
     const next = formFor(first, limits);
     setForm(next);
+  }
+  // A TACC account lookup may finish while the form is open: an
+  // allocation it no longer lists gives way to its only one.
+  const accountsKey = current ? `${current.id} ${(current.accounts ?? []).join(' ')}` : '';
+  const [lastAccounts, setLastAccounts] = useState(accountsKey);
+  if (accountsKey !== lastAccounts) {
+    setLastAccounts(accountsKey);
+    if (form && current?.accounts?.length && !current.accounts.includes(form.project)) {
+      setForm({ ...form, project: current.default_account ?? '' });
+    }
   }
 
   const launch = useMutation({
@@ -234,14 +246,20 @@ export function LaunchForm({
               className={INPUT}
               value={form.project}
               onChange={(e) => set('project', e.target.value)}
+              aria-invalid={!!errors.project}
             >
-              {!current.default_account && <option value="">Your default</option>}
-              {current.accounts.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                  {a === current.default_account ? ' (default)' : ''}
-                </option>
-              ))}
+              {!current.default_account && (
+                <option value="">{mustChooseAllocation(current) ? 'Choose an allocation' : 'Your default'}</option>
+              )}
+              {current.accounts.map((a) => {
+                const found = current.allocations?.find((x) => x.name === a);
+                return (
+                  <option key={a} value={a}>
+                    {found ? allocationLabel(found) : a}
+                    {current.kind === 'agent' && a === current.default_account ? ' (default)' : ''}
+                  </option>
+                );
+              })}
             </select>
           ) : (
             <input
@@ -255,7 +273,12 @@ export function LaunchForm({
               aria-invalid={!!errors.project}
             />
           )}
-          <span className="mt-1 block text-xs text-gray-500">Charged for each node while it runs.</span>
+          <span className="mt-1 block text-xs text-gray-500">
+            Charged for each node while it runs.
+            {current?.kind === 'tapis' && current.tapis?.connected && !current.tapis.account_checked_at
+              ? ' Look up your allocations above to choose from them.'
+              : ''}
+          </span>
           {err('project')}
         </label>
 
@@ -307,6 +330,45 @@ export function LaunchForm({
             />
             <span className="text-gray-800">Run only jobs that name this annex</span>
           </label>
+          {current?.kind === 'tapis' && (
+            <>
+              <label className="block">
+                <span className="font-medium text-gray-800">$SCRATCH directory</span>
+                <input
+                  aria-label="$SCRATCH directory"
+                  className={`${INPUT} font-mono`}
+                  type="text"
+                  autoComplete="off"
+                  placeholder={current.tapis?.scratch ?? 'Found by TACC'}
+                  value={form.scratch}
+                  onChange={(e) => set('scratch', e.target.value)}
+                  aria-invalid={!!errors.scratch}
+                />
+                <span className="mt-1 block text-xs text-gray-500">
+                  Only when TACC cannot find it. Run <code className="font-mono">echo $SCRATCH</code> on a login
+                  node to see it.
+                </span>
+                {err('scratch')}
+              </label>
+              <label className="block">
+                <span className="font-medium text-gray-800">Tapis system to copy</span>
+                <input
+                  aria-label="Tapis system to copy"
+                  className={`${INPUT} font-mono`}
+                  type="text"
+                  autoComplete="off"
+                  placeholder={current.tapis?.system}
+                  value={form.tapisSystem}
+                  onChange={(e) => set('tapisSystem', e.target.value)}
+                  aria-invalid={!!errors.tapisSystem}
+                />
+                <span className="mt-1 block text-xs text-gray-500">
+                  The public Tapis system your own on {current.title} is made from.
+                </span>
+                {err('tapisSystem')}
+              </label>
+            </>
+          )}
         </div>
       </details>
 

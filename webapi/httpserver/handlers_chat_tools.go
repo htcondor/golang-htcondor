@@ -601,10 +601,15 @@ What the page shows, and the page context reports:
     login node) and TACC's clusters (Stampede3, Vista; through the user's TACC account). Each
     is ready or says what is missing: an agent not seen recently (start it again on the login
     node), partitions not reported yet, or a TACC account not connected (the Connect link).
+    A connected TACC cluster has a "Look up my allocations" button: a short job on a login
+    node, charging nothing, that finds the user's allocations (with SUs left and expiry) and
+    $SCRATCH there.
   - Add a cluster: the one-line install to run on a login node. The agent prints a code; the
     user approves it on this page and names the cluster.
-  - Launch: cluster, queue, nodes, hours per node, cores per node, allocation and annex name,
-    checked against the queue's limits before anything is sent.
+  - Launch: cluster, queue, nodes, hours per node, cores per node, allocation (a choice when
+    the cluster lists them) and annex name, checked against the queue's limits before anything
+    is sent. More options: idle minutes, running only jobs that name the annex, and on TACC
+    the $SCRATCH directory and the public Tapis system to copy.
   - Your annexes: each node's job id, annex name, cluster, queue, state in words, and the
     error of a failed one, with a Remove button.
   - Test: a one-core test job that only the chosen annex can run; its output when it ends.
@@ -612,7 +617,7 @@ What the page shows, and the page context reports:
 A job runs on an annex when it fits a node there; +TargetAnnexName = "<annex name>" in the
 submit file keeps it there, and a node runs only jobs of its Arch (Vista's are aarch64).
 
-You cannot launch, remove or test an annex, or approve an agent, from here: say which button
+You cannot launch, remove or test an annex, look up allocations, or approve an agent, from here: say which button
 on the page does it. Quote error and state text from the page context exactly.`
 
 // chatPageInstructions returns the per-page system-prompt suffix map
