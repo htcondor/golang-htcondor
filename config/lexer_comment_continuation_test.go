@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,4 +53,70 @@ func TestCommentedContinuationKeepsItsLastByte(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCommentDoesNotContinueItsOwnLine pins the other half of the '#' and '\'
+// interaction: a line that BEGINS with '#' loses its trailing backslash and
+// stops there, instead of swallowing the line after it.
+//
+// getline_implementation sets in_comment only when the '#' is the first
+// character of the physical line (`line_ptr == buf`), and
+// CONFIG_GETLINE_OPT_COMMENT_DOESNT_CONTINUE then returns the line with the
+// backslash removed -- "a comment that has continuation is likely to be an
+// error". Continuing it instead glued the next line onto the comment, where
+// it was skipped along with it, so an item list lost items.
+//
+// A '#' part-way into a line is not a comment and is not covered by the rule;
+// the cases below pin that too.
+func TestCommentDoesNotContinueItsOwnLine(t *testing.T) {
+	t.Run("item list", func(t *testing.T) {
+		cases := map[string]struct {
+			in   string
+			want []string
+		}{
+			"commented continuation inside the list": {
+				in:   "queue in (\n#0\\\n0 0\n)\n",
+				want: []string{"0", "0"},
+			},
+			"an indented comment is still a comment": {
+				in:   "queue in (\n  #a\\\nb c\n)\n",
+				want: []string{"b", "c"},
+			},
+			"an ordinary continuation still joins": {
+				in:   "queue in (\na\\\nb c\n)\n",
+				want: []string{"ab", "c"},
+			},
+			"a hash part-way in is not a comment": {
+				in:   "queue in (\nx#a\\\nb c\n)\n",
+				want: []string{"x#ab", "c"},
+			},
+		}
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				stmts, err := parseQueueStatements(tc.in)
+				if err != nil {
+					t.Fatalf("parsing %q: %v", tc.in, err)
+				}
+				qs, ok := stmts[len(stmts)-1].(*QueueStatement)
+				if !ok {
+					t.Fatalf("parsing %q: last statement is %T, want *QueueStatement", tc.in, stmts[len(stmts)-1])
+				}
+				if !slices.Equal(qs.Items, tc.want) {
+					t.Errorf("items = %q, want %q", qs.Items, tc.want)
+				}
+			})
+		}
+	})
+
+	// A value whose text happens to start with '#' is not a comment: the
+	// physical line starts at the key, so the continuation is ordinary.
+	t.Run("value starting with a hash still continues", func(t *testing.T) {
+		cfg, err := NewFromReader(strings.NewReader("X = #a\\\nb\n"))
+		if err != nil {
+			t.Fatalf("parsing: %v", err)
+		}
+		if got, _ := cfg.Get("X"); got != "#ab" {
+			t.Errorf("X = %q, want %q", got, "#ab")
+		}
+	})
 }

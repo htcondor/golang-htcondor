@@ -424,7 +424,42 @@ func (l *Lexer) readMacro() string {
 // backslash: the line goes on continuing. HTCondor also clears its in_comment
 // flag here, so the "a comment does not continue" rule applies only to a line
 // that opened the logical line, never to one in the middle of it.
+//
+// That other rule is readWholeLine's, because telling the two apart needs to
+// know where the physical line began.
 func (l *Lexer) readUntilNewline() string {
+	return l.readLine(false)
+}
+
+// readWholeLine is readUntilNewline for a call that starts at the first
+// character of a physical line rather than part-way through one.
+//
+// The difference is what happens to a line that BEGINS with '#' and ends with
+// a backslash. getline_implementation drops the backslash and stops --
+// CONFIG_GETLINE_OPT_COMMENT_DOESNT_CONTINUE, "a comment that has
+// continuation is likely to be an error" -- so the comment stays a comment
+// and the line after it starts a new one. Continuing it instead glued the
+// next line onto the comment, where it was then skipped as part of it:
+//
+//	queue in (
+//	#0\
+//	0 0
+//	)
+//
+// is two items under condor_submit and none here.
+//
+// It only applies where the '#' is the line's own first character.
+// HTCondor's test is `line_ptr == buf`, and its buf holds the whole physical
+// line, so `K = #c\` is not a comment at all and does continue -- which is
+// why readUntilNewline, whose buffer starts after the '=', must not apply
+// this rule.
+func (l *Lexer) readWholeLine() string {
+	return l.readLine(true)
+}
+
+// readLine is the body of readUntilNewline and readWholeLine. atLineStart
+// says the buffer starts where the physical line does.
+func (l *Lexer) readLine(atLineStart bool) string {
 	l.buf.Reset()
 
 	// Skip leading whitespace
@@ -455,15 +490,23 @@ func (l *Lexer) readUntilNewline() string {
 		// first line left nothing behind, as `K = \` does. Testing the
 		// offset here would get that case wrong, because this function's
 		// buffer starts after the '=' and so is empty at that point.
-		if !firstLine && strings.HasPrefix(line[lineStart:], "#") {
+		// in_comment, recomputed per physical line as HTCondor does.
+		seg := line[lineStart:]
+		inComment := strings.HasPrefix(seg, "#")
+		switch {
+		case inComment && !firstLine:
 			// The last BYTE, not the last rune: end_ptr-1 is a char*
 			// decrement, so a multi-byte character is cut in half and
 			// HTCondor keeps the trailing byte. Reproduced rather than
 			// tidied -- the value it stores is what the schedd gets.
-			seg := line[lineStart:]
 			line = line[:lineStart] + seg[len(seg)-1:]
 			l.buf.Reset()
 			l.buf.WriteString(line)
+			inComment = false
+		case inComment && !atLineStart:
+			// The physical line began before this buffer did, so its
+			// first character is not the '#' -- see readWholeLine.
+			inComment = false
 		}
 		if l.ch == 0 || !strings.HasSuffix(line, "\\") {
 			// End of input continues nothing: there is no next line to
@@ -474,6 +517,10 @@ func (l *Lexer) readUntilNewline() string {
 		line = line[:len(line)-1]
 		l.buf.Reset()
 		l.buf.WriteString(line)
+		if inComment {
+			// A comment does not continue; the backslash is still gone.
+			return line
+		}
 		lineStart = len(line)
 		firstLine = false
 		l.readChar() // skip the newline
@@ -617,7 +664,7 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 		if l.ch == 0 {
 			return ItemList{}, false // end of file before the closing ')'
 		}
-		line := strings.TrimSpace(l.readUntilNewline())
+		line := strings.TrimSpace(l.readWholeLine())
 		switch {
 		case strings.HasPrefix(line, "#"):
 			// Comments inside the list are skipped, and unlike a blank
