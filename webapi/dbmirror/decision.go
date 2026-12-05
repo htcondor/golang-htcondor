@@ -100,6 +100,10 @@ type Decision struct {
 	Use    bool
 	Reason Reason
 	Note   string
+	// Err is the error behind a declined decision, when there is one, for
+	// a caller that needs more than Note: errors.Is(Err, ErrNoMirrorHere)
+	// says no mirror serves this access point at all.
+	Err error
 }
 
 // Status is the HTTP status a declined decision becomes when the mirror
