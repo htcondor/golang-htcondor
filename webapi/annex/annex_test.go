@@ -466,7 +466,7 @@ func gridmanagerSubmitAd(t *testing.T, job *classad.ClassAd, iwd string) *classa
 func TestAgentGlideinGPUsReachSbatch(t *testing.T) {
 	iwd := t.TempDir()
 	for _, f := range []string{ExecutableName, TokenFile} {
-		if err := os.WriteFile(filepath.Join(iwd, f), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		if err := os.WriteFile(filepath.Join(iwd, f), []byte("#!/bin/sh\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

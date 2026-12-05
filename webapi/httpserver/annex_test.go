@@ -193,7 +193,7 @@ func (f *annexFixture) session(t *testing.T, user string, groups ...string) func
 }
 
 // grantTACC connects user's TACC account.
-func (f *annexFixture) grantTACC(t *testing.T, user string) {
+func (f *annexFixture) grantTACC(t *testing.T, user string) { //nolint:unparam // any user can be connected; the tests happen to use alice
 	t.Helper()
 	f.tokens.mu.Lock()
 	f.tokens.refreshes["initial-"+user] = user
