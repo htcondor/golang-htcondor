@@ -260,7 +260,7 @@ func newClient(s *settings, log *slog.Logger) (*siteagent.UserClient, error) {
 		MaxInFlight:       s.integer("SITE_GAHP_MAX_REQUESTS_IN_FLIGHT", 32),
 		Logger:            log,
 	})
-	hc := &http.Client{Transport: &gahp.BearerTransport{Base: limited, Tokens: tokens}}
+	hc := gahp.NewHTTPClient(limited, tokens)
 	c := siteagent.NewUserClient(raw, hc, nil)
 	c.UserAgent = "siteagent_gahp/" + version
 	return c, nil

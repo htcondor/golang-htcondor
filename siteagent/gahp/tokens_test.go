@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -144,6 +145,33 @@ func (c *countingTokens) Invalidate(tok string) {
 
 // A refused token is replaced and the request sent once more, body and
 // all; a streamed body that cannot be replayed is not.
+// The GAHP's client follows no redirect: the request, and its token,
+// go only where they were sent.
+func TestHTTPClientFollowsNoRedirect(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/somewhere", http.StatusFound)
+	}))
+	defer ts.Close()
+	hc := NewHTTPClient(nil, &countingTokens{})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL, nil)
+	resp, err := hc.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, ErrRedirect) {
+		t.Fatalf("redirect: %v, want %v", err, ErrRedirect)
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Fatalf("the redirect's target got %d requests", n)
+	}
+}
+
 func TestBearerTransportRetries401(t *testing.T) {
 	var seen []string
 	var mu sync.Mutex
