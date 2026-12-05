@@ -101,7 +101,10 @@ type Handler struct {
 	// or has been failing, even if the cached address looks stable.
 	scheddAddrLastConfirmedAt time.Time
 	collector                 *htcondor.Collector
-	jobMirror                 *jobqueue.Mirror // nil unless a job_queue.log is configured
+	// annexCollector is the collector client for a glidein's --pool;
+	// htcondor.NewCollector when nil. Tests point it at a fake.
+	annexCollector func(pool string) *htcondor.Collector
+	jobMirror      *jobqueue.Mirror // nil unless a job_queue.log is configured
 	// creddMu protects credd. The address updater replaces the handle
 	// when a credd appears or moves, so every read goes through
 	// getCredd(); creddAvailable being atomic covered the flag but never

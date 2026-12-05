@@ -1419,12 +1419,24 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 	h.writeJSON(w, http.StatusOK, out)
 }
 
-// annexNodesInPool reads from the collector, as the caller, which of
-// nodes (hpc_annex_request_id values) have slots in the pool, and the
-// machine of each. ok is false when it could not tell.
+// annexNodesInPool reads from the collector the glidein reports to, as
+// the caller, which of nodes (hpc_annex_request_id values) have slots
+// there, and the machine of each. ok is false when it could not tell.
 func (h *Handler) annexNodesInPool(ctx context.Context, nodes map[string]int) (machines map[string]string, ok bool) {
 	if len(nodes) == 0 || h.collector == nil {
 		return nil, false
+	}
+	// A glidein joins the access point's annex collector when its schedd
+	// lists one (feature:HPC_ANNEX), not the pool's: ask where it went.
+	coll := h.collector
+	if _, collectorHost, refusal := h.annexSchedd(ctx); refusal == nil {
+		if pool, _ := annex.GlideinCollectors(collectorHost); pool != "" {
+			if h.annexCollector != nil {
+				coll = h.annexCollector(pool)
+			} else {
+				coll = htcondor.NewCollector(pool)
+			}
+		}
 	}
 	ids := make([]string, 0, len(nodes))
 	for id := range nodes {
@@ -1435,7 +1447,7 @@ func (h *Handler) annexNodesInPool(ctx context.Context, nodes map[string]int) (m
 	constraint := "IsAnnex =?= true && stringListMember(hpc_annex_request_id, " + classadString(strings.Join(ids, ",")) + ")"
 	qctx, cancel := context.WithTimeout(ctx, annexPoolTimeout)
 	defer cancel()
-	ads, _, err := h.collector.QueryAdsWithOptions(qctx, "StartdAd", constraint, &htcondor.QueryOptions{
+	ads, _, err := coll.QueryAdsWithOptions(qctx, "StartdAd", constraint, &htcondor.QueryOptions{
 		Limit: -1, Projection: []string{"hpc_annex_request_id", "Machine"},
 	})
 	if err != nil {
