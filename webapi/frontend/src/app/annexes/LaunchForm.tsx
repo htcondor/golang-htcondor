@@ -22,6 +22,8 @@ import {
 import {
   coreLimit,
   formFor,
+  gpuLimit,
+  gpuText,
   hourLimit,
   newIdempotencyKey,
   nodeLimit,
@@ -171,6 +173,12 @@ export function LaunchForm({
               {queue.memory_mb && !queue.memory_unrecorded
                 ? ` ${Math.round(queue.memory_mb / 1024)} GB memory per node.`
                 : ''}
+              {queue.whole_node && queue.max_gpus
+                ? ` ${gpuText(queue.max_gpus, queue.gpu_type)} per node, which come with it.`
+                : ''}
+              {queue.whole_node && queue.max_gpus && queue.gpus_not_advertised
+                ? ' Jobs that request GPUs do not run here.'
+                : ''}
             </span>
           )}
           {err('queue')}
@@ -225,6 +233,29 @@ export function LaunchForm({
           />
           {err('cores')}
         </label>
+
+        {queue && gpuLimit(queue) !== undefined && (
+          <label className="block text-sm">
+            <span className="font-medium text-gray-800">GPUs per node</span>
+            <input
+              aria-label="GPUs per node"
+              className={INPUT}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={gpuLimit(queue)}
+              placeholder="None"
+              value={form.gpus}
+              onChange={(e) => set('gpus', e.target.value)}
+              aria-invalid={!!errors.gpus}
+            />
+            <span className="mt-1 block text-xs text-gray-500">
+              At most {gpuText(gpuLimit(queue) ?? 0, queue.gpu_type)}. Jobs that request GPUs run only on nodes
+              launched with them.
+            </span>
+            {err('gpus')}
+          </label>
+        )}
 
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Allocation</span>
@@ -367,7 +398,8 @@ function Launched({ r }: { r: AnnexLaunchResponse }) {
   return (
     <div className="rounded-sm border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" role="status">
       <p>
-        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'} of annex{' '}
+        Launched {r.nodes} {r.nodes === 1 ? 'node' : 'nodes'}
+        {r.gpus ? ` with ${gpuText(r.gpus)} each` : ''} of annex{' '}
         <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
         {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).
       </p>

@@ -201,6 +201,47 @@ describe('launching', () => {
     expect(m.launch).not.toHaveBeenCalled();
   });
 
+  it('offers GPUs per node only on a queue with GPUs, held to what its nodes have', async () => {
+    m.launch.mockResolvedValue({
+      cluster_id: 1251,
+      job_ids: ['1251.0'],
+      cluster: 'agent:anvil',
+      annex_name: 'anvil-e2e',
+      queue: 'gpu',
+      nodes: 1,
+      hours: 4,
+      cores: 128,
+      gpus: 2,
+    });
+    const f = await form();
+    expect(within(f).queryByLabelText('GPUs per node')).not.toBeInTheDocument();
+    fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'gpu' } });
+    const gpus = within(f).getByLabelText('GPUs per node');
+    expect(gpus).toHaveAttribute('max', '4');
+    expect(f).toHaveTextContent('At most 4 GPUs (a100).');
+    fireEvent.change(gpus, { target: { value: '5' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText('GPUs per node on gpu: a whole number from 0 to 4.')).toBeInTheDocument();
+    expect(m.launch).not.toHaveBeenCalled();
+
+    fireEvent.change(gpus, { target: { value: '2' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    expect(await within(f).findByText(/Launched 1 node with 2 GPUs each of annex/)).toBeInTheDocument();
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ cluster: 'agent:anvil', queue: 'gpu', gpus: 2 });
+  });
+
+  it('says a whole-node queue comes with its GPUs, and asks for no count', async () => {
+    const list = annexClustersFixture(NOW);
+    const stampede = list.clusters[2];
+    list.clusters[2] = { ...stampede, ready: true, not_ready: undefined, tapis: { ...stampede.tapis!, connected: true } };
+    m.clusters.mockResolvedValue(list);
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:stampede3' } });
+    fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'pvc' } });
+    expect(f).toHaveTextContent('4 GPUs (Intel Max 1550) per node, which come with it. Jobs that request GPUs do not run here.');
+    expect(within(f).queryByLabelText('GPUs per node')).not.toBeInTheDocument();
+  });
+
   it('sends a key per submission, the same one for a retry, and shows the refusal', async () => {
     m.launch.mockRejectedValueOnce(new ApiError(502, 'Could not reach the schedd'));
     m.launch.mockRejectedValueOnce(new ApiError(400, 'Partition shared on anvil is down, not up'));

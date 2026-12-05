@@ -199,6 +199,20 @@ type Queue struct {
 	// MemoryUnrecorded is a queue whose nodes the batch system records
 	// with 1 MB of memory: it does not track memory there.
 	MemoryUnrecorded bool `json:"memory_unrecorded,omitempty"`
+	// GPUs is the GPUs of the node Cores is from; MaxGPUs is the most
+	// any node has, and the most a glidein may ask for. GPUType is the
+	// kinds of GPU, as the batch system names them ("a100", or
+	// "a100,v100"), when it says.
+	GPUs    int    `json:"gpus,omitempty"`
+	MaxGPUs int    `json:"max_gpus,omitempty"`
+	GPUType string `json:"gpu_type,omitempty"`
+	// WholeNode is a queue where a glidein gets the whole node, its cores
+	// and GPUs, whatever it asks for.
+	WholeNode bool `json:"whole_node,omitempty"`
+	// GPUsNotAdvertised is a queue whose GPUs the glidein does not offer
+	// to jobs: a job that requests GPUs does not match there, though a
+	// job that runs there may use them.
+	GPUsNotAdvertised bool `json:"gpus_not_advertised,omitempty"`
 	// Nodes are the kinds of node, when known.
 	Nodes []NodeSize `json:"nodes,omitempty"`
 	// Default is the batch system's default queue.
@@ -217,6 +231,9 @@ type NodeSize struct {
 	CPUs     int    `json:"cpus"`
 	MemoryMB int64  `json:"memory_mb"`
 	Gres     string `json:"gres,omitempty"`
+	// GPUs and GPUType are what Gres says of the node's GPUs.
+	GPUs    int    `json:"gpus,omitempty"`
+	GPUType string `json:"gpu_type,omitempty"`
 }
 
 // TapisCluster is one of TACC's clusters: the public Tapis system the
@@ -224,7 +241,8 @@ type NodeSize struct {
 // queues. Queue limits are those of the Tapis system, which Tapis
 // enforces: Cores is its maxCoresPerNode (the glidein takes the whole
 // node whatever it asks for), MaxHours its maxMinutes, and MaxNodes its
-// maxJobsPerUser, a cap on nodes since each node is one job.
+// maxJobsPerUser, a cap on nodes since each node is one job. GPUs are
+// those of each node, which come with it.
 type TapisCluster struct {
 	Name   string
 	Title  string
@@ -244,14 +262,19 @@ var TapisClusters = []TapisCluster{
 			{Name: "skx-dev", Cores: 48, MaxHours: 2, MaxNodes: 3, Label: "skx-dev: Skylake, 48 cores, at most 2 hours, starts quickly"},
 			{Name: "icx", Cores: 80, MaxHours: 24, MaxNodes: 20, Label: "icx: Ice Lake, 80 cores"},
 			{Name: "spr", Cores: 112, MaxHours: 24, MaxNodes: 36, Label: "spr: Sapphire Rapids, 112 cores"},
-			{Name: "pvc", Cores: 96, MaxHours: 48, MaxNodes: 4, Label: "pvc: 96 cores and 4 Intel GPUs"},
+			// The glidein finds NVIDIA GPUs only: pvc's Intel GPUs are
+			// there for a job to use, but no job matches them.
+			{Name: "pvc", Cores: 96, MaxHours: 48, MaxNodes: 4, GPUs: 4, GPUType: "Intel Max 1550", GPUsNotAdvertised: true,
+				Label: "pvc: 96 cores and 4 Intel GPUs"},
 		},
 	},
 	{
 		Name: "vista", Title: "Vista", From: "vista-tapis", Arch: "aarch64", Queue: "gh",
 		Queues: []Queue{
-			{Name: "gh", Cores: 72, MaxHours: 48, MaxNodes: 20, Label: "gh: Grace Hopper, 72 Arm cores and an NVIDIA GPU"},
-			{Name: "gh-dev", Cores: 16, MaxHours: 2, MaxNodes: 60, Label: "gh-dev: Grace Hopper, at most 2 hours, starts quickly"},
+			{Name: "gh", Cores: 72, MaxHours: 48, MaxNodes: 20, GPUs: 1, GPUType: "H100",
+				Label: "gh: Grace Hopper, 72 Arm cores and an NVIDIA GPU"},
+			{Name: "gh-dev", Cores: 16, MaxHours: 2, MaxNodes: 60, GPUs: 1, GPUType: "H100",
+				Label: "gh-dev: Grace Hopper, an NVIDIA GPU, at most 2 hours, starts quickly"},
 			{Name: "gg", Cores: 144, MaxHours: 48, MaxNodes: 20, Label: "gg: Grace Grace, 144 Arm cores"},
 		},
 	},
@@ -264,6 +287,8 @@ func init() {
 		for j := range TapisClusters[i].Queues {
 			q := &TapisClusters[i].Queues[j]
 			q.MaxCores = q.Cores
+			q.MaxGPUs = q.GPUs
+			q.WholeNode = true
 			q.MaxNodes = min(q.MaxNodes, MaxNodes)
 			q.Default = q.Name == TapisClusters[i].Queue
 			// Tapis asks Slurm for 1 MB: Vista's Slurm records its
@@ -353,6 +378,10 @@ type Launch struct {
 	IdleMinutes int
 	// Cores is what each glidein asks the batch system for.
 	Cores int
+	// GPUs is what each glidein asks the batch system for, on one node.
+	// An agent glidein offers these and no others; a Tapis glidein has
+	// the whole node and finds its GPUs itself.
+	GPUs int
 	// MemoryMB is what each glidein asks the batch system for; zero or
 	// one is the whole node where memory is not recorded. GlideinMemoryMB
 	// is what the glidein offers to jobs, zero for the node's own.
@@ -397,6 +426,7 @@ func (l *Launch) Validate() error {
 		{l.Hours >= 1 && l.Hours <= MaxHours, fmt.Sprintf("hours %d", l.Hours)},
 		{l.IdleMinutes >= 1 && l.IdleMinutes <= MaxIdleMinutes, fmt.Sprintf("idle minutes %d", l.IdleMinutes)},
 		{l.Cores >= 1 && l.Cores <= MaxCores, fmt.Sprintf("cores %d", l.Cores)},
+		{l.GPUs >= 0 && l.GPUs <= MaxGPUs, fmt.Sprintf("GPUs %d", l.GPUs)},
 		{l.MemoryMB >= 0 && l.GlideinMemoryMB >= 0 && l.GlideinCPUs >= 0, "memory or cores"},
 		{annexNamePattern.MatchString(l.AnnexName), "annex name " + strconv.Quote(l.AnnexName)},
 		{tarballPattern.MatchString(l.TarballURL), "tarball URL " + strconv.Quote(l.TarballURL)},
@@ -461,6 +491,11 @@ func (l *Launch) Arguments() []string {
 	if l.GlideinMemoryMB > 0 {
 		args = append(args, "--memory", strconv.FormatInt(l.GlideinMemoryMB, 10))
 	}
+	if l.Kind == KindAgent {
+		// Slurm gives the glidein these GPUs and no others, even on a
+		// node that has more; zero is none.
+		args = append(args, "--gpus", strconv.Itoa(l.GPUs))
+	}
 	if l.TarballURL != "" {
 		args = append(args, "--tarball-url", arg(l.TarballURL))
 	}
@@ -508,6 +543,9 @@ func (l *Launch) SubmitFile() (string, error) {
 		"+remote_RequestCpus = "+strconv.Itoa(l.Cores),
 		"+remote_RequestMemory = "+strconv.FormatInt(memory, 10),
 	)
+	if l.GPUs > 0 {
+		lines = append(lines, "+remote_RequestGPUs = "+strconv.Itoa(l.GPUs))
+	}
 	if l.Kind == KindTapis {
 		lines = append(lines,
 			"+remote_TapisBaseUrl = "+adString(l.TapisTenant),
@@ -537,7 +575,7 @@ if command -v nvidia-smi >/dev/null 2>&1; then
     nvidia-smi -L 2>/dev/null
 fi
 if [ -r "${_CONDOR_MACHINE_AD:-}" ]; then
-    grep -i -E '^(AnnexName|Arch|Cpus|GPUs|Memory) ' "$_CONDOR_MACHINE_AD"
+    grep -i -E '^(AnnexName|Arch|Cpus|GPUs|DetectedGPUs|TotalGPUs|Memory) ' "$_CONDOR_MACHINE_AD"
 fi
 exit 0
 `

@@ -68,6 +68,15 @@ memory, and offers HTCondor 90% of the memory it gets. Where Slurm
 records no memory for the nodes, it asks for 1 MB, which the agent
 passes as `--mem=1`, and the glidein offers the node's.
 
+A partition's GPUs come from the GRES its agent reports for each kind
+of node (`gpu:a100:4(S:0-1)`); other GRES, such as `shard` and `mps`,
+are not counted. A launch that asks for GPUs carries them as
+`+remote_RequestGPUs`, which the agent passes as `--gpus`, and tells
+the glidein `--gpus N`: HTCondor's GPU discovery on the node then offers
+the GPUs in `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), which
+Slurm sets to the ones it gave the job. A launch without GPUs tells the
+glidein `--gpus 0`, and it offers none.
+
 ## TACC's clusters
 
 Needs `tapis_gahp` on the access point (`TAPIS_GAHP`), the credd, and a
@@ -95,6 +104,9 @@ HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
 - The queues and their limits are those of the Tapis systems
   `stampede3-tapis` and `vista-tapis`, which Tapis enforces; the server
   holds launches to them.
+- A TACC glidein has the whole node. It offers the node's NVIDIA GPUs
+  (Vista's `gh` nodes have one), found by their device files. It does
+  not offer Stampede3 `pvc`'s Intel GPUs.
 
 ## What each glidein is
 
@@ -111,6 +123,7 @@ batch_project         = abc123
 batch_runtime         = 21600
 +remote_RequestCpus   = 128
 +remote_RequestMemory = 256000
++remote_RequestGPUs   = 2                     # when the launch asks for GPUs
 +SiteAnnex            = true
 +SiteAnnexName        = "anvil-alice"
 +SiteAnnexCluster     = "agent:anvil"

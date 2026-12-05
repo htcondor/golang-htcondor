@@ -49,6 +49,9 @@ Usage: glidein.sh --schedd NAME --pool HOST[:PORT] --owner USER [options]
   --lifetime SECONDS   run at most this long, when the batch job's end is unknown
   --cpus N             cores to offer (default: all of the node's)
   --memory MB          memory to offer (default: the node's, less 10%)
+  --gpus N             the batch system gave this job N GPUs: offer them, and
+                       no others; 0 offers none (default: the node's NVIDIA
+                       GPUs, if it has any)
   --tarball-url URL    HTCondor tarball (default: the current release for this
                        platform from htcss-downloads.chtc.wisc.edu, or from
                        TAPIS_ANNEX_TARBALL_BASE; also HTCONDOR_TARBALL_URL)
@@ -77,6 +80,7 @@ IDLE=300
 LIFETIME=
 CPUS=
 MEMORY_MB=
+GPUS=
 TARBALL_URL=${HTCONDOR_TARBALL_URL:-}
 DRY_RUN=
 
@@ -99,6 +103,7 @@ while [ $# -gt 0 ]; do
         --lifetime) LIFETIME=$2 ;;
         --cpus) CPUS=$2 ;;
         --memory) MEMORY_MB=$2 ;;
+        --gpus) GPUS=$2 ;;
         --tarball-url) TARBALL_URL=$2 ;;
         --dry-run) DRY_RUN=$2 ;;
         *) usage >&2; die "unknown option $opt" ;;
@@ -133,6 +138,7 @@ check --idle "$IDLE" '^[0-9]+$'
 [ -z "$LIFETIME" ] || check --lifetime "$LIFETIME" '^[0-9]+$'
 [ -z "$CPUS" ] || check --cpus "$CPUS" '^[1-9][0-9]*$'
 [ -z "$MEMORY_MB" ] || check --memory "$MEMORY_MB" '^[1-9][0-9]*$'
+[ -z "$GPUS" ] || check --gpus "$GPUS" '^[0-9]+$'
 [ -s "$TOKEN" ] || die "no IDTOKEN in '$TOKEN'"
 # Read after the cd into HTCondor's directory.
 case "$TOKEN" in /*) ;; *) TOKEN=$PWD/$TOKEN ;; esac
@@ -265,10 +271,16 @@ EOF
 
     {
         echo "# Resources and run time of this node."
-        # NVIDIA GPUs, found as HTCondor's annex finds them when asked for
-        # (Vista's gh nodes have one).
-        local gpus=${TAPIS_ANNEX_NVIDIA_DEVICES:-/dev/nvidia[0-9]*}
-        if compgen -G "$gpus" >/dev/null; then
+        # GPUs, found as HTCondor's annex finds them when asked for.
+        # Given --gpus, the batch system chose them: HTCondor's discovery
+        # offers only those in CUDA_VISIBLE_DEVICES (or ROCR_VISIBLE_DEVICES),
+        # which Slurm sets to them. Otherwise the job has the whole node
+        # (Vista's gh nodes have one NVIDIA GPU); other GPUs, such as
+        # Stampede3 pvc's Intel GPUs, are not offered.
+        local devices=${TAPIS_ANNEX_NVIDIA_DEVICES:-/dev/nvidia[0-9]*}
+        if [ -n "$GPUS" ]; then
+            [ "$GPUS" -eq 0 ] || echo "use feature:GPUs"
+        elif compgen -G "$devices" >/dev/null; then
             echo "use feature:GPUs"
         fi
         [ -z "$CPUS" ] || echo "NUM_CPUS = $CPUS"
