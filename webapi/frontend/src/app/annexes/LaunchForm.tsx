@@ -298,6 +298,23 @@ export function LaunchForm({
             <span className="mt-1 block text-xs text-gray-500">A node with no job for this long leaves.</span>
             {err('idleMinutes')}
           </label>
+          <label className="block sm:col-span-2">
+            <span className="font-medium text-gray-800">HTCondor tarball</span>
+            <input
+              aria-label="HTCondor tarball"
+              className={INPUT}
+              type="url"
+              placeholder="The current HTCondor release"
+              autoComplete="off"
+              value={form.tarballURL}
+              onChange={(e) => set('tarballURL', e.target.value)}
+              aria-invalid={!!errors.tarballURL}
+            />
+            <span className="mt-1 block text-xs text-gray-500">
+              The URL of an HTCondor tarball for the nodes to run. Leave it empty for the current release.
+            </span>
+            {err('tarballURL')}
+          </label>
           <label className="flex items-start gap-2 self-center">
             <input
               type="checkbox"

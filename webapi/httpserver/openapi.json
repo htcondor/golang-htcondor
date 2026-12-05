@@ -256,7 +256,12 @@
             "type": "array",
             "description": "Why a kind of cluster is not listed",
             "items": {
-              "type": "string"
+              "type": "object",
+              "required": ["code", "text"],
+              "properties": {
+                "code": {"type": "string", "enum": ["site_agents_off", "tapis_needs_browser", "tapis_connector_unknown", "no_tapis_connector"], "description": "Stable, for a program to act on"},
+                "text": {"type": "string", "description": "For a person"}
+              }
             }
           },
           "limits": {
@@ -423,6 +428,14 @@
               "server",
               "site-app"
             ]
+          },
+          "joined": {
+            "type": "boolean",
+            "description": "Whether a running glidein's node is in the pool. Absent when not known: the glidein is not running, was launched before this was recorded, or the collector could not be read"
+          },
+          "machine": {
+            "type": "string",
+            "description": "The node's Machine in the pool, when joined"
           }
         }
       },

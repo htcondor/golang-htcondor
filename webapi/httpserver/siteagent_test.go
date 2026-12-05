@@ -594,7 +594,7 @@ func TestSiteAgentApproveRedirect(t *testing.T) {
 	agent.Client = &fosite.DefaultClient{ID: siteagent.ClientID}
 	other := fosite.NewRequest()
 	other.Client = &fosite.DefaultClient{ID: "some-app"}
-	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", true); got != "/annexes?user_code=BCDF-GHJK" {
+	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", true); got != "/annexes/approve?user_code=BCDF-GHJK" {
 		t.Errorf("agent code, UI embedded: %q", got)
 	}
 	if got := siteAgentApproveRedirect(agent, "BCDF-GHJK", false); got != "" {

@@ -3802,10 +3802,16 @@ export interface AnnexLimits {
   max_token_lifetime_seconds?: number;
 }
 
+// Why a kind of cluster is not listed: code for the page to act on,
+// text for a person (httpserver.AnnexNote).
+export interface AnnexNote {
+  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | string;
+  text: string;
+}
+
 export interface AnnexClusterList {
   clusters: AnnexCluster[];
-  // Why a kind of cluster is not listed.
-  notes?: string[];
+  notes?: AnnexNote[];
   limits: AnnexLimits;
 }
 
@@ -3820,6 +3826,7 @@ export interface AnnexLaunchRequest {
   annex_name?: string;
   require_target?: boolean;
   cores?: number;
+  tarball_url?: string;
 }
 
 export interface AnnexLaunchResponse {
@@ -3850,6 +3857,10 @@ export interface AnnexGlidein {
   error?: string;
   hold_reason?: string;
   launcher?: "server" | "site-app";
+  // Whether a running node is in the pool, and its name there. Absent
+  // when not known.
+  joined?: boolean;
+  machine?: string;
 }
 
 export interface AnnexGlideinList {

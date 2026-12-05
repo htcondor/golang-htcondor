@@ -88,9 +88,11 @@ const MULTI_AP_NAV = [
 ];
 
 // Every documentation page keeps the one nav entry highlighted, rather
-// than only the guide the entry points at.
+// than only the guide the entry points at; so does an agent's approval
+// for Annexes.
 function navActive(pathname: string, href: string): boolean {
   if (href === DOCS_HREF) return pathname === href || pathname.startsWith('/docs/');
+  if (href === '/annexes') return pathname === href || pathname === '/annexes/approve';
   return pathname === href;
 }
 

@@ -439,7 +439,7 @@ htgoose's server side (its store and factory API) is not carried over; the endpo
 - Every schedd and collector call is made with the caller's credentials. The server signs only the glidein's IDTOKEN (under the `HTTP_API_JOB_IDTOKEN_*` policy) and, for TACC, the short-lived WRITE token that stores the caller's Tapis token in the credd.
 - A queue offers no more hours than the IDTOKEN lifetime limit covers, with an hour to spare.
 - Glideins are marked `+SiteAnnex`; the default annex name is `<cluster>-<owner>`.
-- The built-in page, `/annexes`, lists both kinds of cluster, launches, lists and removes glideins, runs the test job, and approves an agent's enrollment code: the device verification page sends an agent's code there.
+- The built-in page, `/annexes`, lists both kinds of cluster, launches, lists and removes glideins, runs the test job, and offers the install line; `/annexes/approve` approves an agent's enrollment code, and the device verification page sends an agent's code there.
 
 ## Plan
 
