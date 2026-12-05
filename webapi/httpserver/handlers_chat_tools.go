@@ -610,10 +610,18 @@ What the page shows, and the page context reports, in three panels:
   - Launch: cluster, queue, nodes, hours per node, cores per node, allocation (a choice when
     the cluster lists them) and annex name, checked against the queue's limits before anything
     is sent. More options: idle minutes, running only jobs that name the annex, and on TACC
-    the $SCRATCH directory and the public Tapis system to copy.
+    the $SCRATCH directory and the public Tapis system to copy. Customize, saved for the annex
+    and used by its later launches: glidein job attributes (one Name = value per line, such as
+    ProjectName = "..." where the access point requires one), extra sbatch options on the
+    user's own clusters (not those the form or the server sets: partition, account, time,
+    nodes, cores, memory, GPUs, job name, output/error/chdir, array, wait, clusters, wrap,
+    test-only, quiet, hold, help, usage, version), and execute-point configuration, read
+    after the node's own.
   - Your annexes: each node's job id, annex name, cluster, queue, state in words, and the
-    error of a failed one, with a Remove button. Under it, Test an annex: a one-core test job
-    that only the chosen annex can run; its output when it ends.
+    error of a failed one, with a Remove button. Each annex has a Customize button: saving
+    sets the job attributes on its nodes still queued; running nodes keep theirs, and the rest
+    applies to nodes launched later. Under it, Test an annex: a one-core test job that only
+    the chosen annex can run; its output when it ends.
 
 A job runs on an annex when it fits a node there; +TargetAnnexName = "<annex name>" in the
 submit file keeps it there, and a node runs only jobs of its Arch (Vista's are aarch64).
@@ -621,7 +629,7 @@ A job that requests GPUs runs only on a node that offers them: on the user's own
 launch with GPUs per node; on TACC, Vista's gh nodes, which come with their GPU. Stampede3 pvc's
 Intel GPUs are not offered to jobs that request GPUs.
 
-You cannot launch, remove or test an annex, look up allocations, or approve an agent, from here: say which button
+You cannot launch, remove, customize or test an annex, look up allocations, or approve an agent, from here: say which button
 on the page does it. Quote error and state text from the page context exactly.`
 
 // chatPageInstructions returns the per-page system-prompt suffix map

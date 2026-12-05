@@ -11,6 +11,7 @@ import type {
   AnnexAllocation,
   AnnexCluster,
   AnnexClusterList,
+  AnnexCustomize,
   AnnexGlidein,
   AnnexLaunchRequest,
   AnnexLimits,
@@ -440,6 +441,125 @@ export function annexNames(glideins: AnnexGlidein[]): { name: string; cluster: s
     if (!seen.has(key)) seen.set(key, { name: g.annex_name, cluster: g.cluster });
   }
   return [...seen.values()];
+}
+
+// --- customizing an annex ------------------------------------------
+
+// CustomizeForm is an annex's customization as typed: the job
+// attributes one "Name = value" per line.
+export interface CustomizeForm {
+  jobAttributes: string;
+  batchArgs: string;
+  executeConfig: string;
+}
+
+export type CustomizeField = keyof CustomizeForm;
+export type CustomizeErrors = Partial<Record<CustomizeField, string>>;
+
+export const EMPTY_CUSTOMIZE: CustomizeForm = { jobAttributes: '', batchArgs: '', executeConfig: '' };
+
+// The server's limits (annex.MaxJobAttributes and friends).
+export const MAX_JOB_ATTRIBUTES = 32;
+export const MAX_ATTRIBUTE_VALUE = 1024;
+export const MAX_BATCH_ARGS = 1024;
+export const MAX_EXECUTE_CONFIG = 16 * 1024;
+const ATTRIBUTE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// customizeFormOf is a saved customization as the form shows it.
+export function customizeFormOf(c?: AnnexCustomize | null): CustomizeForm {
+  if (!c) return { ...EMPTY_CUSTOMIZE };
+  const attrs = c.job_attributes ?? {};
+  return {
+    jobAttributes: Object.keys(attrs)
+      .sort((a, b) => a.localeCompare(b))
+      .map((n) => `${n} = ${attrs[n]}`)
+      .join('\n'),
+    batchArgs: c.batch_args ?? '',
+    executeConfig: (c.execute_config ?? '').replace(/\n$/, ''),
+  };
+}
+
+// customizeEmpty is a form that adds nothing.
+export function customizeEmpty(f: CustomizeForm): boolean {
+  return !f.jobAttributes.trim() && !f.batchArgs.trim() && !f.executeConfig.trim();
+}
+
+// customizeRequest checks the form as far as it can without the server
+// (which also checks the expressions and the options) and, with no
+// errors, is what to send: every field, so it replaces what was saved.
+export function customizeRequest(
+  form: CustomizeForm,
+  kind: string | undefined,
+): { errors: CustomizeErrors; request?: AnnexCustomize } {
+  const errors: CustomizeErrors = {};
+  const attrs: Record<string, string> = {};
+  const seen = new Map<string, string>();
+  for (const [i, raw] of form.jobAttributes.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    const name = eq < 0 ? line : line.slice(0, eq).trim();
+    const value = eq < 0 ? '' : line.slice(eq + 1).trim();
+    let err: string | undefined;
+    if (eq < 0) err = `Line ${i + 1}: write it as Name = value.`;
+    else if (!ATTRIBUTE_NAME_RE.test(name)) err = `Line ${i + 1}: "${name}" is not an attribute name.`;
+    else if (seen.has(name.toLowerCase())) err = `Line ${i + 1}: ${name} is already set above.`;
+    else if (!value) err = `Line ${i + 1}: ${name} has no value.`;
+    else if (value.length > MAX_ATTRIBUTE_VALUE) err = `Line ${i + 1}: the value is longer than ${MAX_ATTRIBUTE_VALUE} characters.`;
+    if (err) {
+      errors.jobAttributes = err;
+      break;
+    }
+    seen.set(name.toLowerCase(), name);
+    attrs[name] = value;
+  }
+  if (!errors.jobAttributes && seen.size > MAX_JOB_ATTRIBUTES) {
+    errors.jobAttributes = `At most ${MAX_JOB_ATTRIBUTES} attributes.`;
+  }
+  const batchArgs = form.batchArgs.trim();
+  if (batchArgs && kind === 'tapis') {
+    errors.batchArgs = "Extra batch options are not supported on TACC's clusters.";
+  } else if (batchArgs.length > MAX_BATCH_ARGS) {
+    errors.batchArgs = `At most ${MAX_BATCH_ARGS} characters.`;
+  }
+  const executeConfig = form.executeConfig.trim() ? form.executeConfig : '';
+  if (executeConfig.length > MAX_EXECUTE_CONFIG) {
+    errors.executeConfig = `At most ${MAX_EXECUTE_CONFIG} characters.`;
+  }
+  if (Object.keys(errors).length > 0) return { errors };
+  return {
+    errors,
+    request: { job_attributes: attrs, batch_args: kind === 'tapis' ? '' : batchArgs, execute_config: executeConfig },
+  };
+}
+
+// customizeFieldOf is the form field a server refusal names.
+export function customizeFieldOf(field?: string): CustomizeField | undefined {
+  switch (field) {
+    case 'job_attributes':
+      return 'jobAttributes';
+    case 'batch_args':
+      return 'batchArgs';
+    case 'execute_config':
+      return 'executeConfig';
+  }
+  return undefined;
+}
+
+// customizeSummary says what a customization adds, in a few words.
+export function customizeSummary(c?: AnnexCustomize | null): string {
+  if (!c) return 'none';
+  const parts: string[] = [];
+  const n = Object.keys(c.job_attributes ?? {}).length;
+  if (n) parts.push(`${n} job ${n === 1 ? 'attribute' : 'attributes'}`);
+  if (c.batch_args) parts.push('extra batch options');
+  if (c.execute_config) parts.push('execute-point configuration');
+  return parts.length ? parts.join(', ') : 'none';
+}
+
+// savedText is what a save did.
+export function savedText(queuedUpdated: number): string {
+  return `Saved; ${queuedUpdated} queued ${queuedUpdated === 1 ? 'node' : 'nodes'} updated.`;
 }
 
 // --- the chat assistant ---------------------------------------------

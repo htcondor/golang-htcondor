@@ -9,6 +9,11 @@ import {
   sentence,
   approvalNotice,
   clusterState,
+  customizeFieldOf,
+  customizeFormOf,
+  customizeRequest,
+  customizeSummary,
+  EMPTY_CUSTOMIZE,
   formFor,
   installCommand,
   unavailableText,
@@ -267,5 +272,46 @@ describe('what the assistant is told', () => {
     expect(text).toContain('pvc (≤4 nodes, ≤48 h, 4 GPUs (Intel Max 1550) per node not offered to jobs that request GPUs)');
     // Nothing the page does not show.
     expect(text).not.toContain('/api/v1/');
+  });
+});
+
+describe('an annex customization', () => {
+  it('reads one Name = value per line, skipping blanks and comments', () => {
+    const { errors, request } = customizeRequest(
+      { jobAttributes: ' ProjectName = "a = b"\n\n# note\nWeight=2 ', batchArgs: ' --qos=high ', executeConfig: 'A = 1\n' },
+      'agent',
+    );
+    expect(errors).toEqual({});
+    expect(request).toEqual({
+      job_attributes: { ProjectName: '"a = b"', Weight: '2' },
+      batch_args: '--qos=high',
+      execute_config: 'A = 1\n',
+    });
+    expect(customizeRequest(EMPTY_CUSTOMIZE, 'agent').request).toEqual({ job_attributes: {}, batch_args: '', execute_config: '' });
+  });
+
+  it('refuses what the server would, at its field', () => {
+    const attrs = (jobAttributes: string) => customizeRequest({ ...EMPTY_CUSTOMIZE, jobAttributes }, 'agent').errors.jobAttributes;
+    expect(attrs('ProjectName')).toBe('Line 1: write it as Name = value.');
+    expect(attrs('\nProject-Name = 1')).toBe('Line 2: "Project-Name" is not an attribute name.');
+    expect(attrs('A = 1\na = 2')).toBe('Line 2: a is already set above.');
+    expect(attrs('A =')).toBe('Line 1: A has no value.');
+    expect(attrs(Array.from({ length: 33 }, (_, i) => `A${i} = 1`).join('\n'))).toBe('At most 32 attributes.');
+    expect(customizeRequest({ ...EMPTY_CUSTOMIZE, batchArgs: '--qos=high' }, 'tapis').errors.batchArgs).toBe(
+      "Extra batch options are not supported on TACC's clusters.",
+    );
+    expect(customizeRequest({ ...EMPTY_CUSTOMIZE, executeConfig: 'x'.repeat(16 * 1024 + 1) }, 'agent').errors.executeConfig).toBe(
+      'At most 16384 characters.',
+    );
+  });
+
+  it('shows a saved one as typed, and says what it adds', () => {
+    const saved = { job_attributes: { b: '2', A: '"x"' }, batch_args: '--qos=high', execute_config: 'A = 1\n' };
+    expect(customizeFormOf(saved)).toEqual({ jobAttributes: 'A = "x"\nb = 2', batchArgs: '--qos=high', executeConfig: 'A = 1' });
+    expect(customizeFormOf(undefined)).toEqual(EMPTY_CUSTOMIZE);
+    expect(customizeSummary(saved)).toBe('2 job attributes, extra batch options, execute-point configuration');
+    expect(customizeSummary({ job_attributes: {} })).toBe('none');
+    expect(customizeFieldOf('batch_args')).toBe('batchArgs');
+    expect(customizeFieldOf(undefined)).toBeUndefined();
   });
 });

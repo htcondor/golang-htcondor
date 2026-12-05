@@ -4,24 +4,36 @@
 // before anything is sent (validateLaunch); the server checks again and
 // its refusal is shown as it comes.
 //
+// Customize holds what the annex adds to its glideins. It is filled
+// with what is saved for the chosen cluster and annex name, and sent
+// only once changed: the server saves it for the annex, and a launch
+// that sends none uses what is saved.
+//
 // Each submission carries an Idempotency-Key. A retry of the same
 // submission (same values) after a failure that may have launched -- a
 // network error, a 5xx -- reuses the key, so the server answers 409
 // rather than launching twice. A clear refusal or a success retires it.
 
 import { useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
   ApiError,
   type AnnexCluster,
+  type AnnexCustomize,
   type AnnexLaunchRequest,
   type AnnexLaunchResponse,
   type AnnexLimits,
 } from '@/lib/api';
 import {
   allocationLabel,
+  ANNEX_NAME_RE,
   coreLimit,
+  customizeFieldOf,
+  customizeFormOf,
+  customizeRequest,
+  customizeSummary,
+  EMPTY_CUSTOMIZE,
   formFor,
   gpuLimit,
   gpuText,
@@ -32,10 +44,14 @@ import {
   queueOf,
   validateLaunch,
   withQueue,
+  type CustomizeErrors,
+  type CustomizeField,
+  type CustomizeForm,
   type FieldErrors,
   type LaunchField,
   type LaunchForm as Form,
 } from '@/lib/annexes';
+import { CustomizeFields } from './CustomizeFields';
 
 const INPUT = 'mt-1 w-full rounded-sm border border-gray-300 px-2 py-1.5 text-sm';
 // The allocation choice that opens a text field instead.
@@ -79,14 +95,57 @@ export function LaunchForm({
   const listed = !!current?.accounts && current.accounts.length > 0;
   const typing = !listed || (current?.kind === 'tapis' && typingProject);
 
+  // The customization saved for the cluster and annex name, filling the
+  // fields until they are changed.
+  const [custom, setCustom] = useState<CustomizeForm>(EMPTY_CUSTOMIZE);
+  const [customDirty, setCustomDirty] = useState(false);
+  const [customErrors, setCustomErrors] = useState<CustomizeErrors>({});
+  const [customOpen, setCustomOpen] = useState(false);
+  const annexName = form ? form.annexName.trim() || current?.default_annex_name || '' : '';
+  const savedQuery = useQuery({
+    queryKey: ['annexes', 'customize', current?.id ?? '', annexName],
+    queryFn: () => api.annexes.customization(current!.id, annexName),
+    enabled: !!current && ANNEX_NAME_RE.test(annexName),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const saved = savedQuery.data;
+  // A server with no application database (503) saves none: an empty
+  // form is right. Otherwise the fields wait for what is saved, so an
+  // edit cannot replace it unseen.
+  const noStore = savedQuery.error instanceof ApiError && savedQuery.error.status === 503;
+  const customReady = savedQuery.isSuccess || noStore;
+  const customLoadError = savedQuery.error && !noStore ? savedQuery.error : null;
+  // Another cluster or annex name starts over from what is saved for it.
+  const customKey = `${current?.id ?? ''} ${annexName}`;
+  const [lastCustomKey, setLastCustomKey] = useState(customKey);
+  let dirty = customDirty;
+  if (customKey !== lastCustomKey) {
+    setLastCustomKey(customKey);
+    setCustomDirty(false);
+    setCustomErrors({});
+    setCustom(customizeFormOf(saved));
+    dirty = false;
+  }
+  const savedKey = saved ? `${saved.cluster} ${saved.annex_name} ${saved.updated_at ?? ''}` : '';
+  const [lastSaved, setLastSaved] = useState('');
+  if (savedKey !== lastSaved) {
+    setLastSaved(savedKey);
+    if (!dirty) setCustom(customizeFormOf(saved));
+  }
+
   const launch = useMutation({
     mutationFn: ({ request, key }: { request: AnnexLaunchRequest; key: string }) =>
       api.annexes.launch(request, key),
     onMutate: () => setLaunched(null),
-    onSuccess: (r) => {
+    onSuccess: (r, { request }) => {
       pendingKey.current = null;
       setLaunched(r);
       void qc.invalidateQueries({ queryKey: ['annexes', 'list'] });
+      if (request.customize) {
+        setCustomDirty(false);
+        void qc.invalidateQueries({ queryKey: ['annexes', 'customize'] });
+      }
     },
     onError: (err) => {
       // Refused outright: nothing was launched, so the next try is a new
@@ -112,10 +171,32 @@ export function LaunchForm({
     if (field in errors) setErrors({ ...errors, [field]: undefined });
   };
 
+  // A refusal of a customization field is shown at the field.
+  const serverField = launch.error instanceof ApiError ? customizeFieldOf(launch.error.field) : undefined;
+  const shownCustomErrors: CustomizeErrors =
+    serverField && !customErrors[serverField] ? { ...customErrors, [serverField]: launch.error!.message } : customErrors;
+  const setCustomField = (field: CustomizeField, value: string) => {
+    setCustom({ ...custom, [field]: value });
+    setCustomDirty(true);
+    if (customErrors[field]) setCustomErrors({ ...customErrors, [field]: undefined });
+    if (serverField === field) launch.reset();
+  };
+
   const submit = () => {
     const { errors: errs, request } = validateLaunch(form, current, limits);
     setErrors(errs);
+    let customize: AnnexCustomize | undefined;
+    if (customDirty && customReady) {
+      const checked = customizeRequest(custom, current?.kind);
+      setCustomErrors(checked.errors);
+      if (!checked.request) {
+        setCustomOpen(true);
+        return;
+      }
+      customize = checked.request;
+    }
     if (!request) return;
+    if (customize) request.customize = customize;
     const body = JSON.stringify(request);
     if (!pendingKey.current || pendingKey.current.body !== body) {
       pendingKey.current = { key: newIdempotencyKey(), body };
@@ -153,6 +234,8 @@ export function LaunchForm({
                 setForm(formFor(c, limits));
                 setErrors({});
                 setTypingProject(false);
+                setCustomDirty(false);
+                setCustomErrors({});
               }
             }}
           >
@@ -449,6 +532,40 @@ export function LaunchForm({
         </div>
       </details>
 
+      <details
+        className="text-sm"
+        open={customOpen || !!serverField || Object.values(customErrors).some(Boolean)}
+        onToggle={(e) => setCustomOpen(e.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-gray-700">
+          Customize
+          {customDirty
+            ? ' (changed; saved for this annex when you launch)'
+            : saved?.updated_at
+              ? ` (saved for ${saved.annex_name}: ${customizeSummary(saved)})`
+              : ''}
+        </summary>
+        <div className="mt-3 space-y-3">
+          <p className="text-xs text-gray-500">
+            Settings this access point or your cluster asks of every node. Saved for annex{' '}
+            <code className="font-mono">{annexName}</code> when you launch, and used by its later launches.
+          </p>
+          {savedQuery.isLoading && <p className="text-xs text-gray-500">Reading what is saved for this annex…</p>}
+          {customLoadError && (
+            <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+              Could not read what is saved for annex {annexName}: {customLoadError.message}
+            </p>
+          )}
+          <CustomizeFields
+            form={custom}
+            onChange={setCustomField}
+            errors={shownCustomErrors}
+            kind={current?.kind}
+            disabled={!customReady}
+          />
+        </div>
+      </details>
+
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="submit"
@@ -462,7 +579,7 @@ export function LaunchForm({
         </span>
       </div>
 
-      {launch.error && <LaunchError err={launch.error} />}
+      {launch.error && !serverField && <LaunchError err={launch.error} />}
       {launched && <Launched r={launched} />}
     </form>
   );
@@ -494,6 +611,7 @@ function Launched({ r }: { r: AnnexLaunchResponse }) {
         <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
         {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).
       </p>
+      {r.customize && <p className="mt-1">With this annex&apos;s customization: {customizeSummary(r.customize)}.</p>}
       {(r.warnings ?? []).map((w) => (
         <p key={w} className="mt-1 text-amber-900">
           {w}

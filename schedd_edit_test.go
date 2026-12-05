@@ -153,3 +153,24 @@ func TestMutableAttributes(t *testing.T) {
 		})
 	}
 }
+
+// Attribute names are case-insensitive: an immutable or protected
+// attribute is refused however it is spelled.
+func TestValidateAttributeForEditIgnoresCase(t *testing.T) {
+	for _, name := range []string{"owner", "OWNER", "clusterid", "PROCID", "qdate", "user", "globaljobid"} {
+		if err := ValidateAttributeForEdit(name, nil); err == nil || !strings.Contains(err.Error(), "immutable") {
+			t.Errorf("%s: %v, want immutable", name, err)
+		}
+	}
+	for _, name := range []string{"jobstatus", "JOBPRIO", "accountinggroup", "concurrencylimits", "holdreason"} {
+		if err := ValidateAttributeForEdit(name, nil); err == nil || !strings.Contains(err.Error(), "protected") {
+			t.Errorf("%s: %v, want protected", name, err)
+		}
+		if err := ValidateAttributeForEdit(name, &EditJobOptions{AllowProtectedAttrs: true}); err != nil {
+			t.Errorf("%s with AllowProtectedAttrs: %v", name, err)
+		}
+	}
+	if err := ValidateAttributeForEdit("projectname", nil); err != nil {
+		t.Errorf("projectname: %v", err)
+	}
+}

@@ -55,6 +55,8 @@ Usage: glidein.sh --schedd NAME --pool HOST[:PORT] --owner USER [options]
   --tarball-url URL    HTCondor tarball (default: the current release for this
                        platform from htcss-downloads.chtc.wisc.edu, or from
                        TAPIS_ANNEX_TARBALL_BASE; also HTCONDOR_TARBALL_URL)
+  --config FILE        more HTCondor configuration, read after the glidein's
+                       own, so it can override it
   --dry-run DIR        write the configuration into DIR and stop
 EOF
 }
@@ -82,6 +84,7 @@ CPUS=
 MEMORY_MB=
 GPUS=
 TARBALL_URL=${HTCONDOR_TARBALL_URL:-}
+EXTRA_CONFIG=
 DRY_RUN=
 
 while [ $# -gt 0 ]; do
@@ -105,6 +108,7 @@ while [ $# -gt 0 ]; do
         --memory) MEMORY_MB=$2 ;;
         --gpus) GPUS=$2 ;;
         --tarball-url) TARBALL_URL=$2 ;;
+        --config) EXTRA_CONFIG=$2 ;;
         --dry-run) DRY_RUN=$2 ;;
         *) usage >&2; die "unknown option $opt" ;;
     esac
@@ -142,6 +146,10 @@ check --idle "$IDLE" '^[0-9]+$'
 [ -s "$TOKEN" ] || die "no IDTOKEN in '$TOKEN'"
 # Read after the cd into HTCondor's directory.
 case "$TOKEN" in /*) ;; *) TOKEN=$PWD/$TOKEN ;; esac
+if [ -n "$EXTRA_CONFIG" ]; then
+    { [ -f "$EXTRA_CONFIG" ] && [ -r "$EXTRA_CONFIG" ]; } || die "no configuration in '$EXTRA_CONFIG'"
+    case "$EXTRA_CONFIG" in /*) ;; *) EXTRA_CONFIG=$PWD/$EXTRA_CONFIG ;; esac
+fi
 
 #
 # When to stop: before the batch job's end (Slurm tells us), else after
@@ -291,6 +299,16 @@ EOF
             echo "STARTD_ATTRS = \$(STARTD_ATTRS) DaemonStopTime"
         fi
     } > "$dir/30-annex-node"
+
+    # The user's own configuration, last: HTCondor reads the directory in
+    # name order, so it can override what is above.
+    if [ -n "$EXTRA_CONFIG" ]; then
+        {
+            echo "# The annex's own configuration, from its launch."
+            cat "$EXTRA_CONFIG"
+            echo
+        } > "$dir/90-annex-custom"
+    fi
 }
 
 # install_token LOCAL_DIR

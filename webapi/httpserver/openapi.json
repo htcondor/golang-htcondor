@@ -397,6 +397,10 @@
           "tapis_system": {
             "type": "string",
             "description": "TACC only: the public Tapis system to copy; default the cluster's"
+          },
+          "customize": {
+            "$ref": "#/components/schemas/AnnexCustomize",
+            "description": "The annex's customization: checked, saved for the annex in place of what was, and used. Without it the launch uses what is saved for the annex"
           }
         }
       },
@@ -444,6 +448,10 @@
               "type": "string"
             }
           },
+          "customize": {
+            "$ref": "#/components/schemas/AnnexCustomize",
+            "description": "The customization the glideins were launched with; absent when none"
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -451,6 +459,108 @@
             }
           }
         }
+      },
+      "AnnexCustomize": {
+        "type": "object",
+        "description": "What an annex adds to its glideins",
+        "properties": {
+          "job_attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ClassAd expressions by attribute name, set on each glidein job as +Name = value. At most 32, each value at most 1024 bytes. Attributes the server sets on glidein jobs, and remote_*, are refused"
+          },
+          "batch_args": {
+            "type": "string",
+            "description": "Extra sbatch options (batch_extra_submit_args), at most 1024 bytes; agent clusters only. Options the launch or the server sets are refused: partition, account, time, nodes, ntasks and cpus, memory, GPUs, job name, output, error and chdir, and array, wait, clusters, wrap, test-only, quiet, hold, help, usage and version"
+          },
+          "execute_config": {
+            "type": "string",
+            "description": "HTCondor configuration for each glidein's execute point, read after its own, at most 16 KiB"
+          }
+        }
+      },
+      "AnnexCustomization": {
+        "type": "object",
+        "required": [
+          "cluster",
+          "annex_name",
+          "job_attributes",
+          "batch_args",
+          "execute_config"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string"
+          },
+          "annex_name": {
+            "type": "string"
+          },
+          "job_attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "batch_args": {
+            "type": "string"
+          },
+          "execute_config": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was saved; absent when nothing is"
+          }
+        }
+      },
+      "AnnexCustomizeResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AnnexCustomization"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "queued_updated": {
+                "type": "integer",
+                "description": "How many of the annex's glideins that had not started were given the job attributes"
+              },
+              "note": {
+                "type": "string"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AnnexFieldError": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "job_attributes",
+                  "batch_args",
+                  "execute_config"
+                ],
+                "description": "The field of the customization refused"
+              }
+            }
+          }
+        ]
       },
       "AnnexGlidein": {
         "type": "object",
@@ -3491,6 +3601,230 @@
           },
           "503": {
             "description": "Annexes are not enabled on this server (HTTP_API_ANNEX)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/annexes/customize": {
+      "get": {
+        "summary": "Read an annex's customization",
+        "operationId": "getAnnexCustomization",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Your saved customization of the annex: empty fields and no updated_at when none is saved.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A cluster id: agent:<name> or tapis:<name>"
+          },
+          {
+            "name": "annex",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The annex name; default <cluster>-<owner>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The customization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexCustomization"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A cluster id or annex name that is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a cluster you are offered, as GET /annexes/clusters lists them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX), or it has no application database",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save an annex's customization",
+        "operationId": "putAnnexCustomization",
+        "tags": [
+          "annexes"
+        ],
+        "description": "Replaces your saved customization of the annex, which its launches then use, and sets the job attributes on its glideins that have not started (JobStatus 1), as you. Nodes already running keep what they started with; the batch options and the execute-point configuration apply to nodes launched from then on. An attribute taken out of the set stays on queued glideins. Saving one with every field empty clears it.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A cluster id: agent:<name> or tapis:<name>"
+          },
+          {
+            "name": "annex",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The annex name; default <cluster>-<owner>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnexCustomize"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexCustomizeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused; field names the part",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnexFieldError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a cluster you are offered, as GET /annexes/clusters lists them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A new customization past the most this server keeps for you (200); saving one empty clears it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available in multi-AP mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Annexes are not enabled on this server (HTTP_API_ANNEX), or it has no application database",
             "content": {
               "application/json": {
                 "schema": {
