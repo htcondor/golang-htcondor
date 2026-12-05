@@ -8,6 +8,8 @@ import {
   lookupStuck,
   sentence,
   approvalNotice,
+  batchArgsLabel,
+  batchSystemName,
   clusterState,
   customizeFieldOf,
   customizeFormOf,
@@ -227,11 +229,24 @@ describe('cluster readiness', () => {
     ).toEqual({ kind: 'not-ready', reason: 'Annexes need Slurm, and cluster anvil runs pbs.' });
   });
 
-  it("gives a cluster that is not Slurm the server's reason, not a wait for partitions", () => {
-    const reason = 'Annexes need Slurm, and cluster delta runs htcondor.';
-    const condor = { ...delta, not_ready: reason, agent: { ...delta.agent!, online: true, batch_system: 'htcondor' } };
-    expect(clusterState(condor)).toEqual({ kind: 'not-ready', reason });
-    expect(clusterState({ ...condor, agent: { ...condor.agent, batch_system: 'slurm' } }).kind).toBe('no-partitions');
+  it("gives a cluster that is neither Slurm nor HTCondor the server's reason, not a wait for partitions", () => {
+    const reason = 'Annexes need Slurm or HTCondor, and cluster delta runs pbs.';
+    const pbs = { ...delta, not_ready: reason, agent: { ...delta.agent!, online: true, batch_system: 'pbs' } };
+    expect(clusterState(pbs)).toEqual({ kind: 'not-ready', reason });
+    expect(clusterState({ ...pbs, agent: { ...pbs.agent, batch_system: 'slurm' } }).kind).toBe('no-partitions');
+    // An HTCondor pool waits for its slots as Slurm does for partitions.
+    expect(clusterState({ ...pbs, agent: { ...pbs.agent, batch_system: 'htcondor' } }).kind).toBe('no-partitions');
+    expect(clusterState({ ...anvil, agent: { ...anvil.agent!, batch_system: 'htcondor' } })).toEqual({ kind: 'ready' });
+  });
+
+  it('names the batch system and its extra-options field', () => {
+    expect(batchSystemName('htcondor')).toBe('HTCondor');
+    expect(batchSystemName('slurm')).toBe('Slurm');
+    expect(batchSystemName('pbs')).toBe('pbs');
+    expect(batchSystemName(undefined)).toBeUndefined();
+    expect(batchArgsLabel('htcondor')).toBe('Extra submit lines');
+    expect(batchArgsLabel('slurm')).toBe('Extra sbatch options');
+    expect(batchArgsLabel(undefined)).toBe('Extra sbatch options');
   });
 
   it('names the cluster an approval added', () => {
