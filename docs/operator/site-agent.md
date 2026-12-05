@@ -134,8 +134,13 @@ htcondor-site-agent run --server URL           # serve that one alone
 A server that refuses the agent stops only its own part: `servers`
 shows why, and `enroll --server URL` again resumes it. A server whose
 cluster another agent holds is tried again when that agent's lease
-runs out. The agent exits only when no server is left to serve. The
-servers share one input cache and one set of Slurm limits.
+runs out. The agent exits only when no server is left to serve: with
+status 4 when every server refused it or `--server` names one it is
+not enrolled with. It no longer exits with status 3 when another agent
+serves the cluster; it waits instead. An agent that keepalive starts on
+a second login node therefore stays running, as a standby that takes
+over when the first stops. The servers share one input cache and one
+set of Slurm limits.
 
 ## Agent updates
 
@@ -329,7 +334,8 @@ agent, revokes it.
 
 One agent serves a cluster at a time. It holds a lease that it renews;
 a second agent for the same cluster is turned away until the lease
-lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds).
+lapses (`HTTP_API_SITE_AGENT_LEASE`, 90 seconds). The second agent
+keeps running and asks again as the lease runs out.
 
 ## Limits
 

@@ -194,6 +194,14 @@ func TestStartStatusStop(t *testing.T) { //nolint:gocyclo // one scenario, check
 	if cmdline, known := processCommand(pid); known && !strings.HasSuffix(cmdline, "site-agent run --server "+server) {
 		t.Fatalf("start --server runs %q", cmdline)
 	}
+	// start --server for a server not enrolled fails, with status 1,
+	// as the agent it starts refuses at once.
+	if out, code = cli("stop"); code != 0 {
+		t.Fatalf("stop: %d\n%s", code, out)
+	}
+	if out, code = cli("start", "--server", "https://other.example.edu"); code != 1 || !strings.Contains(out, "not enrolled") {
+		t.Fatalf("start --server for another server: %d\n%s", code, out)
+	}
 }
 
 // keepalive's entry starts the one agent, naming no server, whatever

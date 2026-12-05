@@ -147,11 +147,17 @@ func TestCommandsNotEnrolled(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
-	for _, args := range [][]string{{"start"}, {"run"}, {"remove"}, {"run", "--server", "https://ap.example.edu"}} {
+	for _, args := range [][]string{{"start"}, {"run"}, {"remove"}} {
 		var out, errb bytes.Buffer
 		if code := MainPrefixed(nil, args, &out, &errb); code != exitUsage || !strings.Contains(errb.String(), "enroll") {
 			t.Errorf("%v: %d %s", args, code, errb.String())
 		}
+	}
+	// A server named and not enrolled: run exits 4, as it always has.
+	var out0, errb0 bytes.Buffer
+	if code := MainPrefixed(nil, []string{"run", "--server", "https://ap.example.edu"}, &out0, &errb0); code != exitReenroll ||
+		!strings.Contains(errb0.String(), "enroll --server https://ap.example.edu") {
+		t.Errorf("run --server: %d %s", code, errb0.String())
 	}
 	var out, errb bytes.Buffer
 	if code := MainPrefixed(nil, []string{"servers"}, &out, &errb); code != exitOK || !strings.Contains(out.String(), "enrolled with no server") {

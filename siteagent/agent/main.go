@@ -37,8 +37,8 @@ const (
 	exitOK       = 0
 	exitError    = 1
 	exitUsage    = 2
-	exitConflict = 3 // another agent serves the cluster
-	exitReenroll = 4 // the server no longer accepts this agent
+	exitConflict = 3 // another agent serves the cluster (Run; Serve waits instead)
+	exitReenroll = 4 // the server no longer accepts this agent, or it is not enrolled
 )
 
 const usageText = `Usage: htcondor-site-agent <command> [flags]
@@ -65,6 +65,12 @@ Commands:
 run and start serve every enrolled server; --server URL serves only
 that one. enroll and remove without --server mean the one server
 enrolled, when there is just one.
+
+run exits 4 when no server it serves accepts the agent, or --server
+names one it is not enrolled with. It no longer exits 3 when another
+agent serves the cluster: it waits, and serves the cluster once that
+agent's lease runs out, so an agent keepalive starts on a second login
+node stays running, as a standby.
 
 run, start and enroll take --cache-limit SIZE (2G, 500M) to keep the
 input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB, and
@@ -169,9 +175,13 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 			// server name it; the agent now serves them all.
 			only = ""
 		}
-		if err := checkEnrolled(store, only); err != nil {
-			_, _ = fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
-			return exitUsage
+		// --server naming a server not enrolled is the agent's to
+		// refuse (run exits 4, start 1), as before.
+		if only == "" {
+			if err := checkEnrolled(store); err != nil {
+				_, _ = fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
+				return exitUsage
+			}
 		}
 		srv = only
 	}
@@ -247,16 +257,8 @@ func sortedServers(all map[string]CredEntry) []string {
 	return out
 }
 
-// checkEnrolled says what to do when there is nothing to run: only's
-// credentials, or any server's when only is empty.
-func checkEnrolled(store *CredStore, only string) error {
-	if only != "" {
-		e, err := store.Load(only)
-		if err != nil || e != nil {
-			return err
-		}
-		return fmt.Errorf("the agent is not enrolled with %s. Enroll first:\n\n    %s enroll --server %s", only, commandName, only)
-	}
+// checkEnrolled says what to do when no server is enrolled.
+func checkEnrolled(store *CredStore) error {
 	all, err := store.List()
 	if err != nil || len(all) > 0 {
 		return err
