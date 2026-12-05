@@ -9,6 +9,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/idempotency"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
@@ -143,6 +144,9 @@ func (l idemLookups) History(ctx context.Context, constraint string, attrs []str
 	m, d := l.h.openMirror(ctx, mirrorRead{Name: "idempotency.history", Table: "history", Fresh: freshUnchecked,
 		Caller: serviceCaller()})
 	if m == nil {
+		if errors.Is(d.Err, dbmirror.ErrNoMirrorHere) {
+			return nil, fmt.Errorf("%w: %s", idempotency.ErrNoHistorySource, d.Note)
+		}
 		return nil, fmt.Errorf("%w: %s", idempotency.ErrHistoryUnavailable, d.Note)
 	}
 	defer m.release()

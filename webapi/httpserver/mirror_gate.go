@@ -186,7 +186,7 @@ func (h *Handler) openMirror(ctx context.Context, rd mirrorRead) (*mirrorLease, 
 	}
 	info, err := h.dbMirror.Discover(ctx)
 	if err != nil {
-		return declined(dbmirror.ReasonNoMirror, err.Error())
+		return nil, m.finish(dbmirror.Decision{Reason: dbmirror.ReasonNoMirror, Note: err.Error(), Err: err})
 	}
 	d := mirrorFreshnessDecision(info, rd)
 	if !d.Use {

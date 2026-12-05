@@ -3,6 +3,7 @@ package dbmirror
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,5 +183,14 @@ func TestDiscoverReportsBothFailures(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("the local failure is missing: %v", err)
+	}
+}
+
+// discover reads a missing address file as "no database here" only through
+// errors.Is(err, fs.ErrNotExist); any other local failure is an outage.
+func TestMissingAddressFileIsNotExist(t *testing.T) {
+	l := NewLocatorWithOptions(nil, testConfig(t, "LOG = "+t.TempDir()+"\n"), Options{})
+	if _, err := l.discoverLocal(context.Background()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing address file: %v, want it to match fs.ErrNotExist", err)
 	}
 }
