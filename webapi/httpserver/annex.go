@@ -63,7 +63,7 @@ const (
 )
 
 const (
-	annexBodyMax = 16 << 10
+	annexBodyMax = 64 << 10
 	// annexStderrReads is how many failed glideins' stderr one listing
 	// reads.
 	annexStderrReads = 10
@@ -220,6 +220,10 @@ type AnnexLaunchRequest struct {
 	// cluster's.
 	Scratch     string `json:"scratch,omitempty"`
 	TapisSystem string `json:"tapis_system,omitempty"`
+	// Customize is the annex's customization: checked, saved for the
+	// annex in place of what was, and used. Without it the launch uses
+	// what is saved for the annex, if anything.
+	Customize *annex.Customization `json:"customize,omitempty"`
 }
 
 // AnnexLaunchResponse answers a launch.
@@ -238,7 +242,10 @@ type AnnexLaunchResponse struct {
 	// what they carry. The tokens themselves are only in the sandboxes.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
 	TokenScopes    []string  `json:"token_scopes"`
-	Warnings       []string  `json:"warnings,omitempty"`
+	// Customize is the customization the glideins were launched with:
+	// the request's, or the one saved for the annex. Absent when none.
+	Customize *annex.Customization `json:"customize,omitempty"`
+	Warnings  []string             `json:"warnings,omitempty"`
 }
 
 // AnnexGlidein is one of the caller's glideins.
@@ -335,7 +342,8 @@ func (h *Handler) annexUser(w http.ResponseWriter, r *http.Request) (*annexCalle
 			h.writeError(w, http.StatusForbidden, err.Error())
 			return nil, false
 		}
-		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut) &&
+			!strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			h.writeError(w, http.StatusUnsupportedMediaType, "Send application/json")
 			return nil, false
 		}
@@ -383,7 +391,8 @@ func (h *Handler) handleAnnexes(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAnnexPath serves /api/v1/annexes/clusters, /api/v1/annexes/test,
-// /api/v1/annexes/account and /api/v1/annexes/{job}.
+// /api/v1/annexes/account, /api/v1/annexes/customize and
+// /api/v1/annexes/{job}.
 func (h *Handler) handleAnnexPath(w http.ResponseWriter, r *http.Request) {
 	switch rest := strings.Trim(strings.TrimPrefix(r.URL.Path, annexPath+"/"), "/"); {
 	case r.URL.Path == annexClustersPath:
@@ -415,6 +424,14 @@ func (h *Handler) handleAnnexPath(w http.ResponseWriter, r *http.Request) {
 		}
 		if c, ok := h.annexUser(w, r); ok {
 			h.handleAnnexAccount(w, r, c)
+		}
+	case r.URL.Path == annexCustomizePath:
+		if r.Method != http.MethodGet && r.Method != http.MethodPut {
+			h.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+		if c, ok := h.annexUser(w, r); ok {
+			h.handleAnnexCustomize(w, r, c)
 		}
 	case !strings.Contains(rest, "/") && rest != "":
 		if r.Method != http.MethodDelete {
@@ -1180,6 +1197,21 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
+	custom, saveCustom, err := h.launchCustomization(c, req, launch)
+	if err != nil {
+		var ce *annex.CustomizeError
+		switch {
+		case errors.As(err, &ce) && saveCustom:
+			h.writeCustomizeError(w, err, "")
+		case errors.As(err, &ce):
+			h.writeCustomizeError(w, err, fmt.Sprintf("The customization saved for annex %s: ", launch.AnnexName))
+		default:
+			h.logger.Error(logging.DestinationHTTP, "Reading an annex customization failed", "owner", c.owner, "error", err)
+			h.writeError(w, http.StatusInternalServerError, "Could not read the annex's saved customization")
+		}
+		return
+	}
+	launch.Customize = custom
 	plan, refusal := h.annexTokenPlan(c, r, launch.Hours)
 	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)
@@ -1224,7 +1256,7 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 	var expires time.Time
 	for i, ad := range procAds {
 		jobIDs[i] = jobIDOf(ad)
-		tok, err := h.spoolGlidein(ctx, ad, plan)
+		tok, err := h.spoolGlidein(ctx, ad, plan, launch.Customize.ExecuteConfig)
 		if err != nil {
 			h.removeAnnexCluster(ctx, c, clusterID, "the glidein could not be given its executable and token")
 			h.logger.Error(logging.DestinationHTTP, "Spooling a glidein failed; its cluster was removed",
@@ -1237,12 +1269,24 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 	}
 	h.logger.Info(logging.DestinationHTTP, "Annex launched", "owner", c.owner, "cluster", launch.ClusterID,
 		"queue", launch.Queue, "nodes", launch.Nodes, "hours", launch.Hours, "annex", launch.AnnexName,
-		"job_cluster", clusterID)
-	h.writeJSON(w, http.StatusCreated, AnnexLaunchResponse{
+		"job_cluster", clusterID, "customized", !launch.Customize.Empty())
+	resp := AnnexLaunchResponse{
 		ClusterID: clusterID, JobIDs: jobIDs, Cluster: launch.ClusterID, AnnexName: launch.AnnexName,
 		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores, GPUs: launchGPUs(target, launch),
 		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes,
-	})
+	}
+	if !launch.Customize.Empty() {
+		resp.Customize = &launch.Customize
+	}
+	if saveCustom {
+		if err := h.annexCustomizations().put(c.ctx, c.owner, launch.ClusterID, launch.AnnexName, launch.Customize, time.Now()); err != nil {
+			if !errors.Is(err, errNoCustomizeStore) {
+				h.logger.Warn(logging.DestinationHTTP, "Saving an annex customization failed", "owner", c.owner, "error", err)
+			}
+			resp.Warnings = append(resp.Warnings, "The glideins were launched with the customization, but it could not be saved for the annex: "+err.Error())
+		}
+	}
+	h.writeJSON(w, http.StatusCreated, resp)
 }
 
 // launchGPUs is what each glidein of a launch has on its node: what it
@@ -1293,9 +1337,9 @@ func (h *Handler) storeTapisToken(c *annexCaller, def connectors.Definition) *an
 	return nil
 }
 
-// spoolGlidein gives one glidein job its executable and a freshly minted
-// IDTOKEN, as the caller.
-func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *jobIDTokenPlan) (*jobIDToken, error) {
+// spoolGlidein gives one glidein job its executable, a freshly minted
+// IDTOKEN and its execute-point configuration, if any, as the caller.
+func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *jobIDTokenPlan, config string) (*jobIDToken, error) {
 	if refusal := checkJobIDTokenAllowSet(annex.TokenFile, []*classad.ClassAd{ad}); refusal != nil {
 		return nil, refusal
 	}
@@ -1303,7 +1347,11 @@ func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *j
 	if err != nil {
 		return nil, err
 	}
-	data, err := tarOf(spoolTarEntry{Name: annex.ExecutableName, Mode: 0o755, Content: annex.Glidein}, tok.tarEntry())
+	entries := []spoolTarEntry{{Name: annex.ExecutableName, Mode: 0o755, Content: annex.Glidein}, tok.tarEntry()}
+	if config != "" {
+		entries = append(entries, spoolTarEntry{Name: annex.ConfigFile, Mode: 0o600, Content: []byte(config)})
+	}
+	data, err := tarOf(entries...)
 	if err != nil {
 		return nil, err
 	}

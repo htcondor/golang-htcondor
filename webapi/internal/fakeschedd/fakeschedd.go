@@ -79,6 +79,7 @@ type Schedd struct {
 	// submitted is every ad a QMGMT commit committed, spools every input
 	// spool, and nextCluster the last cluster id handed out, less 100.
 	submitted   []Submitted
+	edits       []Edit
 	spools      []Spool
 	nextCluster int
 	// spooling counts spool handlers still running, and spoolIdle (on mu)
