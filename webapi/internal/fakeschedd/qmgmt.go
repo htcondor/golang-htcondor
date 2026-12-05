@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/message"
@@ -59,6 +60,9 @@ func (f *Schedd) SetJobAttr(cluster, proc int, name, value string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A spool handler still running releases its jobs when it ends,
+	// which would undo a JobStatus set here first.
+	f.waitSpoolsLocked()
 	for _, ad := range f.jobs {
 		c, _ := ad.EvaluateAttrInt("ClusterId")
 		p, _ := ad.EvaluateAttrInt("ProcId")
@@ -124,11 +128,29 @@ func (f *Schedd) SubmittedJobs() []Submitted {
 	return append([]Submitted(nil), f.submitted...)
 }
 
-// Spools is every input spool so far.
+// Spools is every input spool so far. The client's spool returns at the
+// last TransferAck, before the handler records the spool, so this first
+// waits for every spool handler that has started to finish.
 func (f *Schedd) Spools() []Spool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.waitSpoolsLocked()
 	return append([]Spool(nil), f.spools...)
+}
+
+// waitSpoolsLocked waits, f.mu held, until no spool handler is running.
+func (f *Schedd) waitSpoolsLocked() {
+	for f.spooling > 0 {
+		f.spoolIdleCond().Wait()
+	}
+}
+
+// spoolIdleCond returns the condition Spools waits on. f.mu is held.
+func (f *Schedd) spoolIdleCond() *sync.Cond {
+	if f.spoolIdle == nil {
+		f.spoolIdle = sync.NewCond(&f.mu)
+	}
+	return f.spoolIdle
 }
 
 func reply(ctx context.Context, c *cedarserver.Conn, rval int) error {
@@ -277,6 +299,17 @@ func (w *contentWriter) Close() error { return nil }
 // file-transfer download per job, each ended with the TransferAck
 // exchange. The files are counted and discarded.
 func (f *Schedd) spoolJobFiles(ctx context.Context, c *cedarserver.Conn) error {
+	f.mu.Lock()
+	f.spooling++
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.spooling--
+		if f.spooling == 0 {
+			f.spoolIdleCond().Broadcast()
+		}
+		f.mu.Unlock()
+	}()
 	in := message.NewMessageFromStream(c.Stream)
 	if _, err := in.GetString(ctx); err != nil { // version
 		return err
