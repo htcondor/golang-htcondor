@@ -26,6 +26,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
@@ -527,5 +528,34 @@ func TestSubmitGPUsByGres(t *testing.T) {
 	}
 	if sc := r.callsOf("scontrol"); len(sc) != 1 || !slices.Equal(sc[0], []string{"show", "config"}) {
 		t.Fatalf("scontrol calls %q", sc)
+	}
+}
+
+// A failed command is reported by its "error:" line, past a site's
+// banner; with none, by the start of stderr, on one line and bounded.
+func TestCommandMessage(t *testing.T) {
+	banner := "*****************************************\n* Welcome to Anvil. Jobs over 48h are refused. *\n" +
+		"*****************************************\n"
+	for in, want := range map[string]string{
+		banner + "sbatch: error: Batch job submission failed: Invalid account or account/partition combination specified\n": "sbatch: error: Batch job submission failed: Invalid account or account/partition combination specified",
+		"Allocation abc123 is expired.\nContact help@example.edu\n":                                                         "Allocation abc123 is expired. Contact help@example.edu",
+		"  ERROR: no such partition  \n": "ERROR: no such partition",
+		"":                               "",
+	} {
+		if got := commandMessage(in); got != want {
+			t.Errorf("commandMessage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := strings.Repeat("é", 600)
+	if got := commandMessage(long); len(got) > maxExcerpt+3 || !strings.HasSuffix(got, "...") || !utf8.ValidString(got) {
+		t.Errorf("long stderr: %d bytes, %q", len(got), got[len(got)-10:])
+	}
+	// And so sbatch's refusal reaches the job's hold reason.
+	r := &scriptRunner{answer: func(string, []string) (string, string, error) {
+		return "", banner + "sbatch: error: invalid partition specified: nope\n", errors.New("exit status 1")
+	}}
+	s := &Slurm{Runner: r, Limiter: newLimiter(noLimits())}
+	if _, err := s.Submit(t.Context(), []string{"--job-name=x"}); err == nil || err.Error() != "sbatch: error: invalid partition specified: nope" {
+		t.Fatalf("Submit: %v", err)
 	}
 }

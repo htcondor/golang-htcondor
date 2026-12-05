@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
@@ -102,7 +103,7 @@ func (s *Slurm) runNow(ctx context.Context, pause bool, name string, args ...str
 	if ctx.Err() != nil {
 		return stdout, stderr, ctx.Err()
 	}
-	msg := firstLine(strings.TrimSpace(stderr))
+	msg := commandMessage(stderr)
 	if cctx.Err() != nil || containsAny(stderr, busyMarkers) {
 		if cctx.Err() != nil {
 			msg = fmt.Sprintf("did not answer within %s", s.Limiter.Limits().CommandTimeout)
@@ -113,10 +114,40 @@ func (s *Slurm) runNow(ctx context.Context, pause bool, name string, args ...str
 		d := s.Limiter.SlurmBusy()
 		return stdout, stderr, fmt.Errorf("%w: %s %s; pausing Slurm commands for %s", errSlurmBusy, name, msg, d)
 	}
-	if msg != "" {
+	switch {
+	case strings.HasPrefix(msg, name+":"):
+		return stdout, stderr, errors.New(msg)
+	case msg != "":
 		return stdout, stderr, fmt.Errorf("%s: %s", name, msg)
 	}
 	return stdout, stderr, fmt.Errorf("%s: %w", name, err)
+}
+
+// commandMessage is the part of a failed command's stderr worth reporting:
+// the first line that says "error:", past any banner a site's
+// job_submit plugin or wrapper prints first; else the start of stderr.
+// Either is on one line and at most maxExcerpt bytes.
+func commandMessage(stderr string) string {
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.Contains(strings.ToLower(line), "error:") {
+			return oneLine(line)
+		}
+	}
+	return oneLine(stderr)
+}
+
+// oneLine joins s's words with single spaces and cuts it to maxExcerpt
+// bytes, on a character boundary.
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= maxExcerpt {
+		return s
+	}
+	cut := maxExcerpt
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func containsAny(s string, subs []string) bool {
@@ -310,13 +341,7 @@ func parseSbatch(out string) (string, error) {
 
 // excerpt is a command's output for a message: on one line, at most
 // maxExcerpt bytes, quoted.
-func excerpt(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > maxExcerpt {
-		s = s[:maxExcerpt] + "..."
-	}
-	return strconv.Quote(s)
-}
+func excerpt(s string) string { return strconv.Quote(oneLine(s)) }
 
 // maxExcerpt bounds a command's output quoted in a message.
 const maxExcerpt = 512

@@ -246,7 +246,7 @@ func (p *Prober) run(ctx context.Context, name string, args ...string) (stdout, 
 	}
 	o, e, err := p.Runner.Run(ctx, path, args...)
 	if err != nil {
-		msg := firstLine(strings.TrimSpace(string(e)))
+		msg := commandMessage(string(e))
 		switch {
 		case ctx.Err() != nil:
 			err = fmt.Errorf("%s timed out", name)
