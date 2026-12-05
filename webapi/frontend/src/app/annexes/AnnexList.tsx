@@ -30,10 +30,7 @@ export function AnnexList({
   });
   const rows = glideins ?? [];
   return (
-    <section className="space-y-3" aria-labelledby="annexes-heading">
-      <h2 id="annexes-heading" className="text-lg font-semibold text-gray-900">
-        Your annexes
-      </h2>
+    <div className="space-y-3">
       {isLoading && <p className="text-sm text-gray-500">Loading…</p>}
       {error && (
         <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
@@ -110,6 +107,6 @@ export function AnnexList({
           {remove.error.message}
         </p>
       )}
-    </section>
+    </div>
   );
 }
