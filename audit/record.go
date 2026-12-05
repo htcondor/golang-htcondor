@@ -2,10 +2,12 @@ package audit
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PelicanPlatform/classad/classad"
 	cedaraudit "github.com/htcondor/cedar/audit"
@@ -152,9 +154,7 @@ func eventAd(e cedaraudit.Event, sessionRef string) *classad.ClassAd {
 	setString(ad, AttrType, string(e.Type))
 	setString(ad, AttrOutcome, string(e.Outcome))
 	setString(ad, AttrReason, string(e.Reason))
-	if e.Err != nil {
-		setString(ad, AttrError, e.Err.Error())
-	}
+	setString(ad, AttrError, errorText(e.Err))
 	setString(ad, AttrDirection, string(e.Direction))
 	setString(ad, AttrPeer, e.Peer)
 	setString(ad, AttrStage, string(e.Stage))
@@ -234,17 +234,16 @@ type AppEvent struct {
 	Subject    string
 
 	// Details are type-specific fields, written as a nested ad. Values are
-	// converted as classad.ClassAd.Set converts them.
+	// converted as classad.ClassAd.Set converts them. Journal.RecordApp
+	// copies strings, string slices, []any and map[string]any values before
+	// it returns; the caller must not change any other value it passes.
 	Details map[string]any
 }
 
 // NewAppEvent returns an application event of type "app.<name>" (name may
 // already carry the prefix), stamped with the current time.
 func NewAppEvent(name, actor string) AppEvent {
-	if !strings.HasPrefix(name, "app.") {
-		name = "app." + name
-	}
-	return AppEvent{Time: time.Now(), Type: name, Actor: actor}
+	return AppEvent{Time: time.Now(), Type: appType(name), Actor: actor}
 }
 
 // AppEventAd converts an application event to a record ad, without the
@@ -264,15 +263,16 @@ func AppEventAd(e AppEvent) *classad.ClassAd {
 	setString(ad, AttrTarget, e.Target)
 	setString(ad, AttrSubject, e.Subject)
 	if len(e.Details) > 0 {
-		keys := make([]string, 0, len(e.Details))
-		for k := range e.Details {
+		details := sanitizeDetails(e.Details)
+		keys := make([]string, 0, len(details))
+		for k := range details {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		d := classad.New()
 		for _, k := range keys {
-			if err := d.Set(k, e.Details[k]); err != nil {
-				d.InsertAttrString(k, fmt.Sprint(e.Details[k]))
+			if err := d.Set(k, details[k]); err != nil {
+				d.InsertAttrString(k, sanitizeString(fmt.Sprint(details[k])))
 			}
 		}
 		ad.InsertAttrClassAd(AttrDetails, d)
@@ -280,17 +280,159 @@ func AppEventAd(e AppEvent) *classad.ClassAd {
 	return ad
 }
 
-// formatLine renders ad as one journal line: new-ClassAd text and a newline.
-// The ClassAd writer escapes control characters inside strings; the check
-// for a raw newline is a guard so a line can never split in two.
+// appType returns typ as an application event type: it must start with
+// "app.", so an application cannot write a record of another kind (such as
+// the journal's own audit.*).
+func appType(typ string) string {
+	switch {
+	case strings.HasPrefix(typ, "app.") && len(typ) > len("app."):
+		return typ
+	case typ == "" || typ == "app.":
+		return "app.unnamed"
+	}
+	return "app." + typ
+}
+
+// errorText is err's text. An error whose Error method panics (a typed nil
+// pointer, say) is reported as such rather than crashing the writer.
+func errorText(err error) (s string) {
+	if err == nil {
+		return ""
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s = fmt.Sprintf("(%T: Error panicked: %v)", err, r)
+		}
+	}()
+	return err.Error()
+}
+
+// nulSymbol stands in for NUL, which a ClassAd string cannot carry.
+const nulSymbol = "␀"
+
+// sanitizeString makes s safe to write in a record: invalid UTF-8 becomes
+// U+FFFD and NUL becomes U+2400 (SYMBOL FOR NULL). Every other character
+// round-trips through the ClassAd writer's escapes.
+func sanitizeString(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "�")
+	}
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", nulSymbol)
+	}
+	return s
+}
+
+// sanitizeKey makes k a usable attribute name: sanitized, and "_" when
+// empty.
+func sanitizeKey(k string) string {
+	k = sanitizeString(k)
+	if k == "" {
+		return "_"
+	}
+	return k
+}
+
+// sanitizeDetails returns a copy of d with keys and string values
+// sanitized. Maps and slices of the kinds JSON decoding produces are copied
+// too, so the result shares no container with d.
+func sanitizeDetails(d map[string]any) map[string]any {
+	out := make(map[string]any, len(d))
+	for k, v := range d {
+		k = sanitizeKey(k)
+		for {
+			if _, dup := out[k]; !dup {
+				break
+			}
+			k += "_"
+		}
+		out[k] = sanitizeValue(v)
+	}
+	return out
+}
+
+func sanitizeValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return sanitizeString(x)
+	case []string:
+		out := make([]string, len(x))
+		for i, s := range x {
+			out[i] = sanitizeString(s)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = sanitizeValue(e)
+		}
+		return out
+	case map[string]any:
+		return sanitizeDetails(x)
+	}
+	return v
+}
+
+// AttrUnencodable lists, in a fallback record, the attributes that could
+// not be written as ClassAd text: each element is the hex of the
+// attribute's text "Name = value".
+const AttrUnencodable = "Unencodable"
+
+// formatLine renders ad as one journal line: new-ClassAd text and a
+// newline. The line always parses back. If ad's text would not, the line
+// keeps every attribute whose own text parses and lists the others,
+// hex-encoded, in Unencodable.
 func formatLine(ad *classad.ClassAd) []byte {
+	if line, ok := renderLine(ad); ok {
+		return line
+	}
+	fb := classad.New()
+	var bad []string
+	for _, name := range ad.GetAttributes() {
+		expr, ok := ad.Lookup(name)
+		if !ok {
+			continue
+		}
+		one := classad.New()
+		one.InsertExpr(name, expr)
+		if _, ok := renderLine(one); ok && name != "" {
+			fb.InsertExpr(name, expr)
+			continue
+		}
+		bad = append(bad, hex.EncodeToString([]byte(name+" = "+expr.String())))
+	}
+	if len(bad) > 0 {
+		_ = fb.Set(AttrUnencodable, bad)
+	}
+	if line, ok := renderLine(fb); ok {
+		return line
+	}
+	// Unreachable unless the writer itself is broken: keep the envelope.
+	last := classad.New()
+	for _, name := range []string{AttrStreamID, AttrSeq, AttrPrevHash, AttrTime, AttrType} {
+		if expr, ok := ad.Lookup(name); ok {
+			last.InsertExpr(name, expr)
+		}
+	}
+	_ = last.Set(AttrUnencodable, []string{hex.EncodeToString([]byte(ad.String()))})
+	line, _ := renderLine(last)
+	return line
+}
+
+// renderLine renders ad and reports whether the text parses back.
+func renderLine(ad *classad.ClassAd) ([]byte, bool) {
 	s := ad.String()
 	b := make([]byte, 0, len(s)+1)
 	b = append(b, s...)
 	if bytes.IndexByte(b, '\n') >= 0 {
+		// The ClassAd writer escapes newlines in strings; this guard
+		// keeps a line from ever splitting in two.
 		b = bytes.ReplaceAll(b, []byte{'\n'}, []byte(`\n`))
 	}
-	return append(b, '\n')
+	if _, err := classad.Parse(string(b)); err != nil {
+		return nil, false
+	}
+	return append(b, '\n'), true
 }
 
 // ParseLine parses one journal line (with or without its newline).
@@ -300,13 +442,13 @@ func ParseLine(line []byte) (*classad.ClassAd, error) {
 
 func setString(ad *classad.ClassAd, name, v string) {
 	if v != "" {
-		ad.InsertAttrString(name, v)
+		ad.InsertAttrString(name, sanitizeString(v))
 	}
 }
 
 func setList(ad *classad.ClassAd, name string, v []string) {
 	if len(v) > 0 {
-		_ = ad.Set(name, v)
+		_ = ad.Set(name, sanitizeValue(v))
 	}
 }
 

@@ -248,19 +248,22 @@ func (j *Journal) Record(_ context.Context, e cedaraudit.Event) {
 }
 
 // RecordApp queues an application event. It never blocks. Application
-// events are high priority and are not rate-limited.
+// events are high priority and are not rate-limited. A Type that does not
+// start with "app." gets that prefix.
 func (j *Journal) RecordApp(_ context.Context, e AppEvent) {
 	if j == nil {
 		return
+	}
+	e.Type = appType(e.Type)
+	if e.Details != nil {
+		// The writer reads Details later, on its own goroutine.
+		e.Details = sanitizeDetails(e.Details)
 	}
 	now := j.opts.Now()
 	if e.Time.IsZero() {
 		e.Time = now
 	}
 	prio := PriorityOf(e.Type)
-	if prio == PriorityReserved {
-		prio = PriorityHigh
-	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
@@ -498,7 +501,7 @@ func dropRecords(pend pendingDrops, now time.Time) []*classad.ClassAd {
 			n := pend.overflow[k]
 			total += n
 			e := classad.New()
-			e.InsertAttrString(AttrType, k.typ)
+			setString(e, AttrType, k.typ)
 			e.InsertAttrString(AttrPriority, k.prio.String())
 			e.InsertAttr(AttrCount, clampInt64(n))
 			list = append(list, e)
@@ -527,14 +530,14 @@ func dropRecords(pend pendingDrops, now time.Time) []*classad.ClassAd {
 		})
 		ad := journalAd(TypeDropped, now)
 		ad.InsertAttrString(AttrReason, "rate_limited")
-		ad.InsertAttrString(AttrPeer, h)
+		setString(ad, AttrPeer, h)
 		var total uint64
 		var list []*classad.ClassAd
 		for _, k := range keys {
 			n := m[k]
 			total += n
 			e := classad.New()
-			e.InsertAttrString(AttrType, k.typ)
+			setString(e, AttrType, k.typ)
 			setString(e, AttrReason, k.reason)
 			e.InsertAttr(AttrCount, clampInt64(n))
 			list = append(list, e)

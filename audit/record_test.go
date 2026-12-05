@@ -3,7 +3,9 @@ package audit
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +221,131 @@ func TestCommandLevelFilter(t *testing.T) {
 	got := peers(ofType(readLines(t, opts.Path, 0), "authz.allowed"))
 	if len(got) != 2 || got[0] != "10.0.1.2:9618" || got[1] != "10.0.1.3:9618" {
 		t.Errorf("recorded authz.allowed from %v", got)
+	}
+}
+
+// Strings from peers can hold anything. Every line must still parse, and
+// the chain must verify.
+func TestHostileStrings(t *testing.T) {
+	opts := testOptions(t)
+	j := mustOpen(t, opts)
+	ctx := context.Background()
+	for _, s := range []string{"nul\x00x", "bad\xffutf", "cr\rx", "\x1b[31m", "\x7f", "x\\", "q\"uote"} {
+		e := highEvent(1)
+		e.Err = errors.New(s)
+		e.AuthenticatedAs = s
+		e.Peer = s
+		e.Levels = []string{s}
+		j.Record(ctx, e)
+	}
+	app := NewAppEvent("probe", "nul\x00actor")
+	app.Details = map[string]any{
+		"":         1,
+		"_":        2,
+		"k\x00ey":  "v\x00al",
+		"list":     []string{"a\x00"},
+		"nested":   map[string]any{"in": []any{"b\x00"}},
+		"bad utf8": "\xff",
+	}
+	j.RecordApp(ctx, app)
+	mustClose(t, j)
+
+	lines := readLines(t, opts.Path, 0)
+	for _, l := range lines {
+		if l.Ad == nil {
+			t.Errorf("%s:%d does not parse: %q", l.File, l.LineNo, l.Raw)
+		}
+		if bytes.IndexByte(l.Raw, 0) >= 0 {
+			t.Errorf("raw NUL in %q", l.Raw)
+		}
+	}
+	requireOK(t, Verify(opts.Path))
+	created := ofType(lines, "session.created")
+	if got := adString(created[0], AttrAuthenticatedAs); got != "nul␀x" {
+		t.Errorf("AuthenticatedAs = %q", got)
+	}
+	apps := ofType(lines, "app.probe")
+	if len(apps) != 1 {
+		t.Fatalf("%d app records", len(apps))
+	}
+	d, _ := classad.GetAs[*classad.ClassAd](apps[0], AttrDetails)
+	if got := adString(d, "k␀ey"); got != "v␀al" {
+		t.Errorf("Details = %s", d)
+	}
+	if n := len(d.GetAttributes()); n != 6 {
+		t.Errorf("Details has %d attributes, want 6 (the empty key renamed): %s", n, d)
+	}
+}
+
+// A record whose text would not parse is written with the offending
+// attributes hex-encoded, keeping the envelope.
+func TestFormatLineFallback(t *testing.T) {
+	ad := classad.New()
+	ad.InsertAttrString(AttrStreamID, "s")
+	ad.InsertAttr(AttrSeq, 7)
+	ad.InsertAttrString(AttrType, "session.created")
+	ad.InsertAttrString("Bad", "x\x00y")
+	line := formatLine(ad)
+	back, err := ParseLine(line)
+	if err != nil {
+		t.Fatalf("fallback line %q does not parse: %v", line, err)
+	}
+	if n, _ := adInt(back, AttrSeq); n != 7 || adString(back, AttrType) != "session.created" {
+		t.Errorf("fallback lost the envelope: %s", back)
+	}
+	bad, _ := classad.GetAs[[]string](back, AttrUnencodable)
+	if len(bad) != 1 {
+		t.Fatalf("Unencodable = %v", bad)
+	}
+	raw, err := hex.DecodeString(bad[0])
+	if err != nil || !strings.HasPrefix(string(raw), "Bad = ") {
+		t.Errorf("Unencodable[0] decodes to %q, %v", raw, err)
+	}
+}
+
+type ptrErr struct{ msg string }
+
+func (e *ptrErr) Error() string { return e.msg }
+
+// A typed nil error does not crash the writer.
+func TestTypedNilErr(t *testing.T) {
+	opts := testOptions(t)
+	j := mustOpen(t, opts)
+	var p *ptrErr
+	e := highEvent(1)
+	e.Err = p
+	j.Record(context.Background(), e)
+	mustClose(t, j)
+	created := ofType(readLines(t, opts.Path, 0), "session.created")
+	if len(created) != 1 || !strings.Contains(adString(created[0], AttrError), "panicked") {
+		t.Errorf("records %v", created)
+	}
+}
+
+// An application cannot write a journal record, and changing Details after
+// RecordApp does not change what is written.
+func TestRecordAppTypeAndDetails(t *testing.T) {
+	opts := testOptions(t)
+	j, g := blockedJournal(t, opts)
+	ctx := context.Background()
+	details := map[string]any{"Action": "hold", "Jobs": []any{"1.0"}}
+	j.RecordApp(ctx, AppEvent{Type: TypeDropped, Details: details})
+	j.RecordApp(ctx, AppEvent{Type: ""})
+	details["Action"] = "changed"
+	details["Jobs"].([]any)[0] = "2.0"
+	g.open()
+	mustClose(t, j)
+	lines := readLines(t, opts.Path, 0)
+	if n := len(ofType(lines, TypeDropped)); n != 0 {
+		t.Errorf("an application wrote %d audit.dropped records", n)
+	}
+	forged := ofType(lines, "app.audit.dropped")
+	if len(forged) != 1 || len(ofType(lines, "app.unnamed")) != 1 {
+		t.Fatalf("app records: %d prefixed, %d unnamed", len(forged), len(ofType(lines, "app.unnamed")))
+	}
+	d, _ := classad.GetAs[*classad.ClassAd](forged[0], AttrDetails)
+	jobs, _ := classad.GetAs[[]string](d, "Jobs")
+	if adString(d, "Action") != "hold" || len(jobs) != 1 || jobs[0] != "1.0" {
+		t.Errorf("Details written as %s, want the values at RecordApp", d)
 	}
 }
