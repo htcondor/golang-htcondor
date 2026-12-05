@@ -388,7 +388,7 @@ func TestServeLegacyJobDirs(t *testing.T) {
 	}
 	// The agent was enrolled with a; enrolling b makes b current, but
 	// a stays the owner of the old directories.
-	if got := legacyJobsServer(f.cfg.StateDir, f.cfg.Store); got != a {
+	if got := legacyJobsServer(f.cfg.StateDir, f.cfg.Store, ""); got != a {
 		t.Fatalf("legacy owner %q", got)
 	}
 	f.enroll(fb, "rt-b")
@@ -418,24 +418,64 @@ func TestServeLegacyJobDirs(t *testing.T) {
 func TestServerDirName(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://ap40.uw.osg-htc.org":       "ap40.uw.osg-htc.org",
+		"https://ap40.uw.osg-htc.org:443":   "ap40.uw.osg-htc.org",
 		"https://ap.example.edu:8443":       "ap.example.edu_8443",
-		"http://127.0.0.1:9000":             "127.0.0.1_9000",
+		"http://127.0.0.1:9000":             "http_127.0.0.1_9000",
+		"http://localhost:80":               "http_localhost",
 		"https://ap.example.edu/api/":       "ap.example.edu-",
 		"https://ap.example.edu/other-path": "ap.example.edu-",
+		"https://..":                        "server-",
+		"https://.hidden.example.edu":       "server-",
 	} {
 		got := serverDirName(in)
-		if strings.HasSuffix(want, "-") {
+		switch {
+		case want == "server-":
+			if !strings.HasPrefix(got, want) || len(got) != len(want)+12 || got == serverDirName("https://...") {
+				t.Errorf("%s: %q", in, got)
+			}
+		case strings.HasSuffix(want, "-"):
 			if !strings.HasPrefix(got, want) || len(got) != len(want)+8 {
 				t.Errorf("%s: %q", in, got)
 			}
-			continue
-		}
-		if got != want {
+		case got != want:
 			t.Errorf("%s: %q, want %q", in, got, want)
 		}
 	}
 	if serverDirName("https://ap.example.edu/a") == serverDirName("https://ap.example.edu/b") {
 		t.Error("two paths on one host share a directory")
+	}
+	if serverDirName("http://127.0.0.1:9000") == serverDirName("https://127.0.0.1:9000") {
+		t.Error("http and https on one host and port share a directory")
+	}
+}
+
+// A server's scheme port is no part of its key: enrolled as
+// https://h:443 by an older build and as https://h now, it is one
+// server, served once.
+func TestServerKeyDropsDefaultPort(t *testing.T) {
+	if n, _ := NormalizeServer("HTTPS://AP.example.edu:443/"); n != "https://ap.example.edu" {
+		t.Fatalf("normalized %q", n)
+	}
+	if n, _ := NormalizeServer("http://127.0.0.1:80"); n != "http://127.0.0.1" {
+		t.Fatalf("normalized %q", n)
+	}
+	if n, _ := NormalizeServer("https://ap.example.edu:8443"); n != "https://ap.example.edu:8443" {
+		t.Fatalf("normalized %q", n)
+	}
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	old := `{"version":1,"current":"https://ap.example.edu:443","entries":{` +
+		`"https://ap.example.edu:443":{"refresh_token":"old","persisted_at":"2026-01-01T00:00:00Z"},` +
+		`"https://ap.example.edu":{"refresh_token":"new","persisted_at":"2026-06-01T00:00:00Z"}}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &CredStore{Path: path}
+	all, err := store.List()
+	if err != nil || len(all) != 1 || all["https://ap.example.edu"].RefreshToken != "new" {
+		t.Fatalf("entries %v %v", all, err)
+	}
+	if cur, _ := store.Current(); cur != "https://ap.example.edu" {
+		t.Fatalf("current %q", cur)
 	}
 }
 
@@ -522,5 +562,21 @@ func TestServeRestartAfterStop(t *testing.T) {
 	}
 	if !s.restartStopped(r, CredEntry{RefreshToken: "t-old"}, time.Now().Add(time.Minute)) {
 		t.Fatalf("replaced credentials, the server still enrolled: not restarted: %+v", r)
+	}
+}
+
+// An agent that ran with --server served that server, whichever is
+// current: its old job directories are that server's.
+func TestLegacyJobsServerPrefersOnly(t *testing.T) {
+	store := testStore(t)
+	_ = store.Save("https://a.example.edu", CredEntry{RefreshToken: "x"})
+	_ = store.Save("https://b.example.edu", CredEntry{RefreshToken: "y"}) // current
+	dir := t.TempDir()
+	if got := legacyJobsServer(dir, store, "https://a.example.edu"); got != "https://a.example.edu" {
+		t.Fatalf("owner %q", got)
+	}
+	// Recorded: a later agent without --server keeps it.
+	if got := legacyJobsServer(dir, store, ""); got != "https://a.example.edu" {
+		t.Fatalf("owner after the record %q", got)
 	}
 }

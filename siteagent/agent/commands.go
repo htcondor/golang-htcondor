@@ -71,7 +71,7 @@ func pause(ctx context.Context, d time.Duration) error {
 // serve them all; with none running, one is started.
 func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out io.Writer) error {
 	// Before the save makes this server the current one.
-	legacyJobsServer(cfg.StateDir, cfg.Store)
+	legacyJobsServer(cfg.StateDir, cfg.Store, "")
 	srv := cfg.Server
 	pid, running := d.Running()
 	// A running agent opens the session; one opened here would hold

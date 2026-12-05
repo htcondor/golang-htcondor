@@ -111,15 +111,23 @@ func readStatus(path string) (*serveStatus, error) {
 }
 
 // serverDirName is the name of a server's jobs directory under the
-// jobs directory: its host (and port), and a hash of its path when it
-// has one. A host name has dots, or the agent's record or marker is
-// absent, either of which tells it from a job directory left there by
-// an older agent.
+// jobs directory: its host, with "_<port>" for a port other than its
+// scheme's, "http_" before it for plain http, and a hash of its path
+// when it has one. A host name has dots, or the agent's record or
+// marker is absent, either of which tells it from a job directory left
+// there by an older agent. A name that is no safe directory name is a
+// hash of the URL.
 func serverDirName(server string) string {
-	u, err := url.Parse(server)
-	if err != nil || u.Host == "" {
+	if n, err := NormalizeServer(server); err == nil {
+		server = n
+	}
+	byHash := func() string {
 		sum := sha256.Sum256([]byte(server))
 		return "server-" + hex.EncodeToString(sum[:6])
+	}
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" {
+		return byHash()
 	}
 	name := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
@@ -127,6 +135,12 @@ func serverDirName(server string) string {
 		}
 		return '_'
 	}, u.Host)
+	if strings.Trim(name, "._-") == "" || strings.HasPrefix(name, ".") {
+		return byHash()
+	}
+	if u.Scheme != "https" {
+		name = u.Scheme + "_" + name
+	}
 	if p := strings.TrimRight(u.EscapedPath(), "/"); p != "" {
 		sum := sha256.Sum256([]byte(p))
 		name += "-" + hex.EncodeToString(sum[:4])
@@ -136,9 +150,11 @@ func serverDirName(server string) string {
 
 // legacyJobsServer returns the server whose jobs an older agent, which
 // served one server, kept directly in the jobs directory: the one it
-// was enrolled with. It is recorded in the state directory the first
-// time, before an enroll makes another server the current one.
-func legacyJobsServer(stateDir string, store *CredStore) string {
+// was enrolled with, which is only when the agent runs with --server
+// for one, else the current one. It is recorded in the state directory
+// the first time, before an enroll makes another server the current
+// one.
+func legacyJobsServer(stateDir string, store *CredStore, only string) string {
 	path := ""
 	if stateDir != "" {
 		path = filepath.Join(stateDir, "legacy-jobs-server")
@@ -146,9 +162,12 @@ func legacyJobsServer(stateDir string, store *CredStore) string {
 			return strings.TrimSpace(string(b))
 		}
 	}
-	cur, err := store.Current()
-	if err != nil {
-		return ""
+	cur := only
+	if cur == "" {
+		var err error
+		if cur, err = store.Current(); err != nil {
+			return ""
+		}
 	}
 	if path != "" {
 		if err := os.MkdirAll(stateDir, 0o700); err == nil {
@@ -274,7 +293,7 @@ func newSupervisor(cfg Config, opts ServeOptions) (*supervisor, error) {
 	if cfg.StateDir != "" {
 		s.status = statusPath(cfg.StateDir)
 	}
-	s.legacy = legacyJobsServer(cfg.StateDir, cfg.Store)
+	s.legacy = legacyJobsServer(cfg.StateDir, cfg.Store, opts.Only)
 	s.base = cfg.JobsDir
 	if s.base == "" {
 		var err error

@@ -278,7 +278,27 @@ func (c *CredStore) readLocked() (credFile, error) {
 	if cf.Entries == nil {
 		cf.Entries = map[string]CredEntry{}
 	}
+	canonicalKeys(&cf)
 	return cf, nil
+}
+
+// canonicalKeys keys each entry by its server as NormalizeServer has it
+// now (an older build kept a scheme's own port), so one server has one
+// entry: the newer, when two meet.
+func canonicalKeys(cf *credFile) {
+	for k, e := range cf.Entries {
+		n, err := NormalizeServer(k)
+		if err != nil || n == k {
+			continue
+		}
+		delete(cf.Entries, k)
+		if have, ok := cf.Entries[n]; !ok || e.PersistedAt.After(have.PersistedAt) {
+			cf.Entries[n] = e
+		}
+	}
+	if n, err := NormalizeServer(cf.Current); err == nil {
+		cf.Current = n
+	}
 }
 
 // writeLocked writes cf atomically, creating the directory 0700 and

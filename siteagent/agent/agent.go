@@ -207,6 +207,10 @@ func NormalizeServer(raw string) (string, error) {
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
+	if p := u.Port(); (u.Scheme == "https" && p == "443") || (u.Scheme == "http" && p == "80") {
+		// One server, one key: the scheme's own port goes.
+		u.Host = strings.TrimSuffix(u.Host, ":"+p)
+	}
 	switch {
 	case u.Host == "":
 		return "", fmt.Errorf("the server %q names no host", raw)
