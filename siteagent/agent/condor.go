@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"regexp"
@@ -119,6 +120,33 @@ type HTCondor struct {
 
 	// token makes a submit's token; random when nil.
 	token func() string
+	// log says why condor_history failed; nil logs nothing.
+	log *slog.Logger
+}
+
+// noHistoryError is a schedd whose history cannot be read: no HISTORY
+// configured, or a history file condor_history cannot open. It is
+// errNoAccounting, so jobs are decided from the queue and their
+// directories.
+type noHistoryError struct{ msg string }
+
+func (e noHistoryError) Error() string {
+	return "condor_history cannot read this schedd's job history: " + e.msg
+}
+
+func (e noHistoryError) Is(target error) bool { return target == errNoAccounting }
+
+// noHistoryMarkers are what condor_history says when there is no
+// history to read.
+var noHistoryMarkers = []string{"configuration key HISTORY is unset", "Error opening history file"}
+
+// takeEnded returns, and forgets, what condor_q showed of job id ended.
+func (h *HTCondor) takeEnded(id string) (Accounting, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a, ok := h.ended[id]
+	delete(h.ended, id)
+	return a, ok
 }
 
 func (h *HTCondor) name() string           { return "HTCondor" }
@@ -665,8 +693,11 @@ func (h *HTCondor) queue(ctx context.Context, ids []string) (map[string]QueueEnt
 }
 
 // accounting answers for jobs condor_q showed ended from what it
-// showed, and for the rest from one condor_history. When that fails the
-// rest have no record this time.
+// showed (decide forgets it), and for the rest from one condor_history.
+// A schedd without history is errNoAccounting; when condor_history
+// fails otherwise, short of HTCondor not answering, the rest have no
+// record this time, which counts against them, so they are decided from
+// their directories in the end.
 func (h *HTCondor) accounting(ctx context.Context, ids []string) (map[string]Accounting, error) {
 	out := map[string]Accounting{}
 	var rest []string
@@ -674,7 +705,6 @@ func (h *HTCondor) accounting(ctx context.Context, ids []string) (map[string]Acc
 	for _, id := range ids {
 		if a, ok := h.ended[id]; ok {
 			out[id] = a
-			delete(h.ended, id)
 		} else if condorIDPattern.MatchString(id) {
 			rest = append(rest, id)
 		}
@@ -688,21 +718,24 @@ func (h *HTCondor) accounting(ctx context.Context, ids []string) (map[string]Acc
 		c, p, _ := strings.Cut(id, ".")
 		clauses = append(clauses, "(ClusterId == "+c+" && ProcId == "+p+")")
 	}
-	stdout, _, err := h.run(ctx, true, "condor_history", "-json", "-attributes", condorAttrs,
+	stdout, stderr, err := h.run(ctx, true, "condor_history", "-json", "-attributes", condorAttrs,
 		"-limit", strconv.Itoa(len(rest)), "-scanlimit", strconv.Itoa(condorHistoryScanLimit),
 		"-constraint", strings.Join(clauses, " || "))
-	if err != nil {
-		if len(out) > 0 {
-			return out, nil
-		}
+	var ads []condorAd
+	switch {
+	case err != nil && containsAny(stderr+stdout, noHistoryMarkers):
+		return out, noHistoryError{msg: commandMessage(stderr + "\n" + stdout)}
+	case errors.Is(err, errCondorBusy) || errors.Is(err, errCondorPaused) || ctx.Err() != nil:
 		return nil, err
+	case err == nil:
+		ads, err = parseCondorJSON(stdout)
 	}
-	ads, err := parseCondorJSON(stdout)
 	if err != nil {
-		if len(out) > 0 {
-			return out, nil
+		if h.log != nil {
+			h.log.Warn("condor_history failed; the jobs it was asked about count it as no record", "jobs", len(rest),
+				"error", err)
 		}
-		return nil, err
+		return out, nil
 	}
 	for _, ad := range ads {
 		if id, ok := ad.jobID(); ok && slices.Contains(rest, id) {

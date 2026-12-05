@@ -335,12 +335,18 @@ func TestCondorAccounting(t *testing.T) {
 	if len(hist) != 1 || !slices.Contains(hist[0], "(ClusterId == 106 && ProcId == 0)") || !slices.Contains(hist[0], "-scanlimit") {
 		t.Fatalf("condor_history calls: %q", hist)
 	}
-	// What condor_q showed is answered once.
+	// What condor_q showed is kept until the job is decided.
 	mu.Lock()
 	history = ""
 	mu.Unlock()
+	if a, ok := h.takeEnded("104.0"); !ok || a.State != "COMPLETED" {
+		t.Fatalf("taken: %+v %v", a, ok)
+	}
 	if acct, err := h.accounting(t.Context(), []string{"104.0"}); err != nil || len(acct) != 0 {
 		t.Fatalf("again: %+v %v", acct, err)
+	}
+	if _, ok := h.takeEnded("104.0"); ok {
+		t.Fatal("taken twice")
 	}
 }
 
@@ -760,5 +766,95 @@ func TestHTCondorProbeOutputBound(t *testing.T) {
 	}
 	if _, n, cut := parseCondorSlots(""); n != 0 || cut {
 		t.Fatalf("empty: %d %v", n, cut)
+	}
+}
+
+// historyRunner answers condor_q with queue and condor_history with
+// history's answer.
+func historyRunner(mu *sync.Mutex, queue *string, history func() (string, string, error)) *scriptRunner {
+	return &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch name {
+		case "condor_q":
+			return *queue, "", nil
+		case "condor_history":
+			return history()
+		}
+		return "", "", nil
+	}}
+}
+
+// A schedd without history is errNoAccounting: jobs that left the queue
+// are decided at once, from what condor_q showed of them and their
+// directories, and condor_history is not asked again.
+func TestCondorNoHistory(t *testing.T) {
+	for _, said := range []string{
+		"Error: No passed search file and configuration key HISTORY is unset.\n",
+		"Error opening history file /var/lib/condor/spool/history: Permission denied\n",
+	} {
+		s := newJobsServer(t)
+		base := t.TempDir()
+		var mu sync.Mutex
+		queue := `[{"ClusterId": 11, "ProcId": 0, "JobStatus": 4, "ExitCode": 0, "RemoteWallClockTime": 42},
+  {"ClusterId": 12, "ProcId": 0, "JobStatus": 2}]`
+		r := historyRunner(&mu, &queue, func() (string, string, error) { return "", said, errors.New("exit status 1") })
+		m := condorManager(s.client(), r, base)
+		for _, k := range []string{"job-key-0011", "job-key-0012"} {
+			_ = os.MkdirAll(filepath.Join(base, k), 0o700)
+			_ = os.WriteFile(filepath.Join(base, k, siteagent.ExitStatusName), []byte("0\n"), 0o600)
+		}
+		m.track(&tracked{key: "job-key-0011", batchID: "11.0", generation: 1})
+		m.track(&tracked{key: "job-key-0012", batchID: "12.0", generation: 1})
+		m.cycle(t.Context()) // 11 ended in the queue: its record is condor_q's
+		mu.Lock()
+		queue = ""
+		mu.Unlock()
+		m.cycle(t.Context()) // 12 left unseen: condor_history has no history
+		byKey := map[string]siteagent.AgentJobUpdate{}
+		for _, u := range s.updates() {
+			byKey[u.Key] = u
+		}
+		if u := byKey["job-key-0011"]; u.State != siteagent.BatchFinished || u.Ad.WallClock == nil || *u.Ad.WallClock != 42 {
+			t.Errorf("%q: 11 %+v", said, u)
+		}
+		if u := byKey["job-key-0012"]; u.State != siteagent.BatchFinished || *u.Ad.ExitCode != 0 {
+			t.Errorf("%q: 12 %+v", said, u)
+		}
+		if !m.noAccounting.Load() || len(r.callsOf("condor_history")) != 1 {
+			t.Errorf("%q: no accounting %v, condor_history ran %d times", said, m.noAccounting.Load(), len(r.callsOf("condor_history")))
+		}
+		if _, ok := m.batch.takeEnded("11.0"); ok {
+			t.Errorf("%q: condor_q's record of 11 outlived its decision", said)
+		}
+	}
+}
+
+// Any other condor_history failure counts as no record: after its tries
+// the job is decided from its directory.
+func TestCondorHistoryFailuresCountAsMisses(t *testing.T) {
+	s := newJobsServer(t)
+	base := t.TempDir()
+	var mu sync.Mutex
+	queue := ""
+	r := historyRunner(&mu, &queue, func() (string, string, error) {
+		return "", "Error: the history helper exited unexpectedly\n", errors.New("exit status 1")
+	})
+	m := condorManager(s.client(), r, base)
+	_ = os.MkdirAll(filepath.Join(base, "job-key-0013"), 0o700)
+	_ = os.WriteFile(filepath.Join(base, "job-key-0013", siteagent.ExitStatusName), []byte("3\n"), 0o600)
+	m.track(&tracked{key: "job-key-0013", batchID: "13.0", generation: 1})
+	for i := 1; i <= sacctTries; i++ {
+		m.cycle(t.Context())
+		if done := len(m.trackedKeys()) == 0; done != (i == sacctTries) {
+			t.Fatalf("after %d failures, decided %v", i, done)
+		}
+	}
+	ups := s.updates()
+	if u := ups[len(ups)-1]; u.State != siteagent.BatchFinished || *u.Ad.ExitCode != 3 {
+		t.Fatalf("decided %+v", u)
+	}
+	if m.noAccounting.Load() {
+		t.Fatal("a failing condor_history was taken for no history")
 	}
 }

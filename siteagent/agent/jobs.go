@@ -258,8 +258,17 @@ func (m *jobManager) track(t *tracked) {
 
 func (m *jobManager) untrack(key string) {
 	m.mu.Lock()
-	delete(m.jobs, key)
+	m.dropLocked(key)
 	m.mu.Unlock()
+}
+
+// dropLocked stops tracking the job of key, and the batch system's
+// record of its end with it. m.mu is held.
+func (m *jobManager) dropLocked(key string) {
+	if t := m.jobs[key]; t != nil {
+		m.batch.takeEnded(t.batchID)
+	}
+	delete(m.jobs, key)
 }
 
 // resume reads the cluster's active jobs from the server and tracks
@@ -807,8 +816,8 @@ func (m *jobManager) accountCycle(ctx context.Context, left []*tracked) {
 	acct, err := m.batch.accounting(ctx, ids)
 	if errors.Is(err, errNoAccounting) {
 		if !m.noAccounting.Swap(true) {
-			m.log.Info("this Slurm keeps no accounting; jobs that leave the queue are judged by squeue and their directories",
-				"error", err)
+			m.log.Info("the batch system keeps no accounting; jobs that leave the queue are judged by the queue and their directories",
+				"batch_system", m.batch.name(), "error", err)
 		}
 		m.decideWithout(left)
 		return
@@ -854,7 +863,14 @@ func (m *jobManager) decideWithout(left []*tracked) {
 // decide records a job's end from sacct's record (nil when there is
 // none), what squeue last showed, and its directory.
 func (m *jobManager) decide(t *tracked, rec *Accounting) {
+	// What the queue showed of the job's end stands in for a record.
+	if a, ok := m.batch.takeEnded(t.batchID); ok && rec == nil {
+		rec = &a
+	}
 	m.mu.Lock()
+	if rec != nil && rec.MaxRSS < t.maxRSS {
+		rec.MaxRSS = t.maxRSS
+	}
 	f := EndFacts{Acct: rec, QueueState: t.queueEnd, CancelRequested: t.cancelRequested,
 		WalltimeMinutes: t.walltime, MemoryMB: t.memoryMB}
 	m.mu.Unlock()
@@ -950,11 +966,11 @@ func (m *jobManager) report(ctx context.Context) {
 			if u.State != siteagent.BatchQueued && u.State != siteagent.BatchRunning && u.State != siteagent.BatchHeld {
 				// The server has the end; the job's directory serves its
 				// outputs from here.
-				delete(m.jobs, u.Key)
+				m.dropLocked(u.Key)
 			}
 		}
 		for _, k := range resp.Forget {
-			delete(m.jobs, k)
+			m.dropLocked(k)
 		}
 		m.mu.Unlock()
 	}

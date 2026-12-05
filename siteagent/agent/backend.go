@@ -58,6 +58,9 @@ type batchBackend interface {
 	endedState(s string) bool
 	// classifyEnd is the end of a job that left the queue.
 	classifyEnd(f EndFacts) (string, siteagent.StatusAd)
+	// takeEnded returns, and forgets, what the queue showed of job id's
+	// end, where the batch system keeps ended jobs there a while.
+	takeEnded(id string) (Accounting, bool)
 }
 
 // submission is one job's submit, as prepare makes it.
@@ -124,12 +127,13 @@ func (b slurmBackend) endedState(s string) bool                 { return endedSt
 func (b slurmBackend) classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 	return classifyEnd(f)
 }
+func (b slurmBackend) takeEnded(string) (Accounting, bool) { return Accounting{}, false }
 
 // useBatchSystem makes the job manager submit to the batch system the
 // agent found (Platform.BatchSystem): HTCondor, or Slurm for any other.
 func (m *jobManager) useBatchSystem(name string) {
 	if name == siteagent.BatchSystemHTCondor {
-		m.batch = &HTCondor{Runner: m.slurm.Runner, Limiter: m.limiter}
+		m.batch = &HTCondor{Runner: m.slurm.Runner, Limiter: m.limiter, log: m.log}
 		return
 	}
 	m.batch = slurmBackend{s: m.slurm, memoryUnrecorded: m.memoryUnrecorded}
