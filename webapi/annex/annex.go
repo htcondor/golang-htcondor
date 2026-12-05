@@ -130,7 +130,7 @@ var (
 	requestIDPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	archPattern       = regexp.MustCompile(`^[A-Za-z0-9_]{0,32}$`)
 	clusterPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	siteServerPattern = regexp.MustCompile(`^(https?://[A-Za-z0-9.\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
+	siteServerPattern = regexp.MustCompile(`^(https?://[A-Za-z0-9._\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
 )
 
 // ValidAnnexName reports whether name can name an annex.

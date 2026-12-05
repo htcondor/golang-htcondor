@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"path"
 	"regexp"
@@ -90,8 +91,14 @@ func ParseGridJobID(id string) (server, cluster, key string, ok bool) {
 }
 
 // ValidServerHost reports whether host can be the server of a GridJobID:
-// a lowercase host[:port].
-func ValidServerHost(host string) bool { return serverHostPattern.MatchString(host) }
+// a lowercase host[:port], the host with a letter or digit.
+func ValidServerHost(host string) bool {
+	name := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		name = h
+	}
+	return serverHostPattern.MatchString(host) && strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz0123456789")
+}
 
 // Limits on jobs. The server enforces them; clients keep within them.
 const (

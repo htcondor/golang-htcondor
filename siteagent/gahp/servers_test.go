@@ -24,42 +24,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
 	"github.com/bbockelm/golang-gahp/blah"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
 )
-
-func TestNormalizeServerURL(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://ap.example.org":            "https://ap.example.org",
-		"HTTPS://AP.Example.ORG/":           "https://ap.example.org",
-		"https://ap.example.org:443/api//":  "https://ap.example.org/api",
-		"http://ap.example.org:80":          "http://ap.example.org",
-		"http://ap.example.org:8080/":       "http://ap.example.org:8080",
-		"https://ap.example.org:80":         "https://ap.example.org:80",
-		"  https://ap.example.org/htc  ":    "https://ap.example.org/htc",
-		"http://[::1]:8080":                 "http://[::1]:8080",
-		"https://[2001:DB8::1]/":            "https://[2001:db8::1]",
-		"https://ap.example.org/a%20b/":     "https://ap.example.org/a%20b",
-		"https://ap.example.org:8443/x/y/z": "https://ap.example.org:8443/x/y/z",
-	} {
-		got, err := NormalizeServerURL(raw)
-		if err != nil || got != want {
-			t.Errorf("NormalizeServerURL(%q) = %q %v, want %q", raw, got, err, want)
-		}
-	}
-	for _, bad := range []string{"", "ftp://ap.example.org", "ap.example.org", "https://", "https:///path",
-		"https://user@ap.example.org", "https://user:pw@ap.example.org", "https://ap.example.org/?x=1",
-		"https://ap.example.org/?", "https://ap.example.org/#top", "https://ap.example.org#", "mailto:x@example.org",
-		"https://ap example.org"} {
-		if got, err := NormalizeServerURL(bad); err == nil {
-			t.Errorf("NormalizeServerURL(%q) accepted: %q", bad, got)
-		}
-	}
-	if h := ServerHost("https://ap.example.org:8443/api"); h != "ap.example.org:8443" {
-		t.Errorf("ServerHost = %q", h)
-	}
-}
 
 func TestParseServers(t *testing.T) {
 	got, err := ParseServers(" https://ap.example.org/, https://hub.example.org:8443\n\thttp://localhost:8080 ,")
@@ -295,5 +264,167 @@ func TestRecordsKeepTheirServer(t *testing.T) {
 	moved, err := os.ReadFile(filepath.Join(state, "records", f1.host(), "anvil", "legacyjob1.json")) //nolint:gosec // the test's own directory
 	if err != nil || !strings.Contains(string(moved), `"server": "`+f1.host()+`"`) {
 		t.Fatalf("the moved record: %s %v", moved, err)
+	}
+}
+
+// A loop that found nothing awaiting clears its server's flag once: a
+// loop started after that keeps it, and a later startWanted nudges that
+// loop rather than starting another.
+func TestOneWantedLoopPerServer(t *testing.T) {
+	f := newFakeServer(t)
+	e := newTestBackend(t, f, t.TempDir())
+	srv := e.b.servers[0]
+	iwd := t.TempDir()
+	writeFile(t, filepath.Join(iwd, "in.txt"), "x", 0o644)
+	awaiting := &jobRecord{Server: srv.host, Cluster: "anvil", Key: "awaiting01", Iwd: iwd, Created: time.Now(),
+		AwaitingInputs: true, Inputs: []recordInput{{Name: "in.txt", Path: filepath.Join(iwd, "in.txt"), Size: 1}}}
+	started := false
+	e.b.wantedExitHook = func(s *server) {
+		if s != srv || started {
+			return
+		}
+		started = true
+		// Between the loop's check and its return, a job comes that
+		// may want inputs: a new loop starts for it.
+		e.b.mu.Lock()
+		e.b.records[awaiting.id()] = awaiting
+		e.b.mu.Unlock()
+		e.b.startWanted(srv)
+	}
+	// A loop with nothing awaiting, run here so the hook runs in order.
+	e.b.mu.Lock()
+	if srv.wantedRuns || srv.wantedLoops != 0 {
+		e.b.mu.Unlock()
+		t.Fatalf("a loop runs before any job: %v %d", srv.wantedRuns, srv.wantedLoops)
+	}
+	srv.wantedRuns, srv.wantedLoops = true, 1
+	e.b.wg.Add(1)
+	e.b.mu.Unlock()
+	e.b.wantedLoop(srv)
+	if !started {
+		t.Fatal("the loop did not find nothing awaiting")
+	}
+	e.b.startWanted(srv)
+	e.b.mu.Lock()
+	runs, loops := srv.wantedRuns, srv.wantedLoops
+	e.b.mu.Unlock()
+	if !runs || loops != 1 {
+		t.Fatalf("after the old loop returned: running %v, %d loops", runs, loops)
+	}
+}
+
+// Servers are asked at once: one that does not answer holds up
+// neither the others' statuses nor the ping.
+func TestHungServerDoesNotHoldUpTheOthers(t *testing.T) {
+	hung, ok := newFakeServer(t), newFakeServer(t)
+	e := newTestBackend(t, hung, t.TempDir(), ok)
+	ctx := context.Background()
+	id, err := e.b.Submit(ctx, gridmanagerAd(t, t.TempDir(), `; SiteServer = "`+ok.ts.URL+`"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	onHung := siteagent.GridJobID(hung.host(), "anvil", "abcdefgh1")
+
+	// The ping answers while the first server holds its request.
+	release := hung.hangAll()
+	pinged := make(chan error, 1)
+	go func() { pinged <- e.b.Ping(ctx, "site") }()
+	select {
+	case err := <-pinged:
+		if err != nil {
+			t.Fatalf("ping: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the ping waited for the server that does not answer")
+	}
+
+	// The second server is asked while the first holds its request;
+	// once the first fails, its job is left out and no error returned.
+	before := ok.count("status")
+	type result struct {
+		ads map[string]*classad.ClassAd
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ads, err := e.b.StatusMany(ctx, []string{onHung, id})
+		done <- result{ads, err}
+	}()
+	eventually(t, "the second server asked", func() bool { return ok.count("status") > before })
+	release()
+	r := <-done
+	if r.err != nil || jobStatus(r.ads[id]) != 1 {
+		t.Fatalf("statuses %v %v", r.ads, r.err)
+	}
+	if _, answered := r.ads[onHung]; answered {
+		t.Fatalf("the failed server's job has a status: %v", r.ads[onHung])
+	}
+
+	// Each server's wait is bounded; with every server failing, both
+	// fail.
+	e.b.cfg.StatusTimeout = 100 * time.Millisecond
+	hung.hangAll()
+	ok.hangAll()
+	if _, err := e.b.StatusMany(ctx, []string{onHung, id}); err == nil {
+		t.Fatal("bulk status with no server answering")
+	}
+	if err := e.b.Ping(ctx, "site"); err == nil {
+		t.Fatal("ping with no server answering")
+	}
+}
+
+// A legacy record is removed once its job's record is saved in
+// records/: by a submit of the same job, or found there at start.
+func TestLegacyRecordRemovedOnceMoved(t *testing.T) {
+	f := newFakeServer(t)
+	state := t.TempDir()
+	first := newTestBackend(t, f, state)
+	ad := gridmanagerAd(t, t.TempDir(), "")
+	id, err := first.b.Submit(context.Background(), ad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.b.Close()
+	key := f.job(id).view.Key
+	current := filepath.Join(state, "records", f.host(), "anvil", key+".json")
+	legacy := filepath.Join(state, "jobs", "anvil", key+".json")
+	toLegacy := func() {
+		t.Helper()
+		raw, err := os.ReadFile(current) //nolint:gosec // the test's own directory
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		delete(m, "server")
+		raw, _ = json.Marshal(m)
+		writeFile(t, legacy, string(raw), 0o600)
+	}
+
+	// Both copies at start: the legacy one goes.
+	toLegacy()
+	second := newTestBackend(t, f, state)
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the legacy copy is still there: %v", err)
+	}
+	second.b.Close()
+
+	// Only the legacy copy, then the job submitted again.
+	toLegacy()
+	if err := os.Remove(current); err != nil {
+		t.Fatal(err)
+	}
+	third := newTestBackend(t, f, state)
+	again, err := third.b.Submit(context.Background(), ad)
+	if err != nil || again != id {
+		t.Fatalf("submitted again: %q %v", again, err)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the legacy record is still there: %v", err)
+	}
+	if _, err := os.Stat(current); err != nil {
+		t.Fatalf("the record: %v", err)
 	}
 }

@@ -51,6 +51,8 @@ type fakeServer struct {
 	requests map[string]int
 	// bodies are the outputs, by id and name.
 	creates int
+	// hang, when set, holds every request until it is closed.
+	hang chan struct{}
 }
 
 type fakeJob struct {
@@ -72,7 +74,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 }
 
 // host is the server's host:port, as in the GAHP's job ids.
-func (f *fakeServer) host() string { return ServerHost(f.ts.URL) }
+func (f *fakeServer) host() string { return siteagent.ServerHost(f.ts.URL) }
 
 // sid is the server's id of a job, from the GAHP's.
 func (f *fakeServer) sid(id string) string {
@@ -81,6 +83,26 @@ func (f *fakeServer) sid(id string) string {
 		f.t.Fatalf("job id %q", id)
 	}
 	return siteagent.JobID(cluster, key)
+}
+
+// hangAll makes the server answer nothing until release is called, or
+// the test ends; then it answers 503 to what it held, and as usual after.
+func (f *fakeServer) hangAll() (release func()) {
+	hang := make(chan struct{})
+	f.mu.Lock()
+	f.hang = hang
+	f.mu.Unlock()
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.hang = nil
+			f.mu.Unlock()
+			close(hang)
+		})
+	}
+	f.t.Cleanup(release)
+	return release
 }
 
 // total is the number of requests the server got.
@@ -120,6 +142,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // every endpoint of the fake
 	f.bump("any")
+	f.mu.Lock()
+	hang := f.hang
+	f.mu.Unlock()
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+		writeErr(w, http.StatusServiceUnavailable, "hung")
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer test" {
 		writeErr(w, http.StatusUnauthorized, "no credential")
 		return

@@ -146,14 +146,23 @@ func (s *recordStore) loadAll(pruneBefore time.Time, defaultServer string) (map[
 	}
 	errs = append(errs, s.loadDir(filepath.Join(s.dir, "jobs"), "", pruneBefore, out)...)
 	if defaultServer != "" {
+		var legacy []*jobRecord
 		for id, r := range out {
 			if r.legacy {
 				delete(out, id)
-				r.Server = defaultServer
-				if _, moved := out[r.id()]; !moved {
-					out[r.id()] = r
-				}
+				legacy = append(legacy, r)
 			}
+		}
+		for _, r := range legacy {
+			r.Server = defaultServer
+			if _, moved := out[r.id()]; moved {
+				// Saved since: the copy in records/ is the record.
+				if err := os.Remove(s.legacyPath(r.Cluster, r.Key)); err != nil {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			out[r.id()] = r
 		}
 	}
 	return out, errs

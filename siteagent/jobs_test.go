@@ -113,7 +113,8 @@ func TestJobIDs(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"site/AP.example.org/anvil/abcdefgh", "site//anvil/abcdefgh", "site/ap/anvil/short",
-		"site/ap/x/anvil/abcdefgh", "batch/ap/anvil/abcdefgh", "site/a p/anvil/abcdefgh", "site/ap/anvil/abcdefgh/"} {
+		"site/ap/x/anvil/abcdefgh", "batch/ap/anvil/abcdefgh", "site/a p/anvil/abcdefgh", "site/ap/anvil/abcdefgh/",
+		"site/../anvil/abcdefgh", "site/./anvil/abcdefgh", "site/:::/anvil/abcdefgh", "site/..:8080/anvil/abcdefgh"} {
 		if _, _, _, ok := ParseGridJobID(bad); ok {
 			t.Errorf("ParseGridJobID(%q) accepted", bad)
 		}

@@ -15,6 +15,7 @@
 package gahp
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -338,5 +339,25 @@ func TestWrapperRuns(t *testing.T) {
 	}
 	if _, err := Wrapper("./x", nil, []blah.EnvVar{{Name: "A=B", Value: "1"}}, devNull, devNull, devNull); err == nil {
 		t.Fatal("a bad variable name was accepted")
+	}
+}
+
+func TestParseSiteServer(t *testing.T) {
+	for extra, want := range map[string]string{
+		"":                  "",
+		`; SiteServer = ""`: "",
+		`; SiteServer = " https://ap.example.org "`: "https://ap.example.org",
+	} {
+		s, err := Parse(gridmanagerAd(t, t.TempDir(), extra))
+		if err != nil || s.Server != want {
+			t.Errorf("%q: %+v %v, want %q", extra, s, err, want)
+		}
+	}
+	for _, extra := range []string{`; SiteServer = 8443`, `; SiteServer = NoSuchAttribute`, `; SiteServer = true`} {
+		_, err := Parse(gridmanagerAd(t, t.TempDir(), extra))
+		var be *blah.Error
+		if err == nil || !errors.As(err, &be) || be.Code != 1 || !strings.Contains(err.Error(), "SiteServer is not a string") {
+			t.Errorf("%q: %v", extra, err)
+		}
 	}
 }

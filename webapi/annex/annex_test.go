@@ -165,6 +165,10 @@ func TestAgentGlideinJobAd(t *testing.T) {
 	if submit, err := l.SubmitFile(); err != nil || strings.Contains(submit, "SiteServer") {
 		t.Errorf("no server URL: %v\n%s", err, submit)
 	}
+	l.SiteServer = "https://ap_1.example.edu:8443/htc"
+	if submit, err := l.SubmitFile(); err != nil || !strings.Contains(submit, `+remote_SiteServer = "https://ap_1.example.edu:8443/htc"`) {
+		t.Errorf("a host with _: %v\n%s", err, submit)
+	}
 }
 
 // The Tapis glidein is the TACC Annex site app's: batch tapis with the

@@ -62,7 +62,8 @@ type UsageSetter interface {
 type Config struct {
 	// Servers call the API servers a job may name in SiteServer, as the
 	// job owner; a job that names none goes to the first. Each one's
-	// BaseURL is its server's URL, which NormalizeServerURL accepts.
+	// BaseURL is its server's URL, which siteagent.NormalizeServerURL
+	// accepts.
 	Servers []*siteagent.UserClient
 	// StateDir holds the job records and the digest cache.
 	StateDir string
@@ -77,6 +78,9 @@ type Config struct {
 	// WantedWait is how long each transfers/wanted poll waits (default
 	// 60 s).
 	WantedWait time.Duration
+	// StatusTimeout bounds each server's answer to a bulk status query
+	// or a ping (default 60 s).
+	StatusTimeout time.Duration
 	// MaxTransfers bounds inputs sent and outputs fetched at once
 	// (default 4).
 	MaxTransfers int
@@ -92,10 +96,11 @@ type Config struct {
 
 // Defaults.
 const (
-	DefaultSubmitWait   = 60 * time.Second
-	DefaultCancelWait   = 60 * time.Second
-	DefaultWantedWait   = 60 * time.Second
-	DefaultMaxTransfers = 4
+	DefaultSubmitWait    = 60 * time.Second
+	DefaultCancelWait    = 60 * time.Second
+	DefaultWantedWait    = 60 * time.Second
+	DefaultStatusTimeout = 60 * time.Second
+	DefaultMaxTransfers  = 4
 	// awaitingFor is how long a job's inputs are offered for after its
 	// submit, whatever its status says.
 	awaitingFor = 48 * time.Hour
@@ -119,6 +124,10 @@ type Backend struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	sem    chan struct{}
+
+	// wantedExitHook, for tests, runs when a wanted loop has found
+	// nothing awaiting, before it returns.
+	wantedExitHook func(*server)
 
 	mu       sync.Mutex
 	records  map[string]*jobRecord // by GridJobID
@@ -158,6 +167,9 @@ func New(cfg Config) (*Backend, error) {
 	if cfg.WantedWait <= 0 {
 		cfg.WantedWait = DefaultWantedWait
 	}
+	if cfg.StatusTimeout <= 0 {
+		cfg.StatusTimeout = DefaultStatusTimeout
+	}
 	if cfg.MaxTransfers <= 0 {
 		cfg.MaxTransfers = DefaultMaxTransfers
 	}
@@ -182,12 +194,12 @@ func New(cfg Config) (*Backend, error) {
 		sending:  map[string]bool{},
 	}
 	for _, c := range cfg.Servers {
-		u, err := NormalizeServerURL(c.BaseURL)
+		u, err := siteagent.NormalizeServerURL(c.BaseURL)
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("gahp: server: %w", err)
 		}
-		srv := &server{url: u, host: ServerHost(u), c: c, wantedNudge: make(chan struct{}, 1)}
+		srv := &server{url: u, host: siteagent.ServerHost(u), c: c, wantedNudge: make(chan struct{}, 1)}
 		if b.byHost[srv.host] != nil {
 			cancel()
 			return nil, fmt.Errorf("gahp: two servers have the host %s", srv.host)
@@ -273,7 +285,7 @@ func (b *Backend) serverFor(named string) (*server, error) {
 	if named == "" {
 		return b.servers[0], nil
 	}
-	if u, err := NormalizeServerURL(named); err == nil {
+	if u, err := siteagent.NormalizeServerURL(named); err == nil {
 		for _, srv := range b.servers {
 			if srv.url == u {
 				return srv, nil
@@ -329,7 +341,11 @@ func (b *Backend) Submit(ctx context.Context, ad *classad.ClassAd) (string, erro
 		}
 		rec := newRecord(spec, srv.host, hash, gen)
 		b.mu.Lock()
-		if old := b.records[rec.id()]; old != nil && !old.Cancelled {
+		old := b.records[rec.id()]
+		if old != nil {
+			rec.legacy = old.legacy
+		}
+		if old != nil && !old.Cancelled {
 			// The same job submitted again: keep what was done for it.
 			rec.Created, rec.Fetched, rec.OutputsDone, rec.Final = old.Created, old.Fetched, old.OutputsDone, old.Final
 			rec.CleanupRequested, rec.OutputError, rec.FetchFailures = old.CleanupRequested, old.OutputError, old.FetchFailures
@@ -543,6 +559,7 @@ func (b *Backend) startWanted(srv *server) {
 		return
 	}
 	srv.wantedRuns = true
+	srv.wantedLoops++
 	b.wg.Add(1)
 	go b.wantedLoop(srv)
 }
@@ -552,9 +569,16 @@ func (b *Backend) startWanted(srv *server) {
 // lists.
 func (b *Backend) wantedLoop(srv *server) {
 	defer b.wg.Done()
+	// wantedRuns is cleared once: on finding nothing awaiting, under the
+	// lock of that check, or else here. A loop started after that clear
+	// is another's.
+	exited := false
 	defer func() {
 		b.mu.Lock()
-		srv.wantedRuns = false
+		srv.wantedLoops--
+		if !exited {
+			srv.wantedRuns = false
+		}
 		b.mu.Unlock()
 	}()
 	defer b.guard("the transfers/wanted loop")
@@ -563,8 +587,11 @@ func (b *Backend) wantedLoop(srv *server) {
 		b.mu.Lock()
 		more := b.awaitingLocked(srv.host)
 		if !more || b.ctx.Err() != nil {
-			srv.wantedRuns = false
+			srv.wantedRuns, exited = false, true
 			b.mu.Unlock()
+			if b.wantedExitHook != nil {
+				b.wantedExitHook(srv)
+			}
 			return
 		}
 		b.mu.Unlock()
@@ -710,9 +737,10 @@ func (b *Backend) Status(ctx context.Context, id string) (*classad.ClassAd, erro
 	return b.statusAd(ref.id, v), nil
 }
 
-// StatusMany reads many jobs in one call per server per thousand. The
-// jobs of a server that fails are left out, for Status to answer; the
-// error is returned only when every server failed.
+// StatusMany reads many jobs in one call per server per thousand, the
+// servers at once. The jobs of a server that fails are left out, for
+// Status to answer; the error is returned only when every server
+// failed.
 func (b *Backend) StatusMany(ctx context.Context, ids []string) (map[string]*classad.ClassAd, error) {
 	type asked struct {
 		record string   // the record's id
@@ -743,40 +771,58 @@ func (b *Backend) StatusMany(ctx context.Context, ids []string) (map[string]*cla
 		a.ids = append(a.ids, id)
 	}
 	out := map[string]*classad.ClassAd{}
-	var failed error
-	answered := false
+	var (
+		mu       sync.Mutex
+		failed   error
+		answered bool
+		wg       sync.WaitGroup
+	)
 	for _, srv := range b.servers {
 		g := groups[srv]
 		if g == nil {
 			continue
 		}
-		for chunk := range slices.Chunk(g.serverIDs, siteagent.MaxBulkStatus) {
-			resp, err := srv.c.JobsStatus(ctx, chunk)
-			if err != nil {
-				b.log.Warn("asking a server for its jobs' status", "server", srv.url, "err", err)
-				failed = err
-				break
-			}
-			answered = true
-			for i := range resp.Jobs {
-				if a := g.asked[resp.Jobs[i].ID]; a != nil {
-					ad := b.statusAd(a.record, &resp.Jobs[i])
-					for _, id := range a.ids {
-						out[id] = ad
-					}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer b.guard("a bulk status query")
+			for chunk := range slices.Chunk(g.serverIDs, siteagent.MaxBulkStatus) {
+				qctx, cancel := context.WithTimeout(ctx, b.cfg.StatusTimeout)
+				resp, err := srv.c.JobsStatus(qctx, chunk)
+				cancel()
+				if err != nil {
+					b.log.Warn("asking a server for its jobs' status", "server", srv.url, "err", err)
+					mu.Lock()
+					failed = err
+					mu.Unlock()
+					return
 				}
-			}
-			for _, sid := range resp.Missing {
-				if a := g.asked[sid]; a != nil {
-					if ad := b.finalAd(a.record); ad != nil {
+				ads := map[string]*classad.ClassAd{}
+				for i := range resp.Jobs {
+					if a := g.asked[resp.Jobs[i].ID]; a != nil {
+						ad := b.statusAd(a.record, &resp.Jobs[i])
 						for _, id := range a.ids {
-							out[id] = ad
+							ads[id] = ad
 						}
 					}
 				}
+				for _, sid := range resp.Missing {
+					if a := g.asked[sid]; a != nil {
+						if ad := b.finalAd(a.record); ad != nil {
+							for _, id := range a.ids {
+								ads[id] = ad
+							}
+						}
+					}
+				}
+				mu.Lock()
+				answered = true
+				maps.Copy(out, ads)
+				mu.Unlock()
 			}
-		}
+		}()
 	}
+	wg.Wait()
 	if failed != nil && !answered {
 		return out, failed
 	}
@@ -1163,17 +1209,34 @@ func (b *Backend) action(ctx context.Context, id string,
 	return nil
 }
 
-// Ping succeeds when a server answers this GAHP's credential. Every
-// server and cluster shares the one resource, so a server or a
-// cluster's agent that is away does not fail it; its jobs say so.
+// Ping succeeds when a server answers this GAHP's credential, the
+// servers asked at once. Every server and cluster shares the one
+// resource, so a server or a cluster's agent that is away does not
+// fail it; its jobs say so.
 func (b *Backend) Ping(ctx context.Context, _ string) error {
-	if b.cfg.Unavailable != nil {
+	if b.cfg.Unavailable != nil || len(b.servers) == 0 {
 		// Let the submits fail, so the jobs are held with the reason.
 		return nil
 	}
-	var err error
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(b.servers))
 	for _, srv := range b.servers {
-		if _, err = srv.c.JobsStatus(ctx, []string{}); err == nil {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					errs <- fmt.Errorf("pinging %s: %v", srv.url, r)
+				}
+			}()
+			pctx, pcancel := context.WithTimeout(ctx, b.cfg.StatusTimeout)
+			defer pcancel()
+			_, err := srv.c.JobsStatus(pctx, []string{})
+			errs <- err
+		}()
+	}
+	var err error
+	for range b.servers {
+		if err = <-errs; err == nil {
 			return nil
 		}
 	}

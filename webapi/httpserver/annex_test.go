@@ -419,24 +419,42 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 	}
 }
 
-// An agent glidein names this server's public base URL as its
-// SiteServer: HTTP_API_BASE_URL when set.
+// An agent glidein names this server as its SiteServer by
+// HTTP_API_BASE_URL, normalized. Without it, the glidein names none,
+// whatever Host or forwarded headers the request carries.
 func TestAnnexGlideinNamesThisServer(t *testing.T) {
 	t.Parallel()
-	f := newAnnexFixture(t, func(c *Config) { c.HTTPBaseURL = "https://ap.example.org/htc/" })
-	status, raw := f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath, AnnexLaunchRequest{
-		Cluster: "agent:anvil", Queue: "shared", Nodes: 1, Hours: 2, Cores: 64,
-	})
-	if status != http.StatusCreated {
-		t.Fatalf("%d %s", status, raw)
-	}
-	resp := decodeAs[AnnexLaunchResponse](t, raw)
-	ads := submittedAds(t, f.schedd.SubmittedJobs())
-	if len(resp.JobIDs) != 1 || ads[resp.JobIDs[0]] == nil {
-		t.Fatalf("jobs %v, submitted %v", resp.JobIDs, ads)
-	}
-	if got := annexAdStr(ads[resp.JobIDs[0]], "remote_SiteServer"); got != "https://ap.example.org/htc" {
-		t.Fatalf("remote_SiteServer = %q", got)
+	for _, c := range []struct {
+		name, base, want string
+	}{
+		{"base URL set", "HTTPS://AP.example.org:443/htc/", "https://ap.example.org/htc"},
+		{"base URL unset", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAnnexFixture(t, func(cfg *Config) { cfg.HTTPBaseURL = c.base })
+			session := f.session(t, "alice", "users")
+			auth := func(r *http.Request) {
+				session(r)
+				r.Header.Set("X-Forwarded-Host", "ap.example.edu, internal")
+				r.Header.Set("X-Forwarded-Proto", "http")
+			}
+			status, raw := f.do(t, auth, http.MethodPost, annexPath, AnnexLaunchRequest{
+				Cluster: "agent:anvil", Queue: "shared", Nodes: 1, Hours: 2, Cores: 64,
+			})
+			if status != http.StatusCreated {
+				t.Fatalf("%d %s", status, raw)
+			}
+			resp := decodeAs[AnnexLaunchResponse](t, raw)
+			ads := submittedAds(t, f.schedd.SubmittedJobs())
+			if len(resp.JobIDs) != 1 || ads[resp.JobIDs[0]] == nil {
+				t.Fatalf("jobs %v, submitted %v", resp.JobIDs, ads)
+			}
+			_, has := ads[resp.JobIDs[0]].Lookup("remote_SiteServer")
+			if got := annexAdStr(ads[resp.JobIDs[0]], "remote_SiteServer"); got != c.want || has != (c.want != "") {
+				t.Fatalf("remote_SiteServer = %q (present %v), want %q", got, has, c.want)
+			}
+		})
 	}
 }
 
@@ -478,7 +496,7 @@ func TestAnnexLaunchOnAnAgentCluster(t *testing.T) { //nolint:gocyclo // one lau
 			t.Fatalf("no submitted job %s in %v", id, ads)
 		}
 		for name, want := range map[string]string{
-			"GridResource": "batch site", "remote_SiteCluster": "anvil", "remote_SiteServer": f.ts.URL, "BatchQueue": "shared",
+			"GridResource": "batch site", "remote_SiteCluster": "anvil", "BatchQueue": "shared",
 			"BatchProject": "xyz789", "SiteAnnexName": "anvil-alice", "SiteAnnexCluster": "agent:anvil",
 			"SiteAnnexKind": "agent", "TransferInput": "idtoken",
 		} {

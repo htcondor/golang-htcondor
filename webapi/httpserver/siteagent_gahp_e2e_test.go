@@ -160,7 +160,7 @@ func TestSiteGAHPEndToEnd(t *testing.T) { //nolint:gocyclo // one story, step by
 			t.Fatalf("submit: %v\nlog:\n%s", err, e.logs.String())
 		}
 		server, cluster, key, ok := siteagent.ParseGridJobID(id)
-		if !ok || server != gahp.ServerHost(e.gahp.BaseURL) || cluster != "anvil" || strings.ContainsAny(id, " \t") {
+		if !ok || server != siteagent.ServerHost(e.gahp.BaseURL) || cluster != "anvil" || strings.ContainsAny(id, " \t") {
 			t.Fatalf("job id %q", id)
 		}
 		// The submit waited for the agent, which took the inputs from

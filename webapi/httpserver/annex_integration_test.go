@@ -155,8 +155,8 @@ GRIDMANAGER_RESOURCE_PROBE_INTERVAL = 5
 	}
 	job := launched.JobIDs[0]
 
-	// The glidein names this server as its SiteServer, which
-	// SITE_GAHP_SERVERS lists, and reaches Slurm as the launch asked.
+	// The glidein reaches Slurm as the launch asked, through the first
+	// server SITE_GAHP_SERVERS lists.
 	var sbatch []string
 	for deadline := time.Now().Add(2 * time.Minute); len(sbatch) == 0; {
 		if all := e.slurm.sbatchArgs(); len(all) > 0 {

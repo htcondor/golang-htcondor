@@ -191,6 +191,10 @@ A job names the server its cluster's agent is enrolled with. A job
 naming a server not listed is held with `SiteServer "..." is not one of
 this access point's site servers`, and that server is not contacted.
 
+Jobs submitted before this version have ids that name no server, and go
+to the first listed. Keep that server first while any of them is in the
+queue.
+
 Unset, every such job is held with `The site GAHP is not set up:
 SITE_GAHP_SERVERS is not set`. `SITE_GAHP_SERVER_URL` is not read; set
 without `SITE_GAHP_SERVERS`, every such job is held saying to set

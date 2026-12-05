@@ -1155,10 +1155,16 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
-	if launch.Kind == annex.KindAgent {
-		// The glidein runs through this server, whichever site server
-		// the access point lists first.
-		launch.SiteServer = h.publicBaseURLFor(r)
+	if launch.Kind == annex.KindAgent && h.httpBaseURL != "" {
+		// The glidein names this server by HTTP_API_BASE_URL. Without
+		// it, the glidein names none and goes to the access point's
+		// first site server.
+		if u, err := siteagent.NormalizeServerURL(h.httpBaseURL); err == nil {
+			launch.SiteServer = u
+		} else {
+			h.logger.Warn(logging.DestinationHTTP, "HTTP_API_BASE_URL cannot name this server to an annex glidein",
+				"url", h.httpBaseURL, "error", err)
+		}
 	}
 	launch.RequestID = "annex-" + strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatUint(uint64(rand.Uint32()), 36) //nolint:gosec // tells launches apart; not a secret
 	if target.def != nil {
