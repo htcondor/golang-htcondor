@@ -60,8 +60,10 @@ type Slurm struct {
 	pending map[string][]*controlReq
 	flusher map[string]bool
 	// selectKnown says scontrol has said whether the select plugin
-	// takes GPUs only as --gres (selectGres).
+	// takes GPUs only as --gres (selectGres); selectFailed is when it
+	// last failed to.
 	selectKnown, selectGres bool
+	selectFailed            time.Time
 
 	// now is the clock; time.Now when nil.
 	now func() time.Time
@@ -245,28 +247,38 @@ func gpuArg(b siteagent.BatchDirectives, gres bool) string {
 	return "--gpus=" + spec
 }
 
+// selectRetry is how long after scontrol show config failed it is not
+// asked again; GPU jobs take --gpus meanwhile.
+const selectRetry = 5 * time.Minute
+
 // gresGPUs reports whether this cluster's Slurm does not know --gpus:
 // its select plugin is not cons_tres (the default from Slurm 23.02) but
 // cons_res or linear, which take GPUs only as --gres. scontrol show
-// config is asked once; until it answers, --gpus is used.
+// config is asked once, and not again for selectRetry after it fails;
+// until it answers, --gpus is used. Its failing does not pause the
+// Slurm commands, so the submit it is part of goes on.
 func (s *Slurm) gresGPUs(ctx context.Context) bool {
 	s.mu.Lock()
-	known, gres := s.selectKnown, s.selectGres
+	known, gres, failed := s.selectKnown, s.selectGres, s.selectFailed
 	s.mu.Unlock()
 	if known {
 		return gres
 	}
-	out, _, err := s.run(ctx, "scontrol", "show", "config")
-	if err != nil {
+	if !failed.IsZero() && s.clock().Sub(failed) < selectRetry {
 		return false
 	}
-	gres, ok := parseSelectType(out)
-	if !ok {
-		return false
+	out, _, err := s.runNow(ctx, false, "scontrol", "show", "config")
+	gres, ok := false, false
+	if err == nil {
+		gres, ok = parseSelectType(out)
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		s.selectFailed = s.clock()
+		return false
+	}
 	s.selectKnown, s.selectGres = true, gres
-	s.mu.Unlock()
 	return gres
 }
 

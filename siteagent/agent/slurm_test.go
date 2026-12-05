@@ -677,3 +677,51 @@ func TestMentionsID(t *testing.T) {
 		}
 	}
 }
+
+// scontrol show config timing out neither pauses the Slurm commands
+// nor fails the GPU job, which goes with --gpus; it is not asked again
+// for five minutes.
+func TestSubmitGPUsSelectProbeFails(t *testing.T) {
+	r := &scriptRunner{answerCtx: func(ctx context.Context, name string, _ []string) (string, string, error) {
+		switch name {
+		case "scontrol":
+			<-ctx.Done()
+			return "", "", ctx.Err()
+		case "sbatch":
+			return "4242\n", "", nil
+		}
+		return "", "", nil
+	}}
+	m := testManager(nil, r, t.TempDir())
+	// A pause would outlast the submit's time.
+	m.limiter.Restrict(Limits{CommandTimeout: 100 * time.Millisecond, PauseMin: time.Hour, PauseMax: time.Hour})
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	m.slurm.now = func() time.Time { return now }
+	desc := siteagent.JobDescription{Wrapper: "x", Batch: siteagent.BatchDirectives{GPUs: 2}}
+	submit := func(key string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if res := m.handle(ctx, submitTask(t, key, 1, desc)); !res.OK {
+			t.Fatal(res.Error)
+		}
+	}
+	submit("job-key-0001")
+	if d := m.limiter.Paused(); d != 0 {
+		t.Fatalf("the probe's timeout paused Slurm for %s", d)
+	}
+	submit("job-key-0002")
+	if n := len(r.callsOf("scontrol")); n != 1 {
+		t.Fatalf("scontrol asked %d times within five minutes", n)
+	}
+	now = now.Add(selectRetry)
+	submit("job-key-0003")
+	if n := len(r.callsOf("scontrol")); n != 2 {
+		t.Fatalf("scontrol asked %d times after five minutes", n)
+	}
+	for _, a := range r.callsOf("sbatch") {
+		if !slices.Contains(a, "--gpus=2") {
+			t.Fatalf("sbatch %q", a)
+		}
+	}
+}
