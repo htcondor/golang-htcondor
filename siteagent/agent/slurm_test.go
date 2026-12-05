@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -724,4 +725,52 @@ func TestSubmitGPUsSelectProbeFails(t *testing.T) {
 			t.Fatalf("sbatch %q", a)
 		}
 	}
+}
+
+// settle's retries alone take turns at the control interval, and stop
+// once Slurm is busy: the ids not yet tried fail without a call.
+func TestControlRetriesAreSpaced(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var times []time.Duration
+		start := time.Now()
+		busyOn := ""
+		r := &scriptRunner{answer: func(_ string, args []string) (string, string, error) {
+			mu.Lock()
+			times = append(times, time.Since(start))
+			mu.Unlock()
+			if args[1] == busyOn {
+				return "", "scontrol: error: Socket timed out on send/recv operation\n", errors.New("exit status 1")
+			}
+			return "", "", nil
+		}}
+		lim := noLimits()
+		lim.ControlInterval = time.Second
+		s := &Slurm{Runner: r, Limiter: newLimiter(lim)}
+		ids := []string{"7", "8", "9", "10"}
+		res := s.settle(t.Context(), ctlRelease, ids, "scontrol: error: something\n", errors.New("scontrol: error"))
+		for _, id := range ids {
+			if res[id] != nil {
+				t.Fatalf("%s: %v", id, res[id])
+			}
+		}
+		if len(times) != 4 {
+			t.Fatalf("%d retries", len(times))
+		}
+		for i := 1; i < len(times); i++ {
+			if gap := times[i] - times[i-1]; gap < time.Second {
+				t.Fatalf("retries %d and %d were %s apart: %v", i-1, i, gap, times)
+			}
+		}
+
+		// Busy on the second: the third and fourth are not tried.
+		times, busyOn = nil, "8"
+		res = s.settle(t.Context(), ctlRelease, ids, "scontrol: error: something\n", errors.New("scontrol: error"))
+		if res["7"] != nil || !errors.Is(res["8"], errSlurmBusy) || !errors.Is(res["9"], errSlurmBusy) || !errors.Is(res["10"], errSlurmBusy) {
+			t.Fatalf("results %v", res)
+		}
+		if len(times) != 2 {
+			t.Fatalf("%d calls after Slurm was busy, want 2", len(times))
+		}
+	})
 }

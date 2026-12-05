@@ -701,7 +701,12 @@ func (s *Slurm) flush(op string) {
 // settle gives each id its result from the call that carried them all.
 // When the call failed, only the ids its stderr names failed; the others
 // went through. Those, or every id when stderr names none, are tried
-// again alone, so one bad id does not fail the rest.
+// again alone, so one bad id does not fail the rest. That rests on
+// scancel and scontrol hold/release going on to the next id after one
+// fails and naming the one that failed, which is how they behave but
+// which Slurm's documentation does not promise. The retries take turns
+// at the control interval like any control call; once Slurm is busy or
+// paused, the ids not yet tried fail with that.
 func (s *Slurm) settle(ctx context.Context, op string, ids []string, stderr string, err error) map[string]error {
 	res := make(map[string]error, len(ids))
 	switch {
@@ -717,14 +722,27 @@ func (s *Slurm) settle(ctx context.Context, op string, ids []string, stderr stri
 		}
 	default:
 		named := slices.ContainsFunc(ids, func(id string) bool { return mentionsID(stderr, id) })
+		var stop error
 		for _, id := range ids {
 			if named && !mentionsID(stderr, id) {
 				res[id] = nil
 				continue
 			}
+			if stop == nil {
+				if werr := s.Limiter.AllowOrWait(ctx, OpControl); werr != nil {
+					stop = werr
+				}
+			}
+			if stop != nil {
+				res[id] = stop
+				continue
+			}
 			name, args := controlCommand(op, []string{id})
 			_, e1, err1 := s.run(ctx, name, args...)
 			res[id] = s.settleOne(ctx, op, id, e1, err1)
+			if errors.Is(res[id], errSlurmBusy) || errors.Is(res[id], errSlurmPaused) {
+				stop = res[id]
+			}
 		}
 	}
 	return res
