@@ -1914,7 +1914,7 @@ See [Site agents](site-agent.md).
 
 ### `HTTP_API_SITE_AGENT_DIR`
 
-**String.** Unset serves only builds compiled into this server and, for its own platform, this server's binary. Changing it needs a restart.
+**String.** Unset, the RPM's server reads /usr/share/htcondor-api/site-agent, where the RPM installs the builds; any other build of the server serves only builds compiled into it and, for its own platform, its own binary. Changing it needs a restart.
 
 A directory of agent builds, htcondor-site-agent-<os>-<arch>, as the
 release ships them. A build found here is served before one compiled

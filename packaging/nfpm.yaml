@@ -33,8 +33,9 @@ contents:
     file_info:
       mode: 0755
 
-  # The site agent, for the server to hand to users' login nodes
-  # (HTTP_API_SITE_AGENT_DIR in the config file below). Both architectures
+  # The site agent, for the server to hand to users' login nodes. The
+  # RPM's server (-tags package_rpm) reads this directory when
+  # HTTP_API_SITE_AGENT_DIR is unset. Both architectures
   # in every package: the login node asking is not this machine.
   - src: packaging/staging/site-agent/htcondor-site-agent-linux-amd64
     dst: /usr/share/htcondor-api/site-agent/htcondor-site-agent-linux-amd64

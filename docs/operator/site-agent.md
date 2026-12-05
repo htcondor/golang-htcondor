@@ -126,8 +126,8 @@ build it finds:
    `htcondor-api site-agent`.
 
 The RPM installs the linux/amd64 and linux/arm64 builds in
-`/usr/share/htcondor-api/site-agent`, and its configuration names that
-directory. A release tarball's binary carries the same two builds
+`/usr/share/htcondor-api/site-agent`, which is the default
+`HTTP_API_SITE_AGENT_DIR` of the RPM's server. A release tarball's binary carries the same two builds
 compiled in. `make build-site-agent` builds them from source.
 
 `GET /agent/manifest` lists what is available, with each build's

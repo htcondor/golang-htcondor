@@ -2640,8 +2640,10 @@ knobs:
     default: ""
     scope: startup
     default_doc: >
-      Unset serves only builds compiled into this server and, for its
-      own platform, this server's binary.
+      Unset, the RPM's server reads /usr/share/htcondor-api/site-agent,
+      where the RPM installs the builds; any other build of the server
+      serves only builds compiled into it and, for its own platform,
+      its own binary.
     see:
       - text: Site agents
         url: site-agent.md

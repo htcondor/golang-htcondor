@@ -202,7 +202,9 @@ jobs:
           }
           build "embed_frontend embed_jupyter_helper embed_site_agent" "$GITHUB_WORKSPACE/dist/htcondor-api"
           if [ "$GOOS" = linux ]; then
-            build "embed_frontend embed_jupyter_helper" "$GITHUB_WORKSPACE/dist/rpm/htcondor-api"
+            # package_rpm: HTTP_API_SITE_AGENT_DIR defaults to where the
+            # RPM installs the agent builds.
+            build "embed_frontend embed_jupyter_helper package_rpm" "$GITHUB_WORKSPACE/dist/rpm/htcondor-api"
             # The site GAHP the RPM installs in /usr/libexec/condor.
             (cd siteagent && GOWORK=off go build \
               -trimpath \
