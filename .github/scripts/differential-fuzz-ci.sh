@@ -72,6 +72,23 @@ log="${FUZZ_LOG_DIR:-$ROOT}/differential-fuzz-$target.log"
 mkdir -p "$(dirname "$log")"
 : >"$log"
 
+# Put the submit oracle's crash journal beside the log, because that
+# directory is the one the workflow uploads.
+#
+# The journal names the input the C++ oracle was handed and did not return
+# from: fuzz/submit/oracle/journal.go writes it before every call and
+# deletes it after, so a file survives only where the process died. It was
+# already being written -- journaling is on unless the variable says "off"
+# -- but the default is the system temp directory, which goes away with the
+# runner. A worker that dies takes the input with it, and go test's own
+# "fuzzing process hung or terminated unexpectedly" names the last input it
+# knew about, which is not reliably the one that killed it.
+#
+# One file per process, each named for its pid, so parallel workers do not
+# collide and a run that ends cleanly leaves none.
+SUBMIT_ORACLE_JOURNAL_DIR="$(dirname "$log")"
+export SUBMIT_ORACLE_JOURNAL_DIR
+
 # The cgo flags for the oracle, the same way a developer sets them up.
 # shellcheck disable=SC1090
 if ! source "$envscript"; then
