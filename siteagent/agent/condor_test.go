@@ -692,6 +692,9 @@ RequestCpus = 2
 	if id, _ := held.jobID(); id != "7.0" || held.integer("HoldReasonCode") != 47 || hostOf(held.str("RemoteHost")) != "e7.example.org" {
 		t.Errorf("held job %+v", held)
 	}
+	if h := accountingOf("7.0", held); h.ReqMemMB != 0 {
+		t.Errorf("RequestMemory as an expression was read as %d MB", h.ReqMemMB)
+	}
 	a := accountingOf("8.0", done)
 	if a.State != "COMPLETED" || a.ExitCode != 3 || a.Elapsed != 61 || a.AllocCPUs != 2 || a.MaxRSS != -1 {
 		t.Errorf("finished job %+v", a)
@@ -828,6 +831,18 @@ func TestCondorNoHistory(t *testing.T) {
 		}
 		if _, ok := m.batch.takeEnded("11.0"); ok {
 			t.Errorf("%q: condor_q's record of 11 outlived its decision", said)
+		}
+		// A job dropped before it is decided takes its record with it.
+		mu.Lock()
+		queue = `[{"ClusterId": 14, "ProcId": 0, "JobStatus": 4}]`
+		mu.Unlock()
+		m.track(&tracked{key: "job-key-0014", batchID: "14.0", generation: 1})
+		if _, err := m.batch.queue(t.Context(), []string{"14.0"}); err != nil {
+			t.Fatal(err)
+		}
+		m.untrack("job-key-0014")
+		if _, ok := m.batch.takeEnded("14.0"); ok {
+			t.Errorf("%q: condor_q's record of 14 outlived the job", said)
 		}
 	}
 }

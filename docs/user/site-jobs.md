@@ -86,17 +86,31 @@ becomes one vanilla job in that access point's own schedd:
 | `+remote_GPUModel` | `require_gpus = regexp("<model>", DeviceName, "i")`. |
 | `batch_queue` | A CPU architecture (`x86_64`, `aarch64`): `requirements = TARGET.Arch == "<queue>"`. `default`, or none, is the login node's. |
 | `batch_runtime` | `allowed_execute_duration`: past it, the pool holds the job with code 47. |
-| `batch_extra_submit_args` | Extra submit lines, `name = value`, separated by line breaks or `\n`: `+ProjectName = "x"\naccounting_group = group_x`. A `requirements` line is added to the agent's own with `&&`. |
+| `batch_extra_submit_args` | Extra submit lines, `name = value` (below). A `requirements` line is added to the agent's own with `&&`. |
 | `batch_project`, `+remote_WholeNodes`, more than one node | Refused. |
 
+A submit file has one line per command, so the extra lines go in
+`batch_extra_submit_args` with the two characters `\n` between them, as
+the blahp's HTCondor backend reads it:
+
+```
+batch_extra_submit_args = +ProjectName = "x"\naccounting_group = group_x
+```
+
+Every `\n` splits, including one inside a quoted value. A value that
+starts with `-` is read as `sbatch` options instead, and refused.
+
 Not allowed in the extra lines: what the agent sets (`universe`,
-`executable`, `arguments`, `initialdir`, `input`, `output`, `error`,
-`batch_name`, `request_cpus`, `request_memory`, `request_gpus`,
-`require_gpus`, `allowed_execute_duration`, and `+` forms of their
-attributes), what would lose the job (`log`, `queue`, `hold`,
-`leave_in_queue`, `on_exit_remove`, `notification`), file transfer
-settings, `+SiteAgent*` attributes, `$` macros, `include` and other
-directives.
+`executable`, `arguments`, `arguments2`, `initialdir`, `job_iwd`,
+`input`, `output`, `error`, `stdin`, `stdout`, `stderr`, `batch_name`,
+`request_cpus`, `request_memory`, `request_gpus`, `require_gpus`,
+`allowed_execute_duration`), what would lose the job (`log`, `queue`,
+`hold`, `leave_in_queue`, `on_exit_remove`, `notification`, `cron_*`,
+`deferral_*`), file transfer settings (`output_destination` and
+`output_directory` too), the attributes behind all of these whether
+written `+Attr`, `MY.Attr` or bare (`TransferOut`, `LeaveJobInQueue`),
+`+SiteAgent*` attributes, `$` macros, `include` and other directives.
+A name may appear once, `+X`, `MY.X` and `X` being one name.
 
 The job runs in its directory on the login node's filesystem where the
 execute node shares it (the same `FileSystemDomain`). Elsewhere HTCondor

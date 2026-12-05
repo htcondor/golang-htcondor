@@ -82,9 +82,12 @@ A login node with `condor_submit` and no Slurm is an HTCondor cluster;
 both, and `run`, `start`, `enroll` and `keepalive` take it. Each job
 becomes one vanilla job in the login node's own schedd, from a submit
 description in its directory (`.htcondor_condor.sub`), submitted with
-`condor_submit -terse`. The job is marked `+SiteAgentKey` and
-`+SiteAgentSubmitId`; when `condor_submit` prints no job id, times out
-or finds the schedd not answering, the agent looks for the job by them.
+`condor_submit -terse`. The job is marked `+SiteAgentKey`,
+`+SiteAgentGeneration` and `+SiteAgentSubmitId`. Before submitting, the
+agent takes a job of the same key and generation still in the queue, one
+an agent before it submitted without recording; when `condor_submit`
+prints no job id, times out or finds the schedd not answering, it looks
+for the job by its submit's marks.
 
 The agent assumes nothing of shared filesystems: with
 `should_transfer_files = IF_NEEDED`, the job runs in its directory where
@@ -99,9 +102,12 @@ extra submit lines changes that. A job's walltime is
 It follows jobs with one `condor_q -json` a cycle for all of them, as it
 does `squeue`, and asks `condor_history` (at most 20000 ads scanned)
 only for jobs that left the queue unseen; a job `condor_q` showed ended
-needs none. Holds, releases and cancels are `condor_hold`,
-`condor_release` and `condor_rm`, one a second; a job already gone
-counts as cancelled. The same pause applies when a command times out or
+needs none. A schedd without history (`HISTORY` unset, a history file
+it cannot open) is treated as a Slurm without accounting; other
+`condor_history` failures count as no record, so the job is decided from
+its directory after three. Holds, releases and cancels are
+`condor_hold`, `condor_release` and `condor_rm`, one command a second
+for up to 100 jobs; a job already gone counts as cancelled. The same pause applies when a command times out or
 cannot reach the schedd.
 
 The HTCondor commands run without every `_CONDOR_*` variable, so a
