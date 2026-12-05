@@ -104,6 +104,32 @@ type TableStatus struct {
 // its last clean session.
 func (t TableStatus) Usable() bool { return t.Connected && t.LastError == "" }
 
+// StalenessBounded reports whether Staleness bounds how far the hub's
+// copy of the AP's jobs is behind. The hub computes it from the
+// syncstatus heartbeat alone, so it says nothing about a jobs stream
+// that is replaying or not connected: there it is only how recent the
+// heartbeat is. It counts when known and the jobs and syncstatus streams
+// are caught up (<Table>Synced), or connected, from a hub too old to
+// publish <Table>Synced.
+func (s Source) StalenessBounded() bool {
+	if !s.StalenessKnown {
+		return false
+	}
+	for _, table := range []string{TableJobs, "syncstatus"} {
+		t, ok := s.TableStatus[table]
+		switch {
+		case !ok && table == TableJobs:
+			return false
+		case !ok:
+		case t.SyncedKnown && !t.Synced:
+			return false
+		case !t.SyncedKnown && !t.Connected:
+			return false
+		}
+	}
+	return true
+}
+
 // sourceTablePrefixes are the federation_sources attribute prefixes of
 // the tables a hub may federate (htcondordb federate tablePrefix).
 var sourceTablePrefixes = map[string]string{

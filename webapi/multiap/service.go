@@ -189,6 +189,9 @@ type Degraded struct {
 	Schedd           string `json:"schedd"`
 	State            string `json:"state"`
 	StalenessSeconds *int64 `json:"staleness_seconds,omitempty"`
+	// StalenessBounded is as in APHubState: without it, a
+	// StalenessSeconds present does not say how far behind the rows are.
+	StalenessBounded bool   `json:"staleness_bounded,omitempty"`
 	LastSeen         string `json:"last_seen,omitempty"`
 	Reason           string `json:"reason,omitempty"`
 }
@@ -270,6 +273,7 @@ func (s *Service) snapshot(ctx context.Context) view {
 			if src.StalenessKnown {
 				st := src.Staleness
 				d.StalenessSeconds = &st
+				d.StalenessBounded = src.StalenessBounded()
 			}
 			if !src.LastSeen.IsZero() {
 				d.LastSeen = src.LastSeen.Format(time.RFC3339)

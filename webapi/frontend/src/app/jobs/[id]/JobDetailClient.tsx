@@ -12,11 +12,12 @@ import {
   type ClassAd,
   type DagGraphGroup,
   type DagGraphResponse,
+  type DegradedSource,
   type DisplayStatus,
 } from '@/lib/api';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import { humanDuration } from '@/lib/duration';
-import { useMultiAPMode } from '@/lib/multiap';
+import { describeFreshness, useMultiAPMode } from '@/lib/multiap';
 import { useSSHToJob } from '@/lib/sshToJob';
 import { summarizeRequirements, standardLabels } from '@/lib/requirements';
 import { batchIDOfJob, batchPagePath, coresUsed, jobTiming } from '@/lib/batches';
@@ -227,7 +228,8 @@ export function MultiAPJobView({
 
   const candidates = error instanceof ApiError ? error.candidates : undefined;
   const schedd = typeof data?.schedd === 'string' ? data.schedd : undefined;
-  const degraded = data?.degraded as { state?: string; staleness_seconds?: number } | undefined;
+  const degraded = data?.degraded as DegradedSource | undefined;
+  const degradedDetail = degraded ? describeFreshness(degraded) : '';
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -285,7 +287,7 @@ export function MultiAPJobView({
       {degraded && (
         <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           Data from {schedd} may be out of date ({degraded.state}
-          {degraded.staleness_seconds !== undefined && `, ${degraded.staleness_seconds} s behind`}).
+          {degradedDetail && `, ${degradedDetail}`}).
         </div>
       )}
 

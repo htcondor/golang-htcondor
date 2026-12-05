@@ -516,12 +516,18 @@ rows came from (`hub`, its collector ad `Name`):
 
 ```json
 "sources": {"hub": "hub-a@db.example.org", "aps": 52, "fresh": 50, "degraded": [
-  {"schedd": "ap17.example.org", "state": "stale", "staleness_seconds": 412},
+  {"schedd": "ap17.example.org", "state": "stale", "staleness_seconds": 412, "staleness_bounded": true},
   {"schedd": "ap31.example.org", "state": "absent", "reason": "the federation hub does not hold this access point"}]}
 ```
 
 `state` is the hub's (`stale`, `absent`, `untrusted`, `retiring`), or
-`absent` for an access point the hub does not list. By default a degraded
+`absent` for an access point the hub does not list. The hub measures
+`staleness_seconds` from the access point's heartbeat alone;
+`staleness_bounded` is true only when the jobs and heartbeat streams are
+caught up, so the figure bounds how far behind the rows are. Otherwise
+`reason` says why they are not current (a stream catching up or not
+connected, or a lag the access point could not measure). `/api/v1/aps`
+carries the same `staleness_bounded` in each access point's `hub`. By default a degraded
 access point's rows are included as the hub holds them;
 `HTTP_API_MULTI_AP_STALE = exclude` leaves them out, and the access point is
 still listed in `degraded`. Nothing is omitted silently. A single job on an
