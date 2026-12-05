@@ -236,3 +236,16 @@ func TestAnnexHTCondorPoolOnALoginNodeWithSlurm(t *testing.T) {
 		t.Error("the glidein names a Slurm allocation")
 	}
 }
+
+// A probe that found the agent cannot use the schedd makes the cluster
+// not ready, in the probe's words, slots or not.
+func TestAnnexHTCondorPoolTheAgentCannotUse(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.addCondorCluster(t, "noauth", `{"present":true,"not_ready":"cannot authenticate to the schedd at <127.0.0.1:9618>: FS failed",`+
+		`"slots":1,"slot_shapes":[{"arch":"X86_64","opsys":"LINUX","cpus":8,"memory_mb":16000,"count":1}]}`)
+	c := condorClusterOf(t, f, "agent:noauth")
+	if c.Ready || c.NotReady != "The agent on cluster noauth cannot use its HTCondor: cannot authenticate to the schedd at <127.0.0.1:9618>: FS failed" {
+		t.Fatalf("cluster %+v", c)
+	}
+}

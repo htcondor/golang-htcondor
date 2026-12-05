@@ -36,8 +36,10 @@ const condorDefaultCores = 8
 
 // annexCondorProbe is batch.htcondor, as siteagent/agent writes it.
 type annexCondorProbe struct {
-	Slots  int `json:"slots"`
-	Shapes []struct {
+	// NotReady says why the agent cannot use the login node's schedd.
+	NotReady string `json:"not_ready"`
+	Slots    int    `json:"slots"`
+	Shapes   []struct {
 		Arch     string `json:"arch"`
 		OpSys    string `json:"opsys"`
 		CPUs     int    `json:"cpus"`
@@ -50,15 +52,19 @@ type annexCondorProbe struct {
 
 // applyCondorProbe sets the cluster's queues from batch.htcondor: one
 // per architecture of the pool's Linux slots, the most common the
-// default, and the cluster's Arch when there is one.
-func applyCondorProbe(t *annexTarget, v *AnnexCluster, report siteagent.ProbeReport) {
+// default, and the cluster's Arch when there is one. It returns why the
+// agent cannot use the schedd, when the probe says.
+func applyCondorProbe(t *annexTarget, v *AnnexCluster, report siteagent.ProbeReport) (notReady string) {
 	p, ok := report.Probes["batch.htcondor"]
-	if !ok || !p.OK || len(p.Data) == 0 {
-		return
+	if !ok || len(p.Data) == 0 {
+		return ""
 	}
 	var data annexCondorProbe
 	if json.Unmarshal(p.Data, &data) != nil {
-		return
+		return ""
+	}
+	if !p.OK {
+		return data.NotReady
 	}
 	queues, nodes := condorQueues(data)
 	v.Queues = append(v.Queues, queues...)
@@ -75,6 +81,7 @@ func applyCondorProbe(t *annexTarget, v *AnnexCluster, report siteagent.ProbeRep
 	default:
 		v.Arch = ""
 	}
+	return data.NotReady
 }
 
 // condorQueues are the queues of a pool: one per Arch of its Linux

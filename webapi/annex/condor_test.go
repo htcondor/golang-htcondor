@@ -142,6 +142,7 @@ func TestCustomizeSubmitLines(t *testing.T) {
 	check("+A = 1\n+a = 2", "twice")
 	check("+A = \x01", "control character")
 	check("+A = \""+strings.Repeat("x", MaxBatchArgs)+"\"", "at most 1024")
+	check("request_disk = 10 parsecs", "Extra submit lines: ")
 	// TACC still refuses them; Slurm reads them as sbatch options.
 	checkRefused(t, KindTapis, Customization{BatchArgs: "+A = 1"}, FieldBatchArgs, "not supported on TACC's clusters")
 	checkRefused(t, KindAgent, Customization{BatchArgs: "+A = 1"}, FieldBatchArgs, "is not an option")

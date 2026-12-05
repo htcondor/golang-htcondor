@@ -399,6 +399,14 @@ func checkSubmitLines(raw string) (string, error) {
 	if err := siteagent.CheckSubmitLines(lines); err != nil {
 		return "", refuse(FieldBatchArgs, "Extra submit lines: %s", strings.TrimPrefix(err.Error(), "extra submit line "))
 	}
+	// The submit parser the agent submits with must take them too.
+	sf, err := htcondor.ParseSubmitFile(strings.NewReader("executable = /bin/true\n" + v + "\nqueue\n"))
+	if err == nil {
+		_, err = sf.Submit(1)
+	}
+	if err != nil {
+		return "", refuse(FieldBatchArgs, "Extra submit lines: %s", firstLine(err.Error()))
+	}
 	return v, nil
 }
 

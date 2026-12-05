@@ -555,43 +555,20 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	v.Arch = annex.HTCondorArch(arch)
 
 	condor := row.BatchSystem == siteagent.BatchSystemHTCondor
+	condorNotReady := ""
 	if haveReport && condor {
 		// A login node with Slurm too reports its partitions and accounts;
 		// jobs go to the HTCondor pool, so they are not offered.
-		applyCondorProbe(t, &v, report)
+		condorNotReady = applyCondorProbe(t, &v, report)
 	}
 	if haveReport && !condor {
-		if p, ok := report.Probes["batch.slurm"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexSlurmProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				for _, part := range data.Partitions {
-					q, nodes := slurmQueue(part.Name, part.Default, part.Available, part.TimeLimit, part.Nodes,
-						part.MemoryUnrecorded, part.NodeGroups)
-					v.Queues = append(v.Queues, q)
-					t.nodes[q.Name] = nodes
-					if q.Default {
-						v.DefaultQueue = q.Name
-					}
-				}
-			}
-		}
-		if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexArchProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				applyComputeArch(&v, data)
-			}
-		}
-		if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexAccountsProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				v.Accounts = data.Accounts
-				v.DefaultAccount = data.DefaultAccount
-			}
-		}
+		applySlurmProbes(t, &v, report)
 	}
 	switch {
 	case row.BatchSystem != "" && row.BatchSystem != siteagent.BatchSystemSlurm && row.BatchSystem != siteagent.BatchSystemHTCondor:
 		v.NotReady = fmt.Sprintf("Annexes need Slurm or HTCondor, and cluster %s runs %s.", row.Name, row.BatchSystem)
+	case condorNotReady != "":
+		v.NotReady = fmt.Sprintf("The agent on cluster %s cannot use its HTCondor: %s", row.Name, condorNotReady)
 	case len(v.Queues) == 0 && row.BatchSystem == siteagent.BatchSystemHTCondor:
 		v.NotReady = fmt.Sprintf("The agent has not reported the slots of cluster %s's HTCondor pool; probe it "+
 			"(POST /api/v1/clusters/%s/probe) once its agent is running.", row.Name, row.Name)
@@ -603,6 +580,38 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	}
 	t.view = v
 	return t
+}
+
+// applySlurmProbes sets the cluster's queues, architectures and
+// accounts from batch.slurm, batch.slurm.arch and batch.slurm.accounts.
+func applySlurmProbes(t *annexTarget, v *AnnexCluster, report siteagent.ProbeReport) {
+	if p, ok := report.Probes["batch.slurm"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexSlurmProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			for _, part := range data.Partitions {
+				q, nodes := slurmQueue(part.Name, part.Default, part.Available, part.TimeLimit, part.Nodes,
+					part.MemoryUnrecorded, part.NodeGroups)
+				v.Queues = append(v.Queues, q)
+				t.nodes[q.Name] = nodes
+				if q.Default {
+					v.DefaultQueue = q.Name
+				}
+			}
+		}
+	}
+	if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexArchProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			applyComputeArch(v, data)
+		}
+	}
+	if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexAccountsProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			v.Accounts = data.Accounts
+			v.DefaultAccount = data.DefaultAccount
+		}
+	}
 }
 
 // slurmQueue is a Slurm partition as a launch sees it.
