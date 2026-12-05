@@ -2,12 +2,19 @@
 // as the page consumes them. Shaped after docs/user/annex.md and the
 // handlers in webapi/httpserver/annex.go.
 //
-// Three clusters, one in each state the page treats differently: an
+// Four clusters, one in each state the page treats differently: an
 // own cluster ready to launch, an own cluster whose agent is away and
-// never reported partitions, and a TACC cluster whose account is not
-// connected. Timestamps are relative to `now` (seconds).
+// never reported partitions, a TACC cluster whose account is not
+// connected, and a connected TACC cluster whose account lookup found two
+// allocations. Timestamps are relative to `now` (seconds).
 
-import type { AnnexClusterList, AnnexGlideinList, AnnexTestJob, SiteEnrollment } from './api';
+import type {
+  AnnexAccountLookup,
+  AnnexClusterList,
+  AnnexGlideinList,
+  AnnexTestJob,
+  SiteEnrollment,
+} from './api';
 
 const iso = (secs: number) => new Date(secs * 1000).toISOString();
 
@@ -107,6 +114,50 @@ export function annexClustersFixture(now: number): AnnexClusterList {
           system: 'stampede3-tapis',
         },
       },
+      {
+        id: 'tapis:vista',
+        kind: 'tapis',
+        name: 'vista',
+        title: 'Vista',
+        arch: 'aarch64',
+        ready: true,
+        queues: [
+          { name: 'gh', label: 'gh: Grace Hopper, 72 Arm cores and an NVIDIA GPU', max_hours: 48, max_nodes: 20, cores: 72, max_cores: 72, default: true, memory_unrecorded: true },
+          { name: 'gh-dev', label: 'gh-dev: Grace Hopper, at most 2 hours, starts quickly', max_hours: 2, max_nodes: 32, cores: 16, max_cores: 16, memory_unrecorded: true },
+        ],
+        default_queue: 'gh',
+        accounts: ['TG-ABC123456', 'CDA24001'],
+        allocations: [
+          { name: 'TG-ABC123456', sus: '1234.5', expires: '2027-06-30' },
+          { name: 'CDA24001', sus: '0', expires: '2026-12-31' },
+        ],
+        default_annex_name: 'vista-e2e',
+        tapis: {
+          connector: 'site:tacc',
+          connected: true,
+          connect_url: '/api/v1/connect/site:tacc',
+          tenant: 'https://tacc.tapis.io',
+          system: 'vista-tapis',
+          token_stored: true,
+          token_expires_at: iso(now + 3 * 3600),
+          scratch: '/scratch/01234/e2e',
+          account_checked_at: iso(now - 2 * 86400),
+          account_lookup: {
+            job_id: '1200.0',
+            cluster: 'tapis:vista',
+            job_status: 4,
+            running: false,
+            message: 'Found 2 allocations on Vista',
+            submitted_at: iso(now - 2 * 86400 - 90),
+            finished_at: iso(now - 2 * 86400),
+            scratch: '/scratch/01234/e2e',
+            allocations: [
+              { name: 'TG-ABC123456', sus: '1234.5', expires: '2027-06-30' },
+              { name: 'CDA24001', sus: '0', expires: '2026-12-31' },
+            ],
+          },
+        },
+      },
     ],
     limits: { max_nodes: 32, max_idle_minutes: 1440, max_hours: 168, max_token_lifetime_seconds: 604800 },
   };
@@ -172,5 +223,17 @@ export function siteEnrollmentFixture(now: number): SiteEnrollment {
       suggested_cluster: 'expanse',
     },
     expires_at: iso(now + 540),
+  };
+}
+
+// The answer to a new account lookup on Vista: submitted, running.
+export function annexLookupFixture(now: number): AnnexAccountLookup {
+  return {
+    job_id: '1260.0',
+    cluster: 'tapis:vista',
+    job_status: 1,
+    running: true,
+    message: 'Looking up your account on Vista',
+    submitted_at: iso(now),
   };
 }
