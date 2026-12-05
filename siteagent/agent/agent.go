@@ -149,7 +149,7 @@ type credTokenStore struct {
 }
 
 func (s credTokenStore) Begin() (string, func(), error) {
-	unlock, err := lockFile(s.store.Path+".lock", 30*time.Second)
+	unlock, err := s.store.lock()
 	if err != nil {
 		return "", nil, err
 	}

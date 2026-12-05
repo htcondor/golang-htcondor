@@ -16,9 +16,11 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -77,8 +79,8 @@ func TestCredStoreNewUsesXDG(t *testing.T) {
 	}
 }
 
-// TestCredStoreAtomicWrite: a save leaves only the file, whole, and no
-// temporary file beside it.
+// TestCredStoreAtomicWrite: a save leaves only the file, whole, and its
+// lock file, with no temporary file beside them.
 func TestCredStoreAtomicWrite(t *testing.T) {
 	s := testStore(t)
 	for _, tok := range []string{"rt-1", "rt-2", "rt-3"} {
@@ -90,12 +92,12 @@ func TestCredStoreAtomicWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ents) != 1 || ents[0].Name() != "credentials.json" {
-		var names []string
-		for _, e := range ents {
-			names = append(names, e.Name())
-		}
-		t.Fatalf("directory holds %v, want only credentials.json", names)
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, " ") != "credentials.json credentials.json.lock" {
+		t.Fatalf("directory holds %v, want only credentials.json and its lock", names)
 	}
 	e, err := s.Load("https://ap.example.edu")
 	if err != nil || e == nil || e.RefreshToken != "rt-3" || e.Cluster != "anvil" || e.PersistedAt.IsZero() {
@@ -160,5 +162,72 @@ func TestCredStoreRotateAndCurrent(t *testing.T) {
 	}
 	if cur, _ := s.Current(); cur != a {
 		t.Fatalf("with one server left, current = %q, want %q", cur, a)
+	}
+}
+
+// Two processes changing the store at once, as enroll does while the
+// running agent refreshes: two stores on one file, one rotating a
+// server's token as a refresh does, one enrolling other servers and
+// one recording identities. No change is lost, and no save writes back
+// a rotated token.
+func TestCredStoreConcurrentProcesses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg", appDir, "credentials.json")
+	agentStore, enrollStore := &CredStore{Path: path}, &CredStore{Path: path}
+	const server, n = "https://ap.example.edu", 200
+	if err := agentStore.Save(server, CredEntry{RefreshToken: "rt-0"}); err != nil {
+		t.Fatal(err)
+	}
+	ts := credTokenStore{store: agentStore, server: server}
+	errs := make(chan error, 3)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 1; i <= n; i++ {
+			prev, unlock, err := ts.Begin()
+			if err != nil {
+				errs <- err
+				return
+			}
+			err = ts.Save(prev, fmt.Sprintf("rt-%d", i))
+			unlock()
+			if err != nil {
+				errs <- fmt.Errorf("rotation %d: %w", i, err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if err := enrollStore.Save(fmt.Sprintf("https://ap%d.example.edu", i), CredEntry{RefreshToken: "x"}); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if err := enrollStore.SetIdentity(server, fmt.Sprintf("cluster-%d", i), "alice"); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	all, err := enrollStore.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != n+1 {
+		t.Fatalf("%d entries, want %d: enrollments were lost", len(all), n+1)
+	}
+	if e := all[server]; e.RefreshToken != fmt.Sprintf("rt-%d", n) || e.Cluster != fmt.Sprintf("cluster-%d", n-1) {
+		t.Fatalf("the agent's entry is %+v", e)
 	}
 }
