@@ -93,10 +93,14 @@ func TestSubmitArgs(t *testing.T) {
 }
 
 func TestParseSbatch(t *testing.T) {
-	for in, want := range map[string]string{"12345\n": "12345", "678;anvil\n": "678", "  42  ": "42"} {
+	for in, want := range map[string]string{"12345\n": "12345", "  42  ": "42"} {
 		if got, err := parseSbatch(in); err != nil || got != want {
 			t.Errorf("parseSbatch(%q) = %q, %v", in, got, err)
 		}
+	}
+	// A job on another cluster would vanish from squeue and sacct here.
+	if got, err := parseSbatch("678;anvil\n"); err == nil || !strings.Contains(err.Error(), "scancel -M anvil 678") {
+		t.Errorf("parseSbatch of a job on another cluster = %q, %v", got, err)
 	}
 	for _, bad := range []string{"", "Submitted batch job 12", "12; rm -rf /", "abc"} {
 		if got, err := parseSbatch(bad); err == nil {

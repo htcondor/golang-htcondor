@@ -469,7 +469,9 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 
 // ExtraArgs splits batch_extra_submit_args into sbatch options, one
 // argument each: "--opt value" becomes "--opt=value" and "-o value"
-// "-ovalue", which sbatch reads the same.
+// "-ovalue", which sbatch reads the same. Options that would break the
+// agent's tracking of the batch job are refused
+// (siteagent.RefusedExtraArg).
 func ExtraArgs(raw string) ([]string, error) {
 	words, err := blah.SplitArgsV2(raw)
 	if err != nil {
@@ -492,6 +494,9 @@ func ExtraArgs(raw string) ([]string, error) {
 			default:
 				return nil, submitError("batch_extra_submit_args: %q is not an option (each must start with -)", v)
 			}
+		}
+		if err := siteagent.RefusedExtraArg(w); err != nil {
+			return nil, submitError("batch_extra_submit_args: %v", err)
 		}
 		out = append(out, w)
 	}

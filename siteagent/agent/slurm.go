@@ -157,23 +157,26 @@ func SubmitArgs(dir, key string, b siteagent.BatchDirectives, memoryUnrecorded b
 	return append(args, dir+"/"+siteagent.WrapperName)
 }
 
-// batchIDPattern is a Slurm job id as sbatch --parsable prints it,
-// without the ";cluster" suffix of a federated submit.
+// batchIDPattern is a Slurm job id as sbatch --parsable prints it.
 var batchIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
-// clusterNamePattern is the cluster part of a federated submit's
-// answer, or nothing.
-var clusterNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,64}$`)
+// otherClusterPattern is --parsable's answer for a job submitted to
+// another cluster: "<id>;<cluster>".
+var otherClusterPattern = regexp.MustCompile(`^([0-9]{1,20});([A-Za-z0-9_.-]{1,64})$`)
 
-// parseSbatch reads sbatch --parsable's answer: "<id>" or
-// "<id>;<cluster>".
+// parseSbatch reads sbatch --parsable's answer: "<id>". A job sbatch
+// put on another cluster ("<id>;<cluster>") is an error: squeue and
+// sacct on this cluster would never show it.
 func parseSbatch(out string) (string, error) {
 	line := firstLine(strings.TrimSpace(out))
-	id, cluster, _ := strings.Cut(line, ";")
-	if !batchIDPattern.MatchString(id) || !clusterNamePattern.MatchString(cluster) {
+	if m := otherClusterPattern.FindStringSubmatch(line); m != nil {
+		return "", fmt.Errorf("sbatch submitted batch job %s to Slurm cluster %s, not this login node's own cluster, "+
+			"where the agent cannot follow it; cancel it with: scancel -M %s %s", m[1], m[2], m[2], m[1])
+	}
+	if !batchIDPattern.MatchString(line) {
 		return "", fmt.Errorf("sbatch printed %q, not a job id", line)
 	}
-	return id, nil
+	return line, nil
 }
 
 // Submit runs sbatch for the job in dir and returns its id.

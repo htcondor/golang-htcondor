@@ -64,6 +64,38 @@ func TestJobDescriptionValidate(t *testing.T) {
 	}
 }
 
+// Options that would lose the batch job, or set what the agent sets,
+// are refused in every spelling sbatch's getopt reads; others pass.
+func TestRefusedExtraArg(t *testing.T) {
+	for _, a := range []string{
+		"--clusters=other", "--clusters", "--cluster=other", "--clust=x", "-M", "-Mother", "-M=other", "-vMother", "-HM",
+		"--array=1-10", "-a1-10", "--wait", "-W", "-vW", "--chdir=/tmp", "-D/tmp", "--workdir=/tmp",
+		"--output=/tmp/o", "--out=/tmp/o", "-o/tmp/o", "--error=/tmp/e", "-e/tmp/e", "--wrap=hostname",
+		"--test-only", "--test", "--job-name=x", "-Jx", "--help", "-h", "--usage", "--version", "-V",
+	} {
+		if err := RefusedExtraArg(a); err == nil {
+			t.Errorf("%q was not refused", a)
+		}
+		d := validJob()
+		d.Batch.ExtraArgs = []string{"--qos=debug", a}
+		if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "is not allowed") {
+			t.Errorf("Validate with %q: %v", a, err)
+		}
+	}
+	for _, a := range []string{
+		"--qos=debug", "--constraint=a100", "-Ca100", "--exclusive", "--cluster-constraint=x", "--wait-all-nodes=1",
+		"--mail-type=END", "-Aabc", "-pMyPartition", "-q-M", "-t60", "--open-mode=append", "--hint=nomultithread",
+		"--use-min-nodes", "--verbose", "-v", "-H", "--hold", "--export=NONE",
+	} {
+		if err := RefusedExtraArg(a); err != nil {
+			t.Errorf("%q was refused: %v", a, err)
+		}
+	}
+	if err := RefusedExtraArg("-M"); !strings.Contains(err.Error(), "-M/--clusters") {
+		t.Errorf("the refusal does not name the option: %v", err)
+	}
+}
+
 func TestParseJobDescription(t *testing.T) {
 	d := validJob()
 	raw, _ := json.Marshal(d)
