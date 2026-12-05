@@ -139,6 +139,10 @@ type jobManager struct {
 
 	// nudge wakes the status loop when a job starts being tracked.
 	nudge chan struct{}
+	// queue, when set, shares squeue with the process's other runners;
+	// queueSeen is the last of its answers this one took.
+	queue     *queueShare
+	queueSeen int
 	// workers counts tasks under way, so Run waits for them.
 	workers sync.WaitGroup
 
@@ -659,6 +663,9 @@ func (m *jobManager) cleanup(t siteagent.Task) siteagent.TaskResult {
 // that left the queue, sstat for running ones' memory, and one report
 // of what changed.
 func (m *jobManager) statusLoop(ctx context.Context) {
+	if m.queue != nil {
+		defer m.queue.forget(m)
+	}
 	for {
 		wait := m.limiter.Wait(OpSqueue)
 		if p := m.limiter.Paused(); p > wait {
@@ -712,23 +719,20 @@ func (m *jobManager) cycle(ctx context.Context) {
 	sort.Slice(active, func(i, j int) bool { return active[i].key < active[j].key })
 
 	if len(active) > 0 {
-		if ok, _ := m.limiter.Allow(OpSqueue); ok {
-			m.queueCycle(ctx, active, lim)
+		ids := make([]string, 0, len(active))
+		for _, t := range active {
+			ids = append(ids, t.batchID)
 		}
+		if q, ok := m.queueStatus(ctx, ids); ok {
+			m.queueCycle(ctx, active, q, lim)
+		}
+	} else if m.queue != nil {
+		m.queue.forget(m)
 	}
 	m.report(ctx)
 }
 
-func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limits) {
-	ids := make([]string, 0, len(active))
-	for _, t := range active {
-		ids = append(ids, t.batchID)
-	}
-	q, err := m.slurm.Queue(ctx, ids)
-	if err != nil {
-		m.log.Warn("squeue failed; the jobs' status waits for the next cycle", "error", err)
-		return
-	}
+func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, q map[string]QueueEntry, lim Limits) {
 	now := time.Now()
 	var left, running []*tracked
 	m.mu.Lock()

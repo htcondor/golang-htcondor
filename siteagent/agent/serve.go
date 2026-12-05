@@ -316,6 +316,9 @@ func newSupervisor(cfg Config, opts ServeOptions) (*supervisor, error) {
 	if s.cfg.probes == nil {
 		s.cfg.probes = &probeShare{}
 	}
+	if s.cfg.squeue == nil {
+		s.cfg.squeue = newQueueShare()
+	}
 	if err := s.readEntries(); err != nil {
 		return nil, err
 	}

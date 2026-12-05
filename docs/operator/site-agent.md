@@ -31,8 +31,8 @@ there is no `$SCRATCH`), where `<server>` is the API server's host, with
 older than this layout stay in `$SCRATCH/htcondor-site-agent/<key>`, and
 the server the agent was enrolled with then keeps finding them there.
 The agent limits what it asks of Slurm whatever the server asks:
-one `squeue` a minute for all its jobs, `sacct` every two minutes for
-those that left the queue, a submit every two seconds, and a pause of
+one `squeue` a minute for all its jobs, from every server it serves,
+`sacct` every two minutes for those that left the queue, a submit every two seconds, and a pause of
 every Slurm command, from 30 seconds doubling to 10 minutes, when Slurm
 times out or says it is busy. On a cluster without Slurm accounting
 (no `slurmdbd`), it judges how a job ended from `squeue` and the job's

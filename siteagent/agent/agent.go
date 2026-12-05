@@ -94,13 +94,14 @@ type Config struct {
 
 	// Set by Serve, for the runners it starts: onState hears the
 	// runner's state, and onToken each refresh token it uses; updater replaces selfUpdate; probes shares the
-	// newest probe report among the runners, and cache the input
-	// cache.
+	// newest probe report among the runners, cache the input cache,
+	// and squeue one squeue.
 	onState func(state string, err error)
 	onToken func(token string)
 	updater updateFunc
 	probes  *probeShare
 	cache   *Cache
+	squeue  *queueShare
 	// noSession ends Enroll once the credentials are saved, for the
 	// agent already running to open the session; so does agentRunning
 	// reporting, then, that one has started meanwhile.
