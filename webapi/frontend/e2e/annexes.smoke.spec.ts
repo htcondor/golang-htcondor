@@ -7,7 +7,7 @@ import { installAnnexFixtures } from './fixtures/annexes';
 // a launch that sends what the form shows with an Idempotency-Key, a
 // TACC account lookup and a TACC launch with its options, and the
 // approval of an agent's code on /annexes/approve from the link it
-// prints.
+// prints, and an annex's customization changed and saved.
 //
 // ANNEX_SCREENSHOTS=<dir> saves a picture of each state there.
 
@@ -166,5 +166,35 @@ test('annexes: the link an agent prints opens its approval, which returns to the
   expect(state.decisions).toEqual([{ code: 'BCDF-GHJK', body: { action: 'approve', cluster: 'expanse' } }]);
   await expect(page).toHaveURL(/\/annexes$/);
 
+  expect(errors).toEqual([]);
+});
+
+test('annexes: an annex customized from the list', async ({ page }) => {
+  const errors = watchForErrors(page);
+  const state = await installAnnexFixtures(page);
+
+  await page.goto('/annexes');
+  // The launch form shows what is saved for the annex it would launch.
+  const form = page.getByRole('form', { name: 'Launch an annex' });
+  await expect(form).toContainText('Customize (saved for anvil-e2e: 1 job attribute, extra batch options)');
+
+  const row = page.getByTestId('customize-anvil-e2e');
+  await row.getByRole('button', { name: 'Customize annex anvil-e2e' }).click();
+  const editor = row.getByRole('form', { name: 'Customize annex anvil-e2e' });
+  const attrs = editor.getByLabel('Glidein job attributes');
+  await expect(attrs).toHaveValue('ProjectName = "PATh-Smoke"');
+  await expect(editor.getByLabel('Extra sbatch options')).toHaveValue('--qos=high');
+  await attrs.fill('ProjectName = "PATh-Thing"');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor.getByRole('status')).toContainText(/^Saved; \d+ queued glideins? updated\./);
+  await shoot(page, 'annexes-customize');
+
+  expect(state.customizations).toEqual([
+    {
+      cluster: 'agent:anvil',
+      annex: 'anvil-e2e',
+      body: { job_attributes: { ProjectName: '"PATh-Thing"' }, batch_args: '--qos=high', execute_config: '' },
+    },
+  ]);
   expect(errors).toEqual([]);
 });

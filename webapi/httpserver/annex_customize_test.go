@@ -121,7 +121,7 @@ func TestAnnexLaunchCustomizeSavesAndUsesIt(t *testing.T) { //nolint:gocyclo // 
 		t.Errorf("the cleared customization was used: %v", ad)
 	}
 	_, raw = f.do(t, alice, http.MethodGet, customizePath("agent:anvil", "anvil-alice"), nil)
-	if got := decodeAs[AnnexCustomization](t, raw); len(got.JobAttributes) != 0 || got.BatchArgs != "" || got.UpdatedAt == nil {
+	if got := decodeAs[AnnexCustomization](t, raw); len(got.JobAttributes) != 0 || got.BatchArgs != "" || got.UpdatedAt != nil {
 		t.Errorf("GET after clearing: %s", raw)
 	}
 }
@@ -170,11 +170,13 @@ func TestAnnexLaunchCustomizeRefusals(t *testing.T) {
 }
 
 // GET answers what PUT saved, empty before; PUT refuses what a launch
-// would, naming the field; TACC refuses batch options.
+// would, naming the field; TACC refuses batch options; a cluster the
+// caller is not offered is not found.
 func TestAnnexCustomizeGetPut(t *testing.T) {
 	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	alice := f.bearer(t, "alice")
+	browser := f.session(t, "alice", "users")
 	status, raw := f.do(t, alice, http.MethodGet, customizePath("agent:anvil", ""), nil)
 	empty := decodeAs[AnnexCustomization](t, raw)
 	if status != http.StatusOK || empty.Cluster != "agent:anvil" || empty.AnnexName != "anvil-alice" ||
@@ -204,11 +206,13 @@ func TestAnnexCustomizeGetPut(t *testing.T) {
 		field, want string
 	}{
 		{customizePath("agent:anvil", ""), annex.Customization{BatchArgs: "--mem=4G"}, 400, "batch_args", "--mem is not allowed"},
-		{customizePath("tapis:vista", ""), annex.Customization{BatchArgs: "--qos=high"}, 400, "batch_args", "not supported on TACC's clusters"},
 		{customizePath("agent:anvil", ""), annex.Customization{JobAttributes: map[string]string{"SiteAnnexName": `"x"`}}, 400, "job_attributes", "SiteAnnexName"},
 		{customizePath("anvil", ""), annex.Customization{}, 400, "", "Name the cluster by its id"},
 		{customizePath("agent:anvil", "bad name"), annex.Customization{}, 400, "", "is not valid"},
 		{customizePath("agent:anvil", ""), map[string]any{"job_attrs": map[string]string{}}, 400, "", "unknown field"},
+		{customizePath("agent:nope", ""), annex.Customization{}, 404, "", `You have no cluster "agent:nope"`},
+		// A bearer caller is not offered TACC's clusters.
+		{customizePath("tapis:vista", ""), annex.Customization{}, 404, "", "browser session"},
 	} {
 		status, raw := f.do(t, alice, http.MethodPut, tc.path, tc.body)
 		e := decodeAs[annexFieldError](t, raw)
@@ -219,8 +223,16 @@ func TestAnnexCustomizeGetPut(t *testing.T) {
 	if status, raw := f.do(t, alice, http.MethodPost, customizePath("agent:anvil", ""), annex.Customization{}); status != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d %s", status, raw)
 	}
-	// TACC's clusters take the rest.
-	status, raw = f.do(t, alice, http.MethodPut, customizePath("tapis:vista", ""), annex.Customization{ExecuteConfig: "A = 1"})
+	if status, raw := f.do(t, alice, http.MethodGet, customizePath("agent:nope", ""), nil); status != http.StatusNotFound {
+		t.Errorf("GET of a cluster not offered: %d %s", status, raw)
+	}
+	// TACC's clusters, offered to a browser: no batch options; the rest.
+	status, raw = f.do(t, browser, http.MethodPut, customizePath("tapis:vista", ""), annex.Customization{BatchArgs: "--qos=high"})
+	if e := decodeAs[annexFieldError](t, raw); status != http.StatusBadRequest || e.Field != "batch_args" ||
+		!strings.Contains(e.Message, "not supported on TACC's clusters") {
+		t.Errorf("batch options on TACC: %d %s", status, raw)
+	}
+	status, raw = f.do(t, browser, http.MethodPut, customizePath("tapis:vista", ""), annex.Customization{ExecuteConfig: "A = 1"})
 	if status != http.StatusOK {
 		t.Errorf("PUT on TACC: %d %s", status, raw)
 	}
@@ -291,6 +303,12 @@ func TestAnnexCustomizeIsPerUser(t *testing.T) {
 		annex.Customization{JobAttributes: map[string]string{"ProjectName": `"alice"`}}); status != http.StatusOK {
 		t.Fatalf("alice's PUT: %d %s", status, raw)
 	}
+	// Bob has no anvil: not found.
+	if status, raw := f.do(t, bob, http.MethodGet, path, nil); status != http.StatusNotFound {
+		t.Errorf("bob reads alice's cluster: %d %s", status, raw)
+	}
+	// His own anvil, same names: his own row.
+	f.addAgentCluster(t, "bob", "anvil", "amd64", anvilProbe)
 	status, raw := f.do(t, bob, http.MethodGet, path, nil)
 	if got := decodeAs[AnnexCustomization](t, raw); status != http.StatusOK || len(got.JobAttributes) != 0 || got.UpdatedAt != nil {
 		t.Errorf("bob reads alice's: %d %s", status, raw)
@@ -305,5 +323,70 @@ func TestAnnexCustomizeIsPerUser(t *testing.T) {
 	}
 	if edits := f.schedd.Edits(); len(edits) != 0 {
 		t.Errorf("edits with no glideins queued: %+v", edits)
+	}
+}
+
+// The largest customization the limits allow is accepted, even with
+// every byte of it escaped in the JSON.
+func TestAnnexCustomizeLargestFits(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	alice := f.session(t, "alice", "users")
+	attrs := map[string]string{}
+	for i := range annex.MaxJobAttributes {
+		name := fmt.Sprintf("A%03d", i) + strings.Repeat("x", annex.MaxAttributeName-4)
+		attrs[name] = `"` + strings.Repeat("&", annex.MaxAttributeValue-2) + `"`
+	}
+	arg := "--comment=" + strings.Repeat("&", 240)
+	config := "A = " + strings.Repeat("&", annex.MaxExecuteConfig-6) + "\n"
+	custom := annex.Customization{JobAttributes: attrs, BatchArgs: strings.Join([]string{arg, arg, arg, arg}, " "), ExecuteConfig: config}
+	if _, err := custom.Check(annex.KindAgent); err != nil {
+		t.Fatalf("not the largest valid customization: %v", err)
+	}
+	status, raw := f.do(t, alice, http.MethodPut, customizePath("agent:anvil", ""), custom)
+	if status != http.StatusOK {
+		t.Fatalf("PUT: %d %.300s", status, raw)
+	}
+	resp := f.launch(t, alice, AnnexLaunchRequest{Cluster: "agent:anvil", Customize: &custom})
+	if resp.Customize == nil || len(resp.Customize.JobAttributes) != annex.MaxJobAttributes {
+		t.Errorf("launch: %+v", resp.Customize)
+	}
+}
+
+// An owner keeps at most annexCustomizeMaxPerOwner: a new one past it is
+// refused, a saved one can still be replaced, and clearing one frees
+// its place.
+func TestAnnexCustomizeCapPerOwner(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	alice := f.session(t, "alice", "users")
+	store := f.s.annexCustomizations()
+	one := annex.Customization{ExecuteConfig: "A = 1\n"}
+	for i := range annexCustomizeMaxPerOwner {
+		if err := store.put(t.Context(), "alice", "agent:anvil", fmt.Sprintf("a%d", i), one, time.Now()); err != nil {
+			t.Fatalf("row %d: %v", i, err)
+		}
+	}
+	// Someone else's place is their own.
+	if err := store.put(t.Context(), "bob", "agent:anvil", "a0", one, time.Now()); err != nil {
+		t.Errorf("bob: %v", err)
+	}
+	status, raw := f.do(t, alice, http.MethodPut, customizePath("agent:anvil", "new"), one)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "the most this server keeps") {
+		t.Errorf("past the cap: %d %s", status, raw)
+	}
+	if status, raw := f.do(t, alice, http.MethodPut, customizePath("agent:anvil", "a7"), annex.Customization{ExecuteConfig: "B = 2"}); status != http.StatusOK {
+		t.Errorf("replacing a saved one at the cap: %d %s", status, raw)
+	}
+	if status, raw := f.do(t, alice, http.MethodPut, customizePath("agent:anvil", "a3"), annex.Customization{}); status != http.StatusOK {
+		t.Errorf("clearing one: %d %s", status, raw)
+	}
+	if status, raw := f.do(t, alice, http.MethodPut, customizePath("agent:anvil", "new"), one); status != http.StatusOK {
+		t.Errorf("a new one after clearing: %d %s", status, raw)
+	}
+	// A launch bringing one past the cap still launches, and says so.
+	resp := f.launch(t, alice, AnnexLaunchRequest{Cluster: "agent:anvil", AnnexName: "another", Customize: &one})
+	if len(resp.Warnings) != 1 || !strings.Contains(resp.Warnings[0], "could not be saved") {
+		t.Errorf("launch past the cap: warnings %v", resp.Warnings)
 	}
 }

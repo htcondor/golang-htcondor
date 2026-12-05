@@ -110,11 +110,28 @@ export function LaunchForm({
     staleTime: 30_000,
   });
   const saved = savedQuery.data;
+  // A server with no application database (503) saves none: an empty
+  // form is right. Otherwise the fields wait for what is saved, so an
+  // edit cannot replace it unseen.
+  const noStore = savedQuery.error instanceof ApiError && savedQuery.error.status === 503;
+  const customReady = savedQuery.isSuccess || noStore;
+  const customLoadError = savedQuery.error && !noStore ? savedQuery.error : null;
+  // Another cluster or annex name starts over from what is saved for it.
+  const customKey = `${current?.id ?? ''} ${annexName}`;
+  const [lastCustomKey, setLastCustomKey] = useState(customKey);
+  let dirty = customDirty;
+  if (customKey !== lastCustomKey) {
+    setLastCustomKey(customKey);
+    setCustomDirty(false);
+    setCustomErrors({});
+    setCustom(customizeFormOf(saved));
+    dirty = false;
+  }
   const savedKey = saved ? `${saved.cluster} ${saved.annex_name} ${saved.updated_at ?? ''}` : '';
   const [lastSaved, setLastSaved] = useState('');
   if (savedKey !== lastSaved) {
     setLastSaved(savedKey);
-    if (!customDirty) setCustom(customizeFormOf(saved));
+    if (!dirty) setCustom(customizeFormOf(saved));
   }
 
   const launch = useMutation({
@@ -169,7 +186,7 @@ export function LaunchForm({
     const { errors: errs, request } = validateLaunch(form, current, limits);
     setErrors(errs);
     let customize: AnnexCustomize | undefined;
-    if (customDirty) {
+    if (customDirty && customReady) {
       const checked = customizeRequest(custom, current?.kind);
       setCustomErrors(checked.errors);
       if (!checked.request) {
@@ -533,7 +550,19 @@ export function LaunchForm({
             Settings this access point or your cluster asks of every glidein. Saved for annex{' '}
             <code className="font-mono">{annexName}</code> when you launch, and used by its later launches.
           </p>
-          <CustomizeFields form={custom} onChange={setCustomField} errors={shownCustomErrors} kind={current?.kind} />
+          {savedQuery.isLoading && <p className="text-xs text-gray-500">Reading what is saved for this annex…</p>}
+          {customLoadError && (
+            <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+              Could not read what is saved for annex {annexName}: {customLoadError.message}
+            </p>
+          )}
+          <CustomizeFields
+            form={custom}
+            onChange={setCustomField}
+            errors={shownCustomErrors}
+            kind={current?.kind}
+            disabled={!customReady}
+          />
         </div>
       </details>
 

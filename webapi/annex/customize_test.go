@@ -138,8 +138,10 @@ func TestReservedCoversTheSubmitFile(t *testing.T) {
 				case "clusterid", "procid", "qdate", "globaljobid":
 					continue
 				}
-				if reservedWhy(n) == "" {
-					t.Errorf("%s glidein: %s = %s is the server's, but a customization may set it", l.Kind, n, e)
+				for _, spelled := range []string{n, strings.ToLower(n), strings.ToUpper(n)} {
+					if reservedWhy(spelled) == "" {
+						t.Errorf("%s glidein: %s = %s is the server's, but a customization may set it as %s", l.Kind, n, e, spelled)
+					}
 				}
 			}
 		}
@@ -181,7 +183,10 @@ func TestCustomizeBatchArgs(t *testing.T) {
 		{"--array=1-3", "--array"}, {"--array 1-3", "--array"}, {"-a 1-3", "-a"}, {"-a1-3", "-a"},
 		{"--wait", "--wait"}, {"-W", "-W"}, {"--clusters=c2", "--clusters"}, {"--clusters c2", "--clusters"}, {"-M c2", "-M"},
 		{"--wrap=hostname", "--wrap"}, {"--wrap hostname", "--wrap"}, {"--test-only", "--test-only"},
-		{"--qos=high -vpdebug", "-p"}, {"-Hpdebug", "-p"},
+		{"--quiet", "--quiet"}, {"-Q", "-Q"}, {"--qui", "--quiet"}, {"--hold", "--hold"}, {"-H", "-H"},
+		{"--help", "--help"}, {"-h", "-h"}, {"--usage", "--usage"}, {"-u", "-u"}, {"--version", "--version"}, {"-V", "-V"},
+		{"-vQ", "-Q"},
+		{"--qos=high -vpdebug", "-p"}, {"-kpdebug", "-p"},
 	} {
 		checkRefused(t, KindAgent, Customization{BatchArgs: tc.args}, FieldBatchArgs, tc.want+" is not allowed")
 	}
@@ -190,6 +195,8 @@ func TestCustomizeBatchArgs(t *testing.T) {
 		{"qos=high", "is not an option"},
 		{"--qos=$(x)", "macro"},
 		{"--comment=\"a b\"", "single quotes"},
+		{`--comment=a\`, `have a \`},
+		{`--comment='a\b'`, `have a \`},
 		{"--qos=high\n--exclusive", "line break"},
 		{"--comment=" + strings.Repeat("x", MaxBatchArgs), "at most 1024"},
 		{strings.Repeat("--exclusive ", 33), "at most 32"},
@@ -320,5 +327,34 @@ func TestCheckedValuesRoundTrip(t *testing.T) {
 		if err != nil || e.String() != got {
 			t.Errorf("%s -> %s does not parse back: %v", v, got, err)
 		}
+	}
+}
+
+// A line ending with a backslash would take the next line with it, so
+// no submit file has one.
+func TestSubmitFileRefusesATrailingBackslash(t *testing.T) {
+	if _, err := joinSubmit([]string{"batch_extra_submit_args = --comment=a\\", "+remote_RequestCpus = 64", ""}); err == nil ||
+		!strings.Contains(err.Error(), "ends with a backslash") {
+		t.Errorf("a trailing backslash was written: %v", err)
+	}
+	if out, err := joinSubmit([]string{"a = b\\c", "queue", ""}); err != nil || out != "a = b\\c\nqueue\n" {
+		t.Errorf("%q %v", out, err)
+	}
+	// Check refuses it first; were it not, SubmitFile would.
+	l := agentLaunch()
+	l.Customize = Customization{BatchArgs: `--comment=a\`}
+	if _, err := l.SubmitFile(); err == nil {
+		t.Error("a launch with a trailing backslash was written")
+	}
+}
+
+// Reserved names are reserved however they are spelled.
+func TestCustomizeRefusesReservedAttributesInAnyCase(t *testing.T) {
+	for _, name := range []string{
+		"owner", "OWNER", "clusterid", "CLUSTERID", "jobstatus", "accountinggroup", "jobprio", "qdate", "user",
+		"concurrencylimits", "targetannexname", "TARGETANNEXNAME", "requirements", "REQUIREMENTS", "gridresource",
+		"batchextrasubmitargs", "siteannexname", "SITEANNEX", "Remote_queue", "tapisbaseurl", "transferinput",
+	} {
+		checkRefused(t, KindAgent, Customization{JobAttributes: map[string]string{name: "1"}}, FieldJobAttributes, name+" cannot be set")
 	}
 }

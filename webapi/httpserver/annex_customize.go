@@ -43,6 +43,10 @@ const annexCustomizePath = annexPath + "/customize"
 // annexJobIdle is JobStatus Idle.
 const annexJobIdle = 1
 
+// annexCustomizeMaxPerOwner is the most customizations one owner may
+// have saved.
+const annexCustomizeMaxPerOwner = 200
+
 // annexCustomizeNote is what a PUT says of the nodes it does not change.
 const annexCustomizeNote = "Glideins already running keep what they started with. The extra batch options and the " +
 	"execute-point configuration apply to glideins launched from now on. An attribute taken out stays on queued glideins."
@@ -92,14 +96,21 @@ func (h *Handler) writeCustomizeError(w http.ResponseWriter, err error, prefix s
 }
 
 // annexCustomizeStore is the annex_customizations table. Every query
-// filters on owner.
+// filters on owner. max is the most rows one owner may have.
 type annexCustomizeStore struct {
-	db *sql.DB
+	db  *sql.DB
+	max int
 }
 
 var errNoCustomizeStore = errors.New("this server has no application database, so it cannot save annex customizations")
 
-func (h *Handler) annexCustomizations() *annexCustomizeStore { return &annexCustomizeStore{db: h.db} }
+// errTooManyCustomizations refuses a new row past the owner's limit.
+var errTooManyCustomizations = fmt.Errorf("you have %d annex customizations saved, the most this server keeps; "+
+	"clear one (save it empty) first", annexCustomizeMaxPerOwner)
+
+func (h *Handler) annexCustomizations() *annexCustomizeStore {
+	return &annexCustomizeStore{db: h.db, max: annexCustomizeMaxPerOwner}
+}
 
 func (s *annexCustomizeStore) ok() error {
 	if s == nil || s.db == nil {
@@ -136,9 +147,16 @@ func (s *annexCustomizeStore) get(ctx context.Context, owner, cluster, annexName
 	return &c, &at, nil
 }
 
-// put replaces owner's customization of the annex.
+// put replaces owner's customization of the annex. A new row past the
+// owner's limit is refused with errTooManyCustomizations; an empty
+// customization deletes the row, so clearing one frees its place.
 func (s *annexCustomizeStore) put(ctx context.Context, owner, cluster, annexName string, c annex.Customization, now time.Time) error {
 	if err := s.ok(); err != nil {
+		return err
+	}
+	if c.Empty() {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM annex_customizations WHERE owner = ? AND cluster = ? AND annex_name = ?`,
+			owner, cluster, annexName)
 		return err
 	}
 	attrs := c.JobAttributes
@@ -149,14 +167,25 @@ func (s *annexCustomizeStore) put(ctx context.Context, owner, cluster, annexName
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO annex_customizations
+	// The count and the insert are one statement, so two saves at once
+	// cannot both take the last place.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO annex_customizations
 		(owner, cluster, annex_name, job_attributes, batch_args, execute_config, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		SELECT ?, ?, ?, ?, ?, ?, ?
+		WHERE EXISTS (SELECT 1 FROM annex_customizations WHERE owner = ? AND cluster = ? AND annex_name = ?)
+			OR (SELECT COUNT(*) FROM annex_customizations WHERE owner = ?) < ?
 		ON CONFLICT(owner, cluster, annex_name) DO UPDATE SET
 			job_attributes = excluded.job_attributes, batch_args = excluded.batch_args,
 			execute_config = excluded.execute_config, updated_at = excluded.updated_at`,
-		owner, cluster, annexName, string(raw), c.BatchArgs, c.ExecuteConfig, dbTime(now))
-	return err
+		owner, cluster, annexName, string(raw), c.BatchArgs, c.ExecuteConfig, dbTime(now),
+		owner, cluster, annexName, owner, s.max)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errTooManyCustomizations
+	}
+	return nil
 }
 
 // customizeTarget reads ?cluster= and ?annex= : a cluster id with its
@@ -193,6 +222,12 @@ func (h *Handler) handleAnnexCustomize(w http.ResponseWriter, r *http.Request, c
 		h.writeError(w, http.StatusServiceUnavailable, "This server has no application database, so it cannot save annex customizations")
 		return
 	}
+	// Only a cluster the caller is offered, as GET /annexes/clusters
+	// lists them.
+	if _, refusal := h.findAnnexTarget(c, cluster, ""); refusal != nil {
+		h.writeError(w, refusal.status, refusal.msg)
+		return
+	}
 	if r.Method == http.MethodGet {
 		saved, at, err := store.get(c.ctx, c.owner, cluster, annexName)
 		if err != nil {
@@ -215,6 +250,10 @@ func (h *Handler) handleAnnexCustomize(w http.ResponseWriter, r *http.Request, c
 	}
 	now := time.Now()
 	if err := store.put(c.ctx, c.owner, cluster, annexName, checked, now); err != nil {
+		if errors.Is(err, errTooManyCustomizations) {
+			h.writeError(w, http.StatusConflict, "Could not save: "+err.Error())
+			return
+		}
 		h.logger.Error(logging.DestinationHTTP, "Saving an annex customization failed", "owner", c.owner, "error", err)
 		h.writeError(w, http.StatusInternalServerError, "Could not save the annex's customization")
 		return
@@ -273,10 +312,12 @@ func (h *Handler) editQueuedGlideins(c *annexCaller, cluster, annexName string, 
 	edited := 0
 	for _, id := range clusters {
 		n, err := schedd.EditJobs(c.ctx, fmt.Sprintf("(%s) && ClusterId == %d", constraint, id), attrs, &htcondor.EditJobOptions{})
-		edited += n
 		if err != nil {
+			// EditJobs counts what it set before a failed commit; none
+			// of that is in the queue.
 			return edited, err
 		}
+		edited += n
 	}
 	return edited, nil
 }

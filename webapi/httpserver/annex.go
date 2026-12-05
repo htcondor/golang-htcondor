@@ -63,7 +63,11 @@ const (
 )
 
 const (
-	annexBodyMax = 64 << 10
+	// annexBodyMax holds the largest customization a request can carry:
+	// its attributes and configuration with every byte JSON-escaped as
+	// \u00XX (Go's encoder writes <, > and & so), and room for the rest.
+	annexBodyMax = 6*(annex.MaxJobAttributes*(annex.MaxAttributeName+annex.MaxAttributeValue)+
+		annex.MaxExecuteConfig+annex.MaxBatchArgs) + 16<<10
 	// annexStderrReads is how many failed glideins' stderr one listing
 	// reads.
 	annexStderrReads = 10
@@ -1290,7 +1294,9 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		resp.Customize = &launch.Customize
 	}
 	if saveCustom {
-		if err := h.annexCustomizations().put(c.ctx, c.owner, launch.ClusterID, launch.AnnexName, launch.Customize, time.Now()); err != nil {
+		// The glideins are in the queue: a client gone now does not undo
+		// the save.
+		if err := h.annexCustomizations().put(context.WithoutCancel(c.ctx), c.owner, launch.ClusterID, launch.AnnexName, launch.Customize, time.Now()); err != nil {
 			if !errors.Is(err, errNoCustomizeStore) {
 				h.logger.Warn(logging.DestinationHTTP, "Saving an annex customization failed", "owner", c.owner, "error", err)
 			}

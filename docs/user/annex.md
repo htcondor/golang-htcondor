@@ -159,8 +159,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 `GET /api/v1/annexes/customize?cluster=<id>&annex=<name>` answers the
 saved customization, with empty fields and no `updated_at` when there
-is none. `annex` defaults to `<cluster>-<you>`. `PUT` to the same
-address with the three fields replaces it:
+is none. `annex` defaults to `<cluster>-<you>`, and `cluster` is one
+of yours from the listing. `PUT` to the same address with the three
+fields replaces it (all three empty clear it):
 
 ```
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -184,7 +185,10 @@ What a change applies to:
 - Running glideins keep what they started with.
 - An attribute taken out of the set stays on queued glideins.
 
-Refused, with a message naming the field (`field` in the error):
+The server keeps at most 200 customizations for you.
+
+The server refuses these in a launch's `customize` and in a `PUT`, with
+a message naming the field (`field` in the error):
 
 - Attributes the server sets on glidein jobs (`TargetAnnexName`,
   `Requirements`, `GridResource`, the `SiteAnnex*` markers and the
@@ -196,8 +200,9 @@ Refused, with a message naming the field (`field` in the error):
   `-c`/`--cpus-per-task`, `--cpus-per-gpu`, `--mem`, `--mem-per-cpu`,
   `--mem-per-gpu`, `-G`/`--gpus`, `--gpus-per-*`, `--gres=gpu…`,
   `-J`/`--job-name`, `-o`/`--output`, `-e`/`--error`, `-D`/`--chdir`;
-  and `-a`/`--array`, `-W`/`--wait`, `-M`/`--clusters`, `--wrap` and
-  `--test-only`.
+  and `-a`/`--array`, `-W`/`--wait`, `-M`/`--clusters`, `--wrap`,
+  `--test-only`, `-Q`/`--quiet`, `-H`/`--hold`, `-h`/`--help`,
+  `-u`/`--usage` and `-V`/`--version`.
 - Batch options on TACC's clusters.
 
 On the web, the launch form's **Customize** section shows what is saved

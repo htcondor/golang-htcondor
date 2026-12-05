@@ -473,7 +473,7 @@
           },
           "batch_args": {
             "type": "string",
-            "description": "Extra sbatch options (batch_extra_submit_args), at most 1024 bytes; agent clusters only. Options the launch or the server sets are refused: partition, account, time, nodes, ntasks and cpus, memory, GPUs, job name, output, error and chdir, and array, wait, clusters, wrap and test-only"
+            "description": "Extra sbatch options (batch_extra_submit_args), at most 1024 bytes; agent clusters only. Options the launch or the server sets are refused: partition, account, time, nodes, ntasks and cpus, memory, GPUs, job name, output, error and chdir, and array, wait, clusters, wrap, test-only, quiet, hold, help, usage and version"
           },
           "execute_config": {
             "type": "string",
@@ -3672,6 +3672,16 @@
               }
             }
           },
+          "404": {
+            "description": "Not a cluster you are offered, as GET /annexes/clusters lists them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in",
             "content": {
@@ -3710,7 +3720,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Replaces your saved customization of the annex, which its launches then use, and sets the job attributes on its glideins that have not started (JobStatus 1), as you. Glideins already running keep what they started with; the batch options and the execute-point configuration apply to glideins launched from then on. An attribute taken out of the set stays on queued glideins.",
+        "description": "Replaces your saved customization of the annex, which its launches then use, and sets the job attributes on its glideins that have not started (JobStatus 1), as you. Glideins already running keep what they started with; the batch options and the execute-point configuration apply to glideins launched from then on. An attribute taken out of the set stays on queued glideins. Saving one with every field empty clears it.",
         "security": [
           {
             "sessionCookie": []
@@ -3769,6 +3779,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AnnexFieldError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a cluster you are offered, as GET /annexes/clusters lists them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A new customization past the most this server keeps for you (200); saving one empty clears it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
