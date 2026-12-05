@@ -347,6 +347,45 @@ func TestWrapperRuns(t *testing.T) {
 	}
 }
 
+// A job's PATH comes before the node's, so the job finds its own
+// commands first and the node's after; an empty one changes nothing.
+func TestWrapperMergesPath(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "job.sh"), "#!/bin/sh\nprintf '%s\\n' \"$PATH\"\necho found | cat\n", 0o755)
+	run := func(env []blah.EnvVar) string {
+		t.Helper()
+		w, err := Wrapper("./job.sh", nil, env, devNull, StdoutName, StderrName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "w.sh"), w, 0o755)
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", filepath.Join(dir, "w.sh")) //nolint:gosec // the test's own script
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("wrapper: %v\n%s\n%s", err, out, w)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, StdoutName)) //nolint:gosec // the test's own directory
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := run([]blah.EnvVar{{Name: "PATH", Value: "/job's bin:/opt/x"}, {Name: "A", Value: "1"}}); got != "/job's bin:/opt/x:/usr/bin:/bin\nfound\n" {
+		t.Fatalf("with the job's PATH: %q", got)
+	}
+	if got := run([]blah.EnvVar{{Name: "PATH", Value: ""}}); got != "/usr/bin:/bin\nfound\n" {
+		t.Fatalf("with an empty PATH: %q", got)
+	}
+	w, err := Wrapper("./job.sh", nil, []blah.EnvVar{{Name: "PATH", Value: "/job/bin"}}, devNull, devNull, devNull)
+	if err != nil || !strings.Contains(w, `env PATH=/job/bin"${PATH:+:$PATH}" ./job.sh`) {
+		t.Fatalf("%v\n%s", err, w)
+	}
+}
+
 func TestParseSiteServer(t *testing.T) {
 	for extra, want := range map[string]string{
 		"":                  "",

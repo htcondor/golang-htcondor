@@ -520,7 +520,7 @@ func validEnvName(n string) bool {
 }
 
 // Wrapper renders the script the batch job runs: it runs exe with args,
-// env and the redirections, writes the job's exit code to
+// env (a PATH in env comes before the node's PATH) and the redirections, writes the job's exit code to
 // siteagent.ExitStatusName, and exits 0, so that the batch system's
 // verdict says only whether the job could run.
 //
@@ -542,6 +542,16 @@ func Wrapper(exe string, args []string, env []blah.EnvVar, stdin, stdout, stderr
 			}
 			if strings.ContainsRune(e.Value, 0) {
 				return "", submitError("The job's environment: %s has a NUL byte", e.Name)
+			}
+			if e.Name == "PATH" {
+				// The job's PATH goes before the node's, as the blahp
+				// merges them, so the node's commands are still found.
+				// An empty one leaves the node's alone; an empty node's
+				// adds no trailing ":", which would be the job's directory.
+				if e.Value != "" {
+					cmd.WriteString(" " + shellQuote("PATH="+e.Value) + `"${PATH:+:$PATH}"`)
+				}
+				continue
 			}
 			cmd.WriteString(" " + shellQuote(e.Name+"="+e.Value))
 		}
