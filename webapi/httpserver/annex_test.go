@@ -134,15 +134,18 @@ func newAnnexFixture(t *testing.T, mutate func(*Config)) *annexFixture {
 }
 
 // anvilProbe is the agent's Slurm report: a shared partition of two
-// node sizes, a 30-minute debug partition, and a partition whose memory
-// Slurm does not record.
+// node sizes, a 30-minute debug partition, a partition whose memory
+// Slurm does not record, and a partition of CPU nodes and fewer, smaller
+// nodes with four GPUs.
 const anvilProbe = `{"present":true,"partitions":[
  {"name":"shared","default":true,"available":"up","time_limit":"2-00:00:00","nodes":100,
   "node_groups":[{"nodes":90,"cpus":128,"memory_mb":256000},{"nodes":10,"cpus":64,"memory_mb":192000}]},
  {"name":"debug","available":"up","time_limit":"00:30:00","nodes":2,"node_groups":[{"nodes":2,"cpus":128,"memory_mb":256000}]},
  {"name":"gh","available":"up","time_limit":"12:00:00","nodes":4,"memory_unrecorded":true,
   "node_groups":[{"nodes":4,"cpus":72,"memory_mb":1,"gres":"gpu:1"}]},
- {"name":"down","available":"down","time_limit":"12:00:00","nodes":4,"node_groups":[{"nodes":4,"cpus":8,"memory_mb":8000}]}]}`
+ {"name":"down","available":"down","time_limit":"12:00:00","nodes":4,"node_groups":[{"nodes":4,"cpus":8,"memory_mb":8000}]},
+ {"name":"mixed","available":"up","time_limit":"1-00:00:00","nodes":24,
+  "node_groups":[{"nodes":20,"cpus":128,"memory_mb":256000},{"nodes":4,"cpus":64,"memory_mb":512000,"gres":"gpu:a100:4(S:0-1),shard:16"}]}]}`
 
 // addAgentCluster gives owner a site-agent cluster with a probe report.
 func (f *annexFixture) addAgentCluster(t *testing.T, owner, name, arch, slurm string) {
@@ -336,8 +339,17 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 		q.MaxNodes != 32 || len(q.Nodes) != 2 {
 		t.Errorf("shared: %+v", q)
 	}
-	if q := queues["gh"]; !q.MemoryUnrecorded || q.MemoryMB != 0 || q.MaxHours != 12 || q.MaxNodes != 4 {
+	if q := queues["gh"]; !q.MemoryUnrecorded || q.MemoryMB != 0 || q.MaxHours != 12 || q.MaxNodes != 4 ||
+		q.GPUs != 1 || q.MaxGPUs != 1 || q.GPUType != "" || !strings.Contains(q.Label, ", 1 GPU each") {
 		t.Errorf("gh: %+v", q)
+	}
+	// The typical node has no GPUs; the most any has is four.
+	if q := queues["mixed"]; q.Cores != 128 || q.GPUs != 0 || q.MaxGPUs != 4 || q.GPUType != "a100" || q.WholeNode ||
+		!strings.Contains(q.Label, ", up to 4 GPUs (a100)") || len(q.Nodes) != 2 || q.Nodes[1].GPUs != 4 || q.Nodes[1].GPUType != "a100" {
+		t.Errorf("mixed: %+v", q)
+	}
+	if q := queues["shared"]; q.MaxGPUs != 0 || strings.Contains(q.Label, "GPU") {
+		t.Errorf("shared has GPUs: %+v", q)
 	}
 	for _, name := range []string{"stampede3", "vista"} {
 		c, ok := byID["tapis:"+name]
@@ -349,6 +361,18 @@ func TestAnnexClustersListsBothKinds(t *testing.T) { //nolint:gocyclo // one lis
 	}
 	if v := byID["tapis:vista"]; v.Arch != "aarch64" || v.DefaultQueue != "gh" || len(v.Queues) != 3 {
 		t.Errorf("vista: %+v", v)
+	}
+	// TACC's GPU nodes come whole, with their GPUs.
+	for _, c := range []struct {
+		cluster, queue string
+		gpus           int
+		advertised     bool
+	}{{"vista", "gh", 1, true}, {"vista", "gh-dev", 1, true}, {"vista", "gg", 0, true}, {"stampede3", "pvc", 4, false}, {"stampede3", "skx", 0, true}} {
+		for _, q := range byID["tapis:"+c.cluster].Queues {
+			if q.Name == c.queue && (q.GPUs != c.gpus || q.MaxGPUs != c.gpus || !q.WholeNode || q.GPUsNotAdvertised == c.advertised) {
+				t.Errorf("%s %s: %+v", c.cluster, c.queue, q)
+			}
+		}
 	}
 
 	status, raw = f.do(t, f.session(t, "bob", "users"), http.MethodGet, annexClustersPath, nil)
@@ -566,6 +590,65 @@ func TestAnnexLaunchOnTACC(t *testing.T) {
 	}
 }
 
+// A launch that asks for GPUs on alice's own cluster asks Slurm for
+// them beside the cores and memory of a node that has them, and tells
+// the glidein to offer them; on TACC the node's GPUs come with it.
+func TestAnnexLaunchWithGPUs(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	alice := f.session(t, "alice", "users")
+	status, raw := f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "mixed", GPUs: 2})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	resp := decodeAs[AnnexLaunchResponse](t, raw)
+	// The typical node of mixed has no GPUs: the cores are those of a
+	// GPU node, and its memory.
+	if resp.GPUs != 2 || resp.Cores != 64 {
+		t.Errorf("response %+v", resp)
+	}
+	ad := submittedAds(t, f.schedd.SubmittedJobs())[resp.JobIDs[0]]
+	for name, want := range map[string]int64{"remote_RequestGPUs": 2, "remote_RequestCpus": 64, "remote_RequestMemory": 512000} {
+		if got := annexAdNum(ad, name); got != want {
+			t.Errorf("%s = %d, want %d", name, got, want)
+		}
+	}
+	if args := glideinArgs(t, ad); args["--gpus"] != "2" || args["--cpus"] != "64" {
+		t.Errorf("glidein args %v", args)
+	}
+
+	// No GPUs asked for: none asked of Slurm, and the glidein offers none.
+	status, raw = f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "gh"})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	resp = decodeAs[AnnexLaunchResponse](t, raw)
+	ad = submittedAds(t, f.schedd.SubmittedJobs())[resp.JobIDs[0]]
+	if _, ok := ad.Lookup("remote_RequestGPUs"); ok || resp.GPUs != 0 {
+		t.Errorf("GPUs without asking: %d", annexAdNum(ad, "remote_RequestGPUs"))
+	}
+	if args := glideinArgs(t, ad); args["--gpus"] != "0" {
+		t.Errorf("glidein args %v", args)
+	}
+
+	// Vista's gh node comes with its GPU, asked for or not.
+	f.grantTACC(t, "alice")
+	for _, gpus := range []int{0, 1} {
+		status, raw = f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "tapis:vista", Queue: "gh", GPUs: gpus})
+		if status != http.StatusCreated {
+			t.Fatalf("gpus %d: %d %s", gpus, status, raw)
+		}
+		resp = decodeAs[AnnexLaunchResponse](t, raw)
+		ad = submittedAds(t, f.schedd.SubmittedJobs())[resp.JobIDs[0]]
+		if _, ok := ad.Lookup("remote_RequestGPUs"); ok || resp.GPUs != 1 {
+			t.Errorf("gpus %d: TACC launch asks for GPUs (%d) or reports %d", gpus, annexAdNum(ad, "remote_RequestGPUs"), resp.GPUs)
+		}
+		if _, ok := glideinArgs(t, ad)["--gpus"]; ok {
+			t.Errorf("gpus %d: a TACC glidein has --gpus", gpus)
+		}
+	}
+}
+
 // When HTTP_API_JOB_IDTOKEN_* forbid the glidein's token, the launch is
 // refused naming the setting, and nothing is submitted.
 func TestAnnexLaunchRefusedByTheIDTokenPolicy(t *testing.T) {
@@ -632,6 +715,12 @@ func TestAnnexLaunchValidatesAgainstTheClustersLimits(t *testing.T) {
 		"skx-dev nodes":           {AnnexLaunchRequest{Cluster: "tapis:stampede3", Queue: "skx-dev", Nodes: 4}, "from 1 to 3"},
 		"skx-dev hours":           {AnnexLaunchRequest{Cluster: "tapis:stampede3", Queue: "skx-dev", Hours: 3}, "from 1 to 2"},
 		"tapis cores":             {AnnexLaunchRequest{Cluster: "tapis:vista", Queue: "gh-dev", Cores: 17}, "from 1 to 16"},
+		"too many gpus":           {AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "mixed", GPUs: 5}, "from 0 to 4"},
+		"negative gpus":           {AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "mixed", GPUs: -1}, "from 0 to 4"},
+		"gpus on a cpu partition": {AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "shared", GPUs: 1}, "have no GPUs"},
+		"cores and gpus no node":  {AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "mixed", Cores: 128, GPUs: 1}, "No node of partition mixed"},
+		"more gpus than gh has":   {AnnexLaunchRequest{Cluster: "tapis:vista", Queue: "gh", GPUs: 2}, "comes with 1 GPU,"},
+		"gpus on tapis skx":       {AnnexLaunchRequest{Cluster: "tapis:stampede3", Queue: "skx", GPUs: 1}, "have no GPUs"},
 		"no such cluster":         {AnnexLaunchRequest{Cluster: "agent:frontera"}, "no cluster"},
 		"no cluster named at all": {AnnexLaunchRequest{}, "Name the cluster"},
 	} {

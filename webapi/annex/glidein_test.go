@@ -259,6 +259,37 @@ func TestGlideinGPUs(t *testing.T) {
 	}
 }
 
+// Given --gpus, the batch system chose the GPUs: the glidein offers
+// them (HTCondor's discovery keeps to CUDA_VISIBLE_DEVICES) whatever the
+// device files say, and with --gpus 0 offers none, even on a node that
+// has some.
+func TestGlideinGPUsFromTheBatchSystem(t *testing.T) {
+	devs := t.TempDir()
+	glob := "TAPIS_ANNEX_NVIDIA_DEVICES=" + filepath.Join(devs, "nvidia[0-9]*")
+	args := []string{"--schedd", "ap", "--pool", "cm", "--owner", "alice"}
+	node := func(env []string, extra ...string) string {
+		t.Helper()
+		out, log, err := dryRun(t, env, append(append([]string(nil), args...), extra...)...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, log)
+		}
+		return read(t, filepath.Join(out, "config.d", "30-annex-node"))
+	}
+	// No device files (an AMD node, or devices elsewhere): still offered.
+	if n := node([]string{glob, "CUDA_VISIBLE_DEVICES=0,1"}, "--gpus", "2"); !strings.Contains(n, "use feature:GPUs\n") {
+		t.Errorf("--gpus 2, but:\n%s", n)
+	}
+	if err := os.WriteFile(filepath.Join(devs, "nvidia0"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := node([]string{glob}, "--gpus", "0"); strings.Contains(n, "GPUs") {
+		t.Errorf("--gpus 0 on a node with a GPU, but:\n%s", n)
+	}
+	if _, log, err := dryRun(t, []string{glob}, append(append([]string(nil), args...), "--gpus", "two")...); err == nil {
+		t.Errorf("--gpus two accepted\n%s", log)
+	}
+}
+
 func TestGlideinOptions(t *testing.T) {
 	out, log, err := dryRun(t, nil, "--schedd", "ap", "--pool", "cm", "--ccb", "annex-cm:9619", "--owner", "bob",
 		"--annex-name", "my-annex", "--require-target", "--lifetime", "3600", "--cpus", "8", "--memory", "16000")

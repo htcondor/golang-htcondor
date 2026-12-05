@@ -163,7 +163,11 @@ type AnnexLaunchRequest struct {
 	// (TargetAnnexName); otherwise also jobs that name none.
 	RequireTarget bool `json:"require_target,omitempty"`
 	// Cores overrides what each glidein asks for.
-	Cores      int    `json:"cores,omitempty"`
+	Cores int `json:"cores,omitempty"`
+	// GPUs is what each glidein asks for on its node, at most the
+	// queue's max_gpus; none when zero. On a whole-node queue the node's
+	// GPUs come with it, and more than it has is refused.
+	GPUs       int    `json:"gpus,omitempty"`
 	TarballURL string `json:"tarball_url,omitempty"`
 }
 
@@ -177,6 +181,8 @@ type AnnexLaunchResponse struct {
 	Nodes     int      `json:"nodes"`
 	Hours     int      `json:"hours"`
 	Cores     int      `json:"cores"`
+	// GPUs is what each glidein has on its node.
+	GPUs int `json:"gpus,omitempty"`
 	// TokenExpiresAt is when the glideins' IDTOKENs expire; TokenScopes
 	// what they carry. The tokens themselves are only in the sandboxes.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
@@ -464,22 +470,33 @@ func slurmQueue(name string, isDefault bool, available, timeLimit string, nodeCo
 	q := annex.Queue{Name: name, Default: isDefault, Available: available, MemoryUnrecorded: memoryUnrecorded}
 	var nodes []annex.NodeSize
 	var typical annex.NodeSize
+	var gpuTypes []string
 	for _, g := range groups {
 		if g.CPUs <= 0 {
 			continue
 		}
 		n := annex.NodeSize{Count: g.Nodes, CPUs: g.CPUs, MemoryMB: g.MemoryMB, Gres: g.Gres}
+		gpus, types := annex.GresGPUs(g.Gres)
+		n.GPUs, n.GPUType = gpus, strings.Join(types, ",")
 		nodes = append(nodes, n)
 		if n.Count > typical.Count || (n.Count == typical.Count && n.CPUs > typical.CPUs) {
 			typical = n
 		}
 		q.MaxCores = max(q.MaxCores, n.CPUs)
+		q.MaxGPUs = max(q.MaxGPUs, n.GPUs)
+		for _, k := range types {
+			if !slices.Contains(gpuTypes, k) {
+				gpuTypes = append(gpuTypes, k)
+			}
+		}
 		if n.MemoryMB <= 1 {
 			q.MemoryUnrecorded = true
 		}
 	}
 	q.Nodes = nodes
 	q.Cores = typical.CPUs
+	q.GPUs = typical.GPUs
+	q.GPUType = strings.Join(gpuTypes, ",")
 	if !q.MemoryUnrecorded {
 		q.MemoryMB = typical.MemoryMB
 	}
@@ -498,10 +515,38 @@ func slurmQueue(name string, isDefault bool, available, timeLimit string, nodeCo
 	if q.MemoryMB > 0 {
 		q.Label += fmt.Sprintf(", %d GB", q.MemoryMB/1024)
 	}
+	if q.MaxGPUs > 0 {
+		q.Label += gpuLabel(nodes, q.MaxGPUs, q.GPUType)
+	}
 	if !unlimited && ok {
 		q.Label += fmt.Sprintf(", at most %d hours", minutes/60)
 	}
 	return q, nodes
+}
+
+// gpuLabel is a queue label's GPUs: ", 4 GPUs each (a100)", or ", up to
+// 4 GPUs" when its nodes differ.
+func gpuLabel(nodes []annex.NodeSize, maxGPUs int, gpuType string) string {
+	same := true
+	for _, n := range nodes {
+		same = same && n.GPUs == maxGPUs
+	}
+	label := ", up to " + gpuCount(maxGPUs)
+	if same {
+		label = ", " + gpuCount(maxGPUs) + " each"
+	}
+	if gpuType != "" {
+		label += " (" + gpuType + ")"
+	}
+	return label
+}
+
+// gpuCount is "1 GPU" or "4 GPUs".
+func gpuCount(n int) string {
+	if n == 1 {
+		return "1 GPU"
+	}
+	return strconv.Itoa(n) + " GPUs"
 }
 
 // tapisConnectors are the connectors a TACC cluster can use for this
@@ -740,6 +785,9 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 			v.Title, strconv.Quote(l.Project), strings.Join(v.Accounts, ", "))
 	}
 
+	if refusal := checkGPUs(q, req.GPUs); refusal != nil {
+		return nil, refusal
+	}
 	maxCores := q.MaxCores
 	if maxCores <= 0 {
 		maxCores = annex.MaxCores
@@ -747,23 +795,81 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	cores := req.Cores
 	if cores == 0 {
 		cores = q.Cores
+		if req.GPUs > 0 && !q.WholeNode && nodeFor(t.nodes[q.Name], cores, req.GPUs) == nil {
+			// The typical node has too few GPUs: the whole of a typical
+			// node that has enough.
+			cores = typicalNodeWith(t.nodes[q.Name], req.GPUs).CPUs
+		}
 	}
 	if cores < 1 || cores > maxCores {
 		return nil, annexRefusal(http.StatusBadRequest, "Cores per node on %s must be a whole number from 1 to %d", q.Name, maxCores)
 	}
 	l.Cores = cores
+	if q.WholeNode {
+		// The node's GPUs come with it; nothing to ask for.
+		l.GPUs = 0
+	} else {
+		l.GPUs = req.GPUs
+	}
 	if v.Kind == annex.KindAgent {
-		// Slurm gives the glidein these cores and this memory, not the
+		if l.GPUs > 0 && nodeFor(t.nodes[q.Name], cores, l.GPUs) == nil {
+			return nil, annexRefusal(http.StatusBadRequest, "No node of partition %s on %s has %d cores and %d GPUs",
+				q.Name, v.Title, cores, l.GPUs)
+		}
+		// Slurm gives the glidein these cores, GPUs and memory, not the
 		// node; the glidein offers what it was given.
 		l.GlideinCPUs = cores
 		if !q.MemoryUnrecorded {
-			if mem := nodeMemoryFor(t.nodes[q.Name], cores); mem > 1 {
+			if mem := nodeMemoryFor(t.nodes[q.Name], cores, l.GPUs); mem > 1 {
 				l.MemoryMB = mem
 				l.GlideinMemoryMB = mem * 9 / 10
 			}
 		}
 	}
 	return l, nil
+}
+
+// checkGPUs holds a launch's GPUs per node to what the queue's nodes
+// have.
+func checkGPUs(q *annex.Queue, gpus int) *annexError {
+	switch {
+	case gpus == 0:
+		return nil
+	case q.MaxGPUs <= 0:
+		return annexRefusal(http.StatusBadRequest, "The nodes of %s have no GPUs", q.Name)
+	case gpus < 0 || gpus > q.MaxGPUs:
+		if q.WholeNode {
+			return annexRefusal(http.StatusBadRequest,
+				"Each node of %s comes with %s, whatever a launch asks for; ask for at most %d", q.Name, gpuCount(q.MaxGPUs), q.MaxGPUs)
+		}
+		return annexRefusal(http.StatusBadRequest, "GPUs per node on %s must be a whole number from 0 to %d", q.Name, q.MaxGPUs)
+	}
+	return nil
+}
+
+// nodeFor is the smallest kind of node with cores and gpus, or nil.
+func nodeFor(nodes []annex.NodeSize, cores, gpus int) *annex.NodeSize {
+	var best *annex.NodeSize
+	for i := range nodes {
+		n := &nodes[i]
+		if n.CPUs >= cores && n.GPUs >= gpus && (best == nil || n.CPUs < best.CPUs ||
+			(n.CPUs == best.CPUs && n.GPUs < best.GPUs)) {
+			best = n
+		}
+	}
+	return best
+}
+
+// typicalNodeWith is the most common kind of node with at least gpus,
+// the larger on a tie; zero when none has.
+func typicalNodeWith(nodes []annex.NodeSize, gpus int) annex.NodeSize {
+	var typical annex.NodeSize
+	for _, n := range nodes {
+		if n.GPUs >= gpus && (n.Count > typical.Count || (n.Count == typical.Count && n.CPUs > typical.CPUs)) {
+			typical = n
+		}
+	}
+	return typical
 }
 
 // pickQueue is the queue a launch names, or the cluster's default,
@@ -822,17 +928,11 @@ func checkLaunchLimits(l *annex.Launch, q *annex.Queue) *annexError {
 	return nil
 }
 
-// nodeMemoryFor is the memory to ask for with cores: the share of the
-// smallest kind of node that has that many, or zero when none does or
-// the memory is unknown.
-func nodeMemoryFor(nodes []annex.NodeSize, cores int) int64 {
-	var best *annex.NodeSize
-	for i := range nodes {
-		n := &nodes[i]
-		if n.CPUs >= cores && (best == nil || n.CPUs < best.CPUs) {
-			best = n
-		}
-	}
+// nodeMemoryFor is the memory to ask for with cores and gpus: the share
+// of the smallest kind of node that has that many, or zero when none
+// does or the memory is unknown.
+func nodeMemoryFor(nodes []annex.NodeSize, cores, gpus int) int64 {
+	best := nodeFor(nodes, cores, gpus)
 	if best == nil || best.MemoryMB <= 1 {
 		return 0
 	}
@@ -1022,9 +1122,18 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		"job_cluster", clusterID)
 	h.writeJSON(w, http.StatusCreated, AnnexLaunchResponse{
 		ClusterID: clusterID, JobIDs: jobIDs, Cluster: launch.ClusterID, AnnexName: launch.AnnexName,
-		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores,
+		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores, GPUs: launchGPUs(target, launch),
 		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes,
 	})
+}
+
+// launchGPUs is what each glidein of a launch has on its node: what it
+// asked for, or a whole node's.
+func launchGPUs(t *annexTarget, l *annex.Launch) int {
+	if q, refusal := pickQueue(t.view, l.Queue); refusal == nil && q.WholeNode {
+		return q.GPUs
+	}
+	return l.GPUs
 }
 
 // storeTapisToken stores the caller's Tapis token in the credd, as the

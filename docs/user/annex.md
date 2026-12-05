@@ -103,6 +103,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `annex_name` | `<cluster>-<you>` | The slots' `AnnexName`. |
 | `require_target` | false | Run only jobs that name this annex (below). |
 | `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
+| `gpus` | none | GPUs each glidein asks for on its node, at most the queue's `max_gpus` ([GPUs](#gpus)). |
 | `tarball_url` | the current HTCondor release for the node's OS | The HTCondor tarball the glidein runs. |
 | `connector` | the TACC connector | Which Tapis connector, where there are several. |
 
@@ -135,6 +136,44 @@ for Vista's Arm nodes says so:
 
 ```
 requirements = (Arch == "aarch64")
+```
+
+## GPUs
+
+A queue whose nodes have GPUs says how many: `gpus` on a typical node,
+`max_gpus` on the node with the most, and `gpu_type` as the cluster
+names them (`a100`). Each kind of node in `nodes` has its own `gpus`,
+from the `gres` Slurm reports for it. The label says it too: `4 GPUs
+each (a100)`, or `up to 4 GPUs` where the nodes differ.
+
+On your own cluster, a launch asks for GPUs with `gpus`, per node:
+
+```
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     https://ap.example.edu/api/v1/annexes \
+     -d '{"cluster": "agent:anvil", "queue": "gpu", "gpus": 2}'
+```
+
+Slurm gives each glidein that many GPUs, and the glidein offers those
+and no others to your jobs, as `GPUs` in its slots. Without `gpus` a
+glidein asks for none and offers none, even on a GPU node. Without
+`cores`, a launch with `gpus` asks for the whole of a typical node that
+has that many GPUs. A launch is refused when the queue's nodes have no
+GPUs, when it asks for more than `max_gpus`, or when no node has both
+the cores and the GPUs it asks for.
+
+On TACC's clusters a node comes whole (`whole_node`), with its GPUs:
+Vista's `gh` and `gh-dev` nodes have one NVIDIA GPU, which the glidein
+offers. `gpus` there may be left out; more than the node has is
+refused. Stampede3's `pvc` nodes have four Intel GPUs, which the
+glidein does not offer (`gpus_not_advertised`): a job that requests
+GPUs does not run there, though a job that runs there may use them.
+
+A job that needs GPUs asks for them as usual, and runs only on a node
+that offers them:
+
+```
+request_gpus = 1
 ```
 
 ## Your glideins
