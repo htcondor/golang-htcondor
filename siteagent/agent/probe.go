@@ -82,7 +82,7 @@ func (r ExecRunner) LookPath(name string) (string, error) {
 func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is from LookPath of a fixed name; args are fixed or validated
 	// Fixed output formats (df, sinfo) regardless of the user's locale.
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(commandEnv(filepath.Base(path), os.Environ()), "LC_ALL=C")
 	// A command that leaves a child holding its pipes must not hang
 	// the probe after the deadline kills it.
 	cmd.WaitDelay = 2 * time.Second
@@ -96,6 +96,78 @@ func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byt
 	cmd.Stderr = stderr
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// commandEnv is the environment command name runs with: environ less
+// the variables that would change what the agent reads from a Slurm
+// command, or what sbatch submits.
+func commandEnv(name string, environ []string) []string {
+	if !slurmCommands[name] {
+		return environ
+	}
+	drop := dropForQuery
+	if name == "sbatch" {
+		drop = dropForSbatch
+	}
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if !drop(k) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// dropForQuery reports the variables that make squeue, sacct, sstat,
+// sinfo, scontrol and scancel filter, reformat or retarget what they
+// print: their own input variables (SQUEUE_FORMAT, SACCT_FORMAT,
+// SQUEUE_STATES, SQUEUE_PARTITION, ...), the cluster to ask, and the
+// time format.
+func dropForQuery(k string) bool {
+	for _, p := range []string{"SQUEUE_", "SACCT_", "SINFO_", "SSTAT_", "SCONTROL_", "SCANCEL_", "SACCTMGR_"} {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return k == "SLURM_CLUSTERS" || k == "SLURM_TIME_FORMAT"
+}
+
+// sbatchDropPrefixes and sbatchDrop are what Slurm sets in a batch job
+// or an salloc shell (sbatch's and salloc's OUTPUT ENVIRONMENT
+// VARIABLES, and srun's for a step): the agent run from inside a job
+// would otherwise hand that job's allocation to the job it submits.
+// Also dropped: the input variables that send the job to another
+// cluster, make it an array, or make sbatch wait, which the agent
+// refuses as options. The user's other SBATCH_* defaults are kept.
+var sbatchDropPrefixes = []string{"SLURM_JOB_", "SLURM_STEP_", "SLURM_ARRAY_", "SLURM_HET_", "SLURM_PACK_",
+	"SLURM_CPU_BIND", "SLURM_MEM_BIND", "SLURM_GPUS", "SLURM_NTASKS", "SLURM_TOPOLOGY_", "SLURM_SRUN_"}
+
+var sbatchDrop = map[string]bool{
+	"SLURM_JOBID": true, "SLURM_CLUSTERS": true, "SLURM_CLUSTER_NAME": true,
+	"SLURM_NODELIST": true, "SLURM_NNODES": true, "SLURM_NODEID": true, "SLURM_NODE_ALIASES": true,
+	"SLURM_TASKS_PER_NODE": true, "SLURM_NPROCS": true, "SLURM_CPUS_ON_NODE": true,
+	"SLURM_CPUS_PER_TASK": true, "SLURM_CPUS_PER_GPU": true, "SLURM_TRES_PER_TASK": true,
+	"SLURM_MEM_PER_CPU": true, "SLURM_MEM_PER_GPU": true, "SLURM_MEM_PER_NODE": true,
+	"SLURM_GPU_BIND": true, "SLURM_GPU_FREQ": true, "SLURM_SHARDS_ON_NODE": true,
+	"SLURM_DISTRIBUTION": true, "SLURM_DIST_PLANESIZE": true, "SLURM_THREADS_PER_CORE": true,
+	"SLURM_OVERCOMMIT": true, "SLURM_RESTART_COUNT": true, "SLURM_PRIO_PROCESS": true,
+	"SLURM_PROCID": true, "SLURM_LOCALID": true, "SLURM_GTIDS": true, "SLURM_TASK_PID": true,
+	"SLURM_SUBMIT_DIR": true, "SLURM_SUBMIT_HOST": true, "SLURM_LAUNCH_NODE_IPADDR": true,
+	"SLURM_EXPORT_ENV": true, "SLURM_PROFILE": true, "SLURM_CPU_FREQ_REQ": true,
+	"SBATCH_CLUSTERS": true, "SBATCH_ARRAY_INX": true, "SBATCH_WAIT": true,
+}
+
+func dropForSbatch(k string) bool {
+	if sbatchDrop[k] {
+		return true
+	}
+	for _, p := range sbatchDropPrefixes {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // boundedBuffer keeps the first max bytes written to it and drops the

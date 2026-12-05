@@ -337,3 +337,93 @@ func TestEnvAllowList(t *testing.T) {
 		t.Fatalf("env = %v", env)
 	}
 }
+
+// The agent's queries run without the variables that filter or
+// reformat their output; sbatch runs without the allocation of a job
+// the agent may run inside, and with the user's SBATCH_* defaults.
+func TestCommandEnv(t *testing.T) {
+	environ := []string{
+		"PATH=/usr/bin", "HOME=/home/a", "SLURM_CONF=/etc/slurm/slurm.conf",
+		"SQUEUE_FORMAT=%i", "SQUEUE_STATES=R", "SQUEUE_PARTITION=debug", "SACCT_FORMAT=JobID", "SINFO_FORMAT=%P",
+		"SSTAT_FORMAT=x", "SCONTROL_FEDERATION=1", "SCANCEL_INTERACTIVE=1", "SLURM_CLUSTERS=other", "SLURM_TIME_FORMAT=relative",
+		"SLURM_JOB_ID=99", "SLURM_JOBID=99", "SLURM_JOB_NODELIST=c001", "SLURM_STEP_ID=0", "SLURM_MEM_PER_CPU=2000",
+		"SLURM_MEM_PER_NODE=4000", "SLURM_MEM_PER_GPU=1000", "SLURM_NODELIST=c001", "SLURM_TASKS_PER_NODE=1",
+		"SLURM_NTASKS=4", "SLURM_NPROCS=4", "SLURM_CPUS_ON_NODE=4", "SLURM_CPUS_PER_TASK=4", "SLURM_GPUS_ON_NODE=1",
+		"SLURM_ARRAY_TASK_ID=3", "SBATCH_ACCOUNT=abc123", "SBATCH_PARTITION=shared", "SBATCH_CLUSTERS=other",
+		"SBATCH_ARRAY_INX=1-3", "SBATCH_WAIT=1", "SLURM_EXIT_ERROR=3",
+	}
+	keep := func(name string) map[string]bool {
+		m := map[string]bool{}
+		for _, kv := range commandEnv(name, environ) {
+			k, _, _ := strings.Cut(kv, "=")
+			m[k] = true
+		}
+		return m
+	}
+	for _, q := range []string{"squeue", "sacct", "sstat", "sinfo", "scontrol", "scancel"} {
+		got := keep(q)
+		for _, k := range []string{"SQUEUE_FORMAT", "SQUEUE_STATES", "SQUEUE_PARTITION", "SACCT_FORMAT", "SINFO_FORMAT",
+			"SSTAT_FORMAT", "SCONTROL_FEDERATION", "SCANCEL_INTERACTIVE", "SLURM_CLUSTERS", "SLURM_TIME_FORMAT"} {
+			if got[k] {
+				t.Errorf("%s keeps %s", q, k)
+			}
+		}
+		for _, k := range []string{"PATH", "HOME", "SLURM_CONF", "SBATCH_ACCOUNT"} {
+			if !got[k] {
+				t.Errorf("%s drops %s", q, k)
+			}
+		}
+	}
+	got := keep("sbatch")
+	for _, k := range []string{"SLURM_JOB_ID", "SLURM_JOBID", "SLURM_JOB_NODELIST", "SLURM_STEP_ID", "SLURM_MEM_PER_CPU",
+		"SLURM_MEM_PER_NODE", "SLURM_MEM_PER_GPU", "SLURM_NODELIST", "SLURM_TASKS_PER_NODE", "SLURM_NTASKS", "SLURM_NPROCS",
+		"SLURM_CPUS_ON_NODE", "SLURM_CPUS_PER_TASK", "SLURM_GPUS_ON_NODE", "SLURM_ARRAY_TASK_ID", "SLURM_CLUSTERS",
+		"SBATCH_CLUSTERS", "SBATCH_ARRAY_INX", "SBATCH_WAIT"} {
+		if got[k] {
+			t.Errorf("sbatch keeps %s", k)
+		}
+	}
+	for _, k := range []string{"PATH", "HOME", "SLURM_CONF", "SBATCH_ACCOUNT", "SBATCH_PARTITION", "SLURM_EXIT_ERROR", "SQUEUE_FORMAT"} {
+		if !got[k] {
+			t.Errorf("sbatch drops %s", k)
+		}
+	}
+	if got := commandEnv("df", environ); len(got) != len(environ) {
+		t.Errorf("df's environment was filtered: %q", got)
+	}
+}
+
+// ExecRunner runs a real command named squeue or sbatch with the
+// filtered environment.
+func TestExecRunnerFiltersSlurmEnv(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	for _, n := range []string{"squeue", "sbatch"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\nenv\n"), 0o755); err != nil { //nolint:gosec // a fake command, executable
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("SQUEUE_FORMAT", "%i")
+	t.Setenv("SLURM_JOB_ID", "99")
+	t.Setenv("SBATCH_ACCOUNT", "abc123")
+	r := ExecRunner{SlurmBinDir: dir}
+	run := func(name string) string {
+		p, err := r.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := r.Run(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "\n" + string(out)
+	}
+	if env := run("squeue"); strings.Contains(env, "\nSQUEUE_FORMAT=") || !strings.Contains(env, "\nLC_ALL=C\n") {
+		t.Errorf("squeue ran with:%s", env)
+	}
+	if env := run("sbatch"); strings.Contains(env, "\nSLURM_JOB_ID=") || !strings.Contains(env, "\nSBATCH_ACCOUNT=abc123\n") {
+		t.Errorf("sbatch ran with:%s", env)
+	}
+}
