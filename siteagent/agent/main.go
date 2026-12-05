@@ -43,26 +43,33 @@ const (
 
 const usageText = `Usage: htcondor-site-agent <command> [flags]
 
+One agent on a login node serves every HTCondor API server it is
+enrolled with.
+
 Commands:
-  enroll --server URL   sign this agent in to an HTCondor API server, then
-                        start it in the background (--no-start: do not)
+  enroll --server URL   sign this agent in to an HTCondor API server; the
+                        agent running on this host serves it too, or one
+                        is started in the background (--no-start: do not)
+  servers               list the enrolled servers and their sessions
+  remove --server URL   forget a server's credentials and stop serving it
   run                   run the agent in the foreground
   start                 run the agent in the background
                         (--if-not-running: succeed if it already runs)
   stop                  stop the background agent on this host
-  status                show the enrollment and whether the agent runs
+  status                show the agent and its enrollments
   keepalive             add a scrontab or crontab entry that starts the
                         agent every 10 minutes if it is not running
                         (--remove: take it out; --use crontab: pick one)
   version               print the agent's version
 
+run and start serve every enrolled server; --server URL serves only
+that one. enroll and remove without --server mean the one server
+enrolled, when there is just one.
+
 run, start and enroll take --cache-limit SIZE (2G, 500M) to keep the
 input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB, and
 --slurm-bin-dir DIR to run sbatch and the other Slurm commands from DIR
 instead of from PATH. keepalive takes both, for the agent it starts.
-
-After enroll, the other commands remember the server; --server picks
-another.
 `
 
 // commandName is how messages name the agent's command: the program
@@ -124,31 +131,50 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	}
 	d := &Daemon{Dir: stateDir, Exe: exe}
 
-	srv := fl.server
-	if srv == "" {
-		srv, err = store.Current()
-		if err != nil {
+	srv := ""
+	if fl.server != "" {
+		if srv, err = NormalizeServer(fl.server); err != nil {
 			return fail(stderr, err)
 		}
 	}
-	if srv == "" {
-		if cmd == "stop" || cmd == "status" {
-			return daemonCommand(cmd, d, store, "", stdout, stderr)
-		}
-		if cmd == "keepalive" && fl.remove {
-			k := NewKeepalive(stateDir, nil, stdout)
-			k.SlurmBinDir = fl.slurmBinDir
+	switch cmd {
+	case "stop":
+		return fail(stderr, d.Stop(stdout))
+	case "status":
+		return fail(stderr, statusCommand(d, store, srv, stdout))
+	case "servers":
+		return fail(stderr, serversCommand(d, store, stdout))
+	case "keepalive":
+		// No --server: the agent it starts serves every server.
+		command := append(append([]string{exe}, prefix...), "start", "--if-not-running")
+		command = append(command, fl.carried()...)
+		k := NewKeepalive(stateDir, command, stdout)
+		k.Use = fl.use
+		k.SlurmBinDir = fl.slurmBinDir
+		if fl.remove {
 			return fail(stderr, k.Remove(context.Background()))
 		}
-		_, _ = fmt.Fprintf(stderr, "%s: no server given, and none remembered. Enroll first:\n\n    %s enroll --server https://your-access-point\n", commandName, commandName)
-		return exitUsage
+		return fail(stderr, k.Add(context.Background()))
+	case "enroll", "remove":
+		if srv == "" {
+			if srv, err = soleServer(store, cmd); err != nil {
+				_, _ = fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
+				return exitUsage
+			}
+		}
+	case "run", "start":
+		only := srv
+		if cmd == "start" && fl.ifNotRunning {
+			// Keepalive's start. Entries written when an agent served one
+			// server name it; the agent now serves them all.
+			only = ""
+		}
+		if err := checkEnrolled(store, only); err != nil {
+			_, _ = fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
+			return exitUsage
+		}
+		srv = only
 	}
-	srv, err = NormalizeServer(srv)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	d.Args = append(slices.Clone(prefix), "run", "--server", srv)
-	d.Args = append(d.Args, fl.carried()...)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -168,44 +194,74 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		Logger:      slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
 		Out:         stdout,
 	}
+	runArgs := func(only string) []string {
+		args := append(slices.Clone(prefix), "run")
+		if only != "" {
+			args = append(args, "--server", only)
+		}
+		return append(args, fl.carried()...)
+	}
 
 	switch cmd {
 	case "enroll":
-		if pid, ok := d.Running(); ok {
-			return fail(stderr, fmt.Errorf("an agent is already running on this host (pid %d); stop it first with: %s stop", pid, commandName))
-		}
-		res, err := Enroll(ctx, cfg)
-		if err != nil {
-			return fail(stderr, err)
-		}
-		if fl.noStart {
-			_, _ = fmt.Fprintf(stdout, "Start the agent with: %s start\n", commandName)
-			return exitOK
-		}
-		if err := d.Start(false, []string{SessionIDEnv(res.SessionID)}, stdout); err != nil {
-			return fail(stderr, err)
-		}
-		return exitOK
+		d.Args = runArgs("")
+		return fail(stderr, enrollCommand(ctx, d, cfg, fl.noStart, stdout))
+	case "remove":
+		d.Args = runArgs("")
+		return fail(stderr, removeCommand(ctx, d, store, srv, stdout))
 	case "run":
-		return fail(stderr, runCommand(ctx, d, cfg))
-	case "start":
-		if err := d.Start(fl.ifNotRunning, nil, stdout); err != nil {
-			return fail(stderr, err)
-		}
-		return exitOK
-	case "keepalive":
-		command := append(append([]string{exe}, prefix...), "start", "--if-not-running", "--server", srv)
-		command = append(command, fl.carried()...)
-		k := NewKeepalive(stateDir, command, stdout)
-		k.Use = fl.use
-		k.SlurmBinDir = fl.slurmBinDir
-		if fl.remove {
-			return fail(stderr, k.Remove(ctx))
-		}
-		return fail(stderr, k.Add(ctx))
-	default:
-		return daemonCommand(cmd, d, store, srv, stdout, stderr)
+		return fail(stderr, runCommand(ctx, d, cfg, ServeOptions{Only: srv, Sessions: InheritedSessions()}))
+	default: // start
+		d.Args = runArgs(srv)
+		return fail(stderr, d.Start(fl.ifNotRunning, nil, stdout))
 	}
+}
+
+// soleServer is the server enroll or remove means without --server:
+// the one enrolled.
+func soleServer(store *CredStore, cmd string) (string, error) {
+	all, err := store.List()
+	if err != nil {
+		return "", err
+	}
+	switch len(all) {
+	case 1:
+		for s := range all {
+			return s, nil
+		}
+	case 0:
+		if cmd == "enroll" {
+			return "", fmt.Errorf("no server given. Enroll with:\n\n    %s enroll --server https://your-access-point", commandName)
+		}
+		return "", errors.New("the agent is enrolled with no server")
+	}
+	return "", fmt.Errorf("the agent is enrolled with %s; say which with --server", strings.Join(sortedServers(all), " and "))
+}
+
+func sortedServers(all map[string]CredEntry) []string {
+	out := make([]string, 0, len(all))
+	for s := range all {
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// checkEnrolled says what to do when there is nothing to run: only's
+// credentials, or any server's when only is empty.
+func checkEnrolled(store *CredStore, only string) error {
+	if only != "" {
+		e, err := store.Load(only)
+		if err != nil || e != nil {
+			return err
+		}
+		return fmt.Errorf("the agent is not enrolled with %s. Enroll first:\n\n    %s enroll --server %s", only, commandName, only)
+	}
+	all, err := store.List()
+	if err != nil || len(all) > 0 {
+		return err
+	}
+	return fmt.Errorf("the agent is enrolled with no server. Enroll first:\n\n    %s enroll --server https://your-access-point", commandName)
 }
 
 // cmdFlags are a command's flags.
@@ -234,7 +290,7 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	var fl cmdFlags
 	fs := flag.NewFlagSet(commandName+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&fl.server, "server", "", "the HTCondor API server's URL (remembered after enroll)")
+	fs.StringVar(&fl.server, "server", "", "the HTCondor API server's URL")
 	cacheFlag := func() {
 		fs.StringVar(&fl.cacheLimit, "cache-limit", "", "the input cache's limit on disk, as 2G or 500M (default 2G)")
 		fs.StringVar(&fl.slurmBinDir, "slurm-bin-dir", "", "the directory to run sbatch and the other Slurm commands from (default: PATH)")
@@ -253,7 +309,7 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 		fs.BoolVar(&fl.remove, "remove", false, "take the entry out")
 		fs.StringVar(&fl.use, "use", "", "the table to use: scrontab or crontab (default: scrontab if Slurm offers it)")
 		cacheFlag()
-	case "stop", "status":
+	case "stop", "status", "servers", "remove":
 	case "version", "--version", "-version":
 		_, _ = fmt.Fprintf(stdout, "htcondor-site-agent %s\n", ReportedVersion())
 		return fl, exitOK, true
@@ -292,13 +348,13 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 
 // runCommand runs the agent in the foreground, holding this host's pid
 // file, and runs its new build in its place after a self-update.
-func runCommand(ctx context.Context, d *Daemon, cfg Config) error {
+func runCommand(ctx context.Context, d *Daemon, cfg Config, opts ServeOptions) error {
 	lock, err := d.Lock()
 	if err != nil {
 		return err
 	}
 	defer lock.Release()
-	err = Run(ctx, cfg, InheritedSessionID())
+	err = Serve(ctx, cfg, opts)
 	var re *RestartError
 	if errors.As(err, &re) {
 		// The new build takes the pid file as it starts.
@@ -306,40 +362,6 @@ func runCommand(ctx context.Context, d *Daemon, cfg Config) error {
 		err = Restart(re, nil)
 	}
 	return err
-}
-
-func daemonCommand(cmd string, d *Daemon, store *CredStore, srv string, stdout, stderr io.Writer) int {
-	if cmd == "stop" {
-		if err := d.Stop(stdout); err != nil {
-			return fail(stderr, err)
-		}
-		return exitOK
-	}
-	if srv == "" {
-		_, _ = fmt.Fprintln(stdout, "Enrolled: no")
-	} else {
-		e, err := store.Load(srv)
-		if err != nil {
-			return fail(stderr, err)
-		}
-		_, _ = fmt.Fprintf(stdout, "Server:      %s\n", srv)
-		if e == nil {
-			_, _ = fmt.Fprintln(stdout, "Enrolled:    no")
-		} else {
-			_, _ = fmt.Fprintf(stdout, "Enrolled:    yes, since %s\n", e.PersistedAt.Local().Format("2006-01-02 15:04"))
-			if e.Cluster != "" {
-				_, _ = fmt.Fprintf(stdout, "Cluster:     %s (owner %s)\n", e.Cluster, e.Owner)
-			}
-		}
-	}
-	_, _ = fmt.Fprintf(stdout, "Credentials: %s\n", store.Path)
-	if pid, ok := d.Running(); ok {
-		_, _ = fmt.Fprintf(stdout, "Running:     yes, pid %d\n", pid)
-	} else {
-		_, _ = fmt.Fprintln(stdout, "Running:     no")
-	}
-	_, _ = fmt.Fprintf(stdout, "Log:         %s\n", d.LogPath())
-	return exitOK
 }
 
 // fail prints err and returns its exit status; nil is success.

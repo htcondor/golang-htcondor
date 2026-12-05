@@ -120,6 +120,22 @@ func (c *CredStore) Load(server string) (*CredEntry, error) {
 	return &e, nil
 }
 
+// List returns every enrolled server's entry.
+func (c *CredStore) List() (map[string]CredEntry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cf, err := c.readLocked()
+	if err != nil {
+		return nil, err
+	}
+	for s, e := range cf.Entries {
+		if e.RefreshToken == "" {
+			delete(cf.Entries, s)
+		}
+	}
+	return cf.Entries, nil
+}
+
 // Current returns the server the agent last enrolled with: the
 // remembered --server. With no record of one, a store holding exactly
 // one server returns that one.

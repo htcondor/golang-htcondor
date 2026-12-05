@@ -150,11 +150,12 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	}
 	r.cl.Tokens = cfg.tokenSource(r.cl, nil, siteagent.Token{RefreshToken: entry.RefreshToken})
 	r.platformReport = cfg.Prober.Platform(ctx)
-	if last := cfg.loadProbeReport(); last != nil {
+	if last, posted := cfg.loadProbeReport(); last != nil {
 		r.last = last
-		r.lastPosted = true
+		r.lastPosted = posted
 		cfg.Limiter.Record(OpProbe, last.GeneratedAt)
 	}
+	r.adoptSharedProbe()
 	jobsDir := cfg.JobsDir
 	if jobsDir == "" {
 		if jobsDir, err = DefaultJobsDir(cfg.Prober.LookupEnv); err != nil {
@@ -166,14 +167,20 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput, SlurmBinDir: cfg.SlurmBinDir}
 	}
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
+	r.jobs.dirs.legacy = cfg.LegacyJobsDir
 	cacheDir := cfg.CacheDir
-	if cacheDir == "" {
+	switch {
+	case cfg.cache != nil:
+		r.cache, cacheDir = cfg.cache, cfg.cache.Dir()
+	case cacheDir == "":
 		if cacheDir, err = CacheDir(); err != nil {
 			r.log.Warn("no input cache: cannot find a cache directory", "error", err)
 		}
 	}
-	if cacheDir != "" {
+	if r.cache == nil && cacheDir != "" {
 		r.cache = NewCache(cacheDir, cfg.CacheLimit, r.log)
+	}
+	if r.cache != nil {
 		r.jobs.cache = r.cache
 	}
 	urlLimits := DefaultURLLimits()
@@ -222,6 +229,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 
 	bo := backoff{max: cfg.backoffMax}
 	for {
+		cfg.state(stateConnecting, nil)
 		opened, err := r.connect(ctx)
 		if ctx.Err() != nil {
 			r.log.Info("agent stopping")
@@ -231,6 +239,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		if fatal(err) || errors.As(err, &restart) {
 			return err
 		}
+		cfg.state(stateRetrying, err)
 		if opened {
 			bo.reset()
 		}
@@ -273,8 +282,10 @@ func (r *runner) connect(ctx context.Context) (opened bool, err error) {
 	r.applySettings(sr.Settings)
 	r.jobs.sessionOpened()
 	if !siteagent.VersionAtLeast(ReportedVersion(), sr.Settings.MinAgentVersion) {
+		r.cfg.state(stateOutdated, nil)
 		return true, classify(r.serveOutdated(ctx, sr))
 	}
+	r.cfg.state(stateUp, nil)
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -311,7 +322,11 @@ func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionRespons
 			if r.exe == "" {
 				err = errors.New("the agent cannot find its own executable to replace")
 			} else {
-				v, err = selfUpdate(ctx, r.cl, r.exe, r.platform, minimum)
+				update := r.cfg.updater
+				if update == nil {
+					update = selfUpdate
+				}
+				v, err = update(ctx, r.cl, r.exe, r.platform, minimum)
 			}
 			if err == nil {
 				r.setUpdateError("")
@@ -344,7 +359,7 @@ func (r *runner) serveOutdated(ctx context.Context, sr *siteagent.SessionRespons
 
 func (r *runner) applySettings(s siteagent.Settings) {
 	if r.cache != nil {
-		r.cache.SetServerLimit(s.CacheLimitBytes)
+		r.cache.SetServerLimitFor(r.cfg.Server, s.CacheLimitBytes)
 	}
 	r.maxInput.Store(s.MaxInputBytes)
 	w := s.ClaimWaitSeconds
@@ -515,6 +530,7 @@ func (r *runner) probeTask(ctx context.Context, t siteagent.Task) (siteagent.Tas
 func (r *runner) probe(ctx context.Context, names []string) (*siteagent.ProbeReport, bool) {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
+	r.adoptSharedProbe()
 	if ok, wait := r.cfg.Limiter.Allow(OpProbe); !ok {
 		r.log.Info("probes ran recently; sending the last report", "next_allowed_in", wait.Round(time.Second))
 		return r.last, false
@@ -545,6 +561,16 @@ func (r *runner) probe(ctx context.Context, names []string) (*siteagent.ProbeRep
 	return r.last, true
 }
 
+// adoptSharedProbe takes the newest report another runner of this
+// process made, as one this server does not have. The caller holds
+// probeMu, or is alone.
+func (r *runner) adoptSharedProbe() {
+	if rep := r.cfg.probes.newer(r.last); rep != nil {
+		r.last = rep
+		r.lastPosted = false
+	}
+}
+
 func (r *runner) postProbe(ctx context.Context, rep *siteagent.ProbeReport) error {
 	if err := r.cl.PostProbe(ctx, *rep); err != nil {
 		return err
@@ -569,6 +595,7 @@ func (r *runner) probeWorker(ctx context.Context) {
 		}
 		for {
 			r.probeMu.Lock()
+			r.adoptSharedProbe()
 			wait := r.cfg.Limiter.Wait(OpProbe)
 			last, posted := r.last, r.lastPosted
 			r.probeMu.Unlock()

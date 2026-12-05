@@ -197,3 +197,53 @@ func TestListOutputs(t *testing.T) {
 		t.Fatalf("a changed output: %v", err)
 	}
 }
+
+// A job directory an older agent left in the legacy directory is found
+// there, by path, open and remove; a new job, or a directory there the
+// agent never submitted from, goes to the server's own directory.
+func TestJobDirsLegacy(t *testing.T) {
+	legacy := t.TempDir()
+	d := jobDirs{base: filepath.Join(legacy, "ap.example.edu"), legacy: legacy}
+	old := filepath.Join(legacy, "job-key-0001")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, recordName), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(legacy, "job-key-0002"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.path("job-key-0001"); got != old {
+		t.Fatalf("legacy job at %s", got)
+	}
+	root, err := d.open("job-key-0001", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(recordName); err != nil {
+		t.Fatalf("opened another directory: %v", err)
+	}
+	_ = root.Close()
+	for _, key := range []string{"job-key-0002", "job-key-0003"} {
+		if got := d.path(key); got != filepath.Join(d.base, key) {
+			t.Fatalf("%s at %s", key, got)
+		}
+		root, err := d.open(key, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = root.Close()
+	}
+	if err := d.remove("job-key-0001"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the legacy directory is still there: %v", err)
+	}
+	// Another server's dirs never look in the legacy directory.
+	other := jobDirs{base: filepath.Join(legacy, "ap2.example.edu")}
+	if got := other.path("job-key-0002"); got != filepath.Join(other.base, "job-key-0002") {
+		t.Fatalf("another server's job at %s", got)
+	}
+}

@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -55,7 +56,10 @@ type Config struct {
 	// across restarts. Nothing is kept when empty.
 	StateDir string
 	// JobsDir holds the job directories; DefaultJobsDir when empty.
-	JobsDir string
+	// LegacyJobsDir, when set, holds job directories from before each
+	// server had its own JobsDir: jobs found there stay there.
+	JobsDir       string
+	LegacyJobsDir string
 	// SlurmRunner runs the batch commands for jobs; the real commands
 	// when nil, from SlurmBinDir when that is set.
 	SlurmRunner Runner
@@ -87,6 +91,25 @@ type Config struct {
 	// asks for and how long a failed one waits. Only tests set them.
 	updatePlatform string
 	updateRetry    time.Duration
+
+	// Set by Serve, for the runners it starts: onState hears the
+	// runner's state; updater replaces selfUpdate; probes shares the
+	// newest probe report among the runners, and cache the input
+	// cache.
+	onState func(state string, err error)
+	updater updateFunc
+	probes  *probeShare
+	cache   *Cache
+	// noSession ends Enroll once the credentials are saved, for the
+	// agent already running to open the session.
+	noSession bool
+}
+
+// state tells Serve the runner's state, when it listens.
+func (c *Config) state(state string, err error) {
+	if c.onState != nil {
+		c.onState(state, err)
+	}
 }
 
 func (c *Config) defaults() {
@@ -227,10 +250,43 @@ func StateDir() (string, error) {
 	return filepath.Join(dir, appDir), nil
 }
 
-// probeCache is the last probe report on disk.
+// probeCache is the last probe report on disk, and the server it was
+// sent to. The report describes this host, whichever server it is for.
 type probeCache struct {
 	Server string                `json:"server"`
 	Report siteagent.ProbeReport `json:"report"`
+}
+
+// probeShare is the newest probe report among the runners of one
+// process: they share the probe limit, so the one that may not run the
+// probes sends the report another ran.
+type probeShare struct {
+	mu   sync.Mutex
+	last *siteagent.ProbeReport
+}
+
+func (p *probeShare) put(r *siteagent.ProbeReport) {
+	if p == nil || r == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last == nil || r.GeneratedAt.After(p.last.GeneratedAt) {
+		p.last = r
+	}
+}
+
+// newer returns the shared report when it is newer than r.
+func (p *probeShare) newer(r *siteagent.ProbeReport) *siteagent.ProbeReport {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last != nil && (r == nil || p.last.GeneratedAt.After(r.GeneratedAt)) {
+		return p.last
+	}
+	return nil
 }
 
 func (c *Config) probeCachePath() string {
@@ -241,6 +297,7 @@ func (c *Config) probeCachePath() string {
 }
 
 func (c *Config) saveProbeReport(r siteagent.ProbeReport) {
+	c.probes.put(&r)
 	path := c.probeCachePath()
 	if path == "" {
 		return
@@ -257,18 +314,20 @@ func (c *Config) saveProbeReport(r siteagent.ProbeReport) {
 	}
 }
 
-func (c *Config) loadProbeReport() *siteagent.ProbeReport {
+// loadProbeReport reads the last probe report back, and whether it was
+// sent to this server.
+func (c *Config) loadProbeReport() (*siteagent.ProbeReport, bool) {
 	path := c.probeCachePath()
 	if path == "" {
-		return nil
+		return nil, false
 	}
 	b, err := os.ReadFile(path) //nolint:gosec // our own state file
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var pc probeCache
-	if json.Unmarshal(b, &pc) != nil || pc.Server != c.Server || pc.Report.GeneratedAt.IsZero() {
-		return nil
+	if json.Unmarshal(b, &pc) != nil || pc.Report.GeneratedAt.IsZero() {
+		return nil, false
 	}
-	return &pc.Report
+	return &pc.Report, pc.Server == c.Server
 }

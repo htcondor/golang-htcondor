@@ -75,13 +75,16 @@ func Enroll(ctx context.Context, cfg Config) (*EnrollResult, error) {
 	if tok.RefreshToken == "" {
 		return nil, errors.New("the server signed the agent in but gave it no refresh token, so it could not stay signed in; ask the server's administrator")
 	}
+	res := &EnrollResult{SessionID: NewSessionID()}
 	if err := cfg.Store.Save(cfg.Server, CredEntry{RefreshToken: tok.RefreshToken}); err != nil {
 		return nil, fmt.Errorf("the sign-in was approved, but saving it failed: %w", err)
 	}
 	log.Info("enrolled; credentials saved", "server", cfg.Server, "file", cfg.Store.Path)
+	if cfg.noSession {
+		return res, nil
+	}
 
 	cl.Tokens = cfg.tokenSource(cl, md, *tok)
-	res := &EnrollResult{SessionID: NewSessionID()}
 	sr, err := cl.Session(ctx, siteagent.SessionRequest{SessionID: res.SessionID, Platform: report.Platform})
 	if err != nil {
 		return nil, classify(err)

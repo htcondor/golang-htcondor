@@ -65,12 +65,35 @@ func DefaultJobsDir(lookupEnv func(string) (string, bool)) (string, error) {
 }
 
 // jobDirs is the base directory of the job directories.
+//
+// legacy, when set, is the directory an agent that served one server
+// kept its job directories in, before each server had its own. A job
+// whose directory is there (one the agent submitted from: it has the
+// agent's record or marker) is found there; new ones are made in base.
 type jobDirs struct {
-	base string
+	base   string
+	legacy string
+}
+
+// dirFor returns the directory that holds key's: legacy for a job
+// directory left there, else base.
+func (d jobDirs) dirFor(key string) string {
+	if d.legacy == "" || d.legacy == d.base {
+		return d.base
+	}
+	if _, err := os.Lstat(filepath.Join(d.base, key)); err == nil {
+		return d.base
+	}
+	for _, name := range []string{recordName, markerName} {
+		if st, err := os.Lstat(filepath.Join(d.legacy, key, name)); err == nil && st.Mode().IsRegular() {
+			return d.legacy
+		}
+	}
+	return d.base
 }
 
 // path is a job's directory, for the batch system's arguments.
-func (d jobDirs) path(key string) string { return filepath.Join(d.base, key) }
+func (d jobDirs) path(key string) string { return filepath.Join(d.dirFor(key), key) }
 
 // errNoJobDir means the job's directory does not exist.
 var errNoJobDir = errors.New("the job's directory does not exist")
@@ -82,17 +105,18 @@ func (d jobDirs) open(key string, create bool) (*os.Root, error) {
 	if !siteagent.ValidJobKey(key) {
 		return nil, fmt.Errorf("%q is not a job key", key)
 	}
+	dir := d.dirFor(key)
 	if create {
-		if err := os.MkdirAll(d.base, 0o700); err != nil {
-			return nil, fmt.Errorf("creating the jobs directory %s: %w", d.base, err)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("creating the jobs directory %s: %w", dir, err)
 		}
 	}
-	base, err := os.OpenRoot(d.base)
+	base, err := os.OpenRoot(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, errNoJobDir
 		}
-		return nil, fmt.Errorf("opening the jobs directory %s: %w", d.base, err)
+		return nil, fmt.Errorf("opening the jobs directory %s: %w", dir, err)
 	}
 	defer func() { _ = base.Close() }()
 	if create {
@@ -116,7 +140,7 @@ func (d jobDirs) remove(key string) error {
 	if !siteagent.ValidJobKey(key) {
 		return fmt.Errorf("%q is not a job key", key)
 	}
-	base, err := os.OpenRoot(d.base)
+	base, err := os.OpenRoot(d.dirFor(key))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

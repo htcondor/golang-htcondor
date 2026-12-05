@@ -67,10 +67,14 @@ type fakeServer struct {
 	manifest   siteagent.Manifest
 	build      []byte
 	sessions   []siteagent.SessionRequest
+	// jobTasks are given out by the first job claim; jobReports are the
+	// job status reports.
+	jobTasks   []siteagent.Task
+	jobReports []siteagent.AgentJobUpdate
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
-	f := &fakeServer{t: t, approveAfter: 3, access: map[string]bool{}, accessTTL: 3600, results: make(chan postedResult, 4)}
+	f := &fakeServer{t: t, approveAfter: 3, access: map[string]bool{}, accessTTL: 3600, results: make(chan postedResult, 16)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, siteagent.Metadata{Issuer: f.srv.URL, TokenEndpoint: f.srv.URL + "/oauth2/token", DeviceAuthorizationEndpoint: f.srv.URL + "/oauth2/device/authorize"})
@@ -83,6 +87,14 @@ func newFakeServer(t *testing.T) *fakeServer {
 	mux.HandleFunc("POST "+siteagent.PathAgentTasks+"/{id}/result", f.authed(f.result))
 	mux.HandleFunc("GET "+siteagent.PathAgentJobs, f.authed(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, siteagent.AgentJobList{})
+	}))
+	mux.HandleFunc("POST "+siteagent.PathAgentJobsStatus, f.authed(func(w http.ResponseWriter, r *http.Request) {
+		var rep siteagent.JobStatusReport
+		_ = decodeBody(r, &rep)
+		f.mu.Lock()
+		f.jobReports = append(f.jobReports, rep.Jobs...)
+		f.mu.Unlock()
+		writeJSON(w, 200, siteagent.JobStatusReportResponse{Accepted: len(rep.Jobs)})
 	}))
 	mux.HandleFunc("GET "+siteagent.PathManifest, func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -249,10 +261,16 @@ func (f *fakeServer) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Kinds) != 1 || req.Kinds[0] != siteagent.TaskProbe {
-		// The job loop's claim: this server queues no jobs.
+		// The job loop's claim: the job tasks, once.
+		tasks := f.jobTasks
+		f.jobTasks = nil
 		f.mu.Unlock()
 		if !slices.Equal(req.Kinds, siteagent.JobTaskKinds) {
 			f.t.Errorf("claimed kinds %v, want probe or the job kinds", req.Kinds)
+		}
+		if len(tasks) > 0 {
+			writeJSON(w, 200, siteagent.ClaimResponse{Tasks: tasks})
+			return
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):

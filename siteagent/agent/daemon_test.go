@@ -59,7 +59,7 @@ func TestArgPrefix(t *testing.T) {
 // TestStartStatusStop runs the command line as the server's binary
 // would: start re-executes it in the background, keeping "site-agent"
 // before "run"; status sees it; stop ends it.
-func TestStartStatusStop(t *testing.T) {
+func TestStartStatusStop(t *testing.T) { //nolint:gocyclo // one scenario, checked step by step
 	fs := newFakeServer(t)
 	server, _ := NormalizeServer(fs.srv.URL)
 	home := t.TempDir()
@@ -108,8 +108,8 @@ func TestStartStatusStop(t *testing.T) {
 		t.Fatalf("not running after start (pid %d)", pid)
 	}
 	cmdline, known := processCommand(pid)
-	if known && !strings.Contains(cmdline, "site-agent run --server "+server) {
-		t.Fatalf("the background agent runs as %q; want the site-agent prefix kept", cmdline)
+	if known && (!strings.HasSuffix(cmdline, "site-agent run") || strings.Contains(cmdline, "--server")) {
+		t.Fatalf("the background agent runs as %q; want the site-agent prefix kept, and every server served", cmdline)
 	}
 
 	out, code = cli("start", "--if-not-running")
@@ -125,10 +125,21 @@ func TestStartStatusStop(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Running:     yes") || !strings.Contains(out, "Server:      "+server) {
 		t.Fatalf("status: %d\n%s", code, out)
 	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		out, code = cli("servers")
+		if code == 0 && strings.Contains(out, server) && strings.Contains(out, " up\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("servers: %d\n%s", code, out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	// Wait until the agent has opened its session, so stop interrupts
 	// a working agent.
-	deadline := time.Now().Add(20 * time.Second)
+	deadline = time.Now().Add(20 * time.Second)
 	for {
 		var holder string
 		fs.get(func() { holder = fs.leaseHolder })
@@ -156,6 +167,55 @@ func TestStartStatusStop(t *testing.T) {
 	out, _ = cli("status")
 	if !strings.Contains(out, "Running:     no") || !strings.Contains(out, "Cluster:     anvil (owner alice)") {
 		t.Fatalf("status after stop:\n%s", out)
+	}
+
+	// A keepalive entry written when an agent served one server names
+	// it; the agent it starts serves them all.
+	out, code = cli("start", "--if-not-running", "--server", server)
+	if code != 0 || !strings.Contains(out, "running in the background") {
+		t.Fatalf("keepalive's start: %d\n%s", code, out)
+	}
+	if pid, ok = d.Running(); !ok {
+		t.Fatal("not running after keepalive's start")
+	}
+	if cmdline, known := processCommand(pid); known && strings.Contains(cmdline, "--server") {
+		t.Fatalf("keepalive's start runs %q", cmdline)
+	}
+	// start --server, by hand, serves that one only.
+	if out, code = cli("stop"); code != 0 {
+		t.Fatalf("stop: %d\n%s", code, out)
+	}
+	if out, code = cli("start", "--server", server); code != 0 {
+		t.Fatalf("start --server: %d\n%s", code, out)
+	}
+	if pid, ok = d.Running(); !ok {
+		t.Fatal("not running after start --server")
+	}
+	if cmdline, known := processCommand(pid); known && !strings.HasSuffix(cmdline, "site-agent run --server "+server) {
+		t.Fatalf("start --server runs %q", cmdline)
+	}
+}
+
+// keepalive's entry starts the one agent, naming no server, whatever
+// --server says.
+func TestKeepaliveCommandServesAll(t *testing.T) {
+	cron := cronFixture(t, "crontab")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	var out, errb bytes.Buffer
+	if code := MainPrefixed(nil, []string{"keepalive", "--server", "https://ap.example.edu", "--cache-limit", "1G"}, &out, &errb); code != exitOK {
+		t.Fatalf("keepalive: %d %s %s", code, out.String(), errb.String())
+	}
+	script, err := os.ReadFile(filepath.Join(home, "state", appDir, "keepalive.sh")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), " start --if-not-running --cache-limit 1G 2>&1)") || strings.Contains(string(script), "--server") {
+		t.Fatalf("keepalive script:\n%s", script)
+	}
+	if tab := table(t, cron, "crontab"); !strings.Contains(tab, "keepalive.sh") {
+		t.Fatalf("crontab:\n%s", tab)
 	}
 }
 

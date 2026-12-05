@@ -299,7 +299,9 @@ func (h *Handler) handleSiteAgentInstallScript(w http.ResponseWriter, r *http.Re
 // JSON parser, curl or wget. @SERVER@ is replaced with this server's
 // URL, which may not contain a single quote (checked above).
 const siteAgentInstallScript = `#!/bin/sh
-# Installs the HTCondor site agent from @SERVER@ and enrolls it.
+# Installs the HTCondor site agent from @SERVER@ and enrolls it there.
+# An agent already running on this host keeps running, and serves
+# @SERVER@ as well as the servers it served.
 # Usage: curl -fsSL @SERVER@/agent/install.sh | sh
 # Installs into $HTCONDOR_SITE_AGENT_DIR, or ~/.local/bin.
 set -eu
