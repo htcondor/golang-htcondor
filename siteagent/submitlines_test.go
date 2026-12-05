@@ -59,6 +59,25 @@ func TestParseSubmitLine(t *testing.T) {
 		"foo bar = 1":                          "not name = value",
 		strings.Repeat("+A = 1", 200):          "longer than",
 		"allowed_execute_duration = 999999999": "the agent sets it",
+		// Attribute names condor_submit takes bare.
+		"TransferOut = false":    "files move",
+		"TransferErr = false":    "files move",
+		"LeaveJobInQueue = true": "could no longer follow",
+		"UserLog = /tmp/l":       "could no longer follow",
+		"RequestCpus = 64":       "the agent sets it",
+		"arguments2 = \"a b\"":   "the agent sets it",
+		"stdin = /dev/zero":      "the agent sets it",
+		"stdout = x":             "the agent sets it",
+		"stderr = x":             "the agent sets it",
+		"job_iwd = /tmp":         "the agent sets it",
+		"output_destination = x": "files move",
+		"output_directory = x":   "files move",
+		"cron_minute = 5":        "could no longer follow",
+		"cron_prep_time = 5":     "could no longer follow",
+		"deferral_time = 1":      "could no longer follow",
+		"deferral_window = 1":    "could no longer follow",
+		"deferral_prep_time = 1": "could no longer follow",
+		"+DeferralTime = 1":      "could no longer follow",
 	} {
 		if _, _, err := ParseSubmitLine(line); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", line, err, want)
@@ -74,8 +93,15 @@ func TestSplitAndCheckSubmitLines(t *testing.T) {
 	if err := CheckSubmitLines(got); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckSubmitLines([]string{"+A = 1", "+a = 2"}); err == nil || !strings.Contains(err.Error(), "twice") {
-		t.Fatalf("twice: %v", err)
+	for _, twice := range [][]string{{"+A = 1", "+a = 2"}, {"+ProjectName = 1", "MY.projectname = 2"},
+		{"+ProjectName = 1", "ProjectName = 2"}} {
+		if err := CheckSubmitLines(twice); err == nil || !strings.Contains(err.Error(), "twice") {
+			t.Errorf("%q: %v", twice, err)
+		}
+	}
+	// requirements stays allowed bare: the agent adds it to its own.
+	if _, _, err := ParseSubmitLine("Requirements = HasSingularity"); err != nil {
+		t.Errorf("requirements: %v", err)
 	}
 	many := make([]string, MaxExtraArgs+1)
 	for i := range many {

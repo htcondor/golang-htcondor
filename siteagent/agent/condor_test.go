@@ -858,3 +858,37 @@ func TestCondorHistoryFailuresCountAsMisses(t *testing.T) {
 		t.Fatal("a failing condor_history was taken for no history")
 	}
 }
+
+// The extra lines the agent refuses that a reader might take for inert
+// do take effect in the real condor_submit, where it is installed.
+func TestRefusedSubmitLinesTakeEffect(t *testing.T) {
+	if _, err := exec.LookPath("condor_submit"); err != nil {
+		t.Skip("condor_submit is not on PATH")
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, siteagent.WrapperName)
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for line, attr := range map[string]string{
+		"TransferOut = false": "TransferOut=false", "LeaveJobInQueue = true": "LeaveJobInQueue=true",
+		"UserLog = /tmp/l": `UserLog="/tmp/l"`, "deferral_time = 1": "DeferralTime=1", "cron_minute = 5": `CronMinute="5"`,
+		"job_iwd = /tmp": `Iwd="/tmp"`, "stdout = foo": `Out="foo"`, `arguments2 = "a b"`: `Arguments="a b"`,
+	} {
+		if _, _, err := siteagent.ParseSubmitLine(line); err == nil {
+			t.Errorf("%q was accepted", line)
+		}
+		file := filepath.Join(dir, "x.sub")
+		if err := os.WriteFile(file, []byte("executable = "+exe+"\n"+line+"\nqueue 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		cmd := exec.CommandContext(ctx, "condor_submit", "-dry-run", "-", file) //nolint:gosec // the test's own file
+		cmd.Env = commandEnv("condor_submit", os.Environ())
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil || !strings.Contains(string(out), "\n"+attr+"\n") {
+			t.Errorf("%q: condor_submit does not set %s (%v):\n%s", line, attr, err, out)
+		}
+	}
+}

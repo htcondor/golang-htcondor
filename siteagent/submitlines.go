@@ -55,14 +55,14 @@ func init() {
 	files := "the agent sets how the job's files move"
 	directive := "the agent passes on only name = value lines"
 	for why, names := range map[string][]string{
-		sets: {"universe", "executable", "arguments", "args", "initialdir", "initial_dir", "iwd", "input", "output",
-			"error", "batch_name", "allowed_execute_duration", "request_cpus", "request_memory", "request_gpus",
-			"require_gpus"},
+		sets: {"universe", "executable", "arguments", "arguments2", "args", "initialdir", "initial_dir", "iwd", "job_iwd",
+			"input", "stdin", "output", "stdout", "error", "stderr", "batch_name", "allowed_execute_duration",
+			"request_cpus", "request_memory", "request_gpus", "require_gpus"},
 		tracking: {"log", "log_xml", "dagman_log", "queue", "hold", "leave_in_queue", "on_exit_remove", "notification",
-			"notify_user", "noop_job"},
+			"notify_user", "noop_job", "deferral_time", "deferral_window", "deferral_prep_time"},
 		files: {"transfer_executable", "should_transfer_files", "when_to_transfer_output", "transfer_input_files",
 			"transfer_output_files", "transfer_output_remaps", "transfer_input", "transfer_output", "transfer_error",
-			"preserve_relative_paths", "stream_output", "stream_error"},
+			"preserve_relative_paths", "stream_output", "stream_error", "output_destination", "output_directory"},
 		directive: {"include", "if", "elif", "else", "endif", "warning"},
 	} {
 		for _, n := range names {
@@ -74,10 +74,10 @@ func init() {
 			"AllowedExecuteDuration", "RequestCpus", "RequestMemory", "RequestGPUs", "RequireGPUs", "Owner",
 			"ClusterId", "ProcId", "JobStatus"},
 		tracking: {"UserLog", "UserLogUseXML", "DAGManNodesLog", "LeaveJobInQueue", "OnExitRemove", "JobNotification",
-			"NotifyUser"},
+			"NotifyUser", "DeferralTime", "DeferralWindow", "DeferralPrepTime"},
 		files: {"TransferIn", "TransferOut", "TransferErr", "TransferInput", "TransferOutput", "TransferExecutable",
 			"ShouldTransferFiles", "WhenToTransferOutput", "TransferOutputRemaps", "PreserveRelativePaths",
-			"StreamOut", "StreamErr"},
+			"StreamOut", "StreamErr", "OutputDestination"},
 		"set the requirements with requirements = ..., which the agent adds to its own": {"Requirements"},
 	} {
 		for _, n := range names {
@@ -118,23 +118,47 @@ func ParseSubmitLine(line string) (name, value string, err error) {
 	return name, value, nil
 }
 
-// refusedSubmitName says why name cannot be set by an extra line, or "".
-func refusedSubmitName(name string) string {
-	attr := ""
+// submitAttr is the attribute a +Attr or MY.Attr name sets, or "".
+func submitAttr(name string) string {
 	switch {
 	case strings.HasPrefix(name, "+"):
-		attr = name[1:]
+		return name[1:]
 	case len(name) > 3 && strings.EqualFold(name[:3], "my."):
-		attr = name[3:]
+		return name[3:]
 	}
-	if attr != "" {
+	return ""
+}
+
+// submitKey is name as one key for +X, MY.X and X alike, lower-cased.
+func submitKey(name string) string {
+	if attr := submitAttr(name); attr != "" {
+		name = attr
+	}
+	return strings.ToLower(name)
+}
+
+// refusedSubmitName says why name cannot be set by an extra line, or "".
+func refusedSubmitName(name string) string {
+	if attr := submitAttr(name); attr != "" {
 		lower := strings.ToLower(attr)
 		if strings.HasPrefix(lower, strings.ToLower(SiteAgentAttrPrefix)) {
 			return "the agent marks its jobs with the " + SiteAgentAttrPrefix + " attributes"
 		}
 		return refusedSubmitAttrs[lower]
 	}
-	return refusedSubmitCommands[strings.ReplaceAll(strings.ToLower(name), "_", "")]
+	cmd := strings.ReplaceAll(strings.ToLower(name), "_", "")
+	if why := refusedSubmitCommands[cmd]; why != "" {
+		return why
+	}
+	if strings.HasPrefix(cmd, "cron") {
+		return "the agent could no longer follow the job"
+	}
+	// condor_submit takes many attribute names bare (TransferOut,
+	// LeaveJobInQueue); requirements = ... is the one the agent adds to.
+	if lower := strings.ToLower(name); lower != "requirements" {
+		return refusedSubmitAttrs[lower]
+	}
+	return ""
 }
 
 // SplitSubmitLines splits batch_extra_submit_args for an HTCondor
@@ -162,7 +186,7 @@ func CheckSubmitLines(lines []string) error {
 		if err != nil {
 			return err
 		}
-		key := strings.ToLower(name)
+		key := submitKey(name)
 		if seen[key] {
 			return fmt.Errorf("extra submit lines set %s twice", name)
 		}
