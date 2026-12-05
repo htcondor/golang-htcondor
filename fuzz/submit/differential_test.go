@@ -139,6 +139,14 @@ var seeds = []seedCase{
 	{input: "executable = /bin/sleep\nD = x y\narguments = [$(B)]\nqueue B from (\n$(D)\n)\n"},
 	{input: "executable = /bin/sleep\narguments = [$(B)][$(C)]\nqueue B,C in ($(nosuch:a b) z)\n"},
 
+	// A line of an item list that begins with '#' loses its trailing
+	// backslash and continues nothing, so the line after it is an item
+	// rather than part of the comment.
+	{input: "executable =a/bin/sl\narguments = $(Item)\nqueue in (\n#0\\\n0 0\n)\n"},
+	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\n  #a\\\nb c\n)\n"},
+	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\nx#a\\\nb c\n)\n"},
+	{input: "executable = /bin/sleep\nX = #a\\\nb\narguments = [$(X)]\nqueue\n"},
+
 	// --- parity: path resolution ---
 	// A relative executable or log is resolved to an absolute path, and
 	// initialdir moves the log but NOT the executable. Both parsers run
