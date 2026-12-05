@@ -46,6 +46,31 @@ type TokenInfo struct {
 	// ')' on the line, a ')' anywhere else is an ordinary character, and
 	// quotes are not special.
 	Items []string
+	// ItemsText is that same list before the split, and ItemsInline says
+	// the whole of it was written on the queue line itself. See ItemList.
+	ItemsText   string
+	ItemsInline bool
+}
+
+// ItemList is a queue statement's inline item list as the lexer read it.
+//
+// Values is the list already cut into members, which is what the iteration
+// runs over. Text is the same list before the cut, which is what macro
+// expansion has to run on: condor_submit expands the whole of the queue
+// line's arguments as ONE string and only then cuts them up
+// (SubmitHash::parse_q_args), so expanding each member separately is not the
+// same thing -- a `$(X:a b)` default spans a cut, and a member that expands
+// to nothing or to several words changes how many members there are.
+//
+// Inline distinguishes a list written on the queue line from one continued
+// onto following lines. Only the first kind is expanded: the continuation
+// lines are read by getline_trim after the queue line's own expansion is
+// done, and nothing expands them afterwards, so `queue in (\n$(X)\n)`
+// iterates the literal text `$(X)`.
+type ItemList struct {
+	Values []string
+	Text   string
+	Inline bool
 }
 
 // Lexer tokenizes HTCondor configuration input
@@ -489,14 +514,16 @@ func (l *Lexer) lexQueueTail(mode queueItemsMode) *TokenInfo {
 	tok := &TokenInfo{Line: l.line, Col: l.col}
 	if l.ch == '(' {
 		tok.Lit = "("
-		items, ok := l.readQueueItemList(mode)
+		list, ok := l.readQueueItemList(mode)
 		if !ok {
 			// Ran to end of file without the closing ')'.
 			tok.Token = ILLEGAL
 			return tok
 		}
 		tok.Token = ITEMS
-		tok.Items = items
+		tok.Items = list.Values
+		tok.ItemsText = list.Text
+		tok.ItemsInline = list.Inline
 		return tok
 	}
 
@@ -513,6 +540,8 @@ func (l *Lexer) lexQueueTail(mode queueItemsMode) *TokenInfo {
 	}
 	tok.Token = ITEMS
 	tok.Items = splitQueueItems(rest)
+	tok.ItemsText = rest
+	tok.ItemsInline = true
 	return tok
 }
 
@@ -546,7 +575,7 @@ func queueTailHasQualifier(rest string) bool {
 // ordinary character and ends up inside an item, so `queue in (a ) b)` is the
 // three items "a", ")" and "b". A list whose body then still begins with '('
 // is a multi-line list that happened to end its first line with ')'.
-func (l *Lexer) readQueueItemList(mode queueItemsMode) ([]string, bool) {
+func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 	from := mode == queueItemsFrom
 
 	first := strings.TrimRight(l.readUntilNewline(), " \t\r")
@@ -568,9 +597,9 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) ([]string, bool) {
 		if from {
 			// `queue from (a b)` is one item, not two: `from` never
 			// splits a line.
-			return []string{body}, true
+			return ItemList{Values: []string{body}, Text: body, Inline: true}, true
 		}
-		return splitQueueItems(body), true
+		return ItemList{Values: splitQueueItems(body), Text: body, Inline: true}, true
 	}
 
 	items := []string{}
@@ -586,7 +615,7 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) ([]string, bool) {
 			l.readChar()
 		}
 		if l.ch == 0 {
-			return nil, false // end of file before the closing ')'
+			return ItemList{}, false // end of file before the closing ')'
 		}
 		line := strings.TrimSpace(l.readUntilNewline())
 		switch {
@@ -594,7 +623,7 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) ([]string, bool) {
 			// Comments inside the list are skipped, and unlike a blank
 			// line they do not contribute an item.
 		case strings.HasPrefix(line, ")"):
-			return items, true
+			return ItemList{Values: items}, true
 		case from:
 			// Every line is one item, blank lines included.
 			items = append(items, line)

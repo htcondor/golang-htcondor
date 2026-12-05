@@ -129,6 +129,16 @@ var seeds = []seedCase{
 	// list is split, on both sides.
 	{input: "executable = /bin/sleep\narguments = $(Item)\nqueue in (\na \\\nb\nc\n)\n"},
 
+	// --- parity: inline item lists are expanded whole, continued ones not
+	// at all. condor_submit expands the queue line's arguments as one
+	// string (SubmitHash::parse_q_args) and cuts them afterwards; the
+	// lines of a continued list are read after that and never expanded.
+	{input: "eXeCutABle=0$(B)\nqueue B from($() 0)\n"},
+	{input: "executable = /bin/sleep\narguments = [$(B)][$(C)]\nqueue B,C from($() a b)\n"},
+	{input: "executable = /bin/sleep\nD = x y\narguments = [$(B)]\nqueue B in (\n$(D)\n)\n"},
+	{input: "executable = /bin/sleep\nD = x y\narguments = [$(B)]\nqueue B from (\n$(D)\n)\n"},
+	{input: "executable = /bin/sleep\narguments = [$(B)][$(C)]\nqueue B,C in ($(nosuch:a b) z)\n"},
+
 	// --- parity: path resolution ---
 	// A relative executable or log is resolved to an absolute path, and
 	// initialdir moves the log but NOT the executable. Both parsers run

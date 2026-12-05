@@ -86,6 +86,12 @@ type QueueStatement struct {
 	// whitespace, `from` keeps each line whole as a row of columns -- and
 	// nothing downstream can tell them apart from Items alone.
 	ItemsFrom bool
+	// ItemsText is Items before the split, and ItemsInline says the whole
+	// list was written on the queue line itself rather than continuing
+	// onto following lines. Only an inline list is macro-expanded, and it
+	// is expanded whole rather than member by member -- see ItemList.
+	ItemsText   string
+	ItemsInline bool
 	// Matching says the statement is the `matching` form, so File holds a
 	// glob pattern rather than a filename. Guessing that from the text --
 	// looking for glob metacharacters -- read a pattern that happens to
@@ -108,6 +114,7 @@ func (q *QueueStatement) statement() {}
 	elseif     ElseIf
 	intval     int
 	strlist    []string
+	items      ItemList
 }
 
 %token <str> IDENT STRING NUMBER ASSIGN
@@ -121,7 +128,7 @@ func (q *QueueStatement) statement() {}
 // -- so the grammar takes the result rather than the punctuation. The same
 // goes for the item file after `from`, which arrives as a STRING holding the
 // whole remainder of the line.
-%token <strlist> ITEMS
+%token <items> ITEMS
 %token COLON LPAREN RPAREN LBRACK RBRACK COMMA PLUS MINUS
 %token EOF ILLEGAL COMMENT
 
@@ -131,7 +138,8 @@ func (q *QueueStatement) statement() {}
 %type <elseif> elif_clause
 %type <str> condition include_type identifier path_or_command
 %type <intval> queue_count
-%type <strlist> var_list item_list
+%type <strlist> var_list
+%type <items> item_list
 
 %%
 
@@ -421,7 +429,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    0, // Determined by item count
 			VarNames: []string{"Item"},
-			Items:    $3,
+			Items:    $3.Values,
+			ItemsText:   $3.Text,
+			ItemsInline: $3.Inline,
 			ItemsFrom: true,
 		}
 	}
@@ -431,7 +441,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    0, // Determined by item count
 			VarNames: $2,
-			Items:    $4,
+			Items:    $4.Values,
+			ItemsText:   $4.Text,
+			ItemsInline: $4.Inline,
 			ItemsFrom: true,
 		}
 	}
@@ -441,7 +453,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    $2,
 			VarNames: []string{"Item"},
-			Items:    $4,
+			Items:    $4.Values,
+			ItemsText:   $4.Text,
+			ItemsInline: $4.Inline,
 			ItemsFrom: true,
 		}
 	}
@@ -451,7 +465,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    $2,
 			VarNames: $3,
-			Items:    $5,
+			Items:    $5.Values,
+			ItemsText:   $5.Text,
+			ItemsInline: $5.Inline,
 			ItemsFrom: true,
 		}
 	}
@@ -498,7 +514,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    0, // Determined by item count
 			VarNames: []string{"Item"},
-			Items:    $3,
+			Items:    $3.Values,
+			ItemsText:   $3.Text,
+			ItemsInline: $3.Inline,
 		}
 	}
 	| QUEUE queue_count IN item_list
@@ -507,7 +525,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    $2,
 			VarNames: []string{"Item"},
-			Items:    $4,
+			Items:    $4.Values,
+			ItemsText:   $4.Text,
+			ItemsInline: $4.Inline,
 		}
 	}
 	| QUEUE FROM IDENT
@@ -552,7 +572,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    0, // Determined by item count
 			VarNames: $2,
-			Items:    $4,
+			Items:    $4.Values,
+			ItemsText:   $4.Text,
+			ItemsInline: $4.Inline,
 		}
 	}
 	| QUEUE queue_count var_list IN item_list
@@ -561,7 +583,9 @@ queue_statement:
 		$$ = &QueueStatement{
 			Count:    $2,
 			VarNames: $3,
-			Items:    $5,
+			Items:    $5.Values,
+			ItemsText:   $5.Text,
+			ItemsInline: $5.Inline,
 		}
 	}
 	| QUEUE MATCHING IDENT
@@ -668,7 +692,7 @@ func (p *parser) Lex(lval *yySymType) int {
 	case IDENT, STRING, NUMBER, ASSIGN:
 		lval.str = tok.Lit
 	case ITEMS:
-		lval.strlist = tok.Items
+		lval.items = ItemList{Values: tok.Items, Text: tok.ItemsText, Inline: tok.ItemsInline}
 	}
 
 	return int(tok.Token)
