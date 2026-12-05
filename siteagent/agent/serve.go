@@ -225,6 +225,9 @@ type supervisor struct {
 
 	updateMu  sync.Mutex
 	updatedTo string
+	// drain is closed to have the runners finish for a restart.
+	drain     chan struct{}
+	drainOnce sync.Once
 }
 
 // serverRunner is one server's runner, or the record of why it is not
@@ -288,6 +291,7 @@ func newSupervisor(cfg Config, opts ServeOptions) (*supervisor, error) {
 		opts:    opts,
 		log:     cfg.Logger,
 		exits:   make(chan runnerExit),
+		drain:   make(chan struct{}),
 		runners: map[string]*serverRunner{},
 	}
 	if cfg.StateDir != "" {
@@ -369,8 +373,9 @@ func (s *supervisor) run(ctx context.Context) error {
 		case ex := <-s.exits:
 			var re *RestartError
 			if s.exited(ex) && errors.As(ex.err, &re) && restart == nil {
+				// The others finish their job tasks, then stop.
 				restart = re
-				s.stopAll()
+				s.drainOnce.Do(func() { close(s.drain) })
 			}
 		case <-tick.C:
 			if restart == nil && ctx.Err() == nil {
@@ -504,6 +509,7 @@ func (s *supervisor) startLocked(ctx context.Context, r *serverRunner) {
 	}
 	cfg.Logger = s.log.With("server", r.server)
 	cfg.updater = s.update
+	cfg.drain = s.drain
 	server := r.server
 	cfg.onState = func(state string, err error) { s.setState(server, state, err) }
 	cfg.onToken = func(token string) { s.setToken(server, token) }

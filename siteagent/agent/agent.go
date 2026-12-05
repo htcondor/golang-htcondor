@@ -102,6 +102,11 @@ type Config struct {
 	probes  *probeShare
 	cache   *Cache
 	squeue  *queueShare
+	// drain, closed, has the runner stop claiming, finish the job
+	// tasks under way (up to drainWait) and return: the process is
+	// about to restart.
+	drain     <-chan struct{}
+	drainWait time.Duration
 	// noSession ends Enroll once the credentials are saved, for the
 	// agent already running to open the session; so does agentRunning
 	// reporting, then, that one has started meanwhile.

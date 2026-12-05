@@ -580,3 +580,79 @@ func TestLegacyJobsServerPrefersOnly(t *testing.T) {
 		t.Fatalf("owner after the record %q", got)
 	}
 }
+
+// A restart for a self-update waits for the other runners' job tasks
+// under way: a submit in sbatch when the update lands finishes, and
+// its result reaches its server, before the agent restarts.
+func TestServeRestartFinishesTasks(t *testing.T) {
+	u := newUpdateFixture(t) // requires 99.0.0
+	f := newServeFixture(t)
+	lim := noLimits()
+	lim.CommandTimeout = time.Minute
+	f.cfg.Limiter = newLimiter(lim)
+	f.cfg.Executable, f.cfg.updatePlatform = u.cfg.Executable, u.cfg.updatePlatform
+	started, release := make(chan struct{}), make(chan struct{})
+	f.cfg.SlurmRunner = &scriptRunner{answerCtx: func(ctx context.Context, name string, _ []string) (string, string, error) {
+		if name != "sbatch" {
+			return "", "", nil
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		}
+		return "4242\n", "", nil
+	}}
+	fb := newFakeServer(t)
+	desc := siteagent.JobDescription{Wrapper: "#!/bin/sh\ntrue\n", Batch: siteagent.BatchDirectives{WalltimeMinutes: 5}}
+	task := submitTask(t, "job-key-0001", 1, desc)
+	fb.get(func() {
+		fb.jobTasks = []siteagent.Task{task}
+		fb.taskGiven = true
+	})
+	f.enroll(fb, "rt-b")
+	f.serve(ServeOptions{})
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("no sbatch\nlog:\n%s", f.logs.String())
+	}
+
+	// The server that requires an update is enrolled now.
+	u.fs.get(func() {
+		u.fs.manifest = siteagent.Manifest{Builds: []siteagent.Build{buildEntry("linux-amd64", "99.0.0", []byte("the new build"))}}
+		u.fs.build = []byte("the new build")
+	})
+	a, _ := NormalizeServer(u.fs.srv.URL)
+	if err := f.cfg.Store.Save(a, CredEntry{RefreshToken: "rt-0"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the update", f.logs, f.done, func() bool {
+		got, _ := os.ReadFile(u.bin)
+		return string(got) == "the new build"
+	})
+	eventually(t, "the drain", f.logs, f.done, func() bool {
+		return strings.Contains(f.logs.String(), "finishing the job tasks under way")
+	})
+	select {
+	case err := <-f.done:
+		t.Fatalf("restarted with a submit under way: %v", err)
+	default:
+	}
+
+	close(release)
+	if id := batchID(t, waitResult(t, fb, f, "t-job-key-0001").result); id != "4242" {
+		t.Fatalf("batch id %q", id)
+	}
+	select {
+	case err := <-f.done:
+		f.done <- err
+		var re *RestartError
+		if !errors.As(err, &re) {
+			t.Fatalf("Serve = %v, want a restart", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("no restart after the submit finished\nlog:\n%s", f.logs.String())
+	}
+}
