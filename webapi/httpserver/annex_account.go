@@ -567,6 +567,18 @@ func (h *Handler) submitAccountLookup(w http.ResponseWriter, r *http.Request, c 
 	})
 }
 
+// launchTapisOverrides is a launch's $SCRATCH and Tapis system
+// overrides, which only a TACC cluster takes.
+func launchTapisOverrides(v AnnexCluster, req AnnexLaunchRequest) (string, string, *annexError) {
+	if v.Kind == annex.KindTapis {
+		return tapisOverrides(req.Scratch, req.TapisSystem, v.Tapis.System)
+	}
+	if strings.TrimSpace(req.Scratch) != "" || strings.TrimSpace(req.TapisSystem) != "" {
+		return "", "", annexRefusal(http.StatusBadRequest, "A $SCRATCH directory and a Tapis system are for TACC's clusters only")
+	}
+	return "", "", nil
+}
+
 // tapisOverrides checks a request's $SCRATCH and Tapis system: the
 // $SCRATCH to give (empty for none) and the system to copy (from when
 // none is named).

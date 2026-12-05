@@ -923,14 +923,8 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	} else {
 		l.GPUs = req.GPUs
 	}
-	if v.Kind == annex.KindTapis {
-		var refusal *annexError
-		l.TapisSetupRoot, l.TapisFrom, refusal = tapisOverrides(req.Scratch, req.TapisSystem, v.Tapis.System)
-		if refusal != nil {
-			return nil, refusal
-		}
-	} else if strings.TrimSpace(req.Scratch) != "" || strings.TrimSpace(req.TapisSystem) != "" {
-		return nil, annexRefusal(http.StatusBadRequest, "A $SCRATCH directory and a Tapis system are for TACC's clusters only")
+	if l.TapisSetupRoot, l.TapisFrom, refusal = launchTapisOverrides(v, req); refusal != nil {
+		return nil, refusal
 	}
 	if v.Kind == annex.KindAgent {
 		if l.GPUs > 0 && nodeFor(t.nodes[q.Name], cores, l.GPUs) == nil {

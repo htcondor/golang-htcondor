@@ -165,9 +165,9 @@ func TestParseAccountIsBounded(t *testing.T) {
 	if len(slurm.SlurmAccounts) != AccountMax {
 		t.Errorf("%d Slurm accounts kept, want %d", len(slurm.SlurmAccounts), AccountMax)
 	}
-	start := uintptr(unsafe.Pointer(unsafe.StringData(text)))
+	start := uintptr(unsafe.Pointer(unsafe.StringData(text))) //nolint:gosec // checks the kept strings do not alias text
 	inText := func(s string) bool {
-		p := uintptr(unsafe.Pointer(unsafe.StringData(s)))
+		p := uintptr(unsafe.Pointer(unsafe.StringData(s))) //nolint:gosec // as above
 		return p >= start && p < start+uintptr(len(text))
 	}
 	a := got.Allocations[0]

@@ -31,15 +31,18 @@ import (
 const taccinfoOutput = "scratch=/scratch/01234/alice\n" +
 	"allocation=TG-ABC123456|1234.5|2027-06-30\nallocation=CDA24001|0|2026-12-31\n"
 
-// finishLookup marks a lookup job finished at completed with out as its
-// output.
-func (f *annexFixture) finishLookup(t *testing.T, jobID string, completed int64, out string) {
+// lookupCompleted is when finishLookup's jobs finished.
+const lookupCompleted = 1_790_000_000
+
+// finishLookup marks a lookup job finished at lookupCompleted with out
+// as its output.
+func (f *annexFixture) finishLookup(t *testing.T, jobID string, out string) {
 	t.Helper()
 	var cluster, proc int
 	if _, err := fmt.Sscanf(jobID, "%d.%d", &cluster, &proc); err != nil {
 		t.Fatal(err)
 	}
-	for name, v := range map[string]string{"JobStatus": "4", "CompletionDate": fmt.Sprint(completed)} {
+	for name, v := range map[string]string{"JobStatus": "4", "CompletionDate": fmt.Sprint(lookupCompleted)} {
 		if err := f.schedd.SetJobAttr(cluster, proc, name, v); err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +130,7 @@ func TestAnnexAccountLookup(t *testing.T) { //nolint:gocyclo // one lookup, ever
 		t.Errorf("vista has stampede3's lookup: %+v", c.Tapis.AccountLookup)
 	}
 
-	f.finishLookup(t, lookup.JobID, 1_790_000_000, taccinfoOutput)
+	f.finishLookup(t, lookup.JobID, taccinfoOutput)
 	c := f.tapisCluster(t, alice, "tapis:stampede3")
 	if !slices.Equal(c.Accounts, []string{"TG-ABC123456", "CDA24001"}) || c.DefaultAccount != "" ||
 		len(c.Allocations) != 2 || c.Allocations[0].SUs != "1234.5" || c.Allocations[0].Expires != "2027-06-30" ||
@@ -183,7 +186,7 @@ func TestAnnexAccountLookupReplacesOnlyWhatFailed(t *testing.T) {
 		return decodeAs[AnnexAccountLookup](t, raw)
 	}
 	first := submit()
-	f.finishLookup(t, first.JobID, 1_790_000_000, "scratch=/scratch/1/alice\nallocation=TG-ONE000001|10|2027-01-01\n")
+	f.finishLookup(t, first.JobID, "scratch=/scratch/1/alice\nallocation=TG-ONE000001|10|2027-01-01\n")
 	second := submit()
 	if acted := f.schedd.ActedOn(); len(acted) != 0 {
 		t.Errorf("a new lookup removed %v", acted)
@@ -343,8 +346,8 @@ func TestAnnexAccountLookupOutputIsBounded(t *testing.T) {
 		fmt.Fprintf(&taccinfo, "allocation=A%d|1|1\n", i)
 		fmt.Fprintf(&slurm, "allocation=account-with-a-long-name-%d||\n", i)
 	}
-	f.finishLookup(t, f.submitLookup(t, alice, "tapis:stampede3").JobID, 1_790_000_000, taccinfo.String())
-	f.finishLookup(t, f.submitLookup(t, alice, "tapis:vista").JobID, 1_790_000_000, slurm.String())
+	f.finishLookup(t, f.submitLookup(t, alice, "tapis:stampede3").JobID, taccinfo.String())
+	f.finishLookup(t, f.submitLookup(t, alice, "tapis:vista").JobID, slurm.String())
 	if c := f.tapisCluster(t, alice, "tapis:stampede3"); len(c.Allocations) != annex.AccountMax || len(c.Accounts) != annex.AccountMax {
 		t.Errorf("%d allocations and %d accounts listed", len(c.Allocations), len(c.Accounts))
 	}
