@@ -166,6 +166,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 		slurmRunner = ExecRunner{MaxOutput: maxSlurmOutput, SlurmBinDir: cfg.SlurmBinDir}
 	}
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
+	r.jobs.useBatchSystem(r.platformReport.BatchSystem)
 	cacheDir := cfg.CacheDir
 	if cacheDir == "" {
 		if cacheDir, err = CacheDir(); err != nil {

@@ -107,13 +107,17 @@ func (r ExecRunner) Run(ctx context.Context, path string, args ...string) ([]byt
 
 // commandEnv is the environment command name runs with: environ less
 // the variables that would change what the agent reads from a Slurm
-// command, or what sbatch submits.
+// command, or what sbatch submits, and less the _CONDOR_ overrides for
+// an HTCondor command (dropForCondor).
 func commandEnv(name string, environ []string) []string {
-	if !slurmCommands[name] {
+	if !slurmCommands[name] && !condorCommands[name] {
 		return environ
 	}
 	drop := dropForQuery
-	if name == "sbatch" {
+	switch {
+	case condorCommands[name]:
+		drop = dropForCondor
+	case name == "sbatch":
 		drop = dropForSbatch
 	}
 	out := make([]string, 0, len(environ))
@@ -210,6 +214,9 @@ type Prober struct {
 	UserName func() string
 	// Version is the agent's version, for the report's platform.
 	Version string
+	// BatchSystem, when set, is the batch system jobs go to, whatever
+	// else is found (--batch-system).
+	BatchSystem string
 }
 
 // NewProber returns a prober for the real host.
@@ -307,6 +314,7 @@ var probeDefs = []probeDef{
 	{"batch.slurm.accounts", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmAccounts},
 	{"batch.slurm.arch", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmArch},
 	{"batch.pbs", defaultProbeTimeout, probePBS},
+	{"batch.htcondor", 2*SlurmCommandTimeout + 5*time.Second, probeHTCondor},
 }
 
 // ProbeNames lists the probes, sorted.
@@ -723,6 +731,10 @@ func (p *Prober) DetectBatch(ctx context.Context) *BatchDetection {
 			d.Detected = name
 			break
 		}
+	}
+	if p.BatchSystem != "" && p.BatchSystem != d.Detected {
+		d.Detected = p.BatchSystem
+		d.Note = strings.TrimPrefix(d.Note+"; ", "; ") + "the batch system was chosen with --batch-system"
 	}
 	return d
 }

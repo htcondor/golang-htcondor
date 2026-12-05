@@ -189,8 +189,11 @@ type OutputSpec struct {
 // BatchDirectives are what the job asks of the batch system. Zero
 // values are left to the batch system's defaults.
 type BatchDirectives struct {
-	Queue   string `json:"queue,omitempty"`   // Slurm partition
-	Project string `json:"project,omitempty"` // Slurm account
+	// Queue is a Slurm partition; on HTCondor, the CPU architecture
+	// to run on (x86_64), or "default".
+	Queue string `json:"queue,omitempty"`
+	// Project is a Slurm account; HTCondor has none.
+	Project string `json:"project,omitempty"`
 	Nodes   int    `json:"nodes,omitempty"`
 	// CPUsPerNode is the cores the job uses on each node, as one task;
 	// NTasks asks for that many tasks instead. Give one or neither.
@@ -209,6 +212,11 @@ type BatchDirectives struct {
 	// a separate argument (batch_extra_submit_args).
 	ExtraArgs []string `json:"extra_args,omitempty"`
 	JobName   string   `json:"job_name,omitempty"`
+	// SubmitLines are added to the submit description of a job on a
+	// cluster that runs HTCondor, each "name = value"
+	// (batch_extra_submit_args there; see ParseSubmitLine). Give these
+	// or ExtraArgs, not both.
+	SubmitLines []string `json:"submit_lines,omitempty"`
 }
 
 // ValidJobPath checks a file name in a job's directory: relative, no
@@ -339,7 +347,10 @@ func (b *BatchDirectives) Validate() error {
 			return err
 		}
 	}
-	return nil
+	if len(b.ExtraArgs) > 0 && len(b.SubmitLines) > 0 {
+		return errors.New("give extra arguments or extra submit lines, not both")
+	}
+	return CheckSubmitLines(b.SubmitLines)
 }
 
 // refusedOption is an sbatch option the agent does not pass on, and

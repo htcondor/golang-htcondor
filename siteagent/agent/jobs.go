@@ -66,6 +66,9 @@ type tracked struct {
 	holdReason string
 	node       string
 	maxRSS     int64
+	// holdCode and holdSubCode are the hold's HTCondor codes, where the
+	// batch system gives them (an HTCondor pool).
+	holdCode, holdSubCode int
 	// leftAt is when squeue stopped showing the job; misses counts the
 	// sacct calls that had no record of it. queueEnd is the end state
 	// squeue showed before the job left (COMPLETED, TIMEOUT, ...), which
@@ -93,6 +96,7 @@ func (t *tracked) update() siteagent.AgentJobUpdate {
 	case siteagent.BatchHeld:
 		u.Ad.JobStatus = siteagent.StatusHeld
 		u.Ad.HoldReason = t.holdReason
+		u.Ad.HoldReasonCode, u.Ad.HoldReasonSubCode = t.holdCode, t.holdSubCode
 	default:
 		u.State = siteagent.BatchQueued
 		u.Ad.JobStatus = siteagent.StatusIdle
@@ -119,8 +123,11 @@ type jobManager struct {
 	cl        *siteagent.Client
 	sessionID string
 	slurm     *Slurm
-	dirs      jobDirs
-	limiter   *Limiter
+	// batch is the batch system jobs go to: Slurm (slurm) unless
+	// useBatchSystem says otherwise.
+	batch   batchBackend
+	dirs    jobDirs
+	limiter *Limiter
 	// cache keeps inputs for the next job that has them; nil keeps
 	// none. urls fetches URL inputs; nil refuses them.
 	cache *Cache
@@ -171,7 +178,7 @@ func (m *jobManager) nextSession() <-chan struct{} {
 
 func newJobManager(log *slog.Logger, cl *siteagent.Client, sessionID string, runner Runner, limiter *Limiter,
 	base string, memoryUnrecorded func(string) bool) *jobManager {
-	return &jobManager{
+	m := &jobManager{
 		log:              log,
 		cl:               cl,
 		sessionID:        sessionID,
@@ -185,6 +192,8 @@ func newJobManager(log *slog.Logger, cl *siteagent.Client, sessionID string, run
 		sessionUp:        make(chan struct{}),
 		sessionLapseWait: sessionLapseWait,
 	}
+	m.useBatchSystem(siteagent.BatchSystemSlurm)
+	return m
 }
 
 func (m *jobManager) poke() {
@@ -302,7 +311,7 @@ func (m *jobManager) adopt(j siteagent.AgentJob) bool {
 			_ = root.Close()
 		}
 	}
-	if !batchIDPattern.MatchString(t.batchID) {
+	if !m.batch.validID(t.batchID) {
 		return false
 	}
 	m.track(t)
@@ -424,22 +433,21 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		return failed("writing the job's wrapper: %v", err)
 	}
 	if err := m.limiter.WaitUnpaused(ctx); err != nil {
-		return failed("Slurm was paused, and the submit's time ran out waiting: %v", err)
+		return failed("%s was paused, and the submit's time ran out waiting: %v", m.batch.name(), err)
 	}
-	opts := submitOptions{memoryUnrecorded: m.memoryUnrecorded != nil && m.memoryUnrecorded(d.Batch.Queue)}
-	if d.Batch.GPUs > 0 {
-		opts.gresGPUs = m.slurm.gresGPUs(ctx)
+	sub, err := m.batch.prepare(ctx, root, m.dirs.path(p.Key), p.Key, d)
+	if err != nil {
+		return failed("%v", err)
 	}
-	args := submitArgs(m.dirs.path(p.Key), p.Key, d.Batch, opts)
 	if err := writeRecord(root, jobRecord{Key: p.Key, Generation: p.Generation, Inputs: inputs, Outputs: d.Outputs,
 		WalltimeMinutes: d.Batch.WalltimeMinutes, MemoryMB: d.Batch.MemoryMB,
-		SubmitCommand: append([]string{"sbatch"}, args...)}); err != nil {
+		SubmitCommand: sub.command}); err != nil {
 		return failed("writing the job's record: %v", err)
 	}
-	for _, stale := range []string{siteagent.ExitStatusName, slurmOutName, slurmErrName} {
+	for _, stale := range sub.stale {
 		_ = root.Remove(stale)
 	}
-	id, err := m.slurm.Submit(ctx, args)
+	id, err := m.batch.submit(ctx, sub)
 	if err != nil {
 		m.log.Warn("submit failed", "job", p.Key, "error", err)
 		return failed("%v", err)
@@ -569,7 +577,7 @@ func (m *jobManager) control(ctx context.Context, t siteagent.Task, op string) s
 		}
 		return failed("the job has no batch job to %s", op)
 	}
-	if err := m.slurm.Control(ctx, op, id); err != nil {
+	if err := m.batch.control(ctx, op, id); err != nil {
 		return failed("%v", err)
 	}
 	m.log.Info("batch job "+op+" done", "job", p.Key, "batch_job_id", id)
@@ -715,9 +723,10 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 	for _, t := range active {
 		ids = append(ids, t.batchID)
 	}
-	q, err := m.slurm.Queue(ctx, ids)
+	q, err := m.batch.queue(ctx, ids)
 	if err != nil {
-		m.log.Warn("squeue failed; the jobs' status waits for the next cycle", "error", err)
+		m.log.Warn("the queue query failed; the jobs' status waits for the next cycle", "batch_system", m.batch.name(),
+			"error", err)
 		return
 	}
 	now := time.Now()
@@ -727,9 +736,12 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 		e, in := q[t.batchID]
 		st, why := "", ""
 		if in {
-			st, why = queueState(e)
+			st, why = m.batch.queueState(e)
 			if st == "" {
 				t.queueEnd = firstWord(e.State)
+			}
+			if e.RSS > t.maxRSS {
+				t.maxRSS = e.RSS
 			}
 		}
 		if st == "" {
@@ -740,6 +752,7 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 			continue
 		}
 		t.leftAt, t.state, t.holdReason, t.node = time.Time{}, st, why, e.Nodes
+		t.holdCode, t.holdSubCode = e.HoldCode, e.HoldSubCode
 		if st == siteagent.BatchRunning {
 			running = append(running, t)
 		}
@@ -769,9 +782,10 @@ func (m *jobManager) queueCycle(ctx context.Context, active []*tracked, lim Limi
 			for _, t := range running {
 				ids = append(ids, t.batchID)
 			}
-			usage, err := m.slurm.Usage(ctx, ids)
+			usage, err := m.batch.usage(ctx, ids)
 			if err != nil {
-				m.log.Info("sstat failed; running jobs' memory waits for the next try", "error", err)
+				m.log.Info("the memory query failed; running jobs' memory waits for the next try",
+					"batch_system", m.batch.name(), "error", err)
 			}
 			m.mu.Lock()
 			for _, t := range running {
@@ -790,7 +804,7 @@ func (m *jobManager) accountCycle(ctx context.Context, left []*tracked) {
 	for _, t := range left {
 		ids = append(ids, t.batchID)
 	}
-	acct, err := m.slurm.Accounting(ctx, ids)
+	acct, err := m.batch.accounting(ctx, ids)
 	if errors.Is(err, errNoAccounting) {
 		if !m.noAccounting.Swap(true) {
 			m.log.Info("this Slurm keeps no accounting; jobs that leave the queue are judged by squeue and their directories",
@@ -800,12 +814,13 @@ func (m *jobManager) accountCycle(ctx context.Context, left []*tracked) {
 		return
 	}
 	if err != nil {
-		m.log.Warn("sacct failed; finished jobs wait for the next try", "error", err)
+		m.log.Warn("the accounting query failed; finished jobs wait for the next try", "batch_system", m.batch.name(),
+			"error", err)
 		return
 	}
 	for _, t := range left {
 		a, ok := acct[t.batchID]
-		if ok && !endedState(a.State) {
+		if ok && !m.batch.endedState(a.State) {
 			continue // sacct has not caught up with squeue
 		}
 		m.mu.Lock()
@@ -852,7 +867,7 @@ func (m *jobManager) decide(t *tracked, rec *Accounting) {
 		slurmState = rec.State
 	}
 	m.log.Info("batch job ended", "job", t.key, "batch_job_id", t.batchID, "state", u.State,
-		"slurm_state", slurmState, "hold_reason", u.Ad.HoldReason)
+		"batch_state", slurmState, "hold_reason", u.Ad.HoldReason)
 }
 
 // endedState reports whether sacct's state is a batch job's end.
@@ -872,7 +887,7 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 		defer func() { _ = root.Close() }()
 		f.ExitStatus = readExitStatus(root)
 	}
-	state, ad := classifyEnd(f)
+	state, ad := m.batch.classifyEnd(f)
 	ad.BatchJobID = t.batchID
 	u := siteagent.AgentJobUpdate{Key: t.key, Generation: t.generation, State: state, Ad: ad}
 	if state != siteagent.BatchFinished {

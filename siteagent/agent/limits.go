@@ -143,7 +143,7 @@ var slurmCommands = map[string]bool{
 // commandTimeout is the limit on one run of the command named name,
 // or 0 when only the caller's deadline applies.
 func commandTimeout(name string) time.Duration {
-	if slurmCommands[filepath.Base(name)] {
+	if base := filepath.Base(name); slurmCommands[base] || condorCommands[base] {
 		return SlurmCommandTimeout
 	}
 	return 0

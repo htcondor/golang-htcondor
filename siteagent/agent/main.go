@@ -60,6 +60,8 @@ run, start and enroll take --cache-limit SIZE (2G, 500M) to keep the
 input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB, and
 --slurm-bin-dir DIR to run sbatch and the other Slurm commands from DIR
 instead of from PATH. keepalive takes both, for the agent it starts.
+They also take --batch-system slurm or htcondor, to send jobs there
+when the login node has both.
 
 After enroll, the other commands remember the server; --server picks
 another.
@@ -158,6 +160,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	}
 	prober := NewProber()
 	prober.Runner = ExecRunner{SlurmBinDir: fl.slurmBinDir}
+	prober.BatchSystem = fl.batchSystem
 	cfg := Config{
 		Server:      srv,
 		Store:       store,
@@ -211,6 +214,7 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 // cmdFlags are a command's flags.
 type cmdFlags struct {
 	server, cacheLimit, use, slurmBinDir string
+	batchSystem                          string
 	noStart, ifNotRunning, debug, remove bool
 	limitBytes                           int64
 }
@@ -225,6 +229,9 @@ func (fl cmdFlags) carried() []string {
 	if fl.slurmBinDir != "" {
 		args = append(args, "--slurm-bin-dir", fl.slurmBinDir)
 	}
+	if fl.batchSystem != "" {
+		args = append(args, "--batch-system", fl.batchSystem)
+	}
 	return args
 }
 
@@ -238,6 +245,7 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	cacheFlag := func() {
 		fs.StringVar(&fl.cacheLimit, "cache-limit", "", "the input cache's limit on disk, as 2G or 500M (default 2G)")
 		fs.StringVar(&fl.slurmBinDir, "slurm-bin-dir", "", "the directory to run sbatch and the other Slurm commands from (default: PATH)")
+		fs.StringVar(&fl.batchSystem, "batch-system", "", "the batch system to send jobs to: slurm or htcondor (default: the one found, Slurm first)")
 	}
 	switch cmd {
 	case "enroll":
@@ -281,6 +289,10 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	}
 	if fl.slurmBinDir != "" && !filepath.IsAbs(fl.slurmBinDir) {
 		_, _ = fmt.Fprintf(stderr, "%s %s: --slurm-bin-dir must be an absolute path, not %q\n", commandName, cmd, fl.slurmBinDir)
+		return fl, exitUsage, true
+	}
+	if fl.batchSystem != "" && fl.batchSystem != siteagent.BatchSystemSlurm && fl.batchSystem != siteagent.BatchSystemHTCondor {
+		_, _ = fmt.Fprintf(stderr, "%s %s: --batch-system is slurm or htcondor, not %q\n", commandName, cmd, fl.batchSystem)
 		return fl, exitUsage, true
 	}
 	if fl.use != "" && fl.use != tableCrontab && fl.use != tableScrontab {
