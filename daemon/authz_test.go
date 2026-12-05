@@ -41,6 +41,7 @@ type authzServer struct {
 	cache     *security.SessionCache
 	srv       *cedarserver.Server
 	az        *Authz
+	d         *Daemon
 	reconfigs atomic.Int32
 	records   chan slog.Record
 }
@@ -69,6 +70,7 @@ func startAuthzServer(t *testing.T, knobs map[string]string, holes []authz.HoleS
 	if err != nil {
 		t.Fatal(err)
 	}
+	as.d = d
 	as.srv = cedarserver.New(&security.SecurityConfig{
 		AuthMethods:    []security.AuthMethod{security.AuthFS},
 		Authentication: security.SecurityOptional,
