@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/PelicanPlatform/classad/classad"
 )
 
 // hugeQueue asks for four billion jobs. The number is the one the nightly
@@ -117,9 +119,20 @@ func TestSubmitEachIsLazy(t *testing.T) {
 
 // TestSubmitEachAgreesWithSubmit pins that the two produce the same ads, so
 // the streaming path is not a second implementation that can drift. Submit
-// is built on SubmitEach, and this is what says so.
+// is built on SubmitEach, and this is what says so. The two are separate
+// submissions, each reading the clock once, so QDate is compared only for
+// being there: it differs whenever they straddle a second.
 func TestSubmitEachAgreesWithSubmit(t *testing.T) {
 	const src = "executable = /bin/sleep\narguments = $(Process)\noutput = o.$(Process)\nqueue 4\n"
+
+	withoutQDate := func(what string, i int, ad *classad.ClassAd) string {
+		t.Helper()
+		if _, ok := ad.EvaluateAttrInt("QDate"); !ok {
+			t.Errorf("%s proc %d has no QDate", what, i)
+		}
+		ad.Delete("QDate")
+		return ad.String()
+	}
 
 	res, err := parseSubmit(t, src, nil).Submit(1)
 	if err != nil {
@@ -131,15 +144,15 @@ func TestSubmitEachAgreesWithSubmit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SubmitEach: %v", err)
 		}
-		streamed = append(streamed, ad.String())
+		streamed = append(streamed, withoutQDate("SubmitEach", len(streamed), ad))
 	}
 
 	if len(streamed) != len(res.ProcAds) {
 		t.Fatalf("SubmitEach gave %d ads, Submit gave %d", len(streamed), len(res.ProcAds))
 	}
 	for i, ad := range res.ProcAds {
-		if ad.String() != streamed[i] {
-			t.Errorf("proc %d differs:\n Submit: %s\n   Each: %s", i, ad.String(), streamed[i])
+		if got := withoutQDate("Submit", i, ad); got != streamed[i] {
+			t.Errorf("proc %d differs:\n Submit: %s\n   Each: %s", i, got, streamed[i])
 		}
 	}
 }
