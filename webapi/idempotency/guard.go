@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -199,6 +200,11 @@ func (g *Guard) lookup(ctx context.Context, key, constraint string) error {
 		hcons = historyFloor(constraint, g.now().Add(-w))
 	}
 	ads, err = g.look.History(ctx, hcons, attrs, 1)
+	if errors.Is(err, ErrNoHistorySource) && g.cfg.Mode == ModeAuto {
+		// No history to read here at all: AUTO is the queue check, as on
+		// an access point with no mirror configured.
+		return nil
+	}
 	if err != nil {
 		return &UnverifiableError{Key: key, Err: fmt.Errorf("reading the completed-job history: %w", err)}
 	}

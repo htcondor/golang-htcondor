@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"strings"
 	"sync"
@@ -639,6 +640,13 @@ func (l *Locator) pollOnce(ctx context.Context, onResult func(*Info, error)) {
 	}
 }
 
+// ErrNoMirrorHere is discovery's settled answer that no htcondordb mirrors
+// this access point: no mirror is named or addressed, none advertises from
+// this schedd's host (or none advertises at all), and no address file says
+// one runs here. It is not an outage, and a caller may treat this access
+// point as one without a mirror.
+var ErrNoMirrorHere = errors.New("no htcondordb mirrors this access point")
+
 func (l *Locator) discover(ctx context.Context) (*Info, error) {
 	info, err := l.discoverFromCollector(ctx)
 	if err == nil {
@@ -658,6 +666,11 @@ func (l *Locator) discover(ctx context.Context) (*Info, error) {
 	}
 	if l.collector == nil {
 		return nil, localErr
+	}
+	if errors.Is(err, ErrNoMirrorHere) && !errors.Is(localErr, fs.ErrNotExist) {
+		// An address file is here, so a database may run here and be
+		// unreachable for now: an outage, not an absence.
+		return nil, fmt.Errorf("%v (and locally: %w)", err, localErr) //nolint:errorlint // drops ErrNoMirrorHere on purpose
 	}
 	return nil, fmt.Errorf("%w (and locally: %w)", err, localErr)
 }
@@ -693,7 +706,7 @@ func (l *Locator) discoverFromCollector(ctx context.Context) (*Info, error) {
 		if l.opts.Name != "" {
 			return nil, fmt.Errorf("no htcondordb database named %q is advertising to the collector", l.opts.Name)
 		}
-		return nil, fmt.Errorf("no htcondordb database is advertising to the collector")
+		return nil, fmt.Errorf("no htcondordb database is advertising to the collector: %w", ErrNoMirrorHere)
 	}
 
 	if l.opts.Constraint != "" && l.opts.Name == "" && len(ads) > 1 {
@@ -773,8 +786,8 @@ func pickMirror(ads []*classad.ClassAd, scheddHost string, namePinned bool) (*In
 		return matched[0], nil
 	case 0:
 		return nil, fmt.Errorf("%d htcondordb database(s) are advertising and none runs on this schedd's host (%q); "+
-			"set HTTP_API_DBMIRROR_NAME (or _ADDRESS) to say which one mirrors this access point, because the others hold a different queue",
-			len(usable), scheddHost)
+			"set HTTP_API_DBMIRROR_NAME (or _ADDRESS) to say which one mirrors this access point, because the others hold a different queue: %w",
+			len(usable), scheddHost, ErrNoMirrorHere)
 	default:
 		return nil, fmt.Errorf("%d htcondordb databases are advertising on this schedd's host (%q); "+
 			"set HTTP_API_DBMIRROR_NAME to say which one mirrors this access point", len(matched), scheddHost)

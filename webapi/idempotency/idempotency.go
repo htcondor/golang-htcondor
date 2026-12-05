@@ -214,6 +214,13 @@ type Lookups interface {
 // ErrHistoryUnavailable marks a history lookup that could not be made.
 var ErrHistoryUnavailable = errors.New("no completed-job history is available")
 
+// ErrNoHistorySource marks a history lookup on an access point that has no
+// history source at all: a mirror routing is configured for, but none of
+// the advertised ones mirrors this access point. ModeAuto then checks the
+// queue alone, as it does where no mirror is configured; ModeFull still
+// fails closed. It wraps ErrHistoryUnavailable.
+var ErrNoHistorySource = fmt.Errorf("%w: this access point has no completed-job history", ErrHistoryUnavailable)
+
 // DuplicateError is the refusal this package exists for: the key is
 // already used. An HTTP surface answers it with 409 Conflict.
 type DuplicateError struct {

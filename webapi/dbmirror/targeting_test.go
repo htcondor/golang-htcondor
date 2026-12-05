@@ -1,6 +1,7 @@
 package dbmirror
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -221,5 +222,19 @@ func TestPickMirrorDeclinesAStrangersLoneMirror(t *testing.T) {
 	// split needs to know how to say so.
 	if !strings.Contains(err.Error(), "HTTP_API_DBMIRROR_NAME") {
 		t.Errorf("error does not point at the override: %v", err)
+	}
+}
+
+// No mirror on this schedd's host, none named: discovery's settled answer
+// that this access point has no mirror, which callers may act on.
+func TestPickMirrorSaysNoMirrorHere(t *testing.T) {
+	theirs := mirrorAd("db-theirs", "<10.0.0.3:9619>", true, 400)
+	if _, err := pickMirror([]*classad.ClassAd{theirs}, "10.0.0.2", false); !errors.Is(err, ErrNoMirrorHere) {
+		t.Errorf("no mirror on this host: %v, want ErrNoMirrorHere", err)
+	}
+	two := mirrorAd("db-two", "<10.0.0.2:9619>", true, 1)
+	twoMore := mirrorAd("db-two-more", "<10.0.0.2:9620>", true, 1)
+	if _, err := pickMirror([]*classad.ClassAd{two, twoMore}, "10.0.0.2", false); errors.Is(err, ErrNoMirrorHere) {
+		t.Errorf("two mirrors on this host is ambiguous, not absent: %v", err)
 	}
 }
