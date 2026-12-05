@@ -24,7 +24,7 @@ while read -r dir; do
     [ "${pkg%/}" = "./${dir#./}" ] || [ "$pkg" = "$dir" ] && found=yes && break
   done
   [ "$found" = no ] && missing+=("$dir")
-done < <(grep -rl '^//go:build integration' --include='*_test.go' --exclude-dir=webapi . | xargs -n1 dirname | sort -u)
+done < <(grep -rl '^//go:build integration' --include='*_test.go' --exclude-dir=webapi --exclude-dir=siteagent . | xargs -n1 dirname | sort -u)
 
 if [ ${#missing[@]} -gt 0 ]; then
   echo "These core-module packages have integration-tagged tests but are not in PACKAGES:" >&2
@@ -34,3 +34,21 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 GOWORK=off gotestsum -- -tags=integration -timeout=25m "${PACKAGES[@]}"
+
+# siteagent is its own module (replace ../ to this one), so its packages run
+# from there. Every siteagent package with integration-tagged tests is listed.
+SITEAGENT_PACKAGES=(./agent/)
+missing=()
+while read -r dir; do
+  found=no
+  for pkg in "${SITEAGENT_PACKAGES[@]}"; do
+    [ "${pkg%/}" = "./${dir#./}" ] && found=yes && break
+  done
+  [ "$found" = no ] && missing+=("$dir")
+done < <(cd siteagent && grep -rl '^//go:build integration' --include='*_test.go' . | xargs -n1 dirname | sort -u)
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "These siteagent packages have integration-tagged tests but are not in SITEAGENT_PACKAGES:" >&2
+  printf '  %s\n' "${missing[@]}" >&2
+  exit 1
+fi
+(cd siteagent && GOWORK=off gotestsum -- -tags=integration -timeout=10m "${SITEAGENT_PACKAGES[@]}")
