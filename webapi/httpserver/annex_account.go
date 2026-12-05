@@ -418,7 +418,7 @@ func (h *Handler) submitAccountLookup(w http.ResponseWriter, r *http.Request, c 
 		"job_cluster", clusterID)
 	at := now.UTC().Truncate(time.Second)
 	h.writeJSON(w, http.StatusCreated, AnnexAccountLookup{
-		JobID: jobIDOf(procAds[0]), Cluster: target.view.ID, JobStatus: 5, Running: true, SubmittedAt: &at,
+		JobID: jobIDOf(procAds[0]), Cluster: target.view.ID, JobStatus: 1, Running: true, SubmittedAt: &at,
 		Message: "Looking up your account on " + target.view.Title,
 	})
 }

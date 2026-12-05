@@ -214,7 +214,7 @@ export function annexLookupFixture(now: number): AnnexAccountLookup {
   return {
     job_id: '1260.0',
     cluster: 'tapis:vista',
-    job_status: 5,
+    job_status: 1,
     running: true,
     message: 'Looking up your account on Vista',
     submitted_at: iso(now),

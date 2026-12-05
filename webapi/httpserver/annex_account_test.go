@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
@@ -212,6 +213,34 @@ func TestAnnexAccountLookupReplacesOnlyWhatFailed(t *testing.T) {
 	}
 	if status, raw := f.do(t, alice, http.MethodDelete, annexPath+"/"+third.JobID, nil); status != http.StatusNoContent {
 		t.Errorf("removing a lookup: %d %s", status, raw)
+	}
+}
+
+// A lookup that has waited past annexAccountStale is replaced, not
+// answered.
+func TestAnnexAccountLookupReplacesAStaleOne(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	f.grantTACC(t, "alice")
+	alice := f.session(t, "alice", "users")
+	status, raw := f.do(t, alice, http.MethodPost, annexAccountPath, AnnexAccountRequest{Cluster: "tapis:stampede3"})
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, raw)
+	}
+	stale := decodeAs[AnnexAccountLookup](t, raw)
+	var cluster, proc int
+	_, _ = fmt.Sscanf(stale.JobID, "%d.%d", &cluster, &proc)
+	old := time.Now().Add(-annexAccountStale - time.Minute).Unix()
+	if err := f.schedd.SetJobAttr(cluster, proc, "QDate", fmt.Sprint(old)); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = f.do(t, alice, http.MethodPost, annexAccountPath, AnnexAccountRequest{Cluster: "tapis:stampede3"})
+	fresh := decodeAs[AnnexAccountLookup](t, raw)
+	if status != http.StatusCreated || fresh.Existing || fresh.JobID == stale.JobID {
+		t.Errorf("a lookup after a stale one: %d %s", status, raw)
+	}
+	if acted := f.schedd.ActedOn(); !slices.Equal(acted, []string{stale.JobID}) {
+		t.Errorf("removed %v, want %s", acted, stale.JobID)
 	}
 }
 
