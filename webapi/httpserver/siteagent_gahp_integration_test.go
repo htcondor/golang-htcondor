@@ -74,7 +74,7 @@ func TestSiteGAHPUnderTheGridmanager(t *testing.T) { //nolint:gocyclo // one sto
 	h := htcondor.SetupCondorHarnessWithConfig(t, fmt.Sprintf(`
 DAEMON_LIST = MASTER, COLLECTOR, SCHEDD
 SITE_GAHP = %s
-SITE_GAHP_SERVER_URL = %s
+SITE_GAHP_SERVERS = %s
 SITE_GAHP_STATE_DIR = %s
 SITE_GAHP_LOG = %s
 SITE_GAHP_LOG_LEVEL = debug
@@ -158,9 +158,11 @@ GRIDMANAGER_DEBUG = D_FULLDEBUG
 	writeFile("analyze.sh", "#!/bin/sh\necho \"hello with $1\"\ntr a-z A-Z < input.txt > result.txt\necho warned >&2\nexit 3\n", 0o755)
 	writeFile("slow.sh", "#!/bin/sh\nsleep 60\n", 0o755)
 	writeFile("input.txt", "some input\n", 0o644)
+	// One job names the server; the other gets the first listed.
 	writeFile("job.sub", `
 universe              = grid
 grid_resource         = batch site
++remote_SiteServer    = "`+serverURL+`"
 +remote_SiteCluster   = "anvil"
 +remote_RequestCpus   = 1
 executable            = analyze.sh
@@ -235,7 +237,7 @@ queue
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if !strings.HasPrefix(hist, "3 51200 51200 batch site ") || !strings.Contains(hist, " site/anvil/") {
+	if !strings.HasPrefix(hist, "3 51200 51200 batch site ") || !strings.Contains(hist, " site/"+strings.TrimPrefix(serverURL, "http://")+"/anvil/") {
 		t.Fatalf("history of %s: %q", job, hist)
 	}
 

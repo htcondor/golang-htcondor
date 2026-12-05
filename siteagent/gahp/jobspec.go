@@ -55,6 +55,9 @@ const devNull = "/dev/null"
 type Spec struct {
 	// Cluster is the site cluster the job runs on (SiteCluster).
 	Cluster string
+	// Server is the API server the job names (SiteServer), as written;
+	// empty for the GAHP's first.
+	Server string
 	// Iwd is the job's initial directory. Every input but the
 	// executable, and every output, is inside it.
 	Iwd string
@@ -129,6 +132,22 @@ func within(dir, p string) bool {
 // JobDirectory, home_bl_<pool>_<schedd>_<cluster>.<proc>_<qdate>.
 var jobDirectoryProc = regexp.MustCompile(`_([0-9]+)\.([0-9]+)_[0-9]+$`)
 
+// siteServer reads SiteServer: empty when the job has none; a string
+// when it has one.
+func siteServer(ad *classad.ClassAd) (string, error) {
+	_, inAd := ad.Lookup("SiteServer")
+	_, found := blah.JobAttr(ad, "SiteServer")
+	if !inAd && !found {
+		return "", nil
+	}
+	v, ok := blah.JobString(ad, "SiteServer")
+	if !ok {
+		return "", submitError("SiteServer is not a string: write +remote_SiteServer = \"<server URL>\", or leave it out " +
+			"for this access point's first site server")
+	}
+	return strings.TrimSpace(v), nil
+}
+
 // Parse reads a BLAH_JOB_SUBMIT ad. It does not read the input files;
 // Digest does.
 func Parse(ad *classad.ClassAd) (*Spec, error) { //nolint:gocyclo // one attribute after another
@@ -141,6 +160,11 @@ func Parse(ad *classad.ClassAd) (*Spec, error) { //nolint:gocyclo // one attribu
 	case !siteagent.ValidClusterName(s.Cluster):
 		return nil, submitError("SiteCluster %q is not a cluster name", s.Cluster)
 	}
+	server, err := siteServer(ad)
+	if err != nil {
+		return nil, err
+	}
+	s.Server = server
 	s.Iwd = str(ad, "Iwd")
 	if s.Iwd == "" || !filepath.IsAbs(s.Iwd) {
 		return nil, submitError("The submit ad needs an absolute Iwd, got %q", s.Iwd)

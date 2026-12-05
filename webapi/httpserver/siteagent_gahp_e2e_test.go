@@ -57,7 +57,7 @@ func (u *recordedUsage) all() []string {
 func (e *jobsE2E) newGAHP(t *testing.T, stateDir string, usage gahp.UsageSetter) *gahp.Backend {
 	t.Helper()
 	b, err := gahp.New(gahp.Config{
-		Client: e.gahp, StateDir: stateDir, Usage: usage,
+		Servers: []*siteagent.UserClient{e.gahp}, StateDir: stateDir, Usage: usage,
 		WantedWait: 5 * time.Second,
 		Logger:     slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
@@ -159,8 +159,8 @@ func TestSiteGAHPEndToEnd(t *testing.T) { //nolint:gocyclo // one story, step by
 		if err != nil {
 			t.Fatalf("submit: %v\nlog:\n%s", err, e.logs.String())
 		}
-		cluster, key, ok := siteagent.ParseJobID(id)
-		if !ok || cluster != "anvil" || strings.ContainsAny(id, " \t") {
+		server, cluster, key, ok := siteagent.ParseGridJobID(id)
+		if !ok || server != siteagent.ServerHost(e.gahp.BaseURL) || cluster != "anvil" || strings.ContainsAny(id, " \t") {
 			t.Fatalf("job id %q", id)
 		}
 		// The submit waited for the agent, which took the inputs from
@@ -227,7 +227,7 @@ func TestSiteGAHPEndToEnd(t *testing.T) { //nolint:gocyclo // one story, step by
 		if err := b.Cancel(ctx, id); err != nil {
 			t.Fatalf("cancel after the hold: %v", err)
 		}
-		_, key, _ := siteagent.ParseJobID(id)
+		_, _, key, _ := siteagent.ParseGridJobID(id)
 		e.waitFor(ctx, t, key, "cleaned", inState(siteagent.JobCleaned))
 		// Released, the same ad makes a new remote job.
 		again, err := b.Submit(ctx, gridmanagerSubmitAd(t, iwd, 1, `; BatchRuntime = 120`))
@@ -250,7 +250,7 @@ func TestSiteGAHPEndToEnd(t *testing.T) { //nolint:gocyclo // one story, step by
 			t.Fatalf("submit: %v", err)
 		}
 		e.pollStatus(ctx, t, b, id, "running", hasStatus(siteagent.StatusRunning))
-		_, key, _ := siteagent.ParseJobID(id)
+		_, _, key, _ := siteagent.ParseGridJobID(id)
 		v, _ := e.gahp.Job(ctx, "anvil", key)
 		if err := b.Cancel(ctx, id); err != nil {
 			t.Fatalf("cancel: %v", err)

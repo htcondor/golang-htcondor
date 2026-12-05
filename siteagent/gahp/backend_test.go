@@ -72,12 +72,16 @@ type testEnv struct {
 	usage *fakeUsage
 }
 
-func newTestBackend(t *testing.T, f *fakeServer, stateDir string) *testEnv {
+func newTestBackend(t *testing.T, f *fakeServer, stateDir string, more ...*fakeServer) *testEnv {
 	t.Helper()
 	logs := &logBuffer{}
 	usage := &fakeUsage{}
+	servers := []*siteagent.UserClient{f.client()}
+	for _, m := range more {
+		servers = append(servers, m.client())
+	}
 	b, err := New(Config{
-		Client: f.client(), StateDir: stateDir, Usage: usage, WantedWait: time.Second,
+		Servers: servers, StateDir: stateDir, Usage: usage, WantedWait: time.Second,
 		SubmitWait: time.Second, CancelWait: time.Second,
 		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
@@ -136,7 +140,7 @@ func TestSubmitIDAndRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "site/anvil/"+hash || strings.ContainsAny(id, " \t") {
+	if id != "site/"+f.host()+"/anvil/"+hash || strings.ContainsAny(id, " \t") {
 		t.Fatalf("id %q", id)
 	}
 
@@ -196,11 +200,14 @@ func TestWantedSendsOnlyTheManifest(t *testing.T) {
 	w.Cluster, w.Transfer = "bridges", "t-cluster"
 	bad["another cluster"] = w
 	for what, w := range bad {
-		if p, err := e.b.InputPath(w); err == nil {
+		if p, err := e.b.InputPath(f.host(), w); err == nil {
 			t.Errorf("%s: would send %s", what, p)
 		}
 	}
-	if p, err := e.b.InputPath(good); err != nil || p != filepath.Join(iwd, "data.csv") {
+	if p, err := e.b.InputPath("other.example.org", good); err == nil {
+		t.Errorf("another server's job: would send %s", p)
+	}
+	if p, err := e.b.InputPath(f.host(), good); err != nil || p != filepath.Join(iwd, "data.csv") {
 		t.Fatalf("the listed input: %q %v", p, err)
 	}
 
@@ -221,7 +228,7 @@ func TestWantedSendsOnlyTheManifest(t *testing.T) {
 	f.mu.Lock()
 	for job, inputs := range f.received {
 		for n := range inputs {
-			if job != id || n != 1 {
+			if job != f.sid(id) || n != 1 {
 				t.Errorf("input %d of %s was sent; only the listed one should be", n, job)
 			}
 		}
@@ -240,23 +247,23 @@ func TestWantedRefusesOutsideTheIwd(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret")
 	writeFile(t, outside, "secret", 0o600)
 	iwd := t.TempDir()
-	r := &jobRecord{Cluster: "anvil", Key: "tampered1", Iwd: iwd, Created: time.Now(), AwaitingInputs: true,
+	r := &jobRecord{Server: f.host(), Cluster: "anvil", Key: "tampered1", Iwd: iwd, Created: time.Now(), AwaitingInputs: true,
 		Inputs: []recordInput{{Name: "secret", Path: outside, Size: 6, SHA256: "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"}}}
 	e.b.mu.Lock()
 	e.b.records[r.id()] = r
 	e.b.mu.Unlock()
 	w := siteagent.WantedInput{Transfer: "t", Cluster: "anvil", Key: "tampered1", N: 0, Name: "secret", Size: 6, SHA256: r.Inputs[0].SHA256}
-	if p, err := e.b.InputPath(w); err == nil || !strings.Contains(err.Error(), "outside the job's directory") {
+	if p, err := e.b.InputPath(f.host(), w); err == nil || !strings.Contains(err.Error(), "outside the job's directory") {
 		t.Fatalf("sent %q (%v)", p, err)
 	}
 	r.Inputs[0].Path = filepath.Join(iwd, "..", filepath.Base(filepath.Dir(outside)), "secret")
-	if p, err := e.b.InputPath(w); err == nil {
+	if p, err := e.b.InputPath(f.host(), w); err == nil {
 		t.Fatalf("sent %q through ..", p)
 	}
 	// The executable may be anywhere.
 	r.Executable = outside
 	r.Inputs[0].Path = outside
-	if _, err := e.b.InputPath(w); err != nil {
+	if _, err := e.b.InputPath(f.host(), w); err != nil {
 		t.Fatalf("the executable: %v", err)
 	}
 }
@@ -346,9 +353,7 @@ func TestStatusAndOutputs(t *testing.T) {
 		t.Fatalf("after clean-up: %d", st)
 	}
 	// Once the server forgets it, the record answers.
-	f.mu.Lock()
-	delete(f.jobs, id)
-	f.mu.Unlock()
+	f.forget(id)
 	if st := jobStatus(statusOf(t, e.b, id)); st != 4 {
 		t.Fatalf("after the server forgot it: %d", st)
 	}
@@ -469,9 +474,7 @@ func TestRestartRecovery(t *testing.T) {
 	}
 	// A third, after the job ended, still answers from its record.
 	second.b.Close()
-	f.mu.Lock()
-	delete(f.jobs, id)
-	f.mu.Unlock()
+	f.forget(id)
 	third := newTestBackend(t, f, state)
 	if st := jobStatus(statusOf(t, third.b, id)); st != 4 {
 		t.Fatalf("third GAHP: %d", st)
@@ -507,7 +510,7 @@ func TestDigestCache(t *testing.T) {
 }
 
 func TestUnavailable(t *testing.T) {
-	b, err := New(Config{StateDir: t.TempDir(), Unavailable: errors.New("SITE_GAHP_SERVER_URL is not set")})
+	b, err := New(Config{StateDir: t.TempDir(), Unavailable: errors.New("SITE_GAHP_SERVERS is not set")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +519,11 @@ func TestUnavailable(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 	if _, err := b.Submit(context.Background(), gridmanagerAd(t, t.TempDir(), "")); err == nil ||
-		!strings.Contains(err.Error(), "SITE_GAHP_SERVER_URL is not set") {
+		!strings.Contains(err.Error(), "SITE_GAHP_SERVERS is not set") {
 		t.Fatalf("submit: %v", err)
+	}
+	if _, err := b.Status(context.Background(), "site/anvil/abcdefgh1"); err == nil ||
+		!strings.Contains(err.Error(), "SITE_GAHP_SERVERS is not set") {
+		t.Fatalf("status: %v", err)
 	}
 }
