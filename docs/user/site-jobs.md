@@ -7,8 +7,8 @@ order: 38
 # Running jobs on your own cluster
 
 Submitting HTCondor jobs from this access point to the Slurm of a cluster
-where you have a login, through a site agent. Part of the
-[User guide](index.md).
+where you have a login, or to the HTCondor pool of another access point,
+through a site agent. Part of the [User guide](index.md).
 
 You start a site agent on the cluster's login node once, and give the
 cluster a name. From then on, a job submitted here with
@@ -73,6 +73,36 @@ defaults for your account apply, including `SBATCH_*` variables set
 where the agent was started.
 
 A `PATH` in the job's `environment` comes before the node's `PATH`.
+
+### On an HTCondor access point
+
+When the login node is an HTCondor access point (the agent found
+`condor_submit`; `--batch-system htcondor` picks it over Slurm), each job
+becomes one vanilla job in that access point's own schedd:
+
+| Submit command | In the pool's job |
+|---|---|
+| `+remote_RequestCpus`, `request_memory`, `request_gpus` | `request_cpus`, `request_memory`, `request_gpus`. |
+| `+remote_GPUModel` | `require_gpus = regexp("<model>", DeviceName, "i")`. |
+| `batch_queue` | A CPU architecture (`x86_64`, `aarch64`): `requirements = TARGET.Arch == "<queue>"`. `default`, or none, is the login node's. |
+| `batch_runtime` | `allowed_execute_duration`: past it, the pool holds the job with code 47. |
+| `batch_extra_submit_args` | Extra submit lines, `name = value`, separated by line breaks or `\n`: `+ProjectName = "x"\naccounting_group = group_x`. A `requirements` line is added to the agent's own with `&&`. |
+| `batch_project`, `+remote_WholeNodes`, more than one node | Refused. |
+
+Not allowed in the extra lines: what the agent sets (`universe`,
+`executable`, `arguments`, `initialdir`, `input`, `output`, `error`,
+`batch_name`, `request_cpus`, `request_memory`, `request_gpus`,
+`require_gpus`, `allowed_execute_duration`, and `+` forms of their
+attributes), what would lose the job (`log`, `queue`, `hold`,
+`leave_in_queue`, `on_exit_remove`, `notification`), file transfer
+settings, `+SiteAgent*` attributes, `$` macros, `include` and other
+directives.
+
+The job runs in its directory on the login node's filesystem where the
+execute node shares it (the same `FileSystemDomain`). Elsewhere HTCondor
+copies the inputs and wrapper to the execute node and the new files
+back (`should_transfer_files = IF_NEEDED`). A job held by the pool is
+held here with the pool's reason and code.
 
 ### Files
 

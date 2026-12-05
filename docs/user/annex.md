@@ -21,7 +21,7 @@ Two kinds of cluster can take an annex:
 
 | Kind | Cluster | How the glidein gets there |
 |---|---|---|
-| `agent` | any Slurm cluster where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
+| `agent` | any Slurm cluster, or HTCondor access point, where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
 | `tapis` | TACC's Stampede3 and Vista | `grid_resource = batch tapis`, through TACC's Tapis with your TACC account |
 
 ## On the web
@@ -87,6 +87,13 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
   the compute nodes', as the agent finds them; it is absent when the
   partitions differ, and each queue then has its own `arch`. Until the
   agent reports them, it is the login node's.
+- On an HTCondor access point (`agent.batch_system` is `htcondor`), the
+  queues are the pool's CPU architectures (`x86_64`, `aarch64`), from
+  the slots the agent reports. Each slot shape is a kind of node in
+  `nodes`, and `max_cores` is the largest slot. `cores` is 8, or the
+  typical slot's when smaller: a shared pool rarely has a whole machine
+  free. The pool sets no time limit, so `max_hours` is the annex's own,
+  and there are no `accounts`.
 
 ## Launch
 
@@ -109,7 +116,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `nodes` | 1 | How many glideins, one node each, at most the queue's `max_nodes`. |
 | `hours` | 4 | How long each glidein runs, at most the queue's `max_hours`. |
 | `idle_minutes` | 10 | A glidein with no job for this long exits. At most 1440. |
-| `project` | your default account | The allocation charged (Slurm `--account`). On your own cluster it must be one of `accounts`. |
+| `project` | your default account | The allocation charged (Slurm `--account`). On your own cluster it must be one of `accounts`. Refused on an HTCondor pool; set `accounting_group` or `+ProjectName` in `batch_args` there. |
 | `annex_name` | `<cluster>-<you>` | The slots' `AnnexName`. |
 | `require_target` | false | Run only jobs that name this annex (below). |
 | `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
@@ -127,7 +134,7 @@ header works as it does for `POST /api/v1/jobs`: the same key again
 answers 409 rather than launching a second annex.
 
 A launch is refused, and nothing is submitted, when it is outside the
-queue's limits, when your cluster's agent has reported no partitions,
+queue's limits, when your cluster's agent has reported no partitions or slots,
 when your TACC account is not connected, or when this access point does
 not mint glidein tokens for you; the message says which, and names the
 setting an administrator would change.
@@ -140,7 +147,7 @@ customization has three parts, each optional:
 | Field | |
 |---|---|
 | `job_attributes` | ClassAd expressions by attribute name, set on each glidein job as `+Name = value`. At most 32, each value at most 1 KiB. |
-| `batch_args` | Extra `sbatch` options for each glidein's batch job, as `batch_extra_submit_args` takes them. Your own clusters only. At most 1 KiB. |
+| `batch_args` | Extra `sbatch` options for each glidein's batch job, as `batch_extra_submit_args` takes them. Your own clusters only. At most 1 KiB. On an HTCondor pool, extra submit lines for each glidein's job there instead, one `name = value` per line, such as `+ProjectName = "x"`; [Running jobs on your own cluster](site-jobs.md#on-an-htcondor-access-point) lists those refused. |
 | `execute_config` | HTCondor configuration for each glidein's execute point, read after the glidein's own, so it can override it. At most 16 KiB. |
 
 A customization is saved for the annex: its cluster and annex name. A
