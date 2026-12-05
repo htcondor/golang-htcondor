@@ -1771,6 +1771,16 @@ func (sf *SubmitFile) setFileTransfer(ad *classad.ClassAd) error {
 	if should != stfNo {
 		_ = ad.Set("WhenToTransferOutput", fileTransferOutputName(when))
 	}
+	// A job that may run on a shared filesystem publishes the submitter's
+	// FILESYSTEM_DOMAIN, which its Requirements compare with the
+	// machine's (SetTransferFiles). Only from the injected params: the
+	// built-in default is the host this library runs on, which for a
+	// program submitting on someone's behalf is not the submitter's.
+	if _, has := ad.Lookup("FileSystemDomain"); should != stfYes && !has && sf.params != nil {
+		if v, ok := sf.params.Get("FILESYSTEM_DOMAIN"); ok && strings.TrimSpace(v) != "" {
+			_ = ad.Set("FileSystemDomain", strings.TrimSpace(v))
+		}
+	}
 
 	sf.setCommonInputFiles(ad)
 

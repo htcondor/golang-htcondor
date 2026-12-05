@@ -101,6 +101,28 @@ type JobActionResults struct {
 
 	// The result ClassAd from the schedd (may contain per-job details)
 	ResultAd *classad.ClassAd
+
+	// Jobs is each job's result by its "cluster.proc" id, for an action
+	// that asked for them (ActOnJobsByID); nil otherwise.
+	Jobs map[string]ActionResult
+}
+
+// ActOnJobsByID does action (JA_HOLD_JOBS, JA_RELEASE_JOBS or
+// JA_REMOVE_JOBS) to the jobs of ids ("cluster.proc") and returns each
+// job's own result in Jobs, as condor_rm prints one line per job. reason
+// is the hold, release or remove reason, or empty. When the schedd acted
+// on none of them the error is a *JobActionRefusedError, whose Results
+// carry the same per-job answers.
+func (s *Schedd) ActOnJobsByID(ctx context.Context, action JobAction, ids []string, reason string) (*JobActionResults, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("ids cannot be empty")
+	}
+	reasonAttr := map[JobAction]string{JA_HOLD_JOBS: "HoldReason", JA_RELEASE_JOBS: "ReleaseReason",
+		JA_REMOVE_JOBS: "RemoveReason"}[action]
+	if reasonAttr == "" {
+		return nil, fmt.Errorf("ActOnJobsByID does not do job action %d", action)
+	}
+	return s.actOnJobs(ctx, action, "", ids, reason, reasonAttr, "", "", AR_LONG)
 }
 
 // RemoveJobs removes jobs matching the constraint
@@ -313,6 +335,41 @@ func parseJobActionResults(resultAd *classad.ClassAd) *JobActionResults {
 	results.PermissionDenied = count(int(AR_PERMISSION_DENIED))
 	results.LimitExceeded = count(int(AR_LIMIT_EXCEEDED))
 
+	// An AR_LONG answer names each job, job_<cluster>_<proc> = <result>,
+	// and publishes no totals (JobActionResults::publishResults): the
+	// counts are the jobs'.
+	if rt, ok := resultAd.EvaluateAttrInt("ActionResultType"); ok && ActionResultType(rt) == AR_LONG {
+		results.Jobs = map[string]ActionResult{}
+		for _, name := range resultAd.GetAttributes() {
+			id, ok := jobResultID(name)
+			if !ok {
+				continue
+			}
+			v, ok := resultAd.EvaluateAttrInt(name)
+			if !ok {
+				continue
+			}
+			r := ActionResult(v)
+			results.Jobs[id] = r
+			switch r {
+			case AR_ERROR:
+				results.Error++
+			case AR_SUCCESS:
+				results.Success++
+			case AR_NOT_FOUND:
+				results.NotFound++
+			case AR_BAD_STATUS:
+				results.BadStatus++
+			case AR_ALREADY_DONE:
+				results.AlreadyDone++
+			case AR_PERMISSION_DENIED:
+				results.PermissionDenied++
+			case AR_LIMIT_EXCEEDED:
+				results.LimitExceeded++
+			}
+		}
+	}
+
 	// The jobs the action was attempted on: every job has exactly one
 	// outcome. The reply also carries TotalJobAds, which an earlier version
 	// substituted here when it was larger -- but that is the number of jobs
@@ -378,4 +435,18 @@ func (e *JobActionRefusedError) Error() string {
 // Is makes errors.Is(err, ErrNoJobsMatched) true when nothing matched.
 func (e *JobActionRefusedError) Is(target error) bool {
 	return target == ErrNoJobsMatched && e.Results.Attempted() == 0
+}
+
+// jobResultID is the "cluster.proc" of an AR_LONG result attribute,
+// job_<cluster>_<proc>, in any case.
+func jobResultID(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.ToLower(name), "job_")
+	if !ok {
+		return "", false
+	}
+	c, p, ok := strings.Cut(rest, "_")
+	if !ok || c == "" || p == "" || strings.Trim(c+p, "0123456789") != "" {
+		return "", false
+	}
+	return c + "." + p, true
 }
