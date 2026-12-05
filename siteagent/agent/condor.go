@@ -64,6 +64,7 @@ const (
 // for each submit, so a submit whose answer was lost finds its job.
 const (
 	condorKeyAttr   = siteagent.SiteAgentAttrPrefix + "Key"
+	condorGenAttr   = siteagent.SiteAgentAttrPrefix + "Generation"
 	condorTokenAttr = siteagent.SiteAgentAttrPrefix + "SubmitId"
 )
 
@@ -202,12 +203,12 @@ func (h *HTCondor) run(ctx context.Context, pause bool, name string, args ...str
 
 // ---- submit ----------------------------------------------------------------
 
-func (h *HTCondor) prepare(_ context.Context, root *os.Root, dir, key string, d *siteagent.JobDescription) (*submission, error) {
+func (h *HTCondor) prepare(_ context.Context, root *os.Root, dir, key string, gen int, d *siteagent.JobDescription) (*submission, error) {
 	token := h.newToken()
 	if !condorTokenPattern.MatchString(token) {
 		return nil, errors.New("could not make a token for the submit")
 	}
-	text, err := condorSubmitDescription(dir, key, token, d)
+	text, err := condorSubmitDescription(dir, key, gen, token, d)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +216,7 @@ func (h *HTCondor) prepare(_ context.Context, root *os.Root, dir, key string, d 
 		return nil, fmt.Errorf("writing the job's submit description: %w", err)
 	}
 	args := []string{"-terse", dir + "/" + condorSubmitName}
-	return &submission{command: append([]string{"condor_submit"}, args...), args: args, key: key, token: token,
+	return &submission{command: append([]string{"condor_submit"}, args...), args: args, key: key, token: token, generation: gen,
 		stale: []string{siteagent.ExitStatusName, condorOutName, condorErrName, condorLogName}}, nil
 }
 
@@ -229,16 +230,16 @@ func (h *HTCondor) newToken() string {
 }
 
 // CondorSubmitDescription is the submit description the agent writes
-// for job key in dir on an HTCondor cluster, with token as its submit's
-// token.
-func CondorSubmitDescription(dir, key, token string, d *siteagent.JobDescription) (string, error) {
-	return condorSubmitDescription(dir, key, token, d)
+// for generation gen of job key in dir on an HTCondor cluster, with
+// token as its submit's token.
+func CondorSubmitDescription(dir, key string, gen int, token string, d *siteagent.JobDescription) (string, error) {
+	return condorSubmitDescription(dir, key, gen, token, d)
 }
 
 // condorSubmitDescription is the submit description of a job: the
 // wrapper as a vanilla job in dir, its resources and run time from the
 // directives, the marks that find it again, and the job's extra lines.
-func condorSubmitDescription(dir, key, token string, d *siteagent.JobDescription) (string, error) {
+func condorSubmitDescription(dir, key string, gen int, token string, d *siteagent.JobDescription) (string, error) {
 	b := d.Batch
 	switch {
 	case len(b.ExtraArgs) > 0:
@@ -342,6 +343,7 @@ func condorSubmitDescription(dir, key, token string, d *siteagent.JobDescription
 	lines = append(lines, extra...)
 	lines = append(lines,
 		"+"+condorKeyAttr+` = "`+key+`"`,
+		"+"+condorGenAttr+" = "+strconv.Itoa(gen),
 		"+"+condorTokenAttr+` = "`+token+`"`,
 		"queue 1", "")
 	return strings.Join(lines, "\n"), nil
@@ -480,24 +482,42 @@ func appendNew(s []string, v string) []string {
 	return append(s, v)
 }
 
-// submit runs condor_submit. When it succeeds without printing one id,
-// or times out or finds the schedd busy, the job may be in the queue
-// all the same: it is looked for by its key and this submit's token,
-// and a single match is taken as the one submitted.
+// submit runs condor_submit, unless a job of this generation is in the
+// queue already: a submit whose answer an agent before this one never
+// recorded. When condor_submit fails or finds the schedd busy but prints
+// a job's id all the same, that id is taken. When it succeeds without
+// printing one id, or times out or finds the schedd busy, the job may be
+// in the queue all the same: it is looked for by its key and this
+// submit's token, and a single match is taken as the one submitted.
 func (h *HTCondor) submit(ctx context.Context, s *submission) (string, error) {
 	release, err := h.Limiter.AcquireSubmit(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	out, _, err := h.run(ctx, true, "condor_submit", s.args...)
-	if err == nil {
-		id, perr := parseCondorSubmit(out)
-		if !errors.Is(perr, errNoCondorID) {
-			return id, perr
+	if s.generation > 0 {
+		ids, err := h.marked(ctx, true, fmt.Sprintf(`%s == "%s" && %s == %d && JobStatus != 3 && JobStatus != 4`,
+			condorKeyAttr, s.key, condorGenAttr, s.generation))
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("looking for an earlier submit of this job: %w", err)
+		case len(ids) == 1:
+			return ids[0], nil
+		case len(ids) > 1:
+			return "", fmt.Errorf("condor_q shows %d jobs of this submission already (%s); remove all but one, "+
+				"and release this job", len(ids), strings.Join(ids, ", "))
 		}
+	}
+	out, _, err := h.run(ctx, true, "condor_submit", s.args...)
+	id, perr := parseCondorSubmit(out)
+	switch {
+	case perr == nil:
+		return id, nil
+	case err == nil && !errors.Is(perr, errNoCondorID):
+		return "", perr
+	case err == nil:
 		err = perr
-	} else if !errors.Is(err, errCondorBusy) {
+	case !errors.Is(err, errCondorBusy):
 		return "", err
 	}
 	id, lerr := h.findSubmitted(ctx, s.key, s.token)
@@ -516,20 +536,9 @@ func (h *HTCondor) findSubmitted(ctx context.Context, key, token string) (string
 	if !siteagent.ValidJobKey(key) || !condorTokenPattern.MatchString(token) {
 		return "", errors.New("the submit has no marks to look for")
 	}
-	out, _, err := h.run(ctx, false, "condor_q", "-json", "-attributes", "ClusterId,ProcId",
-		"-constraint", fmt.Sprintf(`%s == "%s" && %s == "%s"`, condorKeyAttr, key, condorTokenAttr, token))
+	ids, err := h.marked(ctx, false, fmt.Sprintf(`%s == "%s" && %s == "%s"`, condorKeyAttr, key, condorTokenAttr, token))
 	if err != nil {
 		return "", err
-	}
-	ads, err := parseCondorJSON(out)
-	if err != nil {
-		return "", err
-	}
-	var ids []string
-	for _, ad := range ads {
-		if id, ok := ad.jobID(); ok {
-			ids = appendNew(ids, id)
-		}
 	}
 	switch len(ids) {
 	case 1:
@@ -538,6 +547,26 @@ func (h *HTCondor) findSubmitted(ctx context.Context, key, token string) (string
 		return "", errors.New("condor_q shows no job with this submit's marks")
 	}
 	return "", fmt.Errorf("condor_q shows %d jobs with this submit's marks: %s", len(ids), strings.Join(ids, ", "))
+}
+
+// marked returns the ids of the user's jobs in the queue that match
+// constraint. pause says whether the commands' pause holds it back.
+func (h *HTCondor) marked(ctx context.Context, pause bool, constraint string) ([]string, error) {
+	out, _, err := h.run(ctx, pause, "condor_q", "-json", "-attributes", "ClusterId,ProcId", "-constraint", constraint)
+	if err != nil {
+		return nil, err
+	}
+	ads, err := parseCondorJSON(out)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, ad := range ads {
+		if id, ok := ad.jobID(); ok {
+			ids = appendNew(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // ---- status ----------------------------------------------------------------

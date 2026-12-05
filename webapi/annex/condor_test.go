@@ -108,7 +108,7 @@ func TestCondorGlideinReachesTheAgent(t *testing.T) {
 	if err := b.CheckFor(siteagent.BatchSystemHTCondor); err != nil {
 		t.Fatal(err)
 	}
-	desc, err := agent.CondorSubmitDescription("/home/alice/htcondor-site-agent/key-0001", "key-0001", "tok1", &spec.Description)
+	desc, err := agent.CondorSubmitDescription("/home/alice/htcondor-site-agent/key-0001", "key-0001", 1, "tok1", &spec.Description)
 	if err != nil {
 		t.Fatal(err)
 	}

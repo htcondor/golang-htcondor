@@ -444,7 +444,7 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	if err := m.limiter.WaitUnpaused(ctx); err != nil {
 		return failed("%s was paused, and the submit's time ran out waiting: %v", m.batch.name(), err)
 	}
-	sub, err := m.batch.prepare(ctx, root, m.dirs.path(p.Key), p.Key, d)
+	sub, err := m.batch.prepare(ctx, root, m.dirs.path(p.Key), p.Key, p.Generation, d)
 	if err != nil {
 		return failed("%v", err)
 	}

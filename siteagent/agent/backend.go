@@ -33,10 +33,10 @@ type batchBackend interface {
 	// validID reports whether id can be one of its job ids.
 	validID(id string) bool
 	// prepare checks the job's description and makes its submission,
-	// for the job key in dir, whose directory root is open and holds the
-	// job's inputs and wrapper. It may write the files the submission
-	// needs there.
-	prepare(ctx context.Context, root *os.Root, dir, key string, d *siteagent.JobDescription) (*submission, error)
+	// for generation gen of the job key in dir, whose directory root is
+	// open and holds the job's inputs and wrapper. It may write the files
+	// the submission needs there.
+	prepare(ctx context.Context, root *os.Root, dir, key string, gen int, d *siteagent.JobDescription) (*submission, error)
 	// submit submits it and returns the job's id.
 	submit(ctx context.Context, s *submission) (string, error)
 	// control does op (ctlCancel, ctlHold, ctlRelease) to job id. A
@@ -71,9 +71,10 @@ type submission struct {
 	stale []string
 	// args are the submit command's arguments.
 	args []string
-	// key and token find the job in the queue after a submit that may
-	// or may not have gone through (HTCondor).
+	// key, generation and token find the job in the queue after a
+	// submit that may or may not have gone through (HTCondor).
 	key, token string
+	generation int
 }
 
 // slurmBackend is Slurm.
@@ -87,7 +88,7 @@ type slurmBackend struct {
 func (b slurmBackend) name() string           { return "Slurm" }
 func (b slurmBackend) validID(id string) bool { return batchIDPattern.MatchString(id) }
 
-func (b slurmBackend) prepare(ctx context.Context, _ *os.Root, dir, key string, desc *siteagent.JobDescription) (*submission, error) {
+func (b slurmBackend) prepare(ctx context.Context, _ *os.Root, dir, key string, _ int, desc *siteagent.JobDescription) (*submission, error) {
 	d := desc.Batch
 	if len(d.SubmitLines) > 0 {
 		return nil, errors.New("this cluster runs Slurm: batch_extra_submit_args takes sbatch options " +

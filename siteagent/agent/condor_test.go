@@ -60,7 +60,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 			WalltimeMinutes: 90, SubmitLines: []string{`+ProjectName = "chtc"`, `requirements = HasCHTCStaging`,
 				`accounting_group = group_physics`}},
 	}
-	text, err := condorSubmitDescription("/home/u/jobs/job-key-0001", "job-key-0001", "tok1", d)
+	text, err := condorSubmitDescription("/home/u/jobs/job-key-0001", "job-key-0001", 1, "tok1", d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 		`+ProjectName = "chtc"`,
 		"accounting_group = group_physics",
 		`+SiteAgentKey = "job-key-0001"`,
+		"+SiteAgentGeneration = 1",
 		`+SiteAgentSubmitId = "tok1"`,
 		"queue 1",
 	}
@@ -98,7 +99,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 	d = &siteagent.JobDescription{Wrapper: "x",
 		Outputs: siteagent.OutputSpec{Stdout: "out", Files: []string{"res/r.txt"}},
 		Batch:   siteagent.BatchDirectives{Queue: "default", NTasks: 4}}
-	text, err = condorSubmitDescription("/d", "job-key-0002", "tok1", d)
+	text, err = condorSubmitDescription("/d", "job-key-0002", 1, "tok1", d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestCondorSubmitDescription(t *testing.T) {
 		if dir == "" {
 			dir = "/d"
 		}
-		_, err := condorSubmitDescription(dir, "job-key-0003", "tok1", &siteagent.JobDescription{Wrapper: "x", Inputs: c.in, Batch: c.b})
+		_, err := condorSubmitDescription(dir, "job-key-0003", 1, "tok1", &siteagent.JobDescription{Wrapper: "x", Inputs: c.in, Batch: c.b})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v %v: %v, want %q", c.b, c.in, err, c.want)
 		}
@@ -569,7 +570,7 @@ func TestCondorSubmitDescriptionDryRun(t *testing.T) {
 		Outputs: siteagent.OutputSpec{Files: []string{"res/r.txt"}},
 		Batch: siteagent.BatchDirectives{Queue: "x86_64", CPUsPerNode: 2, MemoryMB: 4000, GPUs: 1, GPUType: "a100",
 			WalltimeMinutes: 60, SubmitLines: []string{`+ProjectName = "chtc"`, "requirements = HasSingularity"}}}
-	text, err := condorSubmitDescription(dir, "job-key-0301", "tok1", d)
+	text, err := condorSubmitDescription(dir, "job-key-0301", 1, "tok1", d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -941,4 +942,58 @@ func TestCondorControlBatches(t *testing.T) {
 			t.Errorf("condor_rm calls: %q", rm)
 		}
 	})
+}
+
+// A job of this generation already in the queue -- submitted by an agent
+// that stopped before recording it -- is taken, not submitted again.
+func TestCondorSubmitAdoptsAnEarlierSubmit(t *testing.T) {
+	for _, c := range []struct {
+		name, queue, id, err string
+	}{
+		{"one", `[{"ClusterId": 77, "ProcId": 0}]`, "77.0", ""},
+		{"two", `[{"ClusterId": 77, "ProcId": 0}, {"ClusterId": 79, "ProcId": 0}]`, "", "77.0, 79.0"},
+		{"none", "", "80.0", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+				if name == "condor_submit" {
+					return "80.0 - 80.0\n", "", nil
+				}
+				return c.queue, "", nil
+			}}
+			h := &HTCondor{Runner: r, Limiter: newLimiter(noLimits())}
+			id, err := h.submit(t.Context(), &submission{args: []string{"-terse", "/d/x.sub"}, key: "job-key-0401",
+				token: "tok1", generation: 2})
+			if id != c.id || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
+				t.Fatalf("%q, %v; want %q, %q", id, err, c.id, c.err)
+			}
+			q := r.callsOf("condor_q")
+			if len(q) != 1 || !slices.Contains(q[0],
+				`SiteAgentKey == "job-key-0401" && SiteAgentGeneration == 2 && JobStatus != 3 && JobStatus != 4`) {
+				t.Fatalf("condor_q calls: %q", q)
+			}
+			if n := len(r.callsOf("condor_submit")); (n == 1) != (c.name == "none") {
+				t.Fatalf("condor_submit ran %d times", n)
+			}
+		})
+	}
+}
+
+// condor_submit that fails but prints the job it made: that job is
+// taken.
+func TestCondorSubmitFailsWithAnID(t *testing.T) {
+	r := &scriptRunner{answer: func(name string, _ []string) (string, string, error) {
+		if name == "condor_submit" {
+			return "81.0 - 81.0\n", "WARNING: something after the commit\n", errors.New("exit status 1")
+		}
+		return "", "", nil
+	}}
+	h := &HTCondor{Runner: r, Limiter: newLimiter(noLimits())}
+	id, err := h.submit(t.Context(), &submission{args: []string{"-terse", "/d/x.sub"}, key: "job-key-0402", token: "tok1"})
+	if id != "81.0" || err != nil {
+		t.Fatalf("%q %v", id, err)
+	}
+	if len(r.callsOf("condor_q")) != 0 {
+		t.Fatal("a job condor_submit named was looked for")
+	}
 }
