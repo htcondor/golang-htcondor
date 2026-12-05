@@ -3818,6 +3818,7 @@ export interface AnnexLaunchRequest {
   annex_name?: string;
   require_target?: boolean;
   cores?: number;
+  tarball_url?: string;
 }
 
 export interface AnnexLaunchResponse {
