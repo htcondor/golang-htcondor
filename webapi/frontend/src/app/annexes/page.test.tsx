@@ -11,7 +11,7 @@ import { chatPanelProps, resetChatPanelSpy } from '@/test/chatPanelSpy';
 
 // The Annexes page against a mocked API: what each cluster state shows,
 // the plain message when annexes are not offered, the launch form's
-// checks and its Idempotency-Key, removing a node, the three panels, and
+// checks and its Idempotency-Key, removing a glidein, the three panels, and
 // what an agent's approval did.
 
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }));
@@ -191,7 +191,7 @@ describe('the clusters', () => {
   it('tells the assistant what it shows', async () => {
     await renderPage();
     await screen.findByTestId('cluster-agent:anvil');
-    await waitFor(() => expect(chatPanelProps().pageContext).toContain('Annexes (2 nodes'));
+    await waitFor(() => expect(chatPanelProps().pageContext).toContain('Annexes (2 glideins'));
     expect(chatPanelProps().page).toBe('annexes');
     expect(chatPanelProps().pageContext).toContain('not ready: the TACC account is not connected');
   });
@@ -324,13 +324,13 @@ describe('launching', () => {
   it('refuses values beyond the queue before sending anything', async () => {
     const f = await form();
     fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'debug' } });
-    fireEvent.change(within(f).getByLabelText('Nodes'), { target: { value: '5' } });
+    fireEvent.change(within(f).getByLabelText('Glideins'), { target: { value: '5' } });
     fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
-    expect(await within(f).findByText('Nodes on debug: a whole number from 1 to 2.')).toBeInTheDocument();
+    expect(await within(f).findByText('Glideins on debug: a whole number from 1 to 2.')).toBeInTheDocument();
     expect(m.launch).not.toHaveBeenCalled();
   });
 
-  it('offers GPUs per node only on a queue with GPUs, held to what its nodes have', async () => {
+  it('offers GPUs per glidein only on a queue with GPUs, held to what its nodes have', async () => {
     m.launch.mockResolvedValue({
       cluster_id: 1251,
       job_ids: ['1251.0'],
@@ -343,19 +343,19 @@ describe('launching', () => {
       gpus: 2,
     });
     const f = await form();
-    expect(within(f).queryByLabelText('GPUs per node')).not.toBeInTheDocument();
+    expect(within(f).queryByLabelText('GPUs per glidein')).not.toBeInTheDocument();
     fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'gpu' } });
-    const gpus = within(f).getByLabelText('GPUs per node');
+    const gpus = within(f).getByLabelText('GPUs per glidein');
     expect(gpus).toHaveAttribute('max', '4');
     expect(f).toHaveTextContent('At most 4 GPUs (a100).');
     fireEvent.change(gpus, { target: { value: '5' } });
     fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
-    expect(await within(f).findByText('GPUs per node on gpu: a whole number from 0 to 4.')).toBeInTheDocument();
+    expect(await within(f).findByText('GPUs per glidein on gpu: a whole number from 0 to 4.')).toBeInTheDocument();
     expect(m.launch).not.toHaveBeenCalled();
 
     fireEvent.change(gpus, { target: { value: '2' } });
     fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
-    expect(await within(f).findByText(/Launched 1 node with 2 GPUs each of annex/)).toBeInTheDocument();
+    expect(await within(f).findByText(/Launched 1 glidein with 2 GPUs each of annex/)).toBeInTheDocument();
     expect(m.launch.mock.calls[0][0]).toMatchObject({ cluster: 'agent:anvil', queue: 'gpu', gpus: 2 });
   });
 
@@ -368,7 +368,7 @@ describe('launching', () => {
     fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:stampede3' } });
     fireEvent.change(within(f).getByLabelText('Queue'), { target: { value: 'pvc' } });
     expect(f).toHaveTextContent('4 GPUs (Intel Max 1550) per node, which come with it. Jobs that request GPUs do not run here.');
-    expect(within(f).queryByLabelText('GPUs per node')).not.toBeInTheDocument();
+    expect(within(f).queryByLabelText('GPUs per glidein')).not.toBeInTheDocument();
   });
 
   it('sends a key per submission, the same one for a retry, and shows the refusal', async () => {
@@ -398,9 +398,9 @@ describe('launching', () => {
     expect(first[0]).toMatchObject({ cluster: 'agent:anvil', queue: 'shared', nodes: 1, hours: 4, project: 'abc123' });
 
     // Refused outright, then changed: a new submission, a new key.
-    fireEvent.change(within(f).getByLabelText('Nodes'), { target: { value: '2' } });
+    fireEvent.change(within(f).getByLabelText('Glideins'), { target: { value: '2' } });
     launch();
-    expect(await within(f).findByText(/Launched 2 nodes of annex/)).toHaveTextContent('jobs 1250.0, 1250.1');
+    expect(await within(f).findByText(/Launched 2 glideins of annex/)).toHaveTextContent('jobs 1250.0, 1250.1');
     const third = m.launch.mock.calls[2];
     expect(third[1]).not.toBe(first[1]);
     expect(third[0]).toMatchObject({ nodes: 2 });
@@ -597,7 +597,7 @@ describe('customizing at launch', () => {
 });
 
 describe('customizing an annex', () => {
-  it('loads what is saved, saves the change, and says how many queued nodes took it', async () => {
+  it('loads what is saved, saves the change, and says how many queued glideins took it', async () => {
     m.customization.mockResolvedValue({
       cluster: 'agent:anvil',
       annex_name: 'anvil-e2e',
@@ -614,7 +614,7 @@ describe('customizing an annex', () => {
       execute_config: '',
       updated_at: '2026-12-05T00:00:00Z',
       queued_updated: 2,
-      note: 'Nodes already running keep what they started with.',
+      note: 'Glideins already running keep what they started with.',
     });
     await renderPage();
     const section = await screen.findByRole('region', { name: 'Customize an annex' });
@@ -627,7 +627,7 @@ describe('customizing an annex', () => {
 
     fireEvent.change(attrs, { target: { value: 'ProjectName = "PATh-Thing"' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
-    expect(await within(editor).findByRole('status')).toHaveTextContent('Saved; 2 queued nodes updated.');
+    expect(await within(editor).findByRole('status')).toHaveTextContent('Saved; 2 queued glideins updated.');
     expect(m.saveCustomization).toHaveBeenCalledWith('agent:anvil', 'anvil-e2e', {
       job_attributes: { ProjectName: '"PATh-Thing"' },
       batch_args: '',
@@ -652,7 +652,7 @@ describe('customizing an annex', () => {
 });
 
 describe('your annexes', () => {
-  it('shows a failed node with its error, and removes only after confirming', async () => {
+  it('shows a failed glidein with its error, and removes only after confirming', async () => {
     m.remove.mockResolvedValue(undefined);
     await renderPage();
     const failed = await screen.findByTestId('annex-1230.0');
@@ -660,15 +660,15 @@ describe('your annexes', () => {
     expect(within(failed).getByText('Failed')).toBeInTheDocument();
 
     const running = screen.getByTestId('annex-1234.0');
-    fireEvent.click(within(running).getByRole('button', { name: 'Remove node 1234.0' }));
+    fireEvent.click(within(running).getByRole('button', { name: 'Remove glidein 1234.0' }));
     expect(m.remove).not.toHaveBeenCalled();
-    fireEvent.click(within(running).getByRole('button', { name: 'Stop node' }));
+    fireEvent.click(within(running).getByRole('button', { name: 'Stop glidein' }));
     await waitFor(() => expect(m.remove).toHaveBeenCalledWith('1234.0'));
-    // A finished node is cleared, not stopped.
-    expect(within(failed).getByRole('button', { name: 'Clear node 1230.0' })).toBeInTheDocument();
+    // A finished glidein is cleared, not stopped.
+    expect(within(failed).getByRole('button', { name: 'Clear glidein 1230.0' })).toBeInTheDocument();
   });
 
-  it('says whether a running node has joined', async () => {
+  it('says whether a running glidein has joined', async () => {
     const list = annexGlideinsFixture(NOW);
     list.glideins.push({ ...list.glideins[0], job_id: '1234.1', joined: false, machine: undefined });
     m.list.mockResolvedValue(list);

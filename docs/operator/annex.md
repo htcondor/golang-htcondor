@@ -6,10 +6,10 @@ order: 82
 
 # Annexes
 
-Letting users add nodes of their own clusters to this access point, for
-their own jobs. Part of the [HTTP API + MCP server](index.md)
+Letting users add glideins on their own clusters to this access point,
+for their own jobs. Part of the [HTTP API + MCP server](index.md)
 documentation; the user's side is
-[Adding nodes to this access point](../user/annex.md).
+[Adding glideins to this access point](../user/annex.md).
 
 An annex is a set of glideins: grid jobs, one per node, each of which
 starts an HTCondor execute point that attaches directly to the user's
@@ -147,7 +147,7 @@ execute point's configuration directory after its own. Customizations
 are kept in the application database (`annex_customizations`), one per
 user, cluster and annex name.
 
-Each node's slots carry `hpc_annex_request_id = "<SiteAnnexRequestId>.<ProcId>"`,
+Each glidein's slots carry `hpc_annex_request_id = "<SiteAnnexRequestId>.<ProcId>"`,
 from `--request-id`, so the server can tell which glideins have joined
 the pool. It reads the slots from the collector as the user.
 

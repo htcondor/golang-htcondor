@@ -46,11 +46,11 @@ describe('the launch form checks the queue limits before sending', () => {
     });
   });
 
-  it('refuses more nodes than the queue allows', () => {
+  it('refuses more glideins than the queue allows', () => {
     const form = { ...formFor(anvil, limits), queue: 'debug', nodes: '3', hours: '1' };
     const { errors, request } = validateLaunch(form, anvil, limits);
     expect(request).toBeUndefined();
-    expect(errors.nodes).toBe('Nodes on debug: a whole number from 1 to 2.');
+    expect(errors.nodes).toBe('Glideins on debug: a whole number from 1 to 2.');
   });
 
   it('refuses more hours than the queue allows, and the annex allows', () => {
@@ -115,7 +115,7 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(validateLaunch({ ...form, gpus: '0' }, anvil, limits).request?.gpus).toBeUndefined();
     expect(validateLaunch({ ...form, gpus: '2' }, anvil, limits).request).toMatchObject({ queue: 'gpu', gpus: 2 });
     expect(validateLaunch({ ...form, gpus: '5' }, anvil, limits).errors.gpus).toBe(
-      'GPUs per node on gpu: a whole number from 0 to 4.',
+      'GPUs per glidein on gpu: a whole number from 0 to 4.',
     );
     expect(validateLaunch({ ...form, gpus: '1.5' }, anvil, limits).errors.gpus).toMatch(/from 0 to 4/);
     expect(validateLaunch({ ...form, gpus: '-1' }, anvil, limits).errors.gpus).toMatch(/from 0 to 4/);
@@ -268,8 +268,8 @@ describe('what the assistant is told', () => {
     expect(text).toContain('Allocations: TG-ABC123456 — 1234.5 SUs, expires 2027-06-30; CDA24001 — 0 SUs, expires 2026-12-31.');
     expect(text).toContain('$SCRATCH: /scratch/01234/e2e.');
     expect(text).toContain('job 1230.0, annex anvil-e2e on anvil (debug): Glidein failed (exit 1)');
-    expect(text).toContain('gpu (≤16 nodes, ≤48 h, ≤4 GPUs per node (a100))');
-    expect(text).toContain('pvc (≤4 nodes, ≤48 h, 4 GPUs (Intel Max 1550) per node not offered to jobs that request GPUs)');
+    expect(text).toContain('gpu (≤16 glideins, ≤48 h, ≤4 GPUs per glidein (a100))');
+    expect(text).toContain('pvc (≤4 glideins, ≤48 h, 4 GPUs (Intel Max 1550) per node not offered to jobs that request GPUs)');
     // Nothing the page does not show.
     expect(text).not.toContain('/api/v1/');
   });

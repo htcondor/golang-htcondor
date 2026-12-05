@@ -19,7 +19,7 @@ nothing.
 - [Submitting over SFTP](sftp-job-submit.md) — starting a batch by dropping files, with no client to install.
 - [Files and jobs over SFTP](files.md) — reading output, starting a batch from a CSV, submitting a job of your own.
 - [Running jobs on your own cluster](site-jobs.md) — HTCondor jobs in the Slurm of a cluster where you have a login, through a site agent.
-- [Adding nodes to this access point (annexes)](annex.md) — glideins on your own cluster or TACC's that run your jobs here.
+- [Adding glideins to this access point (annexes)](annex.md) — glideins on your own cluster or TACC's that run your jobs here.
 - [Connecting an account](connectors.md) — letting the access point read files from your Drive, or write results to your spreadsheet.
 
 More of this guide is still to be written. Until it is, the material

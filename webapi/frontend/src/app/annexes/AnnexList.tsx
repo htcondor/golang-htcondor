@@ -40,7 +40,7 @@ export function AnnexList({
       )}
       {!isLoading && !error && rows.length === 0 && (
         <p className="rounded-lg border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500">
-          No annexes. Nodes you launch are listed here.
+          No annexes. Glideins you launch are listed here.
         </p>
       )}
       {rows.length > 0 && (
@@ -90,8 +90,8 @@ export function AnnexList({
                     <td className="px-3 py-2 text-right">
                       <ConfirmButton
                         label={finished ? 'Clear' : 'Remove'}
-                        title={`${finished ? 'Clear' : 'Remove'} node ${g.job_id}`}
-                        confirmLabel={finished ? 'Clear' : 'Stop node'}
+                        title={`${finished ? 'Clear' : 'Remove'} glidein ${g.job_id}`}
+                        confirmLabel={finished ? 'Clear' : 'Stop glidein'}
                         compact
                         pending={remove.isPending && remove.variables === g.job_id}
                         onConfirm={() => remove.mutate(g.job_id)}

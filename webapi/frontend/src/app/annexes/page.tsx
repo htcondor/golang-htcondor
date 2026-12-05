@@ -115,8 +115,8 @@ export default function AnnexesPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Annexes</h1>
         <p className="mt-1 text-sm text-gray-500">
-          Nodes of a cluster where you have an allocation, added to this access point for your
-          jobs only. Each node is charged to your allocation while it runs.
+          Glideins on a cluster where you have an allocation, added to this access point for your
+          jobs only. Each glidein is charged to your allocation while it runs.
         </p>
       </div>
 
@@ -152,7 +152,7 @@ export default function AnnexesPage() {
           title="Clusters"
           description={
             offered && !unavailable
-              ? "Clusters where you can start nodes: your own, through an agent on the login node, and TACC's, through your TACC account."
+              ? "Clusters where you can start glideins: your own, through an agent on the login node, and TACC's, through your TACC account."
               : undefined
           }
         >

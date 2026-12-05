@@ -1,21 +1,21 @@
 ---
-title: Adding nodes to this access point (annexes)
+title: Adding glideins to this access point (annexes)
 audience: user
 order: 39
 ---
 
-# Adding nodes to this access point (annexes)
+# Adding glideins to this access point (annexes)
 
-Running your own jobs on nodes of a cluster where you have an
-allocation, as if they were part of this access point. Part of the
+Running your own jobs on a cluster where you have an allocation,
+through glideins that join this access point. Part of the
 [User guide](index.md).
 
 An **annex** is a set of glideins: batch jobs on the cluster, one per
 node, each of which starts HTCondor on its node and attaches it to your
-schedd on this access point. Only your jobs run there. Each node is
-charged to your allocation from the moment it starts until its glidein
-exits: after it has been idle for the idle time you chose, five minutes
-before its hours are up, or when you remove it.
+schedd on this access point. Only your jobs run there. Each glidein is
+charged to your allocation from the moment it starts until it exits:
+after it has been idle for the idle time you chose, five minutes before
+its hours are up, or when you remove it.
 
 Two kinds of cluster can take an annex:
 
@@ -106,9 +106,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 |---|---|---|
 | `cluster` | required | An `id` from the listing. A bare name works when only one cluster has it. |
 | `queue` | the cluster's default | A partition (or TACC queue) from the listing. |
-| `nodes` | 1 | One glidein job per node, at most the queue's `max_nodes`. |
-| `hours` | 4 | How long each node runs, at most the queue's `max_hours`. |
-| `idle_minutes` | 10 | A node with no job for this long exits. At most 1440. |
+| `nodes` | 1 | How many glideins, one node each, at most the queue's `max_nodes`. |
+| `hours` | 4 | How long each glidein runs, at most the queue's `max_hours`. |
+| `idle_minutes` | 10 | A glidein with no job for this long exits. At most 1440. |
 | `project` | your default account | The allocation charged (Slurm `--account`). On your own cluster it must be one of `accounts`. |
 | `annex_name` | `<cluster>-<you>` | The slots' `AnnexName`. |
 | `require_target` | false | Run only jobs that name this annex (below). |
@@ -252,7 +252,7 @@ TACC spells it, such as `TG-ABC123456`.
 
 ## Your jobs on the annex
 
-Your idle jobs that fit run on the annex's nodes, alongside the rest of
+Your idle jobs that fit run on the annex's glideins, alongside the rest of
 the pool. To keep a job on the annex, or off other annexes:
 
 ```
@@ -261,7 +261,7 @@ the pool. To keep a job on the annex, or off other annexes:
 
 With `require_target`, only such jobs run there.
 
-A job runs only on nodes of its `Arch`. Without one in its
+A job runs only on glideins of its `Arch`. Without one in its
 requirements, submit asks for this access point's own, so a job meant
 for Vista's Arm nodes says so:
 
@@ -277,7 +277,7 @@ names them (`a100`). Each kind of node in `nodes` has its own `gpus`,
 from the `gres` Slurm reports for it. The label says it too: `4 GPUs
 each (a100)`, or `up to 4 GPUs` where the nodes differ.
 
-On your own cluster, a launch asks for GPUs with `gpus`, per node:
+On your own cluster, a launch asks for GPUs with `gpus`, per glidein:
 
 ```
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -300,8 +300,8 @@ refused. Stampede3's `pvc` nodes have four Intel GPUs, which the
 glidein does not offer (`gpus_not_advertised`): a job that requests
 GPUs does not run there, though a job that runs there may use them.
 
-A job that needs GPUs asks for them as usual, and runs only on a node
-that offers them:
+A job that needs GPUs asks for them as usual, and runs only on a
+glidein that offers them:
 
 ```
 request_gpus = 1
@@ -320,13 +320,13 @@ Each glidein has its job id, annex, cluster, queue, `job_status` and a
 |---|---|
 | Submitting to *cluster* / Setting up TACC and submitting | the GAHP is passing the glidein to the cluster |
 | In *cluster*'s queue | waiting in Slurm |
-| Running on *cluster* | the node is up; run a test job to check it takes jobs |
+| Running on *cluster* | the glidein is up; run a test job to check it takes jobs |
 | Glidein failed (exit N): *error* | the glidein stopped; `error` is its last error, from `glidein.err` |
 | Uploading the glidein | the glidein's files are being sent to the cluster |
 | Stopped: *reason* | the job is held; see [the site job holds](site-jobs.md#holds), or for TACC the reason Tapis gave |
 | Finished | the glidein exited normally |
 
-A running glidein also says whether its node has joined the pool:
+A running glidein also says whether it has joined the pool:
 `joined` is true or false, and `machine` is the node's name once it
 has. It is absent for a glidein that is not running.
 
