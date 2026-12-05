@@ -612,6 +612,17 @@ func (l *Launch) SubmitFile() (string, error) {
 		"queue "+strconv.Itoa(l.Nodes),
 		"",
 	)
+	return joinSubmit(lines)
+}
+
+// joinSubmit is a submit file of lines, refused when a line ends with
+// a backslash: submit would join the next line to it.
+func joinSubmit(lines []string) (string, error) {
+	for _, line := range lines {
+		if strings.HasSuffix(line, `\`) {
+			return "", fmt.Errorf("the submit file line %q ends with a backslash", line)
+		}
+	}
 	return strings.Join(lines, "\n"), nil
 }
 

@@ -264,6 +264,11 @@ var refusedOptions = []refusedOption{
 	{long: []string{"wait"}, short: 'W', why: "the server could no longer follow the glidein"},
 	{long: []string{"clusters"}, short: 'M', why: "the server could no longer follow the glidein"},
 	{long: []string{"wrap", "test-only"}, why: "the server could no longer follow the glidein"},
+	{long: []string{"quiet"}, short: 'Q', why: "the server could no longer follow the glidein"},
+	{long: []string{"hold"}, short: 'H', why: "the glidein would never start"},
+	{long: []string{"help"}, short: 'h', why: "sbatch would print text and submit nothing"},
+	{long: []string{"usage"}, short: 'u', why: "sbatch would print text and submit nothing"},
+	{long: []string{"version"}, short: 'V', why: "sbatch would print text and submit nothing"},
 }
 
 // sbatchFlags are sbatch's short options that take no value: in a
@@ -290,6 +295,8 @@ func checkBatchArgs(raw, kind string) (string, error) {
 		return "", refuse(FieldBatchArgs, "The extra batch options have a $, which submit would read as a macro")
 	case strings.Contains(v, `"`):
 		return "", refuse(FieldBatchArgs, `The extra batch options have a ", which they cannot pass on; group a value with single quotes`)
+	case strings.Contains(v, `\`):
+		return "", refuse(FieldBatchArgs, `The extra batch options have a \, which they cannot pass on`)
 	}
 	args, err := gahp.ExtraArgs(v)
 	if err != nil {

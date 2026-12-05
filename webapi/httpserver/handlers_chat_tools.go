@@ -615,7 +615,8 @@ What the page shows, and the page context reports, in three panels:
     ProjectName = "..." where the access point requires one), extra sbatch options on the
     user's own clusters (not those the form or the server sets: partition, account, time,
     nodes, cores, memory, GPUs, job name, output/error/chdir, array, wait, clusters, wrap,
-    test-only), and execute-point configuration, read after the node's own.
+    test-only, quiet, hold, help, usage, version), and execute-point configuration, read
+    after the node's own.
   - Your annexes: each node's job id, annex name, cluster, queue, state in words, and the
     error of a failed one, with a Remove button. Each annex has a Customize button: saving
     sets the job attributes on its nodes still queued; running nodes keep theirs, and the rest
