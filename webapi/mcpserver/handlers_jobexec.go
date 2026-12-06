@@ -16,6 +16,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 )
 
@@ -93,6 +94,7 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 
 	cluster, proc, err := s.requireOwnRunningJob(ctx, jobID, execJobNeeds)
 	if err != nil {
+		s.auditExec(ctx, jobID, command, audit.OutcomeDenied, "job_not_reachable", err, nil)
 		return nil, err
 	}
 
@@ -101,8 +103,10 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 		Timeout: time.Duration(intArg(args, "timeout_seconds", 0)) * time.Second,
 	})
 	if err != nil {
+		s.auditExec(ctx, jobID, command, audit.OutcomeFailure, "exec_failed", err, nil)
 		return nil, err
 	}
+	s.auditExec(ctx, jobID, command, audit.OutcomeSuccess, "", nil, result)
 
 	structured := map[string]interface{}{
 		"job_id":           result.JobID,
@@ -122,6 +126,36 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 	}, structured), nil
 }
 
+// auditExec records one exec_in_job call in the audit journal: who ran a
+// command in which job, and how it ended. The command is recorded by its
+// SHA-256 and length, never its text, which may carry a secret.
+func (s *Server) auditExec(ctx context.Context, jobID, command, outcome, reason string, err error, result *interactive.ExecResult) {
+	caller, _ := s.liveJobCaller(ctx)
+	e := audit.NewAppEvent(audit.AppJobExec, caller.Actor)
+	e.Outcome = outcome
+	e.Reason = reason
+	if err != nil {
+		e.Error = err.Error()
+	}
+	e.Peer = ClientAddrFromContext(ctx)
+	e.Target = caller.Owner
+	e.Subject = strings.TrimSpace(jobID)
+	e.Details = map[string]any{
+		"Tool":          "exec_in_job",
+		"CommandSHA256": commandDigest(command),
+		"CommandBytes":  len(command),
+	}
+	if client := ClientInfoFromContext(ctx); client != "" {
+		e.Details["Client"] = client
+	}
+	if result != nil {
+		e.Details["ExitCode"] = result.ExitCode
+		e.Details["TimedOut"] = result.TimedOut
+		e.Details["DurationMs"] = result.Duration.Milliseconds()
+	}
+	s.recordApp(ctx, e)
+}
+
 // liveJobQuery builds the owner-confined lookup for one job.
 //
 // It derives the caller the way the session tools do, not the way the
@@ -133,7 +167,7 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 // decided an admin does not get one by being an admin ("troubleshooting"
 // is not a reason). Routing the live-job tools through the query-tool
 // scoping quietly handed them the exemption the session tools had
-// refused -- and unlike the REST superuser path, nothing here audits it.
+// refused.
 //
 // It also answers the transport question: over stdio there is no actor
 // on the context because the server IS the user, and refusing there

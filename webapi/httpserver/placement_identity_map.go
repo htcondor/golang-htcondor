@@ -13,6 +13,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
 )
@@ -270,6 +271,17 @@ func (h *Handler) startPlacementdSession(w http.ResponseWriter, li loginIdentity
 	h.logger.Info(logging.DestinationSecurity, "Signed in through the placementd mapping",
 		"oidc_subject", oidcSubject, "identity", li.placementID, "account", m.placement.Account,
 		"levels", m.placement.Levels(), "project", m.placement.Project, "session_key", sessionLogID(sessionID))
+	mapped := audit.NewAppEvent(audit.AppIdentityMapped, li.placementID)
+	mapped.Outcome = audit.OutcomeSuccess
+	mapped.Reason = "placementd"
+	mapped.OnBehalfOf = m.placement.Account
+	mapped.Target = m.placement.Account
+	mapped.Details = map[string]any{
+		"OIDCSubject": oidcSubject,
+		"Levels":      m.placement.Levels(),
+		"Project":     m.placement.Project,
+	}
+	h.recordApp(context.Background(), mapped)
 
 	redirectURL := li.originalURL
 	if redirectURL == "" || !isSafeLocalRedirect(redirectURL) {
@@ -307,6 +319,12 @@ func (h *Handler) revalidatePlacementSession(ctx context.Context, sessionID stri
 		h.logger.Info(logging.DestinationSecurity, "Ended a placementd session whose identity changed",
 			"identity", sd.PlacementIdentity, "account", sd.Placement.Account,
 			"now", map[bool]string{true: "unmapped", false: "re-pointed"}[info == nil])
+		ended := audit.NewAppEvent(audit.AppSessionEnded, sd.PlacementIdentity)
+		ended.Outcome = audit.OutcomeSuccess
+		ended.Reason = map[bool]string{true: "identity_unmapped", false: "identity_repointed"}[info == nil]
+		ended.OnBehalfOf = sd.Placement.Account
+		ended.Target = sd.Placement.Account
+		h.recordApp(ctx, ended)
 		return nil, errPlacementSessionEnded
 	}
 	// Keep the selected project while the account still has it.

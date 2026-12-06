@@ -30,6 +30,7 @@ import (
 	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
@@ -588,6 +589,24 @@ func (h *Handler) sshGatewayCredential(ctx context.Context, account string, scop
 // The key's credential is the one ctx carries, minted for this channel
 // by sshGatewayCredential; with none the cache refuses the key.
 func (h *Handler) sshGatewayResolve(ctx context.Context, account string, t sshgateway.Target, report func(string)) (jobssh.Key, error) {
+	key, err := h.sshGatewayResolveTarget(ctx, account, t, report)
+	e := audit.NewAppEvent(audit.AppJobSSH, account)
+	e.Outcome = outcomeOf(err)
+	e.Error = errText(err)
+	e.Target = account
+	e.Details = map[string]any{"Via": "ssh_gateway", "Requested": t.Raw}
+	if err == nil {
+		e.Subject = fmt.Sprintf("%d.%d", key.Cluster, key.Proc)
+		if key.Schedd != "" {
+			e.Details["Schedd"] = key.Schedd
+		}
+	}
+	h.recordApp(ctx, e)
+	return key, err
+}
+
+// sshGatewayResolveTarget is sshGatewayResolve without the audit event.
+func (h *Handler) sshGatewayResolveTarget(ctx context.Context, account string, t sshgateway.Target, report func(string)) (jobssh.Key, error) {
 	// A service is served by the gateway itself and has no job behind it,
 	// so there is no key to resolve. Refused here rather than falling
 	// through to the session path, where it would arrive as a session

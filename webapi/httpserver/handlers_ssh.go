@@ -31,6 +31,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"golang.org/x/crypto/ssh"
 )
@@ -234,10 +235,13 @@ func (s *Handler) handleJobSSH(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "OpenJobShell failed",
 			"user", username, "cluster", cluster, "proc", proc, "error", err)
+		s.auditJobSSH(r, username, imp, cluster, proc, err)
 		label, detail := describeShellOpenError(err)
 		s.failSSHSetup(wsConn, label, detail)
 		return
 	}
+
+	s.auditJobSSH(r, username, imp, cluster, proc, nil)
 
 	// Open the SSH session and request a PTY before we hand off to the WS,
 	// for the same reason as above: any error here should be a clean 502.
@@ -613,4 +617,21 @@ func mapSignal(name string) ssh.Signal {
 		return ssh.SIGUSR2
 	}
 	return ""
+}
+
+// auditJobSSH records a web terminal opening a shell in a job, or failing
+// to. Under superuser mode the impersonation names whose job it is; the
+// superuser action event records the impersonation itself.
+func (s *Handler) auditJobSSH(r *http.Request, username string, imp *Impersonation, cluster, proc int, err error) {
+	e := s.appEvent(r, audit.AppJobSSH, username, outcomeOf(err))
+	e.Error = errText(err)
+	e.Target = username
+	if imp != nil {
+		e.Actor = imp.Actor
+		e.OnBehalfOf = imp.Identity
+		e.Target = imp.Target
+	}
+	e.Subject = fmt.Sprintf("%d.%d", cluster, proc)
+	e.Details = map[string]any{"Via": "web_terminal"}
+	s.recordApp(r.Context(), e)
 }

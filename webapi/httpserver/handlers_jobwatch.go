@@ -361,6 +361,7 @@ func (s *Handler) watchLeadAccess(ctx context.Context, r *http.Request, cluster,
 					s.logger.Info(logging.DestinationSecurity,
 						"Ending a job watch: the caller may no longer read the job",
 						"job", fmt.Sprintf("%d.%d", cluster, proc), "remote_addr", r.RemoteAddr)
+					s.auditStreamEnded(ctx, r, "job_watch", fmt.Sprintf("%d.%d", cluster, proc), "")
 					return
 				}
 			}

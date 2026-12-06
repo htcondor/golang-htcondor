@@ -22,12 +22,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/sshgateway"
 )
@@ -312,6 +314,15 @@ func (s *Handler) handleSSHCertificate(w http.ResponseWriter, r *http.Request) {
 		"account", account, "serial", serial,
 		"lifetime_seconds", int(lifetime.Seconds()),
 		"key_fingerprint", record.KeyFingerprint)
+	issued := s.appEvent(r, audit.AppTokenIssued, account, audit.OutcomeSuccess)
+	issued.Target = account
+	issued.Subject = strconv.FormatUint(serial, 10)
+	issued.Details = map[string]any{
+		"Kind":           "ssh_certificate",
+		"Lifetime":       int64(lifetime.Seconds()),
+		"KeyFingerprint": record.KeyFingerprint,
+	}
+	s.recordApp(r.Context(), issued)
 
 	s.writeJSON(w, http.StatusOK, sshCertResponse{
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
@@ -421,6 +432,11 @@ func (s *Handler) handleSSHCertificateRevoke(w http.ResponseWriter, r *http.Requ
 	// it was the owner's own doing.
 	s.logger.Info(logging.DestinationHTTP, "User revoked an SSH certificate",
 		"account", session.Username, "serial", uint64(req.Serial))
+	revokedEv := s.appEvent(r, audit.AppTokenRevoked, session.Username, audit.OutcomeSuccess)
+	revokedEv.Target = session.Username
+	revokedEv.Subject = strconv.FormatUint(uint64(req.Serial), 10)
+	revokedEv.Details = map[string]any{"Kind": "ssh_certificate"}
+	s.recordApp(r.Context(), revokedEv)
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"serial":  req.Serial,

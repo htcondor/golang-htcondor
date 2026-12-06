@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 )
@@ -207,5 +209,25 @@ func (s *Handler) authenticateAPIKey(r *http.Request, raw string) (context.Conte
 			"scopes", scopes,
 		)
 	}
+	s.auditAPIKeyUse(r, row, scopes)
 	return ctx, nil
+}
+
+// auditAPIKeyUse records a key's use: once an hour per key and client
+// address, since a scripted caller uses its key on every request and
+// the first use from an address says what the rest would.
+func (s *Handler) auditAPIKeyUse(r *http.Request, row *apiKeyRow, scopes []string) {
+	peer := clientIP(r, s.trustedProxies)
+	if !s.auditThrottle.allow("apikey.used\x00"+row.KeyID+"\x00"+peer, auditUseEvery, time.Now()) {
+		return
+	}
+	e := s.appEvent(r, audit.AppAPIKeyUsed, row.Creator, audit.OutcomeSuccess)
+	e.Target = row.Creator
+	e.Subject = row.KeyID
+	e.Details = map[string]any{
+		"Name":    row.Name,
+		"Service": row.Service,
+		"Scopes":  append([]string(nil), scopes...),
+	}
+	s.recordApp(r.Context(), e)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -440,6 +441,19 @@ func (h *Handler) revokeGrant(ctx context.Context, requestID, username, reason s
 	}
 	h.logger.Info(logging.DestinationHTTP, "Revoked OAuth2 grant",
 		"request_id", requestID, "username", username, "reason", reason)
+	h.auditPolicyRevocation(ctx, "oauth2", requestID, username, reason)
+}
+
+// auditPolicyRevocation records this server revoking a grant by its own
+// policy, when the grant is next used.
+func (h *Handler) auditPolicyRevocation(ctx context.Context, provider, requestID, username, reason string) {
+	e := audit.NewAppEvent(audit.AppGrantRevoked, "")
+	e.Outcome = audit.OutcomeSuccess
+	e.Reason = "policy"
+	e.Error = reason
+	e.Target = username
+	e.Details = map[string]any{"Provider": provider, "GrantId": requestID}
+	h.recordApp(ctx, e)
 }
 
 // maxGrantLifetime returns the configured absolute cap, defaulting when the
@@ -568,4 +582,5 @@ func (h *Handler) revokeIDPGrant(ctx context.Context, requestID, username, reaso
 	}
 	h.logger.Info(logging.DestinationHTTP, "Revoked IDP grant",
 		"request_id", requestID, "username", username, "reason", reason)
+	h.auditPolicyRevocation(ctx, "idp", requestID, username, reason)
 }

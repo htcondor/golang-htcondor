@@ -1162,3 +1162,20 @@ check, a page on any site could submit, hold or remove a reader's jobs.
 
 `HTTP_API_BASE_URL` is accepted alongside the request's own `Host`, so a
 deployment whose SPA is served from a different origin keeps working.
+
+## The audit journal
+
+Security decisions, and actions this server takes on someone's behalf, are
+recorded in the daemon's audit journal as well as in the security log:
+superuser and project-lead actions and refusals, consent given or refused,
+API keys created, revoked and used, tokens issued, grants revoked, sign-ins
+through the placementd mapping, ssh and exec into jobs, placement edits,
+site-agent enrollments and remote job actions, and site-app incarnations.
+Each is one `app.*` record; the record types are listed in the Go `audit`
+package documentation.
+
+The journal is `$(LOG)/HttpApiAuditLog` unless `<SUBSYS>_AUDIT_LOG` names
+another file for this daemon's subsystem; defined but empty, it is off. Log
+verbosity does not affect it. A record never holds a token, an API key's
+secret, a cookie, a password, a user code or the text of a command run in a
+job: an exec is recorded by the command's SHA-256 and length.

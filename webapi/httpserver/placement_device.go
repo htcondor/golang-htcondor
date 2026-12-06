@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb/seal"
 )
@@ -695,6 +696,7 @@ func (h *Handler) placementDeviceAllow(w http.ResponseWriter, r *http.Request, s
 	}
 	h.logger.Warn(logging.DestinationSecurity, "Rate-limiting device code lookups",
 		"username", session.Username, "identity", session.PlacementIdentity)
+	h.auditConsent(r, key, consentPlacementDevice, audit.OutcomeFailure, consentRateLimited, "", nil)
 	h.writeError(w, http.StatusTooManyRequests, "Too many attempts. Wait a moment and try again.")
 	return false
 }

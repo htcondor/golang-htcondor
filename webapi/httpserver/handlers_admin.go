@@ -17,6 +17,7 @@ import (
 	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/authz"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/tracing"
@@ -1226,6 +1227,16 @@ func (s *Handler) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request)
 	s.logger.Info(logging.DestinationHTTP, "Administrator revoked one OAuth2 grant",
 		"client_id", grant.ClientID, "subject", grant.Subject,
 		"kind", req.Kind, "fingerprint", redactSignature(grant.Signature), "revoked", n)
+	revoked := s.appEvent(r, audit.AppGrantRevoked, s.adminUsername(r), audit.OutcomeSuccess)
+	revoked.Reason = "admin"
+	revoked.Target = grant.Subject
+	revoked.Subject = grant.ClientID
+	revoked.Details = map[string]any{
+		"Kind":        req.Kind,
+		"Fingerprint": redactSignature(grant.Signature),
+		"Revoked":     n,
+	}
+	s.recordApp(r.Context(), revoked)
 
 	s.writeJSON(w, http.StatusOK, AdminRevokeTokenResponse{
 		Revoked: n, ClientID: grant.ClientID, Subject: grant.Subject,
@@ -1382,6 +1393,17 @@ func (s *Handler) handleAdminSetTokenScopes(w http.ResponseWriter, r *http.Reque
 		"client_id", grant.ClientID, "subject", grant.Subject,
 		"kind", req.Kind, "fingerprint", redactSignature(grant.Signature),
 		"was", current, "now", keep, "removed", removed, "restored", restored, "rows", rows)
+	changed := s.appEvent(r, audit.AppGrantChanged, s.adminUsername(r), audit.OutcomeSuccess)
+	changed.Reason = "admin"
+	changed.Target = grant.Subject
+	changed.Subject = grant.ClientID
+	changed.Details = map[string]any{
+		"Kind":        req.Kind,
+		"Fingerprint": redactSignature(grant.Signature),
+		"Was":         append([]string(nil), current...),
+		"Now":         append([]string(nil), keep...),
+	}
+	s.recordApp(r.Context(), changed)
 
 	s.writeJSON(w, http.StatusOK, AdminSetTokenScopesResponse{
 		ClientID: grant.ClientID, Subject: grant.Subject,
@@ -1476,6 +1498,11 @@ func (s *Handler) handleAdminRevokeTokens(w http.ResponseWriter, r *http.Request
 	s.logger.Info(logging.DestinationHTTP, "Administrator revoked OAuth2 grants",
 		"subject", req.Subject, "revoked", resp.Revoked,
 		"oauth2", resp.OAuth2, "idp", resp.IDP)
+	revoked := s.appEvent(r, audit.AppGrantRevoked, s.adminUsername(r), audit.OutcomeSuccess)
+	revoked.Reason = "admin"
+	revoked.Target = req.Subject
+	revoked.Details = map[string]any{"All": true, "Revoked": resp.Revoked}
+	s.recordApp(r.Context(), revoked)
 
 	s.writeJSON(w, http.StatusOK, resp)
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -449,6 +450,17 @@ func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request,
 	s.logger.Info(logging.DestinationSecurity, "Placement token issued",
 		"identity", identity, "account", resp.APUserID, "project", project,
 		"authorizations", authz, "token_id", jti, "device", userCode != "")
+	issued := s.appEvent(r, audit.AppTokenIssued, identity, audit.OutcomeSuccess)
+	issued.OnBehalfOf = resp.APUserID
+	issued.Target = resp.APUserID
+	issued.Subject = jti
+	issued.Details = map[string]any{
+		"Kind":           "placement_token",
+		"Project":        project,
+		"Authorizations": authz,
+		"Device":         userCode != "",
+	}
+	s.recordApp(r.Context(), issued)
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusCreated, resp)
 }
