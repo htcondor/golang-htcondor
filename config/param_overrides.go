@@ -81,4 +81,18 @@ var paramOverrides = []struct {
 		Name:    "ORGANIZED_OUTPUT_PATTERN",
 		Default: "$(batch_name:$(ClusterId))/$(JobId)",
 	},
+	{
+		// The audit journal's settings (package audit). They are not in
+		// upstream param_info. AUDIT_FLUSH_INTERVAL is in seconds.
+		Name:    "AUDIT_FLUSH_INTERVAL",
+		Default: "1",
+	},
+	{
+		Name:    "AUDIT_COMMAND_LEVELS",
+		Default: "WRITE, ADMINISTRATOR, CONFIG",
+	},
+	{
+		Name:    "AUDIT_LOG_COMPRESS",
+		Default: "true",
+	},
 }

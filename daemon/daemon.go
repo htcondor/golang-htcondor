@@ -28,6 +28,7 @@ import (
 	"github.com/htcondor/cedar/addresses"
 	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/sessioncache"
@@ -75,6 +76,8 @@ type Daemon struct {
 
 	sessionStore    sessioncache.SessionStore // nil unless session persistence enabled
 	sessionInterval time.Duration
+
+	audit *audit.Journal // nil when the daemon keeps no audit journal; see openAudit
 
 	shutdownCh   chan struct{} // closed by Shutdown to request a graceful stop
 	shutdownOnce sync.Once
@@ -227,6 +230,10 @@ func New(opts Options) (*Daemon, error) {
 	logger.Info(logging.DestinationGeneral,
 		fmt.Sprintf("** PID = %d RealUID = %d", os.Getpid(), os.Getuid()),
 		"uid", os.Getuid(), "under_master", UnderCondorMaster())
+
+	// After privileges are dropped, so the journal belongs to the service
+	// account.
+	d.openAudit(cfg)
 
 	return d, nil
 }
@@ -627,6 +634,9 @@ func (d *Daemon) ServeListeners(ctx context.Context, serve func(context.Context,
 	if closeSessions != nil {
 		defer closeSessions()
 	}
+	// The serve loops have stopped by the time this runs (defers run in
+	// reverse), so no event arrives after the journal closes.
+	defer d.closeAudit()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

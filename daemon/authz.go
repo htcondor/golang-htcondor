@@ -12,9 +12,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	cedaraudit "github.com/htcondor/cedar/audit"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/authz"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -51,6 +53,12 @@ type Authz struct {
 
 	mu     sync.Mutex // serializes Reload
 	policy atomic.Pointer[authz.Policy]
+
+	// journal records the server's audit events (see Serve); nil records
+	// nothing.
+	journal *audit.Journal
+	// auditRead serves the journal over AUDIT_READ; nil without a journal.
+	auditRead *audit.ReadServer
 }
 
 // NewAuthz builds the policy from cfg. It does not reload by itself; see
@@ -82,6 +90,10 @@ func (d *Daemon) NewAuthz(opts AuthzOptions) (*Authz, error) {
 	a, err := NewAuthz(d.Config(), opts)
 	if err != nil {
 		return nil, err
+	}
+	a.journal = d.audit
+	if d.audit != nil {
+		a.auditRead = audit.NewReadServer(d.audit, audit.DefaultMaxReaders)
 	}
 	d.OnReconfig(func(cfg *config.Config) {
 		if err := a.Reload(cfg); err != nil {
@@ -228,6 +240,13 @@ func (a *Authz) LogDenial(log *slog.Logger, srv *cedarserver.Server, peerAddr st
 	if srv != nil {
 		perms = srv.CommandPerms(cmd)
 	}
+	a.logPolicyDenial(log, cmd, perms, peerAddr, user)
+	return true
+}
+
+// logPolicyDenial logs a command the ALLOW_/DENY_ policy refused, with the
+// settings that decide the command's levels.
+func (a *Authz) logPolicyDenial(log *slog.Logger, cmd int, perms []string, peerAddr, user string) {
 	p := a.Policy()
 	var allow, deny []string
 	for _, perm := range perms {
@@ -249,15 +268,78 @@ func (a *Authz) LogDenial(log *slog.Logger, srv *cedarserver.Server, peerAddr st
 		"allow_knob", strings.Join(allow, ","),
 		"deny_knob", strings.Join(deny, ","),
 		"destination", "security")
-	return true
+}
+
+// logDenied logs a refused command from cedar's audit event, as LogDenial
+// logs one from its error: an unregistered command; one outside the
+// credential's authorization limits; one the policy refused; or one whose
+// session lacks the authentication or encryption it requires.
+func (a *Authz) logDenied(log *slog.Logger, e cedaraudit.Event) {
+	switch e.Reason {
+	case cedaraudit.ReasonCommandNotFound:
+		log.Error("UNREGISTERED COMMAND",
+			"command", a.CommandName(e.Command),
+			"command_id", e.Command,
+			"peer", e.Peer,
+			"destination", "security")
+	case cedaraudit.ReasonOutsideLimits:
+		log.Warn("PERMISSION DENIED",
+			"command", a.CommandName(e.Command),
+			"command_id", e.Command,
+			"level", strings.Join(e.Levels, ","),
+			"peer", e.Peer,
+			"authorization_limits", strings.Join(e.Limits, ","),
+			"destination", "security")
+	case cedaraudit.ReasonLevelNotGranted:
+		a.logPolicyDenial(log, e.Command, e.Levels, e.Peer, e.User)
+	case cedaraudit.ReasonSecurityLevel:
+		log.Warn("PERMISSION DENIED",
+			"command", a.CommandName(e.Command),
+			"command_id", e.Command,
+			"level", strings.Join(e.Levels, ","),
+			"peer", e.Peer,
+			"user", e.User,
+			"authenticated", e.Authenticated,
+			"encrypted", e.Encrypted,
+			"reason", "the session lacks authentication or encryption the command requires",
+			"destination", "security")
+	}
+}
+
+// auditHook is the hook Serve installs on a server: it logs refused
+// commands, records every event in the daemon's audit journal, and passes
+// the event on to next, the hook the server had.
+func (a *Authz) auditHook(log *slog.Logger, next cedaraudit.Hook) cedaraudit.Hook {
+	return func(ctx context.Context, e cedaraudit.Event) {
+		if e.Type == cedaraudit.AuthzDenied {
+			a.logDenied(log, e)
+		}
+		a.journal.Record(ctx, e)
+		if next != nil {
+			next(ctx, e)
+		}
+	}
 }
 
 // Serve returns a serve loop for srv, for Daemon.Serve: like cedar's
 // Server.Serve, it accepts connections on a listener and serves each on srv
-// until ctx is cancelled, and it also logs every command refused for
-// authorization (LogDenial) to log. cedar closes a refused connection without
-// logging it, so this is the operator's record of a denial.
+// until ctx is cancelled. It installs a hook on srv's audit events (see
+// cedar/server.Server.Audit) that logs every command refused for
+// authorization to log -- cedar closes a refused connection without logging
+// it, so this is the operator's record of a denial -- and records every event
+// in the daemon's audit journal, if it keeps one. A hook srv already had
+// still receives every event. A daemon that keeps a journal also serves it:
+// Serve registers AUDIT_READ on srv at DAEMON level (see audit.ReadServer),
+// which reads the journal and never changes it.
 func (a *Authz) Serve(srv *cedarserver.Server, log *slog.Logger) func(context.Context, net.Listener) error {
+	next := srv.Audit
+	if next == nil && srv.SecurityConfig != nil {
+		next = srv.SecurityConfig.Audit
+	}
+	srv.Audit = a.auditHook(log, next)
+	if a.auditRead != nil {
+		srv.Handle(commands.AUDIT_READ, a.auditRead.Handle, "DAEMON")
+	}
 	return func(ctx context.Context, ln net.Listener) error {
 		go func() {
 			<-ctx.Done()
@@ -281,9 +363,9 @@ func (a *Authz) Serve(srv *cedarserver.Server, log *slog.Logger) func(context.Co
 						_ = conn.Close()
 					}
 				}()
-				if err := srv.ServeConn(ctx, conn); err != nil {
-					a.LogDenial(log, srv, peer, err)
-				}
+				// A refusal is logged by the audit hook; other errors end
+				// just this connection.
+				_ = srv.ServeConn(ctx, conn)
 			}()
 		}
 	}
