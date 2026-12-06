@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,7 +74,9 @@ func TestRefreshAccessTokenSigning(t *testing.T) {
 			}
 
 			claims := jwt.MapClaims{}
-			tok, err := jwt.ParseWithClaims(string(raw), claims, tc.keyFunc,
+			// The use file ends with a newline, as HTCondor writes it;
+			// jwt v5.4.0 refuses a token with one.
+			tok, err := jwt.ParseWithClaims(strings.TrimSpace(string(raw)), claims, tc.keyFunc,
 				jwt.WithValidMethods([]string{tc.alg}))
 			if err != nil {
 				t.Fatalf("parse/verify token: %v", err)
