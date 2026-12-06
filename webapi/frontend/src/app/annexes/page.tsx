@@ -10,11 +10,12 @@
 // job on one). An agent's code is approved on /annexes/approve, which
 // comes back here saying what happened.
 
-// Refreshing: the annex list every 30 s while the tab is visible (React
-// Query pauses it in the background), the clusters on focus, every 10 s
-// while a TACC account lookup runs (until the server would replace it)
-// and every 60 s while an agent has yet to report, and a test job every
-// 10 s until it is done. Nothing faster: a node takes minutes to start.
+// Refreshing: the clusters as soon as the server has a change to them
+// (an agent signs in or reports, a TACC account lookup finishes; see
+// useLongPollQuery), the annex list every 30 s while the tab is visible
+// (React Query pauses it in the background), and a test job every 10 s
+// until it is done. Nothing faster for the annexes: a node takes minutes
+// to start.
 //
 // The Clusters panel still offers the install line to people who have
 // site agents but not annexes (HTTP_API_SITE_AGENT on, HTTP_API_ANNEX
@@ -24,7 +25,8 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AnnexClusterList, type AnnexGlideinList } from '@/lib/api';
-import { annexesChatContext, approvalNotice, clusterState, lookupFollowing, unavailableText } from '@/lib/annexes';
+import { annexesChatContext, approvalNotice, unavailableText } from '@/lib/annexes';
+import { useLongPollQuery } from '@/lib/longPoll';
 import { useNowTick } from '@/lib/useNowTick';
 import { ChatPanel } from '@/components/ChatPanel';
 import { ClusterList } from './ClusterList';
@@ -36,12 +38,11 @@ import { CustomizeSection } from './CustomizeSection';
 import { Panel } from './Panel';
 
 const LIST_MS = 30_000;
-const CLUSTERS_WAITING_MS = 60_000;
-const LOOKUP_MS = 10_000;
-// Just after an approval, the agent signs in within seconds: look for
-// it often, for a while.
-const APPROVED_MS = 3_000;
-const APPROVED_FOR_MS = 120_000;
+// How long the server may hold a request for the clusters, under the
+// idle timeouts of the proxies in between.
+const CLUSTERS_WAIT = '30s';
+// Between requests for the clusters to a server that does not hold them.
+const CLUSTERS_FALLBACK_MS = 30_000;
 
 export default function AnnexesPage() {
   const params = useSearchParams();
@@ -49,7 +50,6 @@ export default function AnnexesPage() {
   // What an approval on /annexes/approve did, read once: the query
   // then leaves the address bar, so a reload does not say it again.
   const [notice] = useState(() => approvalNotice(params));
-  const [noticeAt] = useState(() => Date.now());
   const noticeInURL = !!params && (params.has('added') || params.has('denied'));
   useEffect(() => {
     if (noticeInURL) router.replace('/annexes');
@@ -61,23 +61,12 @@ export default function AnnexesPage() {
   const offered = !!session?.annexes;
   const installURL = session?.site_agent_install_url;
 
-  const clusters = useQuery<AnnexClusterList, Error>({
+  const clusters = useLongPollQuery<AnnexClusterList>({
     queryKey: ['annexes', 'clusters'],
-    queryFn: api.annexes.clusters,
+    fetch: (after, signal) => api.annexes.clusters(after ? { wait: CLUSTERS_WAIT, after } : undefined, signal),
+    version: (d) => d.version,
     enabled: offered,
-    retry: false,
-    refetchInterval: (q) => {
-      const cs = q.state.data?.clusters ?? [];
-      const approved = notice?.cluster;
-      if (approved && Date.now() - noticeAt < APPROVED_FOR_MS && !cs.some((c) => c.name === approved && c.agent?.last_seen)) {
-        return APPROVED_MS;
-      }
-      const states = cs.map(clusterState);
-      if (cs.some((c) => lookupFollowing(c)) || states.some((s) => s.kind === 'no-partitions' && s.online)) {
-        return LOOKUP_MS;
-      }
-      return states.some((s) => s.kind === 'no-partitions') ? CLUSTERS_WAITING_MS : false;
-    },
+    fallbackMs: CLUSTERS_FALLBACK_MS,
   });
   const list = useQuery<AnnexGlideinList, Error>({
     queryKey: ['annexes', 'list'],

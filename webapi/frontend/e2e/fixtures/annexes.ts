@@ -29,6 +29,10 @@ import { SMOKE_NOW } from './clock';
 // shows as running on its cluster from then on. Annex anvil-e2e has a
 // saved customization; a save replaces it and says how many of the
 // annex's queued nodes took it.
+//
+// The cluster list carries a version, bumped on each change; a request
+// that names it with a wait is held until the next change, or a few
+// seconds at most, as the server holds it until the list changes.
 
 export const annexSession: Session = {
   ...sessionFixture,
@@ -63,13 +67,36 @@ export async function installAnnexFixtures(page: Page): Promise<AnnexFixtureStat
   let nextCluster = 1250;
 
   await page.route('**/api/v1/auth/me', (route) => route.fulfill({ json: annexSession }));
-  await page.route('**/api/v1/annexes/clusters', (route) => route.fulfill({ json: clusters }));
+  let version = 1;
+  const waiters: (() => void)[] = [];
+  const changed = () => {
+    version++;
+    for (const wake of waiters.splice(0)) wake();
+  };
+  await page.route(
+    (url) => url.pathname === '/api/v1/annexes/clusters',
+    async (route, req: Request) => {
+      const q = new URL(req.url()).searchParams;
+      if (q.get('wait') && q.get('after') === String(version)) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 3_000);
+          waiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+      // The page may have gone, and its request with it.
+      await route.fulfill({ json: { ...clusters, version: String(version) } }).catch(() => {});
+    },
+  );
   await page.route('**/api/v1/annexes/account', async (route, req: Request) => {
     const body = req.postDataJSON() as AnnexAccountRequest;
     state.lookups.push(body);
     const lookup = { ...annexLookupFixture(SMOKE_NOW), cluster: body.cluster };
     const c = clusters.clusters.find((x) => x.id === body.cluster);
     if (c?.tapis) c.tapis.account_lookup = lookup;
+    changed();
     await route.fulfill({ status: 201, json: lookup });
   });
   await page.route('**/api/v1/annexes/test', (route) => route.fulfill({ json: annexTestFixture }));

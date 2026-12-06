@@ -559,6 +559,7 @@ func (h *Handler) handleSiteClusterItem(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	h.revokeSiteAgentGrant(ctx, grant, owner, name, "cluster removed")
+	h.notifyAnnexClusters(owner)
 	h.logger.Info(logging.DestinationSecurity, "Cluster removed and its agent signed out", "owner", owner, "cluster", name)
 	removed := h.appEvent(r, audit.AppSiteAgentClusterRemoved, owner, audit.OutcomeSuccess)
 	removed.Target = owner
@@ -773,6 +774,7 @@ func (h *Handler) approveSiteEnrollment(ctx context.Context, w http.ResponseWrit
 	if replaced {
 		h.revokeSiteAgentGrant(ctx, old, owner, name, "replaced by a new enrollment")
 	}
+	h.notifyAnnexClusters(owner)
 	h.logger.Info(logging.DestinationSecurity, "Site agent enrollment approved",
 		"owner", owner, "cluster", name, "host", report.Platform.Host,
 		"remote_user", report.Platform.User, "replaced", replaced)
@@ -926,6 +928,12 @@ func (h *Handler) handleSiteAgentSession(w http.ResponseWriter, r *http.Request)
 			"owner", got.Owner, "cluster", got.Name, "host", req.Platform.Host, "version", req.Platform.AgentVersion,
 			"minimum", h.siteAgent.MinVersion, "reason", req.UpdateError)
 	}
+	// A renewal changes nothing a cluster card shows but when the agent
+	// was last seen; a session taken, or retaken after its lease ran
+	// out, changes whether it is online.
+	if c.SessionID != req.SessionID || !c.online(now) || c.AgentHost != got.AgentHost || c.BatchSystem != got.BatchSystem {
+		h.notifyAnnexClusters(got.Owner)
+	}
 	h.liftSiteAwayHolds(r.Context(), got)
 	lease := int(h.siteAgent.Lease.Seconds())
 	h.writeJSON(w, http.StatusOK, siteagent.SessionResponse{
@@ -974,6 +982,7 @@ func (h *Handler) handleSiteAgentProbe(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusInternalServerError, "Could not store the report")
 		return
 	}
+	h.notifyAnnexClusters(c.Owner)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -333,6 +333,10 @@
                 "type": "integer"
               }
             }
+          },
+          "version": {
+            "type": "string",
+            "description": "Names this list; pass it back as after, with wait, to be answered when the list changes. Opaque."
           }
         }
       },
@@ -3175,7 +3179,7 @@
         "tags": [
           "annexes"
         ],
-        "description": "Your site-agent clusters, with partitions, node sizes and accounts from their agents' probes, and TACC's clusters when a Tapis connector is open to you (browser session only), with whether you have connected it and stored a token. One shape for both.",
+        "description": "Your site-agent clusters, with partitions, node sizes and accounts from their agents' probes, and TACC's clusters when a Tapis connector is open to you (browser session only), with whether you have connected it and stored a token. One shape for both. The list carries a version; with wait and after (a version you have), the request is answered as soon as the list differs from that version, or when the wait runs out with the list unchanged (same version), so the caller asks again at once. Without wait, or when after is not the current version, it is answered at once. A waiting request counts against your limit of long-lived requests (429 past it).",
         "security": [
           {
             "sessionCookie": []
@@ -3196,6 +3200,24 @@
               "type": "string"
             },
             "description": "The Tapis connector to use, when there are several"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "How long to wait for the list to change past after: a duration such as 30s, or seconds. At most 60 seconds; longer is taken as 60. Ignored without after."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The version of the list you have, from an earlier answer"
           }
         ],
         "responses": {
@@ -3209,8 +3231,28 @@
               }
             }
           },
+          "400": {
+            "description": "wait is not a duration or a number of seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many of your requests are already waiting; try again after Retry-After",
             "content": {
               "application/json": {
                 "schema": {
