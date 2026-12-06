@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"sync"
 	"testing"
@@ -122,6 +123,12 @@ func TestFollowAcrossRotations(t *testing.T) {
 		l, err := r.NextContext(ctx)
 		if err != nil {
 			t.Fatalf("after %d events: %v", events, err)
+		}
+		if l.Ad == nil {
+			t.Fatalf("%s:%d is not a record: %q", l.File, l.LineNo, l.Raw)
+		}
+		if want := int64(len(lines)) + 1; l.Seq != want {
+			t.Fatalf("read Seq %d from %s:%d, want %d: the reader skipped or repeated a record", l.Seq, l.File, l.LineNo, want)
 		}
 		lines = append(lines, l)
 		if adString(l.Ad, AttrType) == "session.created" {
@@ -308,5 +315,117 @@ func TestFollowAppendedActive(t *testing.T) {
 		if records[i].Seq != records[i-1].Seq+1 {
 			t.Fatalf("Seq %d follows %d", records[i].Seq, records[i-1].Seq)
 		}
+	}
+}
+
+// rotateTwice records events until the journal has rotated twice more.
+func rotateTwice(t *testing.T, j *Journal) {
+	t.Helper()
+	target := j.Stats().RotationSeq + 2
+	for i := 0; j.Stats().RotationSeq < target; i++ {
+		j.Record(context.Background(), highEvent(i))
+		flush(t, j)
+	}
+}
+
+// readAllFollowing reads until the reader has the journal's head, checking
+// that records come once each, in order, from Seq first.
+func readAllFollowing(t *testing.T, r *Reader, j *Journal, first int64) {
+	t.Helper()
+	head := j.Stats().Seq
+	ctx := testCtx(t)
+	want := first
+	for want <= head {
+		l, err := r.NextContext(ctx)
+		if err != nil {
+			t.Fatalf("waiting for Seq %d: %v", want, err)
+		}
+		if l.Ad == nil {
+			continue
+		}
+		if l.Seq != want {
+			t.Fatalf("read Seq %d from %s, want %d", l.Seq, l.File, want)
+		}
+		want++
+	}
+}
+
+// The writer rotates between the reader deciding to open the active file
+// and opening it, so the reader opens a newer file than the one it meant
+// to. It goes back for the files it missed.
+func TestFollowOpensActiveAfterRotation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rotated bool // the reader has read a rotated file first
+	}{{"first file", false}, {"after a rotated file", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOptions(t)
+			opts.MaxSize = 800
+			opts.MaxNum = 100
+			opts.Compress = true
+			j := mustOpen(t, opts)
+			defer mustClose(t, j)
+			if tc.rotated {
+				rotateTwice(t, j)
+			}
+			r, err := j.Follow(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			raced := false
+			r.beforeOpen = func(path string) {
+				if path == opts.Path && !raced {
+					raced = true
+					rotateTwice(t, j)
+				}
+			}
+			readAllFollowing(t, r, j, 1)
+			if !raced {
+				t.Fatal("the reader never opened the active file")
+			}
+		})
+	}
+}
+
+// A listing taken while a file was being compressed can miss it; the
+// reader finds and reads it.
+func TestReaderRecoversMissedListing(t *testing.T) {
+	opts := testOptions(t)
+	opts.MaxSize = 800
+	opts.MaxNum = 100
+	rotatingJournal(t, opts, 30)
+	r, err := NewReader(opts.Path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	missing := opts.Path + ".2"
+	kept := r.files[:0]
+	for _, f := range r.files {
+		if f != missing {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == len(r.files) {
+		t.Fatalf("%s not in %v", missing, r.files)
+	}
+	r.files = kept
+	var want int64 = 1
+	for {
+		l, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Seq != want {
+			t.Fatalf("read Seq %d from %s, want %d", l.Seq, l.File, want)
+		}
+		want++
+	}
+	if last := readLines(t, opts.Path, 0); want != last[len(last)-1].Seq+1 {
+		t.Errorf("read through Seq %d of %d", want-1, last[len(last)-1].Seq)
 	}
 }
