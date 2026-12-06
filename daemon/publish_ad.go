@@ -69,6 +69,7 @@ func (d *Daemon) PublishAd(ad *classad.ClassAd) {
 	ad.InsertAttrString("Name", d.adName(cfg))
 
 	d.publishMonitorSelf(ad, now)
+	d.publishAudit(ad)
 	d.fillConfigAttrs(ad, cfg)
 }
 
