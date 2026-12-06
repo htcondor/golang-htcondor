@@ -3,12 +3,15 @@ package audit
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
 )
@@ -47,6 +50,7 @@ const (
 	BreakFirstSeq         = "first_seq"         // a rotation record's FirstSeq is not the file's first record
 	BreakRotationPosition = "rotation_position" // a rotation record is not where it belongs in its file
 	BreakMissingRotation  = "missing_rotation"  // a file before the last ends without a rotation record
+	BreakMissingFile      = "missing_file"      // the oldest file's predecessor is neither given nor expired
 
 	// Notices: the journal recorded a gap or a change itself.
 	NoticeDiscontinuity = "discontinuity" // an audit.discontinuity record
@@ -74,28 +78,47 @@ func (r *Report) OK() bool { return len(r.Breaks) == 0 }
 var rotatedSuffix = regexp.MustCompile(`^(.*)\.(\d+)(\.gz)?$`)
 
 // orderPaths sorts journal files into stream order: rotated files
-// (<name>.<N>, <name>.<N>.gz) by N, then the rest (active files). Of a
-// rotated file named both ways, the uncompressed one is kept.
+// (<name>.<N>, <name>.<N>.gz) by N, then the active files. Names are judged
+// by their base name in their directory. A file that another file in the
+// set is a rotation of is an active file, whatever its name; a file whose
+// name only looks rotated is one. Of a rotated file named both ways, the
+// uncompressed one is kept.
 func orderPaths(paths []string) []string {
 	type entry struct {
 		path   string
-		base   string
+		stem   string // the active file's path
 		n      int64
 		gz     bool
 		active bool
 	}
+	isActiveOfAnother := map[string]bool{}
+	for _, p := range paths {
+		dir, base := filepath.Split(p)
+		for _, q := range paths {
+			if q == p {
+				continue
+			}
+			qdir, qbase := filepath.Split(q)
+			if qdir == dir {
+				if _, _, ok := parseRotatedName(base, qbase); ok {
+					isActiveOfAnother[p] = true
+					break
+				}
+			}
+		}
+	}
 	var es []entry
 	seen := map[string]int{}
 	for _, p := range paths {
-		m := rotatedSuffix.FindStringSubmatch(p)
 		e := entry{path: p, active: true}
-		if m != nil {
+		dir, base := filepath.Split(p)
+		if m := rotatedSuffix.FindStringSubmatch(base); m != nil && !isActiveOfAnother[p] {
 			if n, err := strconv.ParseInt(m[2], 10, 64); err == nil {
-				e = entry{path: p, base: m[1], n: n, gz: m[3] != ""}
+				e = entry{path: p, stem: dir + m[1], n: n, gz: m[3] != ""}
 			}
 		}
 		if !e.active {
-			key := e.base + "." + strconv.FormatInt(e.n, 10)
+			key := e.stem + "." + strconv.FormatInt(e.n, 10)
 			if i, dup := seen[key]; dup {
 				if es[i].gz && !e.gz {
 					es[i] = e
@@ -116,7 +139,7 @@ func orderPaths(paths []string) []string {
 		if es[a].n != es[b].n {
 			return es[a].n < es[b].n
 		}
-		return es[a].base < es[b].base
+		return es[a].stem < es[b].stem
 	})
 	out := make([]string, len(es))
 	for i, e := range es {
@@ -136,19 +159,35 @@ type verifier struct {
 	// expectStart is the RotationSeq the next file's first record should
 	// open with; -1 when the previous file did not close with a rotation.
 	expectStart int64
+
+	// first is the first record checked when it opens a file after a
+	// rotation: its predecessor must be in the set or expired.
+	first *Problem
+	// firstRot is first's RotationSeq.
+	firstRot int64
+	// expired are the RotationSeq that audit.expired records name.
+	expired map[int64]bool
 }
 
 // Verify checks journal files: each record's PrevHash against the previous
 // line, Seq continuity, RotationSeq continuity, and each rotation record's
 // file hash and Seq range. The files may be given in any order; rotated
-// files are checked by their number, then the active file. It reports every
+// files are checked by their number, then the active file. A rotated file
+// that has since been compressed is read as <name>.gz. It reports every
 // break it finds with its location, and the gaps the journal recorded
-// itself as notices.
+// itself as notices. The oldest file's predecessor must be named by an
+// audit.expired record, so deleting the oldest files is a break too.
 func Verify(paths ...string) *Report {
-	v := &verifier{rep: &Report{}, lastRot: -1, expectStart: -1}
+	v := &verifier{rep: &Report{}, lastRot: -1, expectStart: -1, expired: map[int64]bool{}}
 	ordered := orderPaths(paths)
 	for i, p := range ordered {
 		v.file(p, i == len(ordered)-1)
+	}
+	if v.first != nil && !v.expired[v.firstRot] {
+		p := *v.first
+		p.Kind = BreakMissingFile
+		p.Detail = fmt.Sprintf("the file before this one (rotation %d) is neither given nor named by an audit.expired record", v.firstRot)
+		v.rep.Breaks = append(v.rep.Breaks, p)
 	}
 	return v.rep
 }
@@ -181,6 +220,12 @@ type fileState struct {
 func (v *verifier) file(path string, last bool) {
 	v.rep.Files++
 	rc, err := openRead(path)
+	if errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(path, ".gz") {
+		// Compressed since it was listed.
+		if gz, gerr := openRead(path + ".gz"); gerr == nil {
+			rc, err, path = gz, nil, path+".gz"
+		}
+	}
 	if err != nil {
 		v.brk(path, 0, 0, BreakUnreadable, "%v", err)
 		v.expectStart = -1
@@ -257,6 +302,10 @@ func (v *verifier) chain(f *fileState, lineNo int, seq int64, ad *classad.ClassA
 	newStream := seq == 1 && prevHash == hashHex([]byte(sid))
 	switch {
 	case v.prevLine == nil:
+		if r, ok := isRotation(ad, PositionStart); ok {
+			v.first = &Problem{File: f.path, Line: lineNo, Seq: seq}
+			v.firstRot = r
+		}
 		if !newStream {
 			v.notice(f.path, lineNo, seq, NoticeMidStream, "the chain before this record is not checked")
 		}
@@ -327,6 +376,9 @@ func (v *verifier) journalRecord(f *fileState, lineNo int, seq int64, ad *classa
 			v.lastRot = r
 		}
 	case TypeExpired:
+		if r, ok := adInt(ad, AttrRotationSeq); ok {
+			v.expired[r] = true
+		}
 		first, _ := adInt(ad, AttrFirstSeq)
 		last, _ := adInt(ad, AttrLastSeq)
 		v.notice(f.path, lineNo, seq, NoticeExpired, "%s (Seq %d-%d) deleted", adString(ad, AttrFile), first, last)

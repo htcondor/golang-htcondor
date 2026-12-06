@@ -707,3 +707,47 @@ func TestExpiryRecordsRange(t *testing.T) {
 		t.Errorf("expired file still present: %v", err)
 	}
 }
+
+// Deleting the oldest rotated files leaves a set whose first file names a
+// predecessor nothing expired.
+func TestVerifyDetectsDeletedOldest(t *testing.T) {
+	path := tamperFixture(t)
+	for _, n := range []int{1, 2} {
+		if err := os.Remove(fmt.Sprintf("%s.%d", path, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep := Verify(journalFiles(t, path)...)
+	if kinds := breakKinds(rep); kinds[BreakMissingFile] != 1 {
+		t.Errorf("deleting the oldest files found as %v, want one missing_file break", kinds)
+	}
+}
+
+// Files are classified by name relative to the active file, even when the
+// active file's own name ends in a number.
+func TestVerifyActiveNamedLikeRotated(t *testing.T) {
+	opts := testOptions(t)
+	opts.Path += ".1"
+	opts.MaxSize = 800
+	opts.MaxNum = 100
+	rotatingJournal(t, opts, 30)
+	files := journalFiles(t, opts.Path)
+	if len(files) < 3 {
+		t.Fatalf("files %v", files)
+	}
+	requireOK(t, Verify(files...))
+}
+
+// A rotated file listed before it was compressed is read from its .gz.
+func TestVerifyReadsCompressedSinceListed(t *testing.T) {
+	opts := testOptions(t)
+	opts.MaxSize = 800
+	opts.MaxNum = 100
+	opts.Compress = true
+	rotatingJournal(t, opts, 30)
+	var listed []string
+	for _, f := range journalFiles(t, opts.Path) {
+		listed = append(listed, strings.TrimSuffix(f, ".gz"))
+	}
+	requireOK(t, Verify(listed...))
+}
