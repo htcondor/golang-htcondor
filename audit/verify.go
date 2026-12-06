@@ -3,15 +3,12 @@ package audit
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"hash"
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
 )
@@ -75,20 +72,21 @@ type Report struct {
 // OK reports whether Verify found no break.
 func (r *Report) OK() bool { return len(r.Breaks) == 0 }
 
-var rotatedSuffix = regexp.MustCompile(`^(.*)\.(\d+)(\.gz)?$`)
+var rotatedSuffix = regexp.MustCompile(`^(.*)\.(\d+)(\.zst|\.gz)?$`)
 
 // orderPaths sorts journal files into stream order: rotated files
-// (<name>.<N>, <name>.<N>.gz) by N, then the active files. Names are judged
-// by their base name in their directory. A file that another file in the
-// set is a rotation of is an active file, whatever its name; a file whose
-// name only looks rotated is one. Of a rotated file named both ways, the
-// uncompressed one is kept.
+// (<name>.<N>, <name>.<N>.zst, <name>.<N>.gz) by N, then the active files.
+// Names are judged by their base name in their directory. A file that
+// another file in the set is a rotation of is an active file, whatever its
+// name; a file whose name only looks rotated is one. Of a rotated file
+// named more than one way, the uncompressed one is kept, else the first
+// given.
 func orderPaths(paths []string) []string {
 	type entry struct {
 		path   string
 		stem   string // the active file's path
 		n      int64
-		gz     bool
+		packed bool // compressed
 		active bool
 	}
 	isActiveOfAnother := map[string]bool{}
@@ -114,13 +112,13 @@ func orderPaths(paths []string) []string {
 		dir, base := filepath.Split(p)
 		if m := rotatedSuffix.FindStringSubmatch(base); m != nil && !isActiveOfAnother[p] {
 			if n, err := strconv.ParseInt(m[2], 10, 64); err == nil {
-				e = entry{path: p, stem: dir + m[1], n: n, gz: m[3] != ""}
+				e = entry{path: p, stem: dir + m[1], n: n, packed: m[3] != ""}
 			}
 		}
 		if !e.active {
 			key := e.stem + "." + strconv.FormatInt(e.n, 10)
 			if i, dup := seen[key]; dup {
-				if es[i].gz && !e.gz {
+				if es[i].packed && !e.packed {
 					es[i] = e
 				}
 				continue
@@ -173,9 +171,9 @@ type verifier struct {
 // line, Seq continuity, RotationSeq continuity, and each rotation record's
 // file hash and Seq range. The files may be given in any order; rotated
 // files are checked by their number, then the active file. A rotated file
-// that has since been compressed is read as <name>.gz. It reports every
-// break it finds with its location, and the gaps the journal recorded
-// itself as notices. The oldest file's predecessor must be named by an
+// that has since been compressed is read as <name>.zst or <name>.gz. It
+// reports every break it finds with its location, and the gaps the journal
+// recorded itself as notices. The oldest file's predecessor must be named by an
 // audit.expired record, so deleting the oldest files is a break too.
 func Verify(paths ...string) *Report {
 	v := &verifier{rep: &Report{}, lastRot: -1, expectStart: -1, expired: map[int64]bool{}}
@@ -219,13 +217,8 @@ type fileState struct {
 
 func (v *verifier) file(path string, last bool) {
 	v.rep.Files++
-	rc, err := openRead(path)
-	if errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(path, ".gz") {
-		// Compressed since it was listed.
-		if gz, gerr := openRead(path + ".gz"); gerr == nil {
-			rc, err, path = gz, nil, path+".gz"
-		}
-	}
+	// Perhaps compressed since it was listed.
+	rc, path, err := openReadMoved(path)
 	if err != nil {
 		v.brk(path, 0, 0, BreakUnreadable, "%v", err)
 		v.expectStart = -1

@@ -92,13 +92,13 @@ func TestFollowReceivesNewRecords(t *testing.T) {
 	}
 }
 
-// Following across many rotations, with compression, while the writer runs
-// concurrently, yields every record once, in order.
+// Following across many rotations, with zstd compression, while the writer
+// runs concurrently, yields every record once, in order.
 func TestFollowAcrossRotations(t *testing.T) {
 	opts := testOptions(t)
 	opts.MaxSize = 800
 	opts.MaxNum = 100
-	opts.Compress = true
+	opts.Compression = CompressZstd
 	j := mustOpen(t, opts)
 	defer mustClose(t, j)
 	r, err := j.Follow(1)
@@ -362,7 +362,7 @@ func TestFollowOpensActiveAfterRotation(t *testing.T) {
 			opts := testOptions(t)
 			opts.MaxSize = 800
 			opts.MaxNum = 100
-			opts.Compress = true
+			opts.Compression = CompressZstd
 			j := mustOpen(t, opts)
 			defer mustClose(t, j)
 			if tc.rotated {

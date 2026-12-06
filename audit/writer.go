@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -218,11 +217,11 @@ func (w *writer) removeStaleTemps() {
 		return
 	}
 	for _, e := range ents {
-		name, ok := strings.CutSuffix(e.Name(), ".gz.tmp")
+		name, ok := strings.CutSuffix(e.Name(), ".tmp")
 		if !ok || !e.Type().IsRegular() {
 			continue
 		}
-		if _, _, ok := parseRotatedName(w.base, name); !ok {
+		if _, sfx, ok := parseRotatedName(w.base, name); !ok || sfx == "" {
 			continue
 		}
 		p := filepath.Join(w.dir, e.Name())
@@ -237,12 +236,12 @@ func (w *writer) removeStaleTemps() {
 func (w *writer) startup(rotated []rotatedFile) error {
 	for _, rf := range rotated {
 		switch {
-		case rf.plain != "" && rf.gz != "":
-			// The gzip is renamed into place only once synced.
+		case rf.plain != "" && rf.compressed() != "":
+			// A compressed file is renamed into place only once synced.
 			if err := os.Remove(rf.plain); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				w.opts.Logger.Warn("audit journal: cannot remove compressed file", "path", rf.plain, "error", err)
 			}
-		case rf.plain != "" && w.opts.Compress:
+		case rf.plain != "" && w.opts.Compression != CompressNone:
 			w.startCompress(rf.n, rf.plain)
 		}
 	}
@@ -510,7 +509,7 @@ func (w *writer) finishRotation(r int64) error {
 	if err := syncDir(w.dir); err != nil {
 		w.opts.Logger.Warn("audit journal: sync directory", "dir", w.dir, "error", err)
 	}
-	if w.opts.Compress {
+	if w.opts.Compression != CompressNone {
 		w.startCompress(r, fmt.Sprintf("%s.%d", w.path, r))
 	}
 	w.expire()
@@ -540,14 +539,13 @@ func (w *writer) expire() {
 		rotated = rotated[1:]
 		w.waitCompress(n)
 		plain := fmt.Sprintf("%s.%d", w.path, n)
-		gz := plain + ".gz"
-		read := plain
-		if _, err := os.Lstat(plain); err != nil {
-			read = gz
+		read, ok := findRotated(w.path, n)
+		if !ok {
+			read = plain
 		}
 		first, last, rangeErr := seqRange(read)
 		var rmErr error
-		for _, p := range []string{plain, gz} {
+		for _, p := range []string{plain, plain + zstdSuffix, plain + gzipSuffix} {
 			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				rmErr = errors.Join(rmErr, err)
 			}
@@ -585,7 +583,7 @@ func (w *writer) startCompress(n int64, src string) {
 			w.cmu.Unlock()
 			close(done)
 		}()
-		if err := compressFile(src); err != nil {
+		if err := compressFile(src, w.opts.Compression); err != nil {
 			w.opts.Logger.Warn("audit journal: compress rotated file", "path", src, "error", err)
 		}
 	}()
@@ -600,10 +598,13 @@ func (w *writer) waitCompress(n int64) {
 	}
 }
 
-// compressFile writes src.gz and removes src once the gzip is synced and in
-// place.
-func compressFile(src string) (err error) {
-	dst := src + ".gz"
+// compressFile writes src compressed as c says, to src.zst or src.gz, and
+// removes src once the compressed file is synced and in place.
+func compressFile(src string, c Compression) (err error) {
+	dst := src + c.suffix()
+	if dst == src {
+		return fmt.Errorf("audit: no compressor for %v", c)
+	}
 	tmp := dst + ".tmp"
 	in, err := openRead(src)
 	if err != nil {
@@ -623,8 +624,12 @@ func compressFile(src string) (err error) {
 	if err = out.Chmod(0o600); err != nil {
 		return err
 	}
-	zw := gzip.NewWriter(out)
+	zw, err := newCompressor(c, out)
+	if err != nil {
+		return err
+	}
 	if _, err = io.Copy(zw, in); err != nil {
+		_ = zw.Close()
 		return err
 	}
 	if err = zw.Close(); err != nil {

@@ -32,7 +32,8 @@ const maxFlushInterval = time.Hour
 //     1; 0 writes each event as it arrives.
 //   - AUDIT_COMMAND_LEVELS: the authorization levels whose allowed commands
 //     are recorded. Default WRITE, ADMINISTRATOR, CONFIG.
-//   - AUDIT_LOG_COMPRESS: gzip rotated files. Default true.
+//   - AUDIT_LOG_COMPRESS: how rotated files are compressed: zstd, gzip, or
+//     a false value for none. Default zstd; a true value means zstd too.
 //
 // Sizes and counts are read as for every other HTCondor log (see
 // logging.MaxLogSizeFromConfig). Host is FULL_HOSTNAME. The caller sets
@@ -45,7 +46,6 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 	name := subsys + "_AUDIT"
 	opts := Options{
 		Subsys:        subsys,
-		Compress:      true,
 		FlushInterval: DefaultFlushInterval,
 		CommandLevels: DefaultCommandLevels,
 	}
@@ -80,11 +80,11 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		opts.CommandLevels = levels
 	}
 	if s, ok := cfg.Get("AUDIT_LOG_COMPRESS"); ok && strings.TrimSpace(s) != "" {
-		b, ok := config.StringIsBooleanParam(s)
-		if !ok {
-			return Options{}, fmt.Errorf("audit: AUDIT_LOG_COMPRESS %q is not a boolean", s)
+		c, err := ParseCompression(s)
+		if err != nil {
+			return Options{}, fmt.Errorf("audit: AUDIT_LOG_COMPRESS: %w", err)
 		}
-		opts.Compress = b
+		opts.Compression = c
 	}
 	if h, ok := cfg.Get("FULL_HOSTNAME"); ok {
 		opts.Host = h

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	mrand "math/rand/v2"
@@ -44,7 +45,8 @@ type Rand interface {
 
 // Options configure a Journal.
 type Options struct {
-	// Path is the active file. Rotated files are Path.<N> and Path.<N>.gz.
+	// Path is the active file. Rotated files are Path.<N>, Path.<N>.zst
+	// and Path.<N>.gz.
 	// Open refuses an empty Path; OptionsFromConfig returns one when the
 	// configuration turns the journal off.
 	Path string
@@ -53,8 +55,10 @@ type Options struct {
 	MaxSize int64
 	// MaxNum is how many rotated files are kept. Zero means 1.
 	MaxNum int
-	// Compress gzips rotated files in the background.
-	Compress bool
+	// Compression is how rotated files are compressed, in the background.
+	// The zero value is CompressZstd; CompressNone turns compression off.
+	// Files of every form are read, whatever this says.
+	Compression Compression
 
 	// FlushInterval is how often queued events are written and synced.
 	// Zero writes each event as soon as the writer can take it.
@@ -151,6 +155,9 @@ type Stats struct {
 func Open(opts Options) (*Journal, error) {
 	if opts.Path == "" {
 		return nil, errors.New("audit: no journal path")
+	}
+	if opts.Compression > CompressNone {
+		return nil, fmt.Errorf("audit: unknown compression %v", opts.Compression)
 	}
 	if opts.MaxSize <= 0 {
 		opts.MaxSize = logging.DefaultMaxLogSize

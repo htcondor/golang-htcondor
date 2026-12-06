@@ -93,6 +93,6 @@ var paramOverrides = []struct {
 	},
 	{
 		Name:    "AUDIT_LOG_COMPRESS",
-		Default: "true",
+		Default: "zstd",
 	},
 }

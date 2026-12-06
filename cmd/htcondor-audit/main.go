@@ -6,12 +6,12 @@
 //	htcondor-audit cat -remote <addr> [-from SEQ] [-follow]
 //
 // verify checks the hash chain, Seq and RotationSeq continuity, and each
-// rotated file's hash, across the files given (rotated files, compressed or
-// not, and the active file, in any order). It prints every break and every
+// rotated file's hash, across the files given (rotated files, plain or
+// compressed with zstd or gzip, and the active file, in any order). It prints every break and every
 // gap the journal recorded itself, and exits 1 if it found a break.
 //
 // cat prints the journal's records in order, from the rotated files through
-// the active file, starting at Seq SEQ. With -remote it reads the journal of
+// the active file, plain or compressed, starting at Seq SEQ. With -remote it reads the journal of
 // the daemon at addr over AUDIT_READ, authenticating as HTCondor's
 // configuration says (the daemon allows DAEMON-level identities); -follow
 // then keeps printing new records until interrupted.
