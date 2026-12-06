@@ -15,7 +15,13 @@ type item struct {
 	sessionRef string
 	app        *AppEvent
 	dead       bool // evicted; skipped when taken
+	// weight is how many arrivals a low-priority event stands for: the
+	// inverse of the probability it was kept with. Set when taken.
+	weight int64
 }
+
+// maxShift bounds the sampling exponent so 1<<shift fits an int64.
+const maxShift = 62
 
 // queue holds events between Record and the writer. It never grows past cap
 // live items: when full, offer evicts or drops by priority (see offer).
@@ -24,49 +30,53 @@ type queue struct {
 	items []item
 	live  int
 	low   []int // indices into items of live low-priority items
-	// lowArrivals counts low-priority events offered since the queue was
-	// last drained, so a low-priority event that arrives when the queue is
-	// full can be kept with the probability that leaves the queued
-	// low-priority events a uniform sample of all those that arrived.
-	lowArrivals int
+	// Every low-priority event queued, and every one arriving, is kept with
+	// probability 2^-shift. shift returns to 0 only when no low-priority
+	// event is queued, so every low-priority event taken has the same
+	// probability of having been kept as every other arriving since.
+	shift int
 }
 
 func newQueue(capacity int) *queue {
 	return &queue{cap: capacity}
 }
 
-// offer adds it to the queue. When the queue is full:
+// coin reports true with probability 2^-k.
+func coin(rng Rand, k int) bool {
+	for k > 0 {
+		s := min(k, 30)
+		if rng.IntN(1<<s) != 0 {
+			return false
+		}
+		k -= s
+	}
+	return true
+}
+
+// offer adds it to the queue, and returns the events dropped: it itself, or
+// evicted low-priority events.
 //
-//   - a high-priority event evicts a uniformly random queued low-priority
-//     event;
-//   - a low-priority event replaces a uniformly random queued low-priority
-//     event with probability L/n, where L is how many low-priority events
-//     are queued and n how many have arrived since the queue was drained,
-//     and is dropped otherwise (reservoir sampling, so the survivors are an
-//     unbiased sample of the arrivals);
-//   - with no low-priority event queued, the incoming event is dropped.
-//
-// It returns the event that was dropped, if any: either the evicted one or
-// it itself.
-func (q *queue) offer(it item, rng Rand) (dropped *item) {
-	if it.prio == PriorityLow {
-		q.lowArrivals++
+// A low-priority event is first kept with probability 2^-shift. When the
+// queue is full and holds low-priority events, shift goes up by one and
+// each queued low-priority event is kept with probability 1/2, as is an
+// incoming low-priority one, until there is room. So every low-priority
+// event taken was kept with probability 2^-shift, and is written with that
+// weight; the low-priority events written are an unbiased sample, and
+// their weights sum to an unbiased count. When the queue is full and holds
+// no low-priority event, the incoming event is dropped.
+func (q *queue) offer(it item, rng Rand) (dropped []item) {
+	if it.prio == PriorityLow && !coin(rng, q.shift) {
+		return []item{it}
+	}
+	for q.live >= q.cap && len(q.low) > 0 && q.shift < maxShift {
+		q.shift++
+		dropped = q.thin(rng, dropped)
+		if it.prio == PriorityLow && !coin(rng, 1) {
+			return append(dropped, it)
+		}
 	}
 	if q.live >= q.cap {
-		if len(q.low) == 0 {
-			return &it
-		}
-		if it.prio == PriorityLow && rng.IntN(q.lowArrivals) >= len(q.low) {
-			return &it
-		}
-		j := rng.IntN(len(q.low))
-		idx := q.low[j]
-		q.low[j] = q.low[len(q.low)-1]
-		q.low = q.low[:len(q.low)-1]
-		ev := q.items[idx]
-		q.items[idx] = item{dead: true}
-		q.live--
-		dropped = &ev
+		return append(dropped, it)
 	}
 	q.items = append(q.items, it)
 	q.live++
@@ -79,17 +89,41 @@ func (q *queue) offer(it item, rng Rand) (dropped *item) {
 	return dropped
 }
 
-// take removes and returns up to n live items, oldest first.
+// thin keeps each queued low-priority event with probability 1/2, and
+// appends those it evicts to dropped.
+func (q *queue) thin(rng Rand, dropped []item) []item {
+	kept := q.low[:0]
+	for _, idx := range q.low {
+		if coin(rng, 1) {
+			kept = append(kept, idx)
+			continue
+		}
+		dropped = append(dropped, q.items[idx])
+		q.items[idx] = item{dead: true}
+		q.live--
+	}
+	q.low = kept
+	return dropped
+}
+
+// take removes and returns up to n live items, oldest first. Low-priority
+// items carry their weight.
 func (q *queue) take(n int) []item {
 	var out []item
+	weight := int64(1) << q.shift
 	q.compact(func(it item) bool {
 		if len(out) < n {
+			if it.prio == PriorityLow {
+				it.weight = weight
+			}
 			out = append(out, it)
 			return false
 		}
 		return true
 	})
-	q.lowArrivals = len(q.low)
+	if len(q.low) == 0 {
+		q.shift = 0
+	}
 	return out
 }
 
@@ -123,24 +157,29 @@ type bucket struct {
 	last   time.Time
 }
 
-// limiter is a token bucket per key. Buckets that have refilled are pruned
-// when the map reaches maxBuckets; keys beyond that share one bucket per
-// reason, so a flood from many addresses is still limited.
+// limiter is a token bucket per key. When the map reaches maxBuckets,
+// buckets that have refilled are pruned, at most once per refill interval so
+// a flood from new addresses costs O(1) per event; keys that find no room
+// share one bucket per reason, so the flood is still limited.
 type limiter struct {
 	rate       float64 // tokens per second
 	burst      float64
 	maxBuckets int
 	buckets    map[rlKey]*bucket
+	pruneEvery time.Duration // the time an empty bucket takes to refill
+	lastPrune  time.Time
+	prunes     int
 }
 
 func newLimiter(rate float64, burst, maxBuckets int) *limiter {
-	return &limiter{rate: rate, burst: float64(burst), maxBuckets: maxBuckets, buckets: map[rlKey]*bucket{}}
+	every := max(time.Second, time.Duration(float64(burst)/rate*float64(time.Second)))
+	return &limiter{rate: rate, burst: float64(burst), maxBuckets: maxBuckets, buckets: map[rlKey]*bucket{}, pruneEvery: every}
 }
 
 func (l *limiter) allow(k rlKey, now time.Time) bool {
 	b, ok := l.buckets[k]
 	if !ok {
-		if len(l.buckets) >= l.maxBuckets {
+		if len(l.buckets) >= l.maxBuckets && (l.prunes == 0 || now.Sub(l.lastPrune) >= l.pruneEvery) {
 			l.prune(now)
 		}
 		if len(l.buckets) >= l.maxBuckets {
@@ -164,6 +203,8 @@ func (l *limiter) allow(k rlKey, now time.Time) bool {
 }
 
 func (l *limiter) prune(now time.Time) {
+	l.prunes++
+	l.lastPrune = now
 	for k, b := range l.buckets {
 		if b.tokens+now.Sub(b.last).Seconds()*l.rate >= l.burst {
 			delete(l.buckets, k)

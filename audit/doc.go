@@ -73,17 +73,22 @@
 // Record and RecordApp never block. They put the event on a bounded queue
 // that one writer goroutine drains in batches, syncing the file after each
 // batch. Each event type has a priority (PriorityOf). A full queue drops by
-// priority: an incoming high-priority event evicts a random low-priority
-// one; an incoming low-priority event replaces a random low-priority one or
-// is dropped, chosen so the low-priority events kept are a uniform sample;
-// with no low-priority event queued, the incoming event is dropped. Drops
+// priority. Low-priority events are sampled: each is kept with probability
+// 2^-k, and when the queue is full, k goes up by one and each queued
+// low-priority event (and an incoming one) is kept with probability 1/2,
+// until there is room. k returns to 0 once no low-priority event is
+// queued. A low-priority record written while k > 0 carries SampleWeight =
+// 2^k, so the weights of those written sum to an unbiased count of those
+// that arrived. With no low-priority event queued, an incoming event is
+// dropped. Drops
 // are counted by type and priority, and the counts are written next as an
 // audit.dropped record. The counts live outside the queue, so the
 // notification is never itself dropped.
 //
 // Failure and denial events from unauthenticated peers are rate-limited per
 // (peer host, Reason) with a token bucket; the excess becomes counts in an
-// audit.dropped record naming the peer. Events from authenticated sessions
+// audit.dropped record naming the peer. When there are too many peers to
+// track, new ones share a bucket per Reason. Events from authenticated sessions
 // are never rate-limited. authz.allowed events are recorded only for the
 // configured CommandLevels, and counted otherwise.
 //

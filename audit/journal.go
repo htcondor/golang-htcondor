@@ -288,7 +288,7 @@ func (j *Journal) levelRecorded(levels []string) bool {
 }
 
 func (j *Journal) enqueueLocked(it item, now time.Time) {
-	if d := j.q.offer(it, j.opts.Rand); d != nil {
+	for _, d := range j.q.offer(it, j.opts.Rand) {
 		if j.pend.overflow == nil {
 			j.pend.overflow = map[dropKey]uint64{}
 			j.pend.firstDrop = now
@@ -502,6 +502,9 @@ func (j *Journal) writeBatch(items []item, pend pendingDrops) error {
 			ad = AppEventAd(*it.app)
 		} else {
 			ad = eventAd(it.cedar, it.sessionRef)
+		}
+		if it.weight > 1 {
+			ad.InsertAttr(AttrSampleWeight, it.weight)
 		}
 		w.appendRecord(ad)
 		recs = append(recs, batchRec{seq: w.seq, item: it})

@@ -74,6 +74,9 @@ const (
 	AttrCount         = "Count"
 	AttrPriority      = "Priority"
 	AttrFirstDropTime = "FirstDropTime"
+	// SampleWeight is how many low-priority events a record stands for
+	// when the queue was sampling them; absent means 1.
+	AttrSampleWeight = "SampleWeight"
 )
 
 // Credential attribute names, inside the nested Credential ad.

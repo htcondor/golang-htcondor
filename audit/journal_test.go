@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	mrand "math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,7 +261,8 @@ func droppedCounts(t *testing.T, ad *classad.ClassAd, by string) map[string]int6
 func TestOverflowHighEvictsLow(t *testing.T) {
 	opts := testOptions(t)
 	opts.QueueSize = 4
-	opts.Rand = &scriptRand{} // always the first queued low event
+	// The first high event halves the low sample: coins evict lows 0 and 3.
+	opts.Rand = &scriptRand{vals: []int{1, 0, 0, 1}}
 	j, g := blockedJournal(t, opts)
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {
@@ -275,7 +277,7 @@ func TestOverflowHighEvictsLow(t *testing.T) {
 	mustClose(t, j)
 
 	lines := readLines(t, opts.Path, 0)
-	// Evicting index 0 of the low list twice removes events 0 and 3.
+	// Lows 1 and 2 survive, each standing for 2.
 	if got := peers(ofType(lines, "authz.allowed")); fmt.Sprint(got) != "[10.0.1.1:9618 10.0.1.2:9618]" {
 		t.Errorf("surviving low events %v", got)
 	}
@@ -337,9 +339,10 @@ func TestOverflowAllHighDropsIncoming(t *testing.T) {
 func TestOverflowLowSampling(t *testing.T) {
 	opts := testOptions(t)
 	opts.QueueSize = 4
-	// 5th low arrival: IntN(5) = 4, not < 4: dropped.
-	// 6th: IntN(6) = 0 < 4: kept, evicting low index IntN(4) = 1.
-	opts.Rand = &scriptRand{vals: []int{4, 0, 1}}
+	// 5th low: the queue is full, so the sample halves: coins keep lows 0,
+	// 1 and 3, evict 2, and drop the 5th itself.
+	// 6th: kept by its coin (probability 1/2), and there is room.
+	opts.Rand = &scriptRand{vals: []int{0, 0, 1, 0, 1, 0}}
 	j, g := blockedJournal(t, opts)
 	ctx := context.Background()
 	for i := 0; i < 6; i++ {
@@ -349,12 +352,17 @@ func TestOverflowLowSampling(t *testing.T) {
 	mustClose(t, j)
 
 	lines := readLines(t, opts.Path, 0)
-	if got := peers(ofType(lines, "authz.allowed")); fmt.Sprint(got) != "[10.0.1.0:9618 10.0.1.2:9618 10.0.1.3:9618 10.0.1.5:9618]" {
+	if got := peers(ofType(lines, "authz.allowed")); fmt.Sprint(got) != "[10.0.1.0:9618 10.0.1.1:9618 10.0.1.3:9618 10.0.1.5:9618]" {
 		t.Errorf("surviving low events %v", got)
 	}
 	drops := droppedRecords(lines, "queue_full")
 	if len(drops) != 1 {
 		t.Fatalf("%d queue_full records", len(drops))
+	}
+	for _, ad := range ofType(lines, "authz.allowed") {
+		if w, _ := adInt(ad, AttrSampleWeight); w != 2 {
+			t.Errorf("SampleWeight %d, want 2", w)
+		}
 	}
 	if c := droppedCounts(t, drops[0], AttrPriority); c["authz.allowed/low"] != 2 {
 		t.Errorf("Dropped = %v", c)
@@ -365,6 +373,7 @@ func TestOverflowLowSampling(t *testing.T) {
 func TestRecordNeverBlocks(t *testing.T) {
 	opts := testOptions(t)
 	opts.QueueSize = 8
+	opts.Rand = mrand.New(mrand.NewPCG(3, 4)) //nolint:gosec // G404: a fixed seed, for a reproducible test
 	j, g := blockedJournal(t, opts)
 	const n = 20000
 	done := make(chan struct{})
@@ -384,12 +393,13 @@ func TestRecordNeverBlocks(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("Record blocked behind a stalled writer")
 	}
-	var dropped uint64
-	for _, v := range j.Stats().Dropped {
-		dropped += v
+	stats := j.Stats()
+	var dropped int64
+	for _, v := range stats.Dropped {
+		dropped += clampInt64(v)
 	}
-	if want := uint64(n - 8); opts.QueueSize != 8 || dropped != want {
-		t.Errorf("dropped %d of %d with a queue of %d", dropped, n, opts.QueueSize)
+	if dropped+int64(stats.Queued) != n || stats.Queued > opts.QueueSize {
+		t.Errorf("dropped %d and queued %d of %d with a queue of %d", dropped, stats.Queued, n, opts.QueueSize)
 	}
 	g.open()
 	mustClose(t, j)
@@ -397,7 +407,7 @@ func TestRecordNeverBlocks(t *testing.T) {
 	if len(drops) != 1 {
 		t.Fatalf("%d queue_full records", len(drops))
 	}
-	if total, _ := adInt(drops[0], AttrDroppedTotal); total != int64(n-8) {
+	if total, _ := adInt(drops[0], AttrDroppedTotal); total != dropped {
 		t.Errorf("DroppedTotal %d, counted %d", total, dropped)
 	}
 }
