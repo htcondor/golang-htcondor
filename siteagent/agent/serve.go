@@ -254,6 +254,10 @@ type serverRunner struct {
 	stoppedToken string
 	anyEntry     bool
 	retryAt      time.Time
+	// standbyRetry marks a runner started again after waiting out another
+	// agent's lease. Until that attempt has an outcome it still shows as
+	// waiting, with the reason, rather than as connecting with none.
+	standbyRetry bool
 }
 
 type runnerExit struct {
@@ -498,7 +502,10 @@ func (s *supervisor) sessionFor(server string) string {
 func (s *supervisor) startLocked(ctx context.Context, r *serverRunner) {
 	rctx, cancel := context.WithCancel(ctx)
 	r.cancel, r.running, r.removed = cancel, true, false
-	r.state, r.err, r.since = stateConnecting, "", time.Now()
+	r.standbyRetry = r.state == stateWaiting
+	if !r.standbyRetry {
+		r.state, r.err, r.since = stateConnecting, "", time.Now()
+	}
 	r.lastToken, r.stoppedToken, r.anyEntry = "", "", false
 	cfg := s.cfg
 	cfg.Server = r.server
@@ -528,6 +535,10 @@ func (s *supervisor) setState(server, state string, err error) {
 	if r == nil || r.removed {
 		return
 	}
+	if r.standbyRetry && state == stateConnecting && err == nil {
+		return
+	}
+	r.standbyRetry = false
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -556,7 +567,7 @@ func (s *supervisor) exited(ex runnerExit) bool {
 	if r == nil || !r.running {
 		return false
 	}
-	r.running = false
+	r.running, r.standbyRetry = false, false
 	r.cancel()
 	r.lastErr = ex.err
 	defer s.writeStatusLocked()
