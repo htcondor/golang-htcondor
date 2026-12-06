@@ -2,6 +2,7 @@ package htcondor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -415,7 +416,7 @@ func (e historyEndpoint) queryHistoryStreaming(ctx context.Context, requestAd *c
 func finishHistory(final *classad.ClassAd, matchCount int, opts *HistoryQueryOptions) error {
 	if errCode, ok := final.EvaluateAttrInt("ErrorCode"); ok && errCode != 0 {
 		errMsg, _ := final.EvaluateAttrString("ErrorString")
-		return fmt.Errorf("history query error %d: %s", errCode, errMsg)
+		return &HistoryQueryError{Code: int(errCode), Message: errMsg}
 	}
 	if serverMatchCount, ok := final.EvaluateAttrInt("NumMatches"); ok && int(serverMatchCount) != matchCount {
 		return fmt.Errorf("client and server match count mismatch: %d != %d", matchCount, serverMatchCount)
@@ -453,4 +454,32 @@ func historyScanStats(final *classad.ClassAd, opts *HistoryQueryOptions) History
 	st.ScanLimitReached = st.ScanLimit > 0 && st.RecordsScanned >= st.ScanLimit &&
 		(opts.Limit <= 0 || st.Matches < opts.Limit)
 	return st
+}
+
+// ErrHistoryNotConfigured is a daemon with no history of the kind asked
+// for: its HISTORY (or the record source's) knob is undefined, so there
+// is nothing to query. A *HistoryQueryError with code 5 is it.
+var ErrHistoryNotConfigured = errors.New("no history is configured")
+
+// historyNotConfiguredCode is the error code HTCondor's history queue
+// answers with when the history knob is undefined
+// (src/condor_utils/history_queue.cpp, "%s undefined in remote
+// configuration").
+const historyNotConfiguredCode = 5
+
+// HistoryQueryError is an error the daemon reported in the closing ad of a
+// history query.
+type HistoryQueryError struct {
+	Code    int
+	Message string
+}
+
+func (e *HistoryQueryError) Error() string {
+	return fmt.Sprintf("history query error %d: %s", e.Code, e.Message)
+}
+
+// Is reports ErrHistoryNotConfigured for the daemon's "undefined in remote
+// configuration" answer.
+func (e *HistoryQueryError) Is(target error) bool {
+	return target == ErrHistoryNotConfigured && e.Code == historyNotConfiguredCode
 }

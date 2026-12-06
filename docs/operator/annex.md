@@ -77,6 +77,14 @@ the GPUs in `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), which
 Slurm sets to the ones it gave the job. A launch without GPUs tells the
 glidein `--gpus 0`, and it offers none.
 
+A cluster whose agent runs on an HTCondor access point offers one queue
+per architecture of its pool's Linux slots, from the agent's
+`batch.htcondor` probe. A glidein there is a vanilla job in that pool
+([HTCondor access points](site-agent.md#htcondor-access-points)): it asks
+for 8 cores by default, the slot's share of memory, the GPUs asked, and
+the launch's hours as `allowed_execute_duration`; no allocation. The
+customization's batch options are extra submit lines for that job.
+
 ## TACC's clusters
 
 Needs `tapis_gahp` on the access point (`TAPIS_GAHP`), the credd, and a

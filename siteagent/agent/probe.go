@@ -210,6 +210,12 @@ type Prober struct {
 	UserName func() string
 	// Version is the agent's version, for the report's platform.
 	Version string
+	// BatchSystem, when set, is the batch system jobs go to, whatever
+	// else is found (--batch-system).
+	BatchSystem string
+	// Condor is the login node's HTCondor for batch.htcondor; the
+	// shared client when nil.
+	Condor condorClient
 }
 
 // NewProber returns a prober for the real host.
@@ -307,6 +313,7 @@ var probeDefs = []probeDef{
 	{"batch.slurm.accounts", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmAccounts},
 	{"batch.slurm.arch", 2*SlurmCommandTimeout + 5*time.Second, probeSlurmArch},
 	{"batch.pbs", defaultProbeTimeout, probePBS},
+	{"batch.htcondor", 2*SlurmCommandTimeout + 5*time.Second, probeHTCondor},
 }
 
 // ProbeNames lists the probes, sorted.
@@ -723,6 +730,10 @@ func (p *Prober) DetectBatch(ctx context.Context) *BatchDetection {
 			d.Detected = name
 			break
 		}
+	}
+	if p.BatchSystem != "" && p.BatchSystem != d.Detected {
+		d.Detected = p.BatchSystem
+		d.Note = strings.TrimPrefix(d.Note+"; ", "; ") + "the batch system was chosen with --batch-system"
 	}
 	return d
 }

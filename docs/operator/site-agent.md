@@ -17,7 +17,7 @@ SSH with multi-factor authentication is no obstacle.
 
 An agent signs in, reports what it finds on the cluster (batch system,
 partitions, accounts, filesystems, GPUs), and runs jobs in the
-cluster's Slurm for its user: the server queues each job's submit,
+cluster's Slurm, or the login node's HTCondor pool, for its user: the server queues each job's submit,
 cancel, hold and release for the agent, and relays the job's files
 between the access point and the agent without storing them. See
 [Remote jobs through a site agent](../developer/site-agent-jobs.md) for
@@ -78,6 +78,66 @@ requeuehold`.
 
 Each job's directory keeps `.htcondor_site_agent.json`, which records
 the `sbatch` command line it ran.
+
+## HTCondor access points
+
+A login node with `condor_submit` and no Slurm is an HTCondor cluster;
+`--batch-system htcondor` (or `slurm`) chooses where a login node has
+both, and `run`, `start`, `enroll` and `keepalive` take it. The agent
+runs no HTCondor tool: it talks to the login node's schedd and the
+pool's collector over CEDAR with the golang-htcondor library, as its
+own user, with the security the HTCondor configuration sets for a client
+(normally `FS` on the login node).
+
+It reads the configuration files itself (`$CONDOR_CONFIG`, or the
+default places) and leaves out the `_CONDOR_*` environment overrides, so
+an agent started from a shell that sets `_CONDOR_SCHEDD_NAME` and one
+`keepalive` restarts from cron reach the same schedd. It finds the
+schedd as `condor_q` does: the one `SCHEDD_HOST` names, else the one
+whose address file is on the login node, else the local schedd's ad in
+the collector.
+
+Each job becomes one vanilla job in that schedd, from a submit
+description in its directory (`.htcondor_condor.sub`) that the library's
+submit parser reads before anything is sent, so a line it refuses fails
+the submit plainly. Nothing is spooled: the schedd reads the job's files
+in its directory, as for `condor_submit` without `-spool`. The job is
+marked `+SiteAgentKey`, `+SiteAgentGeneration` and `+SiteAgentSubmitId`.
+Before submitting, the agent takes a job of the same key and generation
+still in the queue, one an agent before it submitted without recording;
+when a submit times out or cannot reach the schedd, it looks for the job
+by its submit's marks.
+
+The agent assumes nothing of shared filesystems: with
+`should_transfer_files = IF_NEEDED` and the login node's
+`FILESYSTEM_DOMAIN` in the job, it runs in its directory where an
+execute node has the same `FileSystemDomain`, and elsewhere HTCondor
+copies its inputs and wrapper there and its new files back. The job's
+output and error are the pool job's `output` and `error`, so HTCondor
+brings them back either way. The job runs with the environment the pool
+gives it, not the login node's; `getenv` in the extra submit lines
+changes that. A job's walltime is `allowed_execute_duration`; the pool
+holds a job that runs past it.
+
+It follows jobs with one queue query a cycle for all of them, as it does
+`squeue`, and queries the schedd's history (at most 20000 records
+scanned) only for jobs that left the queue unseen; a job the queue
+showed ended needs none. A schedd without history (`HISTORY` unset) is
+treated as a Slurm without accounting; other history failures count as
+no record, so the job is decided from its directory after three. Holds,
+releases and cancels are one job action a second for up to 100 jobs,
+each job's result read from the schedd's answer; a job already gone
+counts as cancelled. The same pause applies when a call times out or
+cannot reach the schedd.
+
+The `batch.htcondor` probe first checks that the agent can authenticate
+to the schedd and would be let submit there (`WRITE`); when not, it says
+why in `not_ready`, and the server shows the cluster not ready with that
+reason. It then reads the pool's slots from the collector (partitionable
+and static slots, the partitionable slot's whole size): architecture,
+OS, cores, memory, disk, GPUs and GPU model, grouped into shapes, the
+most common first. The server offers one queue per architecture of the
+Linux slots.
 
 ## Inputs: the agent's cache and URLs
 

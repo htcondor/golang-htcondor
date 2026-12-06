@@ -30,14 +30,16 @@ import (
 )
 
 // Customization is what a user adds to an annex's glideins: attributes
-// of the glidein jobs, extra sbatch options on an agent cluster, and
-// HTCondor configuration for the execute point each glidein starts.
+// of the glidein jobs, extra batch options on an agent cluster (sbatch
+// options for Slurm, submit lines for HTCondor), and HTCondor
+// configuration for the execute point each glidein starts.
 type Customization struct {
 	// JobAttributes are +Name = value lines of the glidein's submit
 	// file: ClassAd expressions by attribute name.
 	JobAttributes map[string]string `json:"job_attributes,omitempty"`
 	// BatchArgs are extra sbatch options, as batch_extra_submit_args
-	// takes them.
+	// takes them; on a cluster that runs HTCondor, extra lines of the
+	// glidein's submit description there, one per line.
 	BatchArgs string `json:"batch_args,omitempty"`
 	// ExecuteConfig is HTCondor configuration the glidein reads after
 	// its own.
@@ -144,8 +146,15 @@ func reservedWhy(name string) string {
 
 // Check validates c for a cluster of kind and returns it as it is
 // used: names trimmed, each value as the ClassAd library writes it. A
-// refusal is a *CustomizeError naming the field.
+// refusal is a *CustomizeError naming the field. An agent cluster is
+// taken to run Slurm; CheckFor names its batch system.
 func (c *Customization) Check(kind string) (Customization, error) {
+	return c.CheckFor(kind, "")
+}
+
+// CheckFor is Check for a cluster whose batch system the agent found
+// (siteagent.BatchSystemHTCondor, or "" or slurm for Slurm).
+func (c *Customization) CheckFor(kind, batchSystem string) (Customization, error) {
 	var out Customization
 	if c == nil {
 		return out, nil
@@ -155,7 +164,12 @@ func (c *Customization) Check(kind string) (Customization, error) {
 		return out, err
 	}
 	out.JobAttributes = attrs
-	if out.BatchArgs, err = checkBatchArgs(c.BatchArgs, kind); err != nil {
+	if kind == KindAgent && batchSystem == siteagent.BatchSystemHTCondor {
+		out.BatchArgs, err = checkSubmitLines(c.BatchArgs)
+	} else {
+		out.BatchArgs, err = checkBatchArgs(c.BatchArgs, kind)
+	}
+	if err != nil {
 		return out, err
 	}
 	if out.ExecuteConfig, err = checkExecuteConfig(c.ExecuteConfig); err != nil {
@@ -357,6 +371,43 @@ func refusedSbatchOption(a string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// checkSubmitLines is raw as extra submit lines for a cluster that
+// runs HTCondor: one name = value line each, blank lines dropped, none
+// that the agent refuses (siteagent.ParseSubmitLine) and no backslash,
+// so the lines can travel as batch_extra_submit_args with \n between
+// them.
+func checkSubmitLines(raw string) (string, error) {
+	var lines []string
+	for _, l := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	v := strings.Join(lines, "\n")
+	switch {
+	case v == "":
+		return "", nil
+	case len(v) > MaxBatchArgs:
+		return "", refuse(FieldBatchArgs, "The extra submit lines are %d bytes; at most %d", len(v), MaxBatchArgs)
+	case !utf8.ValidString(v) || strings.ContainsFunc(v, func(r rune) bool { return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f }):
+		return "", refuse(FieldBatchArgs, "The extra submit lines have a control character")
+	case strings.Contains(v, `\`):
+		return "", refuse(FieldBatchArgs, `The extra submit lines have a \, which they cannot pass on`)
+	}
+	if err := siteagent.CheckSubmitLines(lines); err != nil {
+		return "", refuse(FieldBatchArgs, "Extra submit lines: %s", strings.TrimPrefix(err.Error(), "extra submit line "))
+	}
+	// The submit parser the agent submits with must take them too.
+	sf, err := htcondor.ParseSubmitFile(strings.NewReader("executable = /bin/true\n" + v + "\nqueue\n"))
+	if err == nil {
+		_, err = sf.Submit(1)
+	}
+	if err != nil {
+		return "", refuse(FieldBatchArgs, "Extra submit lines: %s", firstLine(err.Error()))
+	}
+	return v, nil
 }
 
 func checkExecuteConfig(raw string) (string, error) {

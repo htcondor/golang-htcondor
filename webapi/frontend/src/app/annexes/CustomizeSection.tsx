@@ -24,7 +24,14 @@ import { SubPanel } from './Panel';
 
 type Pick = { name: string; cluster: string };
 
-export function CustomizeSection({ glideins }: { glideins: AnnexGlidein[] }) {
+export function CustomizeSection({
+  glideins,
+  batchSystems = {},
+}: {
+  glideins: AnnexGlidein[];
+  // Each agent cluster's batch system, by cluster id.
+  batchSystems?: Record<string, string | undefined>;
+}) {
   const choices = annexNames(glideins);
   const [open, setOpen] = useState<Pick | null>(null);
   return (
@@ -57,7 +64,9 @@ export function CustomizeSection({ glideins }: { glideins: AnnexGlidein[] }) {
                     {isOpen ? 'Close' : 'Customize'}
                   </button>
                 </div>
-                {isOpen && <CustomizeEditor pick={c} onClose={() => setOpen(null)} />}
+                {isOpen && (
+                  <CustomizeEditor pick={c} batchSystem={batchSystems[c.cluster]} onClose={() => setOpen(null)} />
+                )}
               </li>
             );
           })}
@@ -67,7 +76,15 @@ export function CustomizeSection({ glideins }: { glideins: AnnexGlidein[] }) {
   );
 }
 
-function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void }) {
+function CustomizeEditor({
+  pick,
+  batchSystem,
+  onClose,
+}: {
+  pick: Pick;
+  batchSystem?: string;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const kind = pick.cluster.startsWith('tapis:') ? 'tapis' : 'agent';
   const saved = useQuery({
@@ -129,7 +146,14 @@ function CustomizeEditor({ pick, onClose }: { pick: Pick; onClose: () => void })
           Could not read what is saved for annex {pick.name}: {loadError.message}
         </p>
       )}
-      <CustomizeFields form={form} onChange={change} errors={shown} kind={kind} disabled={!ready} />
+      <CustomizeFields
+        form={form}
+        onChange={change}
+        errors={shown}
+        kind={kind}
+        batchSystem={batchSystem}
+        disabled={!ready}
+      />
       <p className="text-xs text-gray-500">
         Saving sets the job attributes on this annex&apos;s glideins still queued. Running glideins keep what they
         started with; the batch options and the configuration apply to glideins launched from now on.

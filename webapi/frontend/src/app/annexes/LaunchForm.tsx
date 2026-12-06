@@ -561,6 +561,7 @@ export function LaunchForm({
             onChange={setCustomField}
             errors={shownCustomErrors}
             kind={current?.kind}
+            batchSystem={current?.agent?.batch_system}
             disabled={!customReady}
           />
         </div>

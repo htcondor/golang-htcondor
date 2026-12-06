@@ -176,7 +176,12 @@ export default function AnnexesPage() {
           </Panel>
           <Panel id="annexes" title="Your annexes">
             <AnnexList glideins={list.data?.glideins} isLoading={list.isLoading} error={list.error} now={now} />
-            <CustomizeSection glideins={list.data?.glideins ?? []} />
+            <CustomizeSection
+              glideins={list.data?.glideins ?? []}
+              batchSystems={Object.fromEntries(
+                (clusters.data?.clusters ?? []).map((c) => [c.id, c.agent?.batch_system]),
+              )}
+            />
             <TestSection glideins={list.data?.glideins ?? []} />
           </Panel>
         </>

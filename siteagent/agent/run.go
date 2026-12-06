@@ -169,6 +169,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	r.jobs = newJobManager(r.log, r.cl, sessionID, slurmRunner, cfg.Limiter, jobsDir, r.memoryUnrecorded)
 	r.jobs.dirs.legacy = cfg.LegacyJobsDir
 	r.jobs.queue = cfg.squeue
+	r.jobs.useBatchSystem(r.platformReport.BatchSystem)
 	cacheDir := cfg.CacheDir
 	switch {
 	case cfg.cache != nil:

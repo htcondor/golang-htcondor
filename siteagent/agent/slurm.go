@@ -469,6 +469,10 @@ type QueueEntry struct {
 	State  string
 	Reason string
 	Nodes  string
+	// HoldCode and HoldSubCode are a held job's HTCondor hold codes, and
+	// RSS its peak memory in bytes, where the queue says (HTCondor).
+	HoldCode, HoldSubCode int
+	RSS                   int64
 }
 
 const squeueFormat = "%i|%T|%r|%N"
@@ -521,6 +525,9 @@ type Accounting struct {
 	AllocCPUs int
 	ReqMemMB  int64
 	NodeList  string
+	// Reason is why the job ended, where the batch system says
+	// (HTCondor's RemoveReason).
+	Reason string
 }
 
 const sacctFields = "JobID,State,ExitCode,Elapsed,UserCPU,SystemCPU,MaxRSS,AllocCPUS,ReqMem,NodeList"

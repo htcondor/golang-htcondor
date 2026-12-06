@@ -12,7 +12,7 @@ import { SubPanel } from './Panel';
 
 export function AddCluster({ installURL }: { installURL: string }) {
   return (
-    <SubPanel id="add-cluster" title="Add a cluster" description="Any Slurm cluster where you can log in. On its login node, run:">
+    <SubPanel id="add-cluster" title="Add a cluster" description="Any Slurm cluster or HTCondor access point where you can log in. On its login node, run:">
       <CopyLine text={installCommand(installURL)} />
       <p className="text-sm text-gray-700">
         This installs the agent in <code className="font-mono text-xs">~/.local/bin</code> and

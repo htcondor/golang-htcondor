@@ -319,6 +319,33 @@ func TestExtraArgs(t *testing.T) {
 	}
 }
 
+// batch_extra_submit_args is sbatch options when it starts with -, and
+// HTCondor submit lines when it is name = value lines.
+func TestExtraSubmit(t *testing.T) {
+	args, lines, err := ExtraSubmit("--qos=debug -A abc")
+	if err != nil || lines != nil || !slices.Equal(args, []string{"--qos=debug", "-Aabc"}) {
+		t.Fatalf("sbatch: %q %q %v", args, lines, err)
+	}
+	args, lines, err = ExtraSubmit(`+ProjectName = "chtc"\naccounting_group = group_physics`)
+	if err != nil || args != nil || !slices.Equal(lines, []string{`+ProjectName = "chtc"`, "accounting_group = group_physics"}) {
+		t.Fatalf("submit lines: %q %q %v", args, lines, err)
+	}
+	if _, _, err := ExtraSubmit("executable = /bin/sh"); err == nil || !strings.Contains(err.Error(), "the agent sets it") {
+		t.Fatalf("refused line: %v", err)
+	}
+	// Quoted options are options.
+	args, lines, err = ExtraSubmit(`'--comment=hello world' --qos=debug`)
+	if err != nil || lines != nil || !slices.Equal(args, []string{"--comment=hello world", "--qos=debug"}) {
+		t.Fatalf("quoted: %q %q %v", args, lines, err)
+	}
+	if _, _, err := ExtraSubmit("x"); err == nil {
+		t.Fatal("a word that is neither was accepted")
+	}
+	if args, lines, err := ExtraSubmit("  "); err != nil || args != nil || lines != nil {
+		t.Fatalf("empty: %q %q %v", args, lines, err)
+	}
+}
+
 // The wrapper, run as Slurm runs a batch script -- a copy in a spool
 // directory, in the --chdir directory: arguments, environment and
 // redirections reach the job intact, and its exit code is kept where the

@@ -463,15 +463,35 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 	if rt := integer(ad, "BatchRuntime"); rt > 0 { // seconds
 		b.WalltimeMinutes = int((rt + 59) / 60)
 	}
-	extra, err := ExtraArgs(str(ad, "BatchExtraSubmitArgs"))
+	extra, lines, err := ExtraSubmit(str(ad, "BatchExtraSubmitArgs"))
 	if err != nil {
 		return err
 	}
-	b.ExtraArgs = extra
+	b.ExtraArgs, b.SubmitLines = extra, lines
 	if err := b.Validate(); err != nil {
 		return submitError("The job's batch settings: %v", err)
 	}
 	return nil
+}
+
+// ExtraSubmit reads batch_extra_submit_args: sbatch options (ExtraArgs)
+// when its first word, as SplitExtraArgs splits it, is an option; else,
+// when it holds an =, HTCondor submit lines for a cluster that runs
+// HTCondor (siteagent.SplitSubmitLines). The GAHP does not know which
+// batch system the cluster runs; the server and the agent refuse the
+// wrong kind.
+func ExtraSubmit(raw string) (args, lines []string, err error) {
+	t := strings.TrimSpace(raw)
+	words, werr := blah.SplitArgsV2(t)
+	if t == "" || (werr == nil && len(words) > 0 && strings.HasPrefix(words[0], "-")) || !strings.Contains(t, "=") {
+		args, err = ExtraArgs(raw)
+		return args, nil, err
+	}
+	lines = siteagent.SplitSubmitLines(t)
+	if err := siteagent.CheckSubmitLines(lines); err != nil {
+		return nil, nil, submitError("batch_extra_submit_args: %v", err)
+	}
+	return nil, lines, nil
 }
 
 // ExtraArgs splits batch_extra_submit_args into sbatch options
