@@ -54,6 +54,7 @@ const (
 	NoticeMidStream     = "mid_stream"    // the first record checked is not its stream's first
 	NoticeNewStream     = "new_stream"    // a new stream starts
 	NoticePartialLine   = "partial_line"  // the active file ends in a partial line
+	NoticeLost          = "lost"          // records a write error lost, named by a discontinuity
 )
 
 // Report is the result of Verify.
@@ -271,7 +272,15 @@ func (v *verifier) chain(f *fileState, lineNo int, seq int64, ad *classad.ClassA
 			v.brk(f.path, lineNo, seq, BreakHash, "PrevHash %s does not match the previous line (%s)", prevHash, want)
 		}
 		if seq != v.prevSeq+1 {
-			v.brk(f.path, lineNo, seq, BreakSeq, "Seq %d follows %d", seq, v.prevSeq)
+			// A write error loses records the writer had numbered; the
+			// discontinuity after it names them.
+			lf, okf := adInt(ad, AttrLostFirstSeq)
+			ll, okl := adInt(ad, AttrLostLastSeq)
+			if adString(ad, AttrType) == TypeDiscontinuity && okf && okl && lf == v.prevSeq+1 && ll == seq-1 {
+				v.notice(f.path, lineNo, seq, NoticeLost, "Seq %d-%d lost to a write error", lf, ll)
+			} else {
+				v.brk(f.path, lineNo, seq, BreakSeq, "Seq %d follows %d", seq, v.prevSeq)
+			}
 		}
 	}
 }

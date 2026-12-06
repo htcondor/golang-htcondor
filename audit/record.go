@@ -66,6 +66,8 @@ const (
 	AttrExpectedSize  = "ExpectedSize"
 	AttrFoundSize     = "FoundSize"
 	AttrSkippedBytes  = "SkippedBytes"
+	AttrLostFirstSeq  = "LostFirstSeq"
+	AttrLostLastSeq   = "LostLastSeq"
 	AttrPrevStreamID  = "PrevStreamId"
 	AttrDropped       = "Dropped"
 	AttrDroppedTotal  = "DroppedTotal"

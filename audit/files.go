@@ -167,6 +167,8 @@ type scanResult struct {
 	// streamID is a StreamId seen in the file, even on a line that is not
 	// otherwise a record.
 	streamID string
+	// maxRot is the highest RotationSeq any record names.
+	maxRot int64
 }
 
 func scanRecords(r io.Reader) (scanResult, error) {
@@ -188,6 +190,9 @@ func scanRecords(r io.Reader) (scanResult, error) {
 		if !ok {
 			res.tail += int64(len(line))
 			return nil
+		}
+		if r, ok := adInt(ad, AttrRotationSeq); ok {
+			res.maxRot = max(res.maxRot, r)
 		}
 		if res.firstAd == nil {
 			res.firstAd = ad

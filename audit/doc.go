@@ -39,7 +39,8 @@
 // the rotated file in the background to <name>.<RotationSeq>.gz. When more
 // than MaxNum rotated files exist, the oldest is deleted and an
 // audit.expired record names it and its Seq range. These are ordinary
-// chained records.
+// chained records. A RotationSeq is never used twice: if the rename fails,
+// the file stays active and the next rotation takes the next number.
 //
 // # Discontinuities
 //
@@ -55,7 +56,17 @@
 // record including that newline. If the active file holds no record, the
 // writer continues from the newest rotated file; if none is readable, it
 // starts a new stream with a new StreamId, whose first record is
-// audit.discontinuity naming the PrevStreamId when one is known.
+// audit.discontinuity naming the PrevStreamId when one is known. If the
+// active file ends with a closing audit.rotated record (a crash between it
+// and the rename), the writer completes that rotation; if the newest
+// rotated file was renamed but no new file started, it starts one.
+//
+// A write that fails loses the records it did not complete. The writer
+// takes the chain back to the last record in the file, and the next batch
+// starts with audit.discontinuity (Found "write_error") naming the lost Seq
+// range in LostFirstSeq and LostLastSeq; those Seq are never reused. Lost
+// events are counted and written as audit.dropped with Reason
+// "write_error", and drop counts carried by lost records are written again.
 //
 // # Queue and overflow
 //
@@ -75,6 +86,10 @@
 // audit.dropped record naming the peer. Events from authenticated sessions
 // are never rate-limited. authz.allowed events are recorded only for the
 // configured CommandLevels, and counted otherwise.
+//
+// Strings are written with NUL as U+2400 and invalid UTF-8 as U+FFFD, so
+// every line parses. An attribute that still cannot be written is kept
+// hex-encoded in Unencodable.
 //
 // Files are created mode 0600.
 package audit

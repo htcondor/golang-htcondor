@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	mrand "math/rand/v2"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -90,8 +91,11 @@ type Options struct {
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
-	// beforeBatch, when set, is called by the writer before each batch.
+	// Test hooks. beforeBatch is called by the writer before each batch;
+	// rename and writeFile replace os.Rename and (*os.File).Write.
 	beforeBatch func()
+	rename      func(oldpath, newpath string) error
+	writeFile   func(f *os.File, b []byte) (int, error)
 }
 
 // Journal is a durable, rotating, hash-chained audit trail. See the package
@@ -128,7 +132,9 @@ type Stats struct {
 	RateLimited uint64
 	// Unrecorded counts authz.allowed events at levels not in
 	// CommandLevels, by their comma-separated levels.
-	Unrecorded  map[string]uint64
+	Unrecorded map[string]uint64
+	// Lost counts events a failed write lost, by "type/priority".
+	Lost        map[string]uint64
 	WriteErrors uint64
 }
 
@@ -188,7 +194,7 @@ func Open(opts Options) (*Journal, error) {
 		flushReq: make(chan chan error),
 		done:     make(chan struct{}),
 		exited:   make(chan struct{}),
-		stats:    Stats{Dropped: map[string]uint64{}, Unrecorded: map[string]uint64{}},
+		stats:    Stats{Dropped: map[string]uint64{}, Unrecorded: map[string]uint64{}, Lost: map[string]uint64{}},
 	}
 	for _, l := range opts.CommandLevels {
 		j.levels[strings.ToUpper(strings.TrimSpace(l))] = true
@@ -385,6 +391,10 @@ func (j *Journal) Stats() Stats {
 	for k, v := range j.stats.Unrecorded {
 		s.Unrecorded[k] = v
 	}
+	s.Lost = make(map[string]uint64, len(j.stats.Lost))
+	for k, v := range j.stats.Lost {
+		s.Lost[k] = v
+	}
 	return s
 }
 
@@ -418,7 +428,7 @@ func (j *Journal) run() {
 }
 
 // writeQueued writes batches until the queue and the pending drop counts are
-// empty.
+// empty, or until a batch fails; the writer tries again on its next wake.
 func (j *Journal) writeQueued() {
 	for {
 		j.mu.Lock()
@@ -441,22 +451,52 @@ func (j *Journal) writeQueued() {
 			}
 		}
 		j.mu.Unlock()
+		j.publishHead()
 		if err != nil {
 			j.opts.Logger.Error("audit journal write failed", "path", j.opts.Path, "error", err)
+			return
 		}
-		j.publishHead()
 	}
 }
 
+// batchRec is a record appended in a batch: an event, or a drop record and
+// the counts it carries.
+type batchRec struct {
+	seq  int64
+	item *item
+	part *pendingDrops
+}
+
+// writeBatch writes the pending drop records and items. A failed write
+// loses the records it did not complete; their drop counts go back to the
+// pending slot, and lost events are counted, to be written as an
+// audit.dropped record with reason write_error. A failed rotation does not
+// stop the batch.
 func (j *Journal) writeBatch(items []item, pend pendingDrops) error {
 	w := j.w
-	if err := w.checkOutside(); err != nil {
-		return err
+	var errs error
+	ready := func() bool {
+		if err := w.checkOutside(); err != nil {
+			errs = errors.Join(errs, err)
+			return false
+		}
+		return true
 	}
-	for _, ad := range dropRecords(pend, j.opts.Now()) {
-		w.appendRecord(ad)
+	var recs []batchRec
+	appended := 0
+	if !ready() {
+		j.account(nil, items, &pend, nil)
+		return errs
 	}
-	for _, it := range items {
+	for _, dr := range dropRecords(pend, j.opts.Now()) {
+		w.appendRecord(dr.ad)
+		recs = append(recs, batchRec{seq: w.seq, part: dr.part})
+	}
+	for appended < len(items) {
+		if w.writeFailed && !ready() {
+			break
+		}
+		it := &items[appended]
 		var ad *classad.ClassAd
 		if it.app != nil {
 			ad = AppEventAd(*it.app)
@@ -464,11 +504,59 @@ func (j *Journal) writeBatch(items []item, pend pendingDrops) error {
 			ad = eventAd(it.cedar, it.sessionRef)
 		}
 		w.appendRecord(ad)
+		recs = append(recs, batchRec{seq: w.seq, item: it})
+		appended++
 		if err := w.rotateIfFull(); err != nil {
-			return err
+			errs = errors.Join(errs, err)
 		}
 	}
-	return w.sync()
+	if w.f != nil {
+		if err := w.sync(); err != nil {
+			errs = errors.Join(errs, err)
+		}
+	}
+	j.account(recs, items[appended:], nil, w.takeLost())
+	return errs
+}
+
+// account restores the drop counts of lost drop records (and pend, when
+// given) to the pending slot, and counts the events lost: those in recs
+// whose Seq is in a lost range, and every one in unwritten.
+func (j *Journal) account(recs []batchRec, unwritten []item, pend *pendingDrops, lost []seqSpan) {
+	isLost := func(seq int64) bool {
+		for _, r := range lost {
+			if seq >= r.first && seq <= r.last {
+				return true
+			}
+		}
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if pend != nil {
+		j.pend.merge(*pend)
+	}
+	for _, r := range recs {
+		if !isLost(r.seq) {
+			continue
+		}
+		if r.part != nil {
+			j.pend.merge(*r.part)
+		} else {
+			j.loseLocked(r.item)
+		}
+	}
+	for i := range unwritten {
+		j.loseLocked(&unwritten[i])
+	}
+}
+
+func (j *Journal) loseLocked(it *item) {
+	if j.pend.lost == nil {
+		j.pend.lost = map[dropKey]uint64{}
+	}
+	j.pend.lost[dropKey{it.typ, it.prio}]++
+	j.stats.Lost[it.typ+"/"+it.prio.String()]++
 }
 
 func (j *Journal) publishHead() {
@@ -478,38 +566,24 @@ func (j *Journal) publishHead() {
 	j.mu.Unlock()
 }
 
+// dropRecord is an audit.dropped record and the counts it carries.
+type dropRecord struct {
+	ad   *classad.ClassAd
+	part *pendingDrops
+}
+
 // dropRecords builds the audit.dropped records for pend: one for queue
-// overflow, and one per rate-limited peer.
-func dropRecords(pend pendingDrops, now time.Time) []*classad.ClassAd {
-	var out []*classad.ClassAd
+// overflow, one for events lost to write errors, and one per rate-limited
+// peer.
+func dropRecords(pend pendingDrops, now time.Time) []dropRecord {
+	var out []dropRecord
 	if len(pend.overflow) > 0 {
-		keys := make([]dropKey, 0, len(pend.overflow))
-		for k := range pend.overflow {
-			keys = append(keys, k)
-		}
-		sort.Slice(keys, func(a, b int) bool {
-			if keys[a].typ != keys[b].typ {
-				return keys[a].typ < keys[b].typ
-			}
-			return keys[a].prio < keys[b].prio
-		})
-		ad := journalAd(TypeDropped, now)
-		ad.InsertAttrString(AttrReason, "queue_full")
-		var total uint64
-		var list []*classad.ClassAd
-		for _, k := range keys {
-			n := pend.overflow[k]
-			total += n
-			e := classad.New()
-			setString(e, AttrType, k.typ)
-			e.InsertAttrString(AttrPriority, k.prio.String())
-			e.InsertAttr(AttrCount, clampInt64(n))
-			list = append(list, e)
-		}
-		_ = ad.Set(AttrDropped, list)
-		ad.InsertAttr(AttrDroppedTotal, clampInt64(total))
+		ad := countsAd(now, "queue_full", pend.overflow)
 		ad.InsertAttr(AttrFirstDropTime, pend.firstDrop.UnixNano())
-		out = append(out, ad)
+		out = append(out, dropRecord{ad, &pendingDrops{overflow: pend.overflow, firstDrop: pend.firstDrop}})
+	}
+	if len(pend.lost) > 0 {
+		out = append(out, dropRecord{countsAd(now, "write_error", pend.lost), &pendingDrops{lost: pend.lost}})
 	}
 	hosts := make([]string, 0, len(pend.rate))
 	for h := range pend.rate {
@@ -544,9 +618,39 @@ func dropRecords(pend pendingDrops, now time.Time) []*classad.ClassAd {
 		}
 		_ = ad.Set(AttrDropped, list)
 		ad.InsertAttr(AttrDroppedTotal, clampInt64(total))
-		out = append(out, ad)
+		out = append(out, dropRecord{ad, &pendingDrops{rate: map[string]map[rateDropKey]uint64{h: m}}})
 	}
 	return out
+}
+
+// countsAd is an audit.dropped record listing counts by type and priority.
+func countsAd(now time.Time, reason string, counts map[dropKey]uint64) *classad.ClassAd {
+	keys := make([]dropKey, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(a, b int) bool {
+		if keys[a].typ != keys[b].typ {
+			return keys[a].typ < keys[b].typ
+		}
+		return keys[a].prio < keys[b].prio
+	})
+	ad := journalAd(TypeDropped, now)
+	ad.InsertAttrString(AttrReason, reason)
+	var total uint64
+	var list []*classad.ClassAd
+	for _, k := range keys {
+		n := counts[k]
+		total += n
+		e := classad.New()
+		setString(e, AttrType, k.typ)
+		e.InsertAttrString(AttrPriority, k.prio.String())
+		e.InsertAttr(AttrCount, clampInt64(n))
+		list = append(list, e)
+	}
+	_ = ad.Set(AttrDropped, list)
+	ad.InsertAttr(AttrDroppedTotal, clampInt64(total))
+	return ad
 }
 
 func journalAd(typ string, now time.Time) *classad.ClassAd {

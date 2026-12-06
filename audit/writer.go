@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/PelicanPlatform/classad/classad"
@@ -31,6 +32,15 @@ const (
 	FoundWriteError       = "write_error"       // a write failed part way
 )
 
+// seqSpan is an inclusive range of Seq.
+type seqSpan struct{ first, last int64 }
+
+// bufLine locates one buffered record line.
+type bufLine struct {
+	end  int    // offset in buf just past the line
+	hash string // hex SHA-256 of the line
+}
+
 // writer owns the journal's files. Only the journal's writer goroutine uses
 // it, apart from background compression, which touches only rotated files.
 type writer struct {
@@ -39,17 +49,33 @@ type writer struct {
 	dir  string
 	base string
 
+	rename    func(oldpath, newpath string) error
+	writeFile func(f *os.File, b []byte) (int, error)
+
 	f           *os.File
 	offset      int64     // bytes in the file, including buf
 	fileHash    hash.Hash // SHA-256 of every byte in the file, including buf
 	firstSeq    int64     // Seq of the file's first record; 0 before one
 	buf         []byte
+	bufLines    []bufLine
 	writeFailed bool
 
+	// What is known to be in the file, as opposed to buffered: its size,
+	// and the hash of its last record line.
+	durOffset int64
+	durSeq    int64
+	durHash   string
+
 	streamID string
-	seq      int64  // the last Seq written
-	prevHash string // hex SHA-256 of the last line written
-	rotSeq   int64
+	seq      int64  // the last Seq assigned
+	prevHash string // hex SHA-256 of the last line buffered
+	rotSeq   int64  // the highest RotationSeq used
+
+	// lost are the Seq ranges assigned to records a failed write never
+	// put in the file, for the journal to account for. discLost is the
+	// range the next write_error discontinuity names.
+	lost     []seqSpan
+	discLost seqSpan
 
 	cmu         sync.Mutex
 	compressing map[int64]chan struct{}
@@ -62,7 +88,15 @@ func openWriter(opts *Options) (*writer, error) {
 		path:        opts.Path,
 		dir:         filepath.Dir(opts.Path),
 		base:        filepath.Base(opts.Path),
+		rename:      os.Rename,
+		writeFile:   (*os.File).Write,
 		compressing: map[int64]chan struct{}{},
+	}
+	if opts.rename != nil {
+		w.rename = opts.rename
+	}
+	if opts.writeFile != nil {
+		w.writeFile = opts.writeFile
 	}
 	if err := w.recover(); err != nil {
 		if w.f != nil {
@@ -73,15 +107,24 @@ func openWriter(opts *Options) (*writer, error) {
 	return w, nil
 }
 
+func isRotation(ad *classad.ClassAd, position string) (int64, bool) {
+	if ad == nil || adString(ad, AttrType) != TypeRotated || adString(ad, AttrPosition) != position {
+		return 0, false
+	}
+	return adInt(ad, AttrRotationSeq)
+}
+
 // recover opens the active file and continues the stream it holds, or the
 // newest rotated file's stream when the active file holds no record, or
-// starts a new stream. Anything but a clean continuation is recorded as
+// starts a new stream. A rotation that a crash interrupted is completed.
+// Anything else but a clean continuation is recorded as
 // audit.discontinuity.
 func (w *writer) recover() error {
 	rotated, err := listRotated(w.path)
 	if err != nil {
 		return fmt.Errorf("audit: list %s: %w", w.dir, err)
 	}
+	w.removeStaleTemps()
 	for _, rf := range rotated {
 		w.rotSeq = max(w.rotSeq, rf.n)
 	}
@@ -92,12 +135,7 @@ func (w *writer) recover() error {
 	if err != nil {
 		return err
 	}
-	if res.firstAd != nil && adString(res.firstAd, AttrType) == TypeRotated &&
-		adString(res.firstAd, AttrPosition) == PositionStart {
-		if n, ok := adInt(res.firstAd, AttrRotationSeq); ok {
-			w.rotSeq = max(w.rotSeq, n)
-		}
-	}
+	w.rotSeq = max(w.rotSeq, res.maxRot)
 	skipped := res.tail
 	if res.partial > 0 {
 		skipped++ // the newline adopt wrote to end the partial line
@@ -116,6 +154,13 @@ func (w *writer) recover() error {
 
 	if res.lastAd != nil {
 		w.continueFrom(res.lastLine, res.lastAd)
+		if r, ok := isRotation(res.lastAd, PositionEnd); ok && skipped == 0 {
+			// The file was closed for rotation r but not renamed.
+			if err := w.finishRotation(r); err != nil {
+				w.opts.Logger.Error("audit journal: cannot complete rotation", "path", w.path, "error", err)
+			}
+			return w.startup(rotated)
+		}
 		switch {
 		case res.partial > 0:
 			w.appendRecord(disc(FoundPartialLine))
@@ -139,7 +184,13 @@ func (w *writer) recover() error {
 		line, ad, sid, err := lastRecord(rotated[i].path())
 		if err == nil {
 			w.continueFrom(line, ad)
-			w.appendRecord(disc(found))
+			r, closed := isRotation(ad, PositionEnd)
+			if closed && r == rotated[i].n && i == len(rotated)-1 && (found == FoundMissing || found == FoundEmpty) {
+				// Renamed, but the new file was not started.
+				w.appendStart(r)
+			} else {
+				w.appendRecord(disc(found))
+			}
 			return w.startup(rotated)
 		}
 		if prevStream == "" {
@@ -152,10 +203,32 @@ func (w *writer) recover() error {
 	w.seq = 0
 	sum := sha256.Sum256([]byte(w.streamID))
 	w.prevHash = hex.EncodeToString(sum[:])
+	w.durHash = w.prevHash
 	ad := disc(found)
 	setString(ad, AttrPrevStreamID, prevStream)
 	w.appendRecord(ad)
 	return w.startup(rotated)
+}
+
+// removeStaleTemps removes compressed files a crash left half written.
+func (w *writer) removeStaleTemps() {
+	ents, err := os.ReadDir(w.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		name, ok := strings.CutSuffix(e.Name(), ".gz.tmp")
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if _, _, ok := parseRotatedName(w.base, name); !ok {
+			continue
+		}
+		p := filepath.Join(w.dir, e.Name())
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.opts.Logger.Warn("audit journal: cannot remove partial compressed file", "path", p, "error", err)
+		}
+	}
 }
 
 // startup finishes recovery: it resumes compression a crash interrupted,
@@ -181,6 +254,8 @@ func (w *writer) continueFrom(line []byte, ad *classad.ClassAd) {
 	w.seq, _ = adInt(ad, AttrSeq)
 	sum := sha256.Sum256(line)
 	w.prevHash = hex.EncodeToString(sum[:])
+	w.durHash = w.prevHash
+	w.durSeq = w.seq
 }
 
 // adopt opens the active file for appending, creating it if absent, and
@@ -202,12 +277,14 @@ func (w *writer) adopt() (scanResult, error) {
 	}
 	w.f = f
 	w.offset = res.size
+	w.durOffset = res.size
 	w.fileHash = res.hash
 	w.firstSeq = 0
 	if res.firstAd != nil {
 		w.firstSeq, _ = adInt(res.firstAd, AttrSeq)
 	}
 	w.buf = w.buf[:0]
+	w.bufLines = w.bufLines[:0]
 	w.writeFailed = false
 	if res.partial > 0 {
 		w.appendRaw([]byte{'\n'})
@@ -228,6 +305,7 @@ func (w *writer) appendRecord(ad *classad.ClassAd) {
 	w.appendRaw(line)
 	sum := sha256.Sum256(line)
 	w.prevHash = hex.EncodeToString(sum[:])
+	w.bufLines = append(w.bufLines, bufLine{end: len(w.buf), hash: w.prevHash})
 	if w.firstSeq == 0 {
 		w.firstSeq = w.seq
 	}
@@ -239,19 +317,54 @@ func (w *writer) appendRaw(b []byte) {
 	w.offset += int64(len(b))
 }
 
+// flushBuf writes the buffer. If the write fails, the records it did not
+// write entirely are lost: their Seq range is noted, the chain is taken
+// back to the last record in the file, and the next batch starts over on
+// a fresh line with a discontinuity.
 func (w *writer) flushBuf() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	_, err := w.f.Write(w.buf)
-	w.buf = w.buf[:0]
-	if err != nil {
-		// The file no longer matches offset; the next batch finds that and
-		// starts over on a fresh line.
-		w.writeFailed = true
-		return err
+	n, err := w.writeFile(w.f, w.buf)
+	if err == nil && n < len(w.buf) {
+		err = io.ErrShortWrite
 	}
-	return nil
+	n = max(n, 0)
+	w.durOffset += int64(n)
+	lostFrom := int64(0)
+	firstBuffered := w.seq - int64(len(w.bufLines)) + 1
+	for i, bl := range w.bufLines {
+		if bl.end <= n {
+			w.durHash = bl.hash
+			w.durSeq = firstBuffered + int64(i)
+		} else if lostFrom == 0 {
+			lostFrom = firstBuffered + int64(i)
+		}
+	}
+	w.buf = w.buf[:0]
+	w.bufLines = w.bufLines[:0]
+	if err == nil {
+		return nil
+	}
+	w.writeFailed = true
+	w.prevHash = w.durHash
+	if lostFrom != 0 {
+		r := seqSpan{lostFrom, w.seq}
+		w.lost = append(w.lost, r)
+		if w.discLost.first == 0 {
+			w.discLost = r
+		} else {
+			w.discLost.last = r.last
+		}
+	}
+	return err
+}
+
+// takeLost returns and clears the Seq ranges lost since the last call.
+func (w *writer) takeLost() []seqSpan {
+	l := w.lost
+	w.lost = nil
+	return l
 }
 
 func (w *writer) sync() error {
@@ -265,33 +378,40 @@ func (w *writer) head() (string, int64, int64) {
 	return w.streamID, w.seq, w.rotSeq
 }
 
-// checkOutside checks that the path still names the file the writer holds
-// and that the file is the size the writer left it. If not, the writer
-// opens the path afresh and records audit.discontinuity.
+// checkOutside checks that the path still names the file the writer holds,
+// that the file is the size the writer left it, and that no write failed.
+// If not, the writer opens the path afresh and records audit.discontinuity.
 func (w *writer) checkOutside() error {
-	fi, ferr := w.f.Stat()
-	pi, perr := os.Lstat(w.path)
 	found := ""
+	var fi, pi os.FileInfo
+	var ferr, perr error
+	if w.f != nil {
+		fi, ferr = w.f.Stat()
+	}
+	pi, perr = os.Lstat(w.path)
 	switch {
 	case w.writeFailed:
 		found = FoundWriteError
 	case perr != nil:
 		found = FoundMissing
-	case ferr != nil || !os.SameFile(fi, pi):
+	case w.f == nil || ferr != nil || !os.SameFile(fi, pi):
 		found = FoundReplaced
-	case pi.Size() < w.offset:
+	case pi.Size() < w.durOffset:
 		found = FoundTruncated
-	case pi.Size() > w.offset:
+	case pi.Size() > w.durOffset:
 		found = FoundGrown
 	}
 	if found == "" {
 		return nil
 	}
-	expected := w.offset
-	_ = w.f.Close()
-	w.f = nil
+	expected := w.durOffset
+	if w.f != nil {
+		_ = w.f.Close()
+		w.f = nil
+	}
 	res, err := w.adopt()
 	if err != nil {
+		w.writeFailed = true
 		return err
 	}
 	ad := journalAd(TypeDiscontinuity, w.opts.Now())
@@ -300,6 +420,11 @@ func (w *writer) checkOutside() error {
 	ad.InsertAttr(AttrExpectedSize, expected)
 	ad.InsertAttr(AttrFoundSize, res.size)
 	ad.InsertAttr(AttrRotationSeq, w.rotSeq)
+	if w.discLost.first != 0 {
+		ad.InsertAttr(AttrLostFirstSeq, w.discLost.first)
+		ad.InsertAttr(AttrLostLastSeq, w.discLost.last)
+		w.discLost = seqSpan{}
+	}
 	w.appendRecord(ad)
 	return nil
 }
@@ -313,7 +438,8 @@ func (w *writer) rotateIfFull() error {
 
 // rotate closes the active file with an audit.rotated record, renames it to
 // <path>.<RotationSeq>, and opens a new active file that starts with an
-// audit.rotated record naming its predecessor.
+// audit.rotated record naming its predecessor. A RotationSeq whose closing
+// record reached the file is never used again, even if the rename fails.
 func (w *writer) rotate() error {
 	r := w.rotSeq + 1
 	end := journalAd(TypeRotated, w.opts.Now())
@@ -323,39 +449,55 @@ func (w *writer) rotate() error {
 	end.InsertAttr(AttrLastSeq, w.seq+1)
 	end.InsertAttrString(AttrFileHash, hex.EncodeToString(w.fileHash.Sum(nil)))
 	w.appendRecord(end)
+	endSeq := w.seq
 	if err := w.sync(); err != nil {
+		if w.durSeq >= endSeq {
+			// The closing record is in the file; r is used.
+			w.rotSeq = r
+		}
 		return err
 	}
-	if err := w.f.Close(); err != nil {
-		w.opts.Logger.Warn("audit journal: close before rotation", "path", w.path, "error", err)
+	return w.finishRotation(r)
+}
+
+// finishRotation renames the active file, whose last record closes
+// rotation r, to <path>.<r>, and opens the next active file.
+func (w *writer) finishRotation(r int64) error {
+	w.rotSeq = max(w.rotSeq, r)
+	if w.f != nil {
+		if err := w.f.Close(); err != nil {
+			w.opts.Logger.Warn("audit journal: close before rotation", "path", w.path, "error", err)
+		}
+		w.f = nil
 	}
-	w.f = nil
-	dst := fmt.Sprintf("%s.%d", w.path, r)
-	renameErr := os.Rename(w.path, dst)
-	if renameErr == nil {
-		w.rotSeq = r
-	}
+	renameErr := w.rename(w.path, fmt.Sprintf("%s.%d", w.path, r))
 	if _, err := w.adopt(); err != nil {
+		w.writeFailed = true
 		return errors.Join(renameErr, err)
 	}
 	if renameErr != nil {
-		// The file stays active. Its rotation record is now mid-file,
-		// which a verifier reports.
+		// The file stays active, with its closing record mid-file, which a
+		// verifier reports.
 		return fmt.Errorf("audit: rotate %s: %w", w.path, renameErr)
 	}
-	start := journalAd(TypeRotated, w.opts.Now())
-	start.InsertAttrString(AttrPosition, PositionStart)
-	start.InsertAttr(AttrRotationSeq, r)
-	start.InsertAttrString(AttrPredecessor, filepath.Base(dst))
-	w.appendRecord(start)
+	w.appendStart(r)
 	if err := syncDir(w.dir); err != nil {
 		w.opts.Logger.Warn("audit journal: sync directory", "dir", w.dir, "error", err)
 	}
 	if w.opts.Compress {
-		w.startCompress(r, dst)
+		w.startCompress(r, fmt.Sprintf("%s.%d", w.path, r))
 	}
 	w.expire()
 	return nil
+}
+
+// appendStart opens a file with the record that names its predecessor.
+func (w *writer) appendStart(r int64) {
+	start := journalAd(TypeRotated, w.opts.Now())
+	start.InsertAttrString(AttrPosition, PositionStart)
+	start.InsertAttr(AttrRotationSeq, r)
+	start.InsertAttrString(AttrPredecessor, fmt.Sprintf("%s.%d", w.base, r))
+	w.appendRecord(start)
 }
 
 // expire deletes the oldest rotated files beyond MaxNum, recording each

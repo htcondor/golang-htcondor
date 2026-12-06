@@ -201,9 +201,44 @@ const otherPeers = "*"
 type pendingDrops struct {
 	overflow  map[dropKey]uint64
 	firstDrop time.Time
+	lost      map[dropKey]uint64                // events a failed write lost
 	rate      map[string]map[rateDropKey]uint64 // peer host -> counts
 }
 
 func (p *pendingDrops) empty() bool {
-	return len(p.overflow) == 0 && len(p.rate) == 0
+	return len(p.overflow) == 0 && len(p.lost) == 0 && len(p.rate) == 0
+}
+
+// merge adds q's counts to p.
+func (p *pendingDrops) merge(q pendingDrops) {
+	if len(q.overflow) > 0 {
+		if p.overflow == nil {
+			p.overflow = map[dropKey]uint64{}
+			p.firstDrop = q.firstDrop
+		} else if q.firstDrop.Before(p.firstDrop) {
+			p.firstDrop = q.firstDrop
+		}
+		for k, v := range q.overflow {
+			p.overflow[k] += v
+		}
+	}
+	for k, v := range q.lost {
+		if p.lost == nil {
+			p.lost = map[dropKey]uint64{}
+		}
+		p.lost[k] += v
+	}
+	for h, m := range q.rate {
+		if p.rate == nil {
+			p.rate = map[string]map[rateDropKey]uint64{}
+		}
+		pm := p.rate[h]
+		if pm == nil {
+			pm = map[rateDropKey]uint64{}
+			p.rate[h] = pm
+		}
+		for k, v := range m {
+			pm[k] += v
+		}
+	}
 }
