@@ -160,6 +160,9 @@ type AnnexClusterList struct {
 	Notes []AnnexNote `json:"notes,omitempty"`
 	// Limits are the annex's own, whatever the cluster allows.
 	Limits AnnexLimits `json:"limits"`
+	// Version names this list: pass it back as ?after=, with ?wait=, to
+	// be answered when the list changes (annex_clusters_wait.go).
+	Version string `json:"version,omitempty"`
 }
 
 // AnnexNote says why a kind of cluster is not listed. Code is stable
@@ -844,21 +847,6 @@ func (h *Handler) jobIDTokenMaxLifetimeOrDefault() time.Duration {
 		return h.jobIDTokenMaxLifetime
 	}
 	return DefaultJobIDTokenMaxLifetime
-}
-
-func (h *Handler) listAnnexClusters(w http.ResponseWriter, r *http.Request, c *annexCaller) {
-	targets, notes, err := h.annexTargets(c.ctx, c, r.URL.Query().Get("connector"), true)
-	if err != nil {
-		h.logger.Error(logging.DestinationHTTP, "Listing annex clusters failed", "owner", c.owner, "error", err)
-		h.writeError(w, http.StatusInternalServerError, "Could not list your clusters")
-		return
-	}
-	h.attachAccountLookups(c, targets)
-	out := AnnexClusterList{Clusters: make([]AnnexCluster, 0, len(targets)), Notes: notes, Limits: h.annexLimits()}
-	for _, t := range targets {
-		out.Clusters = append(out.Clusters, t.view)
-	}
-	h.writeJSON(w, http.StatusOK, out)
 }
 
 // findAnnexTarget is the cluster a request names: an ID, or a bare name

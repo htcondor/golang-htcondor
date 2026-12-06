@@ -3683,7 +3683,17 @@ export const api = {
   // join this access point. Mirrors webapi/httpserver/annex.go; the
   // enrollment and cluster calls are siteagent_handlers.go's.
   annexes: {
-    clusters: (): Promise<AnnexClusterList> => fetchJSON(`${BASE}/annexes/clusters`),
+    // With wait and after (the version of the list the caller has), the
+    // server answers when the list differs from it, or after wait with
+    // the same list; a server from before this answers at once, with no
+    // version.
+    clusters: (opts?: { wait?: string; after?: string }, signal?: AbortSignal): Promise<AnnexClusterList> => {
+      const q = new URLSearchParams();
+      if (opts?.wait) q.set("wait", opts.wait);
+      if (opts?.after) q.set("after", opts.after);
+      const qs = q.toString();
+      return fetchJSON(`${BASE}/annexes/clusters${qs ? `?${qs}` : ""}`, { signal });
+    },
     list: (): Promise<AnnexGlideinList> => fetchJSON(`${BASE}/annexes`),
     // The key makes a repeated submission a 409 rather than a second
     // annex: the caller keeps it for a retry of the same submission.
@@ -3895,6 +3905,8 @@ export interface AnnexClusterList {
   clusters: AnnexCluster[];
   notes?: AnnexNote[];
   limits: AnnexLimits;
+  // Names this list, to pass back as after.
+  version?: string;
 }
 
 function annexCustomizeQuery(cluster: string, annexName: string): string {

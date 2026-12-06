@@ -129,8 +129,8 @@ type annexAccountLock struct {
 }
 
 // read is the read of key: the one kept or going, or a new one that read
-// starts in the background.
-func (a *annexAccountCache) read(key string, read func() (annex.Account, error)) *annexAccountRead {
+// starts in the background, calling done, when not nil, once it is.
+func (a *annexAccountCache) read(key string, read func() (annex.Account, error), done func()) *annexAccountRead {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if r := a.reads[key]; r != nil {
@@ -154,6 +154,9 @@ func (a *annexAccountCache) read(key string, read func() (annex.Account, error))
 		r.acct, r.err, r.at = acct, err, time.Now()
 		a.mu.Unlock()
 		close(r.done)
+		if done != nil {
+			done()
+		}
 	}()
 	return r
 }
@@ -261,7 +264,8 @@ func (h *Handler) readLookups(c *annexCaller, ads []*classad.ClassAd) map[string
 			continue
 		}
 		key := c.owner + "/" + jobIDOf(ad) + "/" + strconv.FormatInt(adIntOf(ad, "QDate"), 10)
-		out[jobIDOf(ad)] = h.annexAccounts.read(key, func() (annex.Account, error) { return h.readAccountLookup(c, ad) })
+		out[jobIDOf(ad)] = h.annexAccounts.read(key, func() (annex.Account, error) { return h.readAccountLookup(c, ad) },
+			func() { h.notifyAnnexClusters(c.owner) })
 	}
 	deadline := time.NewTimer(h.annexAccounts.readBudget())
 	defer deadline.Stop()
@@ -560,6 +564,7 @@ func (h *Handler) submitAccountLookup(w http.ResponseWriter, r *http.Request, c 
 	}
 	h.logger.Info(logging.DestinationHTTP, "Account lookup submitted", "owner", c.owner, "cluster", target.view.ID,
 		"job_cluster", clusterID)
+	h.notifyAnnexClusters(c.owner)
 	at := now.UTC().Truncate(time.Second)
 	h.writeJSON(w, http.StatusCreated, AnnexAccountLookup{
 		JobID: jobIDOf(procAds[0]), Cluster: target.view.ID, JobStatus: 1, Running: true, SubmittedAt: &at,

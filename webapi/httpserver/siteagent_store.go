@@ -515,55 +515,61 @@ func newSiteTaskID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// siteAgentWaker wakes the claim long-polls of a cluster when a task is
-// queued for it, so an agent waiting for work does not wait out its poll.
-// The server is a single process, so this is in memory; a woken claim
-// still reads the database, which is the authority.
-type siteAgentWaker struct {
+// keyedWaker wakes the long-polls waiting on a key: an agent's claims on
+// its cluster (siteAgentWake), requests waiting on a remote job
+// (siteJobWake), and annex pages waiting on their owner's clusters
+// (annexWake). The server is a single process, so this is in memory; a
+// woken request still reads the database, which is the authority.
+type keyedWaker[K comparable] struct {
 	mu      sync.Mutex
-	waiters map[int64][]chan struct{}
+	waiters map[K][]chan struct{}
 }
 
-// wait returns a channel closed at the next wake of clusterID, and a
-// function to stop waiting.
-func (w *siteAgentWaker) wait(clusterID int64) (<-chan struct{}, func()) {
+// siteAgentWaker wakes the claim long-polls of a cluster when a task is
+// queued for it, so an agent waiting for work does not wait out its
+// poll; keyed by cluster id.
+type siteAgentWaker = keyedWaker[int64]
+
+// wait returns a channel closed at the next wake of key, and a function
+// to stop waiting.
+func (w *keyedWaker[K]) wait(key K) (<-chan struct{}, func()) {
 	ch := make(chan struct{})
 	w.mu.Lock()
 	if w.waiters == nil {
-		w.waiters = map[int64][]chan struct{}{}
+		w.waiters = map[K][]chan struct{}{}
 	}
-	w.waiters[clusterID] = append(w.waiters[clusterID], ch)
+	w.waiters[key] = append(w.waiters[key], ch)
 	w.mu.Unlock()
 	return ch, func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		list := w.waiters[clusterID]
+		list := w.waiters[key]
 		for i, c := range list {
 			if c == ch {
-				w.waiters[clusterID] = append(list[:i], list[i+1:]...)
+				w.waiters[key] = append(list[:i], list[i+1:]...)
 				break
 			}
 		}
-		if len(w.waiters[clusterID]) == 0 {
-			delete(w.waiters, clusterID)
+		if len(w.waiters[key]) == 0 {
+			delete(w.waiters, key)
 		}
 	}
 }
 
-// wake releases every claim waiting on clusterID.
-func (w *siteAgentWaker) wake(clusterID int64) {
+// wake releases everything waiting on key.
+func (w *keyedWaker[K]) wake(key K) {
 	w.mu.Lock()
-	list := w.waiters[clusterID]
-	delete(w.waiters, clusterID)
+	list := w.waiters[key]
+	delete(w.waiters, key)
 	w.mu.Unlock()
 	for _, ch := range list {
 		close(ch)
 	}
 }
 
-// waiting reports how many claims wait on clusterID.
-func (w *siteAgentWaker) waiting(clusterID int64) int {
+// waiting reports how many wait on key.
+func (w *keyedWaker[K]) waiting(key K) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return len(w.waiters[clusterID])
+	return len(w.waiters[key])
 }

@@ -758,6 +758,11 @@ type Handler struct {
 	siteAgentWake siteAgentWaker
 	// annexAccounts is TACC account lookups' output, read once per job.
 	annexAccounts annexAccountCache
+	// annexWake wakes the cluster-list long-polls of an owner when one
+	// of their clusters changes; annexRecheck, when set, replaces
+	// annexClustersRecheck (tests).
+	annexWake    keyedWaker[string]
+	annexRecheck time.Duration
 	// The agents' request limit, the anonymous install limit, and the
 	// builds' digests; see siteAgentLimiter and siteAgentBuilds.
 	siteAgentLimitOnce      sync.Once

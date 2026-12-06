@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Session } from '@/lib/api';
 import {
@@ -46,7 +46,7 @@ vi.mock('@/lib/api', async () => {
       auth: { ...actual.api.auth, me: () => Promise.resolve(session.current) },
       chat: { ...actual.api.chat, info: () => Promise.resolve({ enabled: false }) },
       annexes: {
-        clusters: () => m.clusters(),
+        clusters: (opts?: unknown, signal?: AbortSignal) => m.clusters(opts, signal),
         list: () => m.list(),
         launch: (b: unknown, k: string) => m.launch(b, k),
         remove: (id: string) => m.remove(id),
@@ -233,48 +233,42 @@ describe('a TACC account', () => {
     expect(within(vista).queryByRole('button', { name: /Look up/ })).not.toBeInTheDocument();
   });
 
-  it('follows a running lookup every 10 seconds', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const list = annexClustersFixture(NOW);
-      list.clusters[3].tapis!.account_lookup = annexLookupFixture(NOW);
-      m.clusters.mockResolvedValue(list);
-      await renderPage();
-      expect(await screen.findByTestId('tacc-account-vista')).toHaveTextContent('Looking up your allocations on Vista');
-      const before = m.clusters.mock.calls.length;
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      expect(m.clusters.mock.calls.length).toBeGreaterThan(before);
-    } finally {
-      vi.useRealTimers();
-    }
+  it('follows a running lookup: asks again with the version it has, and shows what the server answers', async () => {
+    const running = annexClustersFixture(NOW);
+    running.clusters[3].tapis!.account_lookup = annexLookupFixture(NOW);
+    running.version = 'v1';
+    let answer: (l: typeof running) => void = () => {};
+    m.clusters.mockReturnValue(new Promise(() => {}));
+    m.clusters.mockResolvedValueOnce(running);
+    m.clusters.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await renderPage();
+    expect(await screen.findByTestId('tacc-account-vista')).toHaveTextContent('Looking up your allocations on Vista');
+    await waitFor(() => expect(m.clusters).toHaveBeenCalledTimes(2));
+    expect(m.clusters.mock.calls[0][0]).toBeUndefined();
+    expect(m.clusters.mock.calls[1][0]).toEqual({ wait: '30s', after: 'v1' });
+
+    const done = annexClustersFixture(NOW);
+    done.version = 'v2';
+    act(() => answer(done));
+    await waitFor(() => expect(screen.getByTestId('tacc-account-vista')).toHaveTextContent('Looked up 2d ago'));
+    await waitFor(() => expect(m.clusters).toHaveBeenCalledTimes(3));
+    expect(m.clusters.mock.calls[2][0]).toEqual({ wait: '30s', after: 'v2' });
   });
 
-  it('offers a way out of a lookup the server would replace, and stops following it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const list = annexClustersFixture(NOW);
-      list.clusters[3].tapis!.account_lookup = {
-        ...annexLookupFixture(NOW),
-        submitted_at: new Date((NOW - 7200) * 1000).toISOString(),
-      };
-      m.clusters.mockResolvedValue(list);
-      m.lookUpAccount.mockResolvedValue(annexLookupFixture(NOW));
-      await renderPage();
-      const row = await screen.findByTestId('tacc-account-vista');
-      expect(row).toHaveTextContent('The lookup on Vista has not finished after 2h. Looking up again replaces it.');
-      expect(row).not.toHaveTextContent('This takes about a minute');
-      const before = m.clusters.mock.calls.length;
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(30_000);
-      });
-      expect(m.clusters.mock.calls.length).toBe(before);
-      fireEvent.click(within(row).getByRole('button', { name: 'Look up again' }));
-      await waitFor(() => expect(m.lookUpAccount).toHaveBeenCalledWith({ cluster: 'tapis:vista', connector: 'site:tacc' }));
-    } finally {
-      vi.useRealTimers();
-    }
+  it('offers a way out of a lookup the server would replace', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[3].tapis!.account_lookup = {
+      ...annexLookupFixture(NOW),
+      submitted_at: new Date((NOW - 7200) * 1000).toISOString(),
+    };
+    m.clusters.mockResolvedValue(list);
+    m.lookUpAccount.mockResolvedValue(annexLookupFixture(NOW));
+    await renderPage();
+    const row = await screen.findByTestId('tacc-account-vista');
+    expect(row).toHaveTextContent('The lookup on Vista has not finished after 2h. Looking up again replaces it.');
+    expect(row).not.toHaveTextContent('This takes about a minute');
+    fireEvent.click(within(row).getByRole('button', { name: 'Look up again' }));
+    await waitFor(() => expect(m.lookUpAccount).toHaveBeenCalledWith({ cluster: 'tapis:vista', connector: 'site:tacc' }));
   });
 
   it('offers the lookup on a connected cluster never looked up, and says why one failed', async () => {
@@ -484,7 +478,11 @@ describe('launching', () => {
     vista.accounts = undefined;
     vista.allocations = undefined;
     vista.tapis = { ...vista.tapis!, account_checked_at: undefined, account_lookup: undefined };
-    m.clusters.mockResolvedValue(before);
+    before.version = 'v1';
+    let answer: (l: typeof before) => void = () => {};
+    m.clusters.mockReturnValue(new Promise(() => {}));
+    m.clusters.mockResolvedValueOnce(before);
+    m.clusters.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     const f = await form();
     fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'tapis:vista' } });
     expect(within(f).getByLabelText('Allocation')).toHaveValue('');
@@ -493,13 +491,9 @@ describe('launching', () => {
     after.clusters[3].accounts = ['TG-ABC123456'];
     after.clusters[3].default_account = 'TG-ABC123456';
     after.clusters[3].allocations = [{ name: 'TG-ABC123456', sus: '1234.5', expires: '2027-06-30' }];
-    m.clusters.mockResolvedValue(after);
-    act(() => {
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-    });
+    after.version = 'v2';
+    act(() => answer(after));
     await waitFor(() => expect(screen.getByTestId('tacc-account-vista')).toHaveTextContent('Looked up 2d ago'));
-    act(() => focusManager.setFocused(undefined));
     m.launch.mockResolvedValue({
       cluster_id: 1252, job_ids: ['1252.0'], cluster: 'tapis:vista', annex_name: 'vista-e2e',
       queue: 'gh', nodes: 1, hours: 4, cores: 72,
