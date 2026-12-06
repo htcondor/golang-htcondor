@@ -656,3 +656,44 @@ func TestServeRestartFinishesTasks(t *testing.T) {
 		t.Fatalf("no restart after the submit finished\nlog:\n%s", f.logs.String())
 	}
 }
+
+// A runner trying again after waiting out another agent's lease still
+// shows as waiting, with the reason, until the attempt has an outcome:
+// a status read between retries must not find it connecting with no
+// error. Any outcome, the session up or an error, replaces it.
+func TestStandbyRetryStaysWaiting(t *testing.T) {
+	const server = "https://ap.example"
+	held := "another agent holds cluster login01"
+	since := time.Now().Add(-time.Minute)
+	for _, c := range []struct {
+		name      string
+		state     string
+		err       error
+		wantState string
+		wantErr   string
+	}{
+		{"connecting", stateConnecting, nil, stateWaiting, held},
+		{"up", stateUp, nil, stateUp, ""},
+		{"retrying", stateRetrying, errors.New("dial: refused"), stateRetrying, "dial: refused"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &supervisor{runners: map[string]*serverRunner{
+				server: {server: server, state: stateWaiting, err: held, since: since},
+			}}
+			r := s.runners[server]
+			r.standbyRetry = r.state == stateWaiting // as startLocked sets it
+			s.setState(server, c.state, c.err)
+			if r.state != c.wantState || r.err != c.wantErr {
+				t.Fatalf("after %s: state %q error %q, want %q %q", c.state, r.state, r.err, c.wantState, c.wantErr)
+			}
+			if c.wantState == stateWaiting && !r.since.Equal(since) {
+				t.Errorf("since moved to %v; the wait began at %v", r.since, since)
+			}
+			// Once the attempt has an outcome, a later connecting is shown.
+			s.setState(server, stateConnecting, nil)
+			if c.wantState != stateWaiting && r.state != stateConnecting {
+				t.Errorf("connecting after %s shows %q", c.state, r.state)
+			}
+		})
+	}
+}
