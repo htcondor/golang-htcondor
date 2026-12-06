@@ -77,10 +77,13 @@ const (
 const (
 	DefaultReadMaxRecords = 1000
 	MaxReadMaxRecords     = 10000
-	DefaultReadMaxBytes   = 1 << 20
-	MaxReadMaxBytes       = 8 << 20
-	DefaultMaxReaders     = 8
-	DefaultReadKeepalive  = 30 * time.Second
+	// maxReadRequestSize bounds the request ad, in bytes.
+	maxReadRequestSize = 4096
+
+	DefaultReadMaxBytes  = 1 << 20
+	MaxReadMaxBytes      = 8 << 20
+	DefaultMaxReaders    = 8
+	DefaultReadKeepalive = 30 * time.Second
 )
 
 // ReadRequest is what an AUDIT_READ client asks for. Zero limits mean the
@@ -196,7 +199,9 @@ func (s *ReadServer) SetKeepalive(d time.Duration) {
 
 // Handle serves one AUDIT_READ connection; it is a cedar server handler.
 func (s *ReadServer) Handle(ctx context.Context, c *cedarserver.Conn) error {
-	reqAd, err := message.NewMessageFromStream(c.Stream).GetClassAd(ctx)
+	// The request is a handful of small attributes; bound it as cedar bounds
+	// a client's security ad.
+	reqAd, err := message.NewMessageFromStream(c.Stream).GetClassAdWithMaxSize(ctx, maxReadRequestSize)
 	if err != nil {
 		return fmt.Errorf("audit read: request: %w", err)
 	}
