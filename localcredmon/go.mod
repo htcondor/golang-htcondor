@@ -3,15 +3,15 @@ module github.com/htcondor/golang-htcondor/localcredmon
 go 1.26.0
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 )
 
 require (
-	github.com/PelicanPlatform/classad v0.46.1 // indirect
+	github.com/PelicanPlatform/classad v0.47.2 // indirect
 	github.com/bbockelm/gosssd v0.0.4 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
-	github.com/htcondor/cedar v0.7.20-0.20261205221519-08d6742a50a8 // indirect
+	github.com/htcondor/cedar v0.7.20 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
