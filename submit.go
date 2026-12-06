@@ -5346,7 +5346,7 @@ func (sf *SubmitFile) assignedCommand(key string) (string, bool) {
 	// commands are read from, so `queue arguments in (1 2)` gives the jobs
 	// Args "1" and "2", and the loop value replaces an `arguments = x` the
 	// file also wrote. Only once bound: before the first row there is no
-	// such macro, and cfg would answer with a same-named knob's default.
+	// such macro, and cfg would answer with a macro-table default.
 	if sf.boundLoopVars[upper] {
 		return sf.cfg.Get(key)
 	}
