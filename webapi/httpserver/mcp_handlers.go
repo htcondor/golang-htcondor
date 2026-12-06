@@ -21,6 +21,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
@@ -268,6 +269,8 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 	// The caller's granted scopes, so the catalogue can be filtered and every
 	// other tool can consult them.
 	ctx = mcpserver.WithGrantedScopes(ctx, token.GetGrantedScopes())
+	// The client's address, for the audit events a tool records.
+	ctx = mcpserver.WithClientAddr(ctx, clientIP(r, h.trustedProxies))
 	// The subject and groups the grant was issued with: access point
 	// assignment may place work by them.
 	ctx = apassign.WithCaller(ctx, claimsFromSession(token.GetSession()))
@@ -1039,6 +1042,8 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				h.logger.Error(logging.DestinationHTTP, "Failed to create authorize response after consent",
 					"error", err, "username", username)
+				h.auditConsent(r, username, consentAuthorize, audit.OutcomeFailure, "authorize_response_failed",
+					ar.GetClient().GetID(), grantedScopes)
 				h.oauth2Provider.GetProvider().WriteAuthorizeError(ctx, w, ar, err)
 				// Remove the state entry
 				h.oauth2StateStore.Remove(state)
@@ -1046,6 +1051,7 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 			}
 
 			h.logger.Info(logging.DestinationHTTP, "Successfully created authorize response after consent", "username", username)
+			h.auditConsent(r, username, consentAuthorize, audit.OutcomeSuccess, "", ar.GetClient().GetID(), grantedScopes)
 
 			// Remove the state entry
 			h.oauth2StateStore.Remove(state)
@@ -1059,6 +1065,7 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 			// User denied - return access denied error
 			h.logger.Info(logging.DestinationHTTP, "User denied consent",
 				"username", username, "client_id", ar.GetClient().GetID())
+			h.auditConsent(r, username, consentAuthorize, audit.OutcomeDenied, "", ar.GetClient().GetID(), nil)
 
 			// Remove the state entry
 			h.oauth2StateStore.Remove(state)
@@ -2297,6 +2304,7 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 		if !h.sshConsentAllow(r, rateKey) {
 			h.logger.Warn(logging.DestinationSecurity,
 				"Rate-limiting device code lookups", "username", username)
+			h.auditConsent(r, username, consentDevice, audit.OutcomeFailure, consentRateLimited, "", nil)
 			h.writeError(w, http.StatusTooManyRequests,
 				"Too many attempts. Wait a moment and try again.")
 			return
@@ -2440,6 +2448,7 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 	if !h.sshConsentAllow(r, rateKey) {
 		h.logger.Warn(logging.DestinationSecurity,
 			"Rate-limiting device code lookups", "username", username)
+		h.auditConsent(r, username, consentDevice, audit.OutcomeFailure, consentRateLimited, "", nil)
 		h.writeError(w, http.StatusTooManyRequests,
 			"Too many attempts. Wait a moment and try again.")
 		return
@@ -2523,6 +2532,7 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 			"client_id", request.GetClient().GetID(),
 			"requested_scopes", request.GetRequestedScopes(),
 			"accepted_scopes", acceptedScopes)
+		h.auditConsent(r, username, consentDevice, audit.OutcomeSuccess, "", request.GetClient().GetID(), acceptedScopes)
 
 		// Return success page
 		h.renderResultPage(w, http.StatusOK, "Authorization Complete", "#4CAF50",
@@ -2538,6 +2548,7 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.logger.Info(logging.DestinationHTTP, "Device code denied", "user_code", userCode, "username", username)
+		h.auditConsent(r, username, consentDevice, audit.OutcomeDenied, "", request.GetClient().GetID(), nil)
 
 		// Return denial page
 		h.renderResultPage(w, http.StatusOK, "Authorization Denied", "#f44336",

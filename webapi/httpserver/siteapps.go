@@ -49,8 +49,15 @@ func (h *Handler) newSiteAppLibrary(dir string, params *config.Config) *siteapps
 	lib := siteapps.NewLibrary(dir, siteapps.Chain{h.siteAppConfig, uploads})
 	// What was served, and when. Absent a database -- the demo server,
 	// most tests -- nothing is recorded and everything else works the
-	// same.
-	lib.SetRecorder(siteapps.NewSQLRecorder(h.db))
+	// same. The audit journal hears of each incarnation opening and
+	// closing; the table stays the record of them.
+	var table siteapps.Recorder
+	if rec := siteapps.NewSQLRecorder(h.db); rec != nil {
+		table = rec
+	}
+	h.siteAppJournal = siteapps.NewIncarnationJournal(table)
+	h.siteAppJournal.SetRecorder(h.auditRec.get())
+	lib.SetRecorder(h.siteAppJournal)
 	h.logSiteAppReload(lib.Reload())
 	return lib
 }

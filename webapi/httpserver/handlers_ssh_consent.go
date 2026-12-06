@@ -32,6 +32,7 @@ import (
 	"github.com/ory/fosite"
 	"golang.org/x/time/rate"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
@@ -353,6 +354,7 @@ func (h *Handler) handleSSHConsentApprove(w http.ResponseWriter, r *http.Request
 			return
 		}
 		h.logger.Info(logging.DestinationHTTP, "SSH login denied", "username", username)
+		h.auditConsent(r, username, consentSSHLogin, audit.OutcomeDenied, "", request.GetClient().GetID(), nil)
 		h.writeJSON(w, http.StatusOK, sshConsentResult{Approved: false})
 		return
 	}
@@ -416,6 +418,7 @@ func (h *Handler) handleSSHConsentApprove(w http.ResponseWriter, r *http.Request
 		"username", username, "client_id", request.GetClient().GetID(),
 		"session", session, "created", result.Created, "job", result.JobID,
 		"accepted_scopes", accepted)
+	h.auditConsent(r, username, consentSSHLogin, audit.OutcomeSuccess, "", request.GetClient().GetID(), accepted)
 
 	h.writeJSON(w, http.StatusOK, result)
 }
@@ -569,6 +572,7 @@ func (h *Handler) sshConsentLookup(w http.ResponseWriter, r *http.Request, usern
 	if !h.sshConsentAllow(r, username) {
 		h.logger.Warn(logging.DestinationSecurity,
 			"Rate-limiting device code lookups", "username", username)
+		h.auditConsent(r, username, consentSSHLogin, audit.OutcomeFailure, consentRateLimited, "", nil)
 		h.writeError(w, http.StatusTooManyRequests,
 			"Too many attempts. Wait a moment and try again.")
 		return "", nil, false

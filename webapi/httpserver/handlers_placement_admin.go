@@ -12,6 +12,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -633,6 +634,9 @@ func (s *Handler) runPlacementEdit(w http.ResponseWriter, r *http.Request, what 
 			"admin", admin, "operations", strings.Join(summary, "; "),
 			"dry_run", dryRun, "error", err)
 	}
+	if !dryRun {
+		s.auditPlacementChangeset(r, admin, ops, results, opts.Comment, err, nil)
+	}
 
 	if err != nil {
 		s.writePlacementAdminError(w, what, err, out)
@@ -921,4 +925,43 @@ func placementMapfileStatusToJSON(st *htcondor.PlacementMapfileStatus) placement
 		})
 	}
 	return out
+}
+
+// auditPlacementChangeset records one PLACEMENT_EDIT batch this server
+// sent: who asked, the operations, the entities they touched and whether
+// the batch was applied. The placementd's own change log holds the
+// field-level changes; this event is the access point's account of the
+// request. Field values are not recorded.
+func (s *Handler) auditPlacementChangeset(r *http.Request, admin string, ops []htcondor.PlacementOp,
+	results []htcondor.PlacementEditResult, comment string, err error, extra map[string]any) {
+	e := s.appEvent(r, audit.AppPlacementChangeset, admin, outcomeOf(err))
+	e.Error = errText(err)
+	operations := make([]string, 0, len(ops))
+	for _, op := range ops {
+		sel := op.ID
+		if sel == "" {
+			sel = op.Key
+		}
+		operations = append(operations, strings.TrimSpace(op.Operation+" "+op.TargetType+" "+sel))
+	}
+	entities := make([]string, 0, len(results))
+	for _, res := range results {
+		if res.ID != "" {
+			entities = append(entities, res.ID)
+		}
+	}
+	if len(entities) == 1 {
+		e.Subject = entities[0]
+	}
+	e.Details = map[string]any{
+		"Operations": operations,
+		"Entities":   entities,
+	}
+	if comment != "" {
+		e.Details["Comment"] = comment
+	}
+	for k, v := range extra {
+		e.Details[k] = v
+	}
+	s.recordApp(r.Context(), e)
 }

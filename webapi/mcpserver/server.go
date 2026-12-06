@@ -15,6 +15,7 @@ import (
 	"github.com/PelicanPlatform/classad/dbrpc"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/metricsd"
@@ -117,6 +118,10 @@ type Server struct {
 	skillsDir atomic.Pointer[string]
 	// skillsStop halts the reload poll and skillsDone is closed once it
 	// has stopped; both nil when none was started.
+	// auditRec is where application events go (the daemon's audit
+	// journal); nil records nothing. Installed after construction, so
+	// atomic. See audit.go.
+	auditRec atomic.Pointer[audit.AppRecorder]
 	// stats counts tool calls; nil when the embedder wants none.
 	stats ToolStatsRecorder
 	// clients remembers what each MCP session declared at initialize,

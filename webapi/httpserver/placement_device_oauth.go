@@ -8,6 +8,7 @@ import (
 
 	"github.com/ory/fosite"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -128,6 +129,7 @@ func (h *Handler) decidePlacementDevice(w http.ResponseWriter, r *http.Request, 
 		h.logger.Info(logging.DestinationSecurity, "Placement device request approved",
 			"user_code", userCode, "identity", approver.PlacementIdentity, "subject", subject,
 			"client_id", request.GetClient().GetID(), "scopes", accepted)
+		h.auditPlacementConsent(r, approver, audit.OutcomeSuccess, request.GetClient().GetID(), accepted)
 		h.renderResultPage(w, http.StatusOK, "Request approved", "#4CAF50", "&#10003; Request approved",
 			"The program that asked will receive its token.", "You can close this window now.")
 	case "deny":
@@ -137,6 +139,7 @@ func (h *Handler) decidePlacementDevice(w http.ResponseWriter, r *http.Request, 
 		}
 		h.logger.Info(logging.DestinationHTTP, "Placement device request denied",
 			"user_code", userCode, "identity", approver.PlacementIdentity)
+		h.auditPlacementConsent(r, approver, audit.OutcomeDenied, request.GetClient().GetID(), nil)
 		h.renderResultPage(w, http.StatusOK, "Request denied", "#f44336", "&#10007; Request denied",
 			"You have denied the request.", "You can close this window now.")
 	default:
@@ -156,4 +159,22 @@ func (h *Handler) refusePlacementdDeviceClient(w http.ResponseWriter, r *http.Re
 	}
 	h.writeHTMLError(w, "The SSH gateway is not available to accounts assigned by the placement service")
 	return true
+}
+
+// auditPlacementConsent records a placement device request approved or
+// denied. The approver may have no local account, so the event names
+// their placement identity as well.
+func (h *Handler) auditPlacementConsent(r *http.Request, approver *SessionData, outcome, clientID string, scopes []string) {
+	actor := approver.Username
+	if actor == "" {
+		actor = approver.PlacementIdentity
+	}
+	e := h.appEvent(r, audit.AppConsent, actor, outcome)
+	e.Target = actor
+	e.Subject = clientID
+	e.Details = map[string]any{"Flow": consentPlacementDevice, "Identity": approver.PlacementIdentity}
+	if scopes != nil {
+		e.Details["Scopes"] = append([]string(nil), scopes...)
+	}
+	h.recordApp(r.Context(), e)
 }

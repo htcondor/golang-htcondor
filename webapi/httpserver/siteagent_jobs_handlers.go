@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
@@ -219,6 +220,7 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 			if j.State == siteagent.JobCancelRequested || before == siteagent.JobCreated {
 				h.logger.Info(logging.DestinationSecurity, "Remote job cancel requested",
 					"owner", owner, "cluster", c.Name, "job", p.key, "batch_job_id", j.BatchJobID)
+				h.auditSiteJob(r.Context(), r, owner, owner, c.Name, p.key, "cancel", "", map[string]any{"BatchJobId": j.BatchJobID})
 			}
 		}
 		j, err = h.waitForSiteJob(ctx, w, j.ID, wait, func(j *siteJobRow) bool { return j.State != siteagent.JobCancelRequested })
@@ -281,6 +283,9 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		h.logger.Info(logging.DestinationSecurity, "Remote job submitted",
 			"owner", owner, "cluster", c.Name, "job", p.key, "inputs", len(desc.Inputs),
 			"queue", desc.Batch.Queue, "project", desc.Batch.Project)
+		h.auditSiteJob(r.Context(), r, owner, owner, c.Name, p.key, "submit", "", map[string]any{
+			"Inputs": len(desc.Inputs), "Queue": desc.Batch.Queue, "Project": desc.Batch.Project,
+		})
 	}
 	j, err = h.waitForSiteJob(ctx, w, j.ID, wait, notSubmitting)
 	if err != nil || j == nil {
@@ -337,6 +342,9 @@ func (h *Handler) handleSiteJobAction(w http.ResponseWriter, r *http.Request, p 
 	h.siteAgentWake.wake(c.ID)
 	h.logger.Info(logging.DestinationSecurity, "Remote job "+action+" requested",
 		"owner", owner, "cluster", c.Name, "job", p.key, "batch_job_id", j.BatchJobID, "resubmit", resubmit)
+	h.auditSiteJob(r.Context(), r, owner, owner, c.Name, p.key, action, "", map[string]any{
+		"BatchJobId": j.BatchJobID, "Resubmit": resubmit,
+	})
 	done := func(j *siteJobRow) bool {
 		switch {
 		case j.Error != "":
@@ -786,4 +794,20 @@ func (h *Handler) relayInputToAgent(w http.ResponseWriter, r *http.Request, c *s
 	if err != nil && !wrote {
 		h.writeRelayErr(w, err, "access point")
 	}
+}
+
+// auditSiteJob records an action on a remote job: one its owner asked for
+// (actor is the owner), or one this server took (actor empty, with a
+// reason).
+func (h *Handler) auditSiteJob(ctx context.Context, r *http.Request, actor, owner, cluster, job, action, reason string, details map[string]any) {
+	e := h.appEvent(r, audit.AppSiteAgentJob, actor, audit.OutcomeSuccess)
+	e.Reason = reason
+	e.Target = owner
+	e.Subject = cluster + "/" + job
+	d := map[string]any{"Action": action}
+	for k, v := range details {
+		d[k] = v
+	}
+	e.Details = d
+	h.recordApp(ctx, e)
 }

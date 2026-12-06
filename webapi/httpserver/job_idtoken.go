@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
@@ -530,6 +531,18 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 		"expires_at", exp.UTC().Format(time.RFC3339),
 		"jti", jti,
 	)
+	e := audit.NewAppEvent(audit.AppTokenIssued, plan.Subject)
+	e.Outcome = audit.OutcomeSuccess
+	e.Target = plan.Subject
+	e.Subject = jobID
+	e.Details = map[string]any{
+		"Kind":    "job_idtoken",
+		"File":    plan.Name,
+		"Scopes":  append([]string(nil), plan.Scopes...),
+		"Expires": exp.Unix(),
+		"Jti":     jti,
+	}
+	s.recordApp(context.Background(), e)
 	return &jobIDToken{
 		Name:      plan.Name,
 		Scopes:    plan.Scopes,

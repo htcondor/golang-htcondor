@@ -250,6 +250,9 @@ func (h *Handler) holdAwaySiteJobs(ctx context.Context, now time.Time) {
 		h.siteJobWake.wake(j.ID)
 		h.logger.Info(logging.DestinationSecurity, "Remote job held: its site agent is away",
 			"owner", j.Owner, "cluster", j.Cluster, "job", j.Key, "was", j.HeldFrom, "batch_job_id", j.BatchJobID)
+		h.auditSiteJob(ctx, nil, "", j.Owner, j.Cluster, j.Key, "hold", "agent_away", map[string]any{
+			"Was": j.HeldFrom, "BatchJobId": j.BatchJobID,
+		})
 	}
 }
 
@@ -271,6 +274,9 @@ func (h *Handler) liftSiteAwayHolds(ctx context.Context, c *siteClusterRow) {
 		h.siteAgentWake.wake(c.ID)
 		h.logger.Info(logging.DestinationSecurity, "Site agent back; its held jobs put back as they were",
 			"owner", c.Owner, "cluster", c.Name, "jobs", len(lifted))
+		for _, j := range lifted {
+			h.auditSiteJob(ctx, nil, "", c.Owner, c.Name, j.Key, "release", "agent_back", nil)
+		}
 	}
 }
 
