@@ -126,6 +126,72 @@ func cppDropsSpaceBeforeDot(goTable, cppTable string) bool {
 	return i == len(goTable) && j == len(cppTable)
 }
 
+// selectorUnquoting is the unparser difference recorded against
+// `0=$EVAL({A.'0'})`: C++ writes the attribute name after a selector dot
+// RAW, so the quotes that made it a name are gone and `A.'0'` comes back
+// as `A.0`.
+//
+// ClassAdUnParser::UnparseAux (sink.cpp) is explicit about it -- with a
+// base expression it does `buffer += '.' + attrName` and never reaches the
+// quoting path a bare reference goes through, which is why `{'0'}` keeps
+// its quotes and `{A.'0'}` does not.
+//
+// C++'s own parser cannot read most of what that produces: `A.0`, `A.a b`
+// and `A.` are all parse errors, and `A.x-y` comes back as the SUBTRACTION
+// `A.x - y`. Go quotes the name, which round-trips. So this is recorded
+// rather than matched, the same trade as selectorSpacing and
+// attrNameEscaping above -- matching it would make Unparse emit text Parse
+// rejects or silently reads as a different expression.
+var selectorUnquoting = divergenceClass{
+	name: "C++ drops the quotes around a selector attribute name",
+	input: func(in string) bool {
+		return strings.Contains(in, "'") && strings.Contains(in, ".")
+	},
+	match: func(goTable, cppTable string) bool {
+		return goTable != cppTable && cppUnquotesSelectorNames(goTable, cppTable)
+	},
+}
+
+// cppUnquotesSelectorNames reports whether the C++ table is the Go table
+// with the quotes stripped from SOME of the names Go wrote after a '.'.
+// Some rather than all, exactly as in cppDropsSpaceBeforeDot: a quote
+// elsewhere in the value reaches both tables untouched.
+//
+// Nothing else may differ, and the quotes may only go missing on the C++
+// side.
+func cppUnquotesSelectorNames(goTable, cppTable string) bool {
+	unquoted := false
+	i, j := 0, 0
+	for i < len(goTable) && j < len(cppTable) {
+		if goTable[i] == cppTable[j] {
+			i++
+			j++
+			continue
+		}
+		// The only difference allowed is a quote Go opened right after a
+		// selector dot and C++ left out.
+		if goTable[i] != '\'' || i == 0 || goTable[i-1] != '.' {
+			return false
+		}
+		// The name itself must cross unchanged, and then Go's closing
+		// quote goes missing too.
+		k := i + 1
+		for k < len(goTable) && goTable[k] != '\'' {
+			if j >= len(cppTable) || goTable[k] != cppTable[j] {
+				return false
+			}
+			k++
+			j++
+		}
+		if k == len(goTable) {
+			return false
+		}
+		unquoted = true
+		i = k + 1
+	}
+	return unquoted && i == len(goTable) && j == len(cppTable)
+}
+
 // attrNameEscaping is the unparser difference recorded against
 // `0=$EVAL({'<0xFA>'})`: C++ renders a quoted attribute name through its
 // STRING escaper, so a byte isprint() rejects comes out as \NNN octal
@@ -764,6 +830,28 @@ var seeds = []seedCase{
 	},
 	{
 		// Found by FuzzConfigParseExpand.
+		input: "0=$EVAL({A.'0'})",
+		reason: "C++ writes a selector's attribute name raw, dropping the " +
+			"quotes that made it a name: `{ A.'0' }` comes back as " +
+			"`{ A.0 }`. ClassAdUnParser::UnparseAux appends `'.' + attrName` " +
+			"when the reference has a base expression, never reaching the " +
+			"quoting path a bare `{'0'}` goes through. Its own parser then " +
+			"rejects most of the result -- `A.0`, `A.a b` and `A.` are parse " +
+			"errors -- and silently re-reads `A.x-y` as the subtraction " +
+			"`A.x - y`. Go quotes the name, which round-trips, so this is " +
+			"recorded rather than matched, the same trade as selectorSpacing.",
+		class: &selectorUnquoting,
+	},
+	{
+		// The same class reached by a name that cannot be an identifier at
+		// all. `A.'if'` does NOT belong here: Go writes a keyword bare too,
+		// so the two agree.
+		input:  "0=$EVAL({A.'a b'})",
+		reason: "selectorUnquoting, reached by a name holding a space",
+		class:  &selectorUnquoting,
+	},
+	{
+		// Found by FuzzConfigParseExpand.
 		input: "0=$EVAL({'\xfa'})",
 		reason: "a non-printable byte in a quoted attribute name: HTCondor's " +
 			"unparser writes text its own parser reads as something else. " +
@@ -1377,6 +1465,14 @@ func TestDivergenceClassesRejectOtherShapes(t *testing.T) {
 		{"the space is ours to drop, not theirs", "A=1", "A\x1f{ 0.B }\n", "A\x1f{ 0 .B }\n"},
 		{"a space somewhere else entirely", "A=1", "A\x1f0.5\n", "A\x1f 0.5\n"},
 		{"one attribute of two still differs", "A=1", "A\x1f{ 0 .B }\nC\x1f1\n", "A\x1f{ 0.B }\nC\x1f2\n"},
+		// The quotes may only go missing on the C++ side, and only
+		// around a name Go wrote after a selector dot.
+		{"the quotes are ours to drop, not theirs", `A=$EVAL({B.'0'})`, "A\x1f{ B.0 }\n", "A\x1f{ B.'0' }\n"},
+		// The input must carry a dot, or the class's own input predicate
+		// turns this case away before the matcher is reached.
+		{"a quote dropped somewhere other than a selector", `A=$EVAL({'0',0.5})`, "A\x1f{ '0',0.5 }\n", "A\x1f{ 0,0.5 }\n"},
+		{"the name itself also changed", `A=$EVAL({B.'0'})`, "A\x1f{ B.'0' }\n", "A\x1f{ B.1 }\n"},
+		{"only the opening quote went", `A=$EVAL({B.'0'})`, "A\x1f{ B.'0' }\n", "A\x1f{ B.0' }\n"},
 		// Two quotes are not three: the input predicate of the
 		// triple-quote class must not reach an ordinary quoted value.
 		{"a plain quoted string", `A="x"`, "A\x1f\n", "A\x1fx\n"},
