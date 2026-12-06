@@ -321,6 +321,28 @@ func projected(ads []*classad.ClassAd, req *classad.ClassAd) []*classad.ClassAd 
 	return out
 }
 
+// snapshot copies ads for a reply written after f.mu is let go. f.mu is
+// held. A queued job's ad is edited in place under f.mu -- a spool
+// handler finishing after its client has its ack releases the job and
+// deletes HoldReasonCode -- and a ClassAd is not safe to read while it is
+// written. Serialized live, an attribute deleted between the count and
+// the expressions also leaves the reply one expression short. The copies
+// share the attributes' expressions, which a write replaces rather than
+// changes.
+func snapshot(ads []*classad.ClassAd) []*classad.ClassAd {
+	out := make([]*classad.ClassAd, 0, len(ads))
+	for _, ad := range ads {
+		c := classad.New()
+		for _, name := range ad.GetAttributes() {
+			if e, ok := ad.Lookup(name); ok {
+				c.InsertExpr(name, e)
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // matching returns the ads in set that constraint admits. A missing
 // constraint admits everything, as on the real schedd.
 func matching(set []*classad.ClassAd, constraint *classad.Expr) []*classad.ClassAd {
@@ -355,7 +377,7 @@ func (f *Schedd) queryJobs(ctx context.Context, c *cedarserver.Conn) error {
 	}
 	constraint, _ := req.Lookup("Requirements")
 	f.mu.Lock()
-	ads := matching(f.jobs, constraint)
+	ads := snapshot(matching(f.jobs, constraint))
 	f.jobQueries++
 	if constraint != nil {
 		f.lastConstraint = constraint.String()
@@ -481,7 +503,7 @@ func (f *Schedd) queryCollector(ctx context.Context, c *cedarserver.Conn, set *[
 	}
 	constraint, _ := req.Lookup("Requirements")
 	f.mu.Lock()
-	ads := matching(*set, constraint)
+	ads := snapshot(matching(*set, constraint))
 	*count++
 	f.mu.Unlock()
 	m := message.NewMessageForStream(c.Stream)
@@ -529,6 +551,7 @@ func (f *Schedd) queryHistory(ctx context.Context, c *cedarserver.Conn) error {
 	if source == "JOB_EPOCH" {
 		ads = projected(limited(ads, req), req)
 	}
+	ads = snapshot(ads)
 	f.mu.Unlock()
 	for _, ad := range ads {
 		if err := sendAd(ctx, c, ad); err != nil {
@@ -619,7 +642,7 @@ func (f *Schedd) transferData(ctx context.Context, c *cedarserver.Conn) error {
 		return err
 	}
 	f.mu.Lock()
-	ads := matching(f.jobs, constraint)
+	ads := snapshot(matching(f.jobs, constraint))
 	f.transfers = append(f.transfers, Transfer{User: c.AuthorizationUser(), Limits: c.AuthorizationLimits(), Constraint: text})
 	f.mu.Unlock()
 
