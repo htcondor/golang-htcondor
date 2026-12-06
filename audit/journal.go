@@ -29,6 +29,9 @@ const (
 	maxDropPeers      = 1024
 )
 
+// ErrClosed is returned by a journal that has been closed.
+var ErrClosed = errors.New("audit: journal closed")
+
 // DefaultCommandLevels are the authorization levels whose allowed commands
 // are recorded when Options.CommandLevels is nil.
 var DefaultCommandLevels = []string{"WRITE", "ADMINISTRATOR", "CONFIG"}
@@ -119,14 +122,17 @@ type Journal struct {
 	flushReq chan chan error
 	done     chan struct{}
 	exited   chan struct{}
+	headCh   chan struct{} // closed and replaced by publishHead
 }
 
 // Stats are a journal's counters since Open.
 type Stats struct {
 	StreamID    string
-	Seq         int64 // the last Seq written
+	Seq         int64 // the last Seq written to the file
 	RotationSeq int64
-	Queued      int
+	// OldestSeq is the first Seq of this stream still in the files.
+	OldestSeq int64
+	Queued    int
 	// Dropped counts events the full queue dropped, by "type/priority".
 	Dropped map[string]uint64
 	// RateLimited counts unauthenticated failures not recorded because of
@@ -196,6 +202,7 @@ func Open(opts Options) (*Journal, error) {
 		flushReq: make(chan chan error),
 		done:     make(chan struct{}),
 		exited:   make(chan struct{}),
+		headCh:   make(chan struct{}),
 		stats:    Stats{Dropped: map[string]uint64{}, Unrecorded: map[string]uint64{}, Lost: map[string]uint64{}},
 	}
 	for _, l := range opts.CommandLevels {
@@ -342,7 +349,7 @@ func (j *Journal) Flush(ctx context.Context) error {
 	select {
 	case j.flushReq <- ch:
 	case <-j.exited:
-		return errors.New("audit: journal closed")
+		return ErrClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -564,11 +571,53 @@ func (j *Journal) loseLocked(it *item) {
 	j.stats.Lost[it.typ+"/"+it.prio.String()]++
 }
 
+// publishHead publishes what the writer has made durable, and wakes the
+// readers waiting for it (Wait).
 func (j *Journal) publishHead() {
-	stream, seq, rot := j.w.head()
+	h := j.w.head()
 	j.mu.Lock()
-	j.stats.StreamID, j.stats.Seq, j.stats.RotationSeq = stream, seq, rot
-	j.mu.Unlock()
+	defer j.mu.Unlock()
+	j.stats.StreamID, j.stats.Seq, j.stats.RotationSeq, j.stats.OldestSeq = h.streamID, h.seq, h.rotSeq, h.oldest
+	close(j.headCh)
+	j.headCh = make(chan struct{})
+}
+
+// Wait returns once a record after Seq afterSeq is in the journal's files,
+// when ctx ends (with its error), or when the journal closes (with
+// ErrClosed). It does not poll: the writer wakes it after each batch.
+func (j *Journal) Wait(ctx context.Context, afterSeq int64) error {
+	if j == nil {
+		return ErrClosed
+	}
+	for {
+		j.mu.Lock()
+		head, ch := j.stats.Seq, j.headCh
+		j.mu.Unlock()
+		if head > afterSeq {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-j.exited:
+			return ErrClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Path returns the journal's active file.
+func (j *Journal) Path() string { return j.opts.Path }
+
+// Follow returns a reader that follows the journal from the first record
+// with Seq >= fromSeq (see Reader).
+func (j *Journal) Follow(fromSeq int64) (*Reader, error) {
+	r, err := NewReader(j.opts.Path, fromSeq)
+	if err != nil {
+		return nil, err
+	}
+	r.Follow(j.Wait)
+	return r, nil
 }
 
 // dropRecord is an audit.dropped record and the counts it carries.

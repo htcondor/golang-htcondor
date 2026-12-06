@@ -66,10 +66,11 @@ type writer struct {
 	durSeq    int64
 	durHash   string
 
-	streamID string
-	seq      int64  // the last Seq assigned
-	prevHash string // hex SHA-256 of the last line buffered
-	rotSeq   int64  // the highest RotationSeq used
+	streamID  string
+	seq       int64  // the last Seq assigned
+	prevHash  string // hex SHA-256 of the last line buffered
+	rotSeq    int64  // the highest RotationSeq used
+	oldestSeq int64  // see refreshOldest
 
 	// lost are the Seq ranges assigned to records a failed write never
 	// put in the file, for the journal to account for. discLost is the
@@ -246,7 +247,9 @@ func (w *writer) startup(rotated []rotatedFile) error {
 		}
 	}
 	w.expire()
-	return w.sync()
+	err := w.sync()
+	w.refreshOldest()
+	return err
 }
 
 func (w *writer) continueFrom(line []byte, ad *classad.ClassAd) {
@@ -374,8 +377,30 @@ func (w *writer) sync() error {
 	return w.f.Sync()
 }
 
-func (w *writer) head() (string, int64, int64) {
-	return w.streamID, w.seq, w.rotSeq
+// headState is what the writer has made durable.
+type headState struct {
+	streamID string
+	seq      int64 // the last Seq in the file
+	rotSeq   int64
+	oldest   int64 // the first Seq of the stream still retained
+}
+
+func (w *writer) head() headState {
+	return headState{streamID: w.streamID, seq: w.durSeq, rotSeq: w.rotSeq, oldest: w.oldestSeq}
+}
+
+// refreshOldest finds the first Seq of the stream still on disk: the first
+// record of the oldest rotated file of this stream, or of the active file.
+func (w *writer) refreshOldest() {
+	if rotated, err := listRotated(w.path); err == nil {
+		for _, rf := range rotated {
+			if seq, sid, ok := firstRecord(rf.path()); ok && sid == w.streamID {
+				w.oldestSeq = seq
+				return
+			}
+		}
+	}
+	w.oldestSeq = w.firstSeq
 }
 
 // checkOutside checks that the path still names the file the writer holds,
@@ -426,6 +451,7 @@ func (w *writer) checkOutside() error {
 		w.discLost = seqSpan{}
 	}
 	w.appendRecord(ad)
+	w.refreshOldest()
 	return nil
 }
 
@@ -488,6 +514,7 @@ func (w *writer) finishRotation(r int64) error {
 		w.startCompress(r, fmt.Sprintf("%s.%d", w.path, r))
 	}
 	w.expire()
+	w.refreshOldest()
 	return nil
 }
 
