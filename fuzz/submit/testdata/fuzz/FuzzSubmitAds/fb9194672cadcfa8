@@ -1,0 +1,2 @@
+go test fuzz v1
+string("eXeCutABle =0000000$(Bin)0queue")
