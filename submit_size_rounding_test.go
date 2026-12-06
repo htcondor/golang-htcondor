@@ -32,10 +32,11 @@ func TestSizeRoundingMatchesCondorSubmit(t *testing.T) {
 		{"17179869184", unitMiB, 17179869185},
 		{"100000000000", unitMiB, 100000000001},
 
-		// The rounding runs the other way too: at this magnitude the
-		// product itself is no longer representable, so the ceiling lands
-		// BELOW the request.
-		{"8796093022208", unitMiB, 8796093022207},
+		// NOT tested here: 8796093022208 MiB is exactly 2^63 bytes, so the
+		// product overflows int64 on both sides. Converting an out-of-range
+		// float64 is undefined in Go and in C++, and the two platforms
+		// disagree -- arm64 saturates, amd64 wraps negative. There is no
+		// parity to assert at or past that boundary.
 
 		// Large, but still exact.
 		{"1000000000", unitMiB, 1000000000},
