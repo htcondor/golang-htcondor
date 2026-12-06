@@ -105,17 +105,17 @@ require (
 )
 
 require (
-	github.com/PelicanPlatform/classad v0.46.1
+	github.com/PelicanPlatform/classad v0.47.2
 	github.com/PelicanPlatform/classad/collections v0.46.1
 	github.com/PelicanPlatform/classad/db v0.46.1
 	github.com/PelicanPlatform/classad/dbrpc v0.46.1
 	github.com/glebarez/sqlite v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.6
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/jsonschema-go v0.4.3
 	github.com/gorilla/websocket v1.5.3
 	github.com/hashicorp/yamux v0.1.2
-	github.com/htcondor/cedar v0.7.19
+	github.com/htcondor/cedar v0.7.21
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 	github.com/htcondor/golang-htcondor/siteagent v0.0.0-00010101000000-000000000000
 	github.com/modelcontextprotocol/go-sdk v1.8.0
