@@ -57,6 +57,8 @@ type Authz struct {
 	// journal records the server's audit events (see Serve); nil records
 	// nothing.
 	journal *audit.Journal
+	// auditRead serves the journal over AUDIT_READ; nil without a journal.
+	auditRead *audit.ReadServer
 }
 
 // NewAuthz builds the policy from cfg. It does not reload by itself; see
@@ -90,6 +92,9 @@ func (d *Daemon) NewAuthz(opts AuthzOptions) (*Authz, error) {
 		return nil, err
 	}
 	a.journal = d.audit
+	if d.audit != nil {
+		a.auditRead = audit.NewReadServer(d.audit, audit.DefaultMaxReaders)
+	}
 	d.OnReconfig(func(cfg *config.Config) {
 		if err := a.Reload(cfg); err != nil {
 			d.log.Error(logging.DestinationSecurity, "reloading authorization policy failed; keeping the previous one", "err", err.Error())
@@ -323,13 +328,18 @@ func (a *Authz) auditHook(log *slog.Logger, next cedaraudit.Hook) cedaraudit.Hoo
 // authorization to log -- cedar closes a refused connection without logging
 // it, so this is the operator's record of a denial -- and records every event
 // in the daemon's audit journal, if it keeps one. A hook srv already had
-// still receives every event.
+// still receives every event. A daemon that keeps a journal also serves it:
+// Serve registers AUDIT_READ on srv at DAEMON level (see audit.ReadServer),
+// which reads the journal and never changes it.
 func (a *Authz) Serve(srv *cedarserver.Server, log *slog.Logger) func(context.Context, net.Listener) error {
 	next := srv.Audit
 	if next == nil && srv.SecurityConfig != nil {
 		next = srv.SecurityConfig.Audit
 	}
 	srv.Audit = a.auditHook(log, next)
+	if a.auditRead != nil {
+		srv.Handle(commands.AUDIT_READ, a.auditRead.Handle, "DAEMON")
+	}
 	return func(ctx context.Context, ln net.Listener) error {
 		go func() {
 			<-ctx.Done()

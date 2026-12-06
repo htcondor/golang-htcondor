@@ -99,6 +99,7 @@ func (d *Daemon) publishAudit(ad *classad.ClassAd) {
 	}
 	ad.InsertAttrString("AuditStreamId", st.StreamID)
 	ad.InsertAttr("AuditSeqHead", st.Seq)
+	ad.InsertAttr("AuditSeqOldest", st.OldestSeq)
 }
 
 // sessionKeyPath is where the key for the journal at path is kept: beside

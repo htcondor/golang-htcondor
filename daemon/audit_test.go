@@ -14,6 +14,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	cedaraudit "github.com/htcondor/cedar/audit"
+	"github.com/htcondor/cedar/commands"
 	cedarserver "github.com/htcondor/cedar/server"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/config"
@@ -98,6 +99,9 @@ func TestNoLogNoJournal(t *testing.T) {
 	as := startAuthzServer(t, map[string]string{"ALLOW_READ": "*"}, nil)
 	if as.d.Audit() != nil {
 		t.Error("journal opened with no LOG directory")
+	}
+	if perms := as.srv.CommandPerms(commands.AUDIT_READ); len(perms) != 0 {
+		t.Errorf("AUDIT_READ registered at %v without a journal", perms)
 	}
 	if !as.run(as.as("alice@pool"), authzReadCmd) {
 		t.Error("command did not run without a journal")

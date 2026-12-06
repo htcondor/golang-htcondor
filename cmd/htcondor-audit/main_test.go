@@ -94,4 +94,7 @@ func TestVerifyReportsBreak(t *testing.T) {
 	if code := run([]string{"bogus"}, &out, &errb); code != 2 {
 		t.Errorf("unknown command exit %d", code)
 	}
+	if code := run([]string{"cat", "-follow", path}, &out, &errb); code != 2 {
+		t.Errorf("cat -follow of a file exit %d, want a usage error", code)
+	}
 }

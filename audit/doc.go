@@ -96,5 +96,13 @@
 // every line parses. An attribute that still cannot be written is kept
 // hex-encoded in Unencodable.
 //
+// # Reading
+//
+// NewReader reads the files in order; Journal.Follow returns a reader that
+// waits for new records (Journal.Wait) rather than ending. ReadServer serves
+// a journal over the AUDIT_READ command, sending each record as its exact
+// line so the reader can check the chain, and ReadRemote reads one. See
+// serve.go for the protocol.
+//
 // Files are created mode 0600.
 package audit
