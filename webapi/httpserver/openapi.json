@@ -473,7 +473,7 @@
           },
           "batch_args": {
             "type": "string",
-            "description": "Extra sbatch options (batch_extra_submit_args), at most 1024 bytes; agent clusters only. Options the launch or the server sets are refused: partition, account, time, nodes, ntasks and cpus, memory, GPUs, job name, output, error and chdir, and array, wait, clusters, wrap, test-only, quiet, hold, help, usage and version"
+            "description": "Extra sbatch options (batch_extra_submit_args), at most 1024 bytes; agent clusters only. Options the launch or the server sets are refused: partition, account, time, nodes, ntasks and cpus, memory, GPUs, job name, output, error and chdir, and array, wait, clusters, wrap, test-only, quiet, hold, help, usage and version. On a cluster that runs HTCondor (agent.batch_system htcondor): extra submit lines for the glidein's job there, one name = value per line (+ProjectName = \"x\", accounting_group = x, requirements = ...); lines that set what the agent sets (executable, universe, initialdir, output, error, log, queue, hold, file transfer, request_cpus/memory/gpus, allowed_execute_duration) or hold a $ are refused"
           },
           "execute_config": {
             "type": "string",

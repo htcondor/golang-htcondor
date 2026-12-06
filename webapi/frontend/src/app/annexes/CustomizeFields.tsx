@@ -2,9 +2,10 @@
 
 // The three fields of an annex's customization, shared by the launch
 // form and the editor of an annex: glidein job attributes, extra sbatch
-// options (own clusters only) and execute-point configuration.
+// options or, on a cluster that runs HTCondor, extra submit lines (own
+// clusters only), and execute-point configuration.
 
-import type { CustomizeErrors, CustomizeField, CustomizeForm } from '@/lib/annexes';
+import { batchArgsLabel, type CustomizeErrors, type CustomizeField, type CustomizeForm } from '@/lib/annexes';
 
 const AREA = 'mt-1 w-full rounded-sm border border-gray-300 px-2 py-1.5 font-mono text-xs';
 
@@ -13,12 +14,15 @@ export function CustomizeFields({
   onChange,
   errors,
   kind,
+  batchSystem,
   disabled,
 }: {
   form: CustomizeForm;
   onChange: (field: CustomizeField, value: string) => void;
   errors: CustomizeErrors;
   kind?: string;
+  // The agent cluster's batch system, when known.
+  batchSystem?: string;
   // Until what is saved has been read: an edit would replace it unseen.
   disabled?: boolean;
 }) {
@@ -49,7 +53,28 @@ export function CustomizeFields({
         </span>
         {err('jobAttributes')}
       </label>
-      {kind !== 'tapis' && (
+      {kind !== 'tapis' && batchSystem === 'htcondor' && (
+        <label className="block text-sm">
+          <span className="font-medium text-gray-800">{batchArgsLabel(batchSystem)}</span>
+          <textarea
+            aria-label={batchArgsLabel(batchSystem)}
+            className={AREA}
+            rows={3}
+            spellCheck={false}
+            disabled={disabled}
+            placeholder={'+ProjectName = "My-Project"\naccounting_group = group_physics'}
+            value={form.batchArgs}
+            onChange={(e) => onChange('batchArgs', e.target.value)}
+            aria-invalid={!!errors.batchArgs}
+          />
+          <span className="mt-1 block text-xs text-gray-500">
+            One <code className="font-mono">name = value</code> per line, added to each glidein&apos;s job in the
+            cluster&apos;s HTCondor pool. Not the resources, run time, files or log, which the form and the agent set.
+          </span>
+          {err('batchArgs')}
+        </label>
+      )}
+      {kind !== 'tapis' && batchSystem !== 'htcondor' && (
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Extra sbatch options</span>
           <input

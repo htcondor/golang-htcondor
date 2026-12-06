@@ -89,6 +89,13 @@ type ConfigOptions struct {
 	// must not depend on host state.
 	SkipDefaults bool
 
+	// NoEnvOverrides, when true, leaves out the _CONDOR_<PARAM>
+	// environment overrides: the configuration is the files' alone. A
+	// long-running client that must reach the same daemons however it was
+	// started -- from a user's shell, which may set _CONDOR_SCHEDD_NAME,
+	// or from cron, which sets nothing -- sets it.
+	NoEnvOverrides bool
+
 	// ConfigFile, when non-empty, is the root configuration file to read in
 	// place of $CONDOR_CONFIG and the default locations. The local
 	// configuration chain it names is read as usual, _CONDOR_* environment
@@ -1012,7 +1019,9 @@ func (c *Config) LoadFromEnvironment() error {
 	if err := c.loadConfigFileChain(); err != nil {
 		return err
 	}
-	c.applyCondorEnvOverrides()
+	if !c.options.NoEnvOverrides {
+		c.applyCondorEnvOverrides()
+	}
 	c.applyLocalHostname()
 	return nil
 }

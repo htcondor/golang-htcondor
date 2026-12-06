@@ -94,9 +94,10 @@ func (m *jobManager) queueStatus(ctx context.Context, ids []string) (map[string]
 }
 
 func (m *jobManager) runQueue(ctx context.Context, ids []string) (map[string]QueueEntry, bool) {
-	answer, err := m.slurm.Queue(ctx, ids)
+	answer, err := m.batch.queue(ctx, ids)
 	if err != nil {
-		m.log.Warn("squeue failed; the jobs' status waits for the next cycle", "error", err)
+		m.log.Warn("the queue query failed; the jobs' status waits for the next cycle", "batch_system", m.batch.name(),
+			"error", err)
 		return nil, false
 	}
 	return answer, true

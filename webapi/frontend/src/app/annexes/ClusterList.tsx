@@ -12,7 +12,7 @@
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AnnexCluster, type AnnexClusterList } from '@/lib/api';
-import { clusterState, installCommand, lastSeenText, type ClusterState } from '@/lib/annexes';
+import { batchSystemName, clusterState, installCommand, lastSeenText, type ClusterState } from '@/lib/annexes';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { CopyLine } from './CopyLine';
 import { TaccAccount } from './TaccAccount';
@@ -117,6 +117,8 @@ function ClusterFacts({ cluster: c, now }: { cluster: AnnexCluster; now: number 
         : `Agent ${lastSeenText(c.agent.last_seen, now)}${c.agent.host ? ` on ${c.agent.host}` : ''}`,
     );
   }
+  const batch = batchSystemName(c.agent?.batch_system);
+  if (batch) facts.push(batch === 'HTCondor' ? 'HTCondor pool' : batch);
   if (c.queues.length > 0) facts.push(`${c.queues.length} ${c.queues.length === 1 ? 'queue' : 'queues'}`);
   // TACC's are listed with what the lookup found.
   if (c.kind === 'agent' && c.accounts && c.accounts.length > 0) facts.push(`allocations ${c.accounts.join(', ')}`);
@@ -209,7 +211,9 @@ function Guidance({
       if (state.online) {
         return (
           <p className="mt-2 text-sm text-gray-700">
-            The agent has not reported this cluster&apos;s partitions yet.
+            {c.agent?.batch_system === 'htcondor'
+              ? 'The agent has not reported the slots of this cluster\'s HTCondor pool yet.'
+              : 'The agent has not reported this cluster\'s partitions yet.'}
           </p>
         );
       }

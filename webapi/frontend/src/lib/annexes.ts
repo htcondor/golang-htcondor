@@ -112,15 +112,35 @@ export function clusterState(c: AnnexCluster): ClusterState {
   }
   if (c.kind === 'agent' && c.agent) {
     const { online, last_seen: lastSeen, host, batch_system: batch } = c.agent;
-    // A cluster that is not Slurm has no partitions to wait for: the
-    // server's reason says so.
-    if (!c.ready && c.queues.length === 0 && (!batch || batch === 'slurm')) {
+    // A cluster that is neither Slurm nor HTCondor has no partitions to
+    // wait for: the server's reason says so.
+    if (!c.ready && c.queues.length === 0 && (!batch || batch === 'slurm' || batch === 'htcondor')) {
       return { kind: 'no-partitions', online, lastSeen, host };
     }
     if (c.ready && !online) return { kind: 'agent-away', lastSeen, host };
   }
   if (!c.ready) return { kind: 'not-ready', reason: c.not_ready || 'Not ready.' };
   return { kind: 'ready' };
+}
+
+// batchSystemName is a batch system as a person reads it.
+export function batchSystemName(batch?: string): string | undefined {
+  switch (batch) {
+    case undefined:
+    case '':
+      return undefined;
+    case 'slurm':
+      return 'Slurm';
+    case 'htcondor':
+      return 'HTCondor';
+  }
+  return batch;
+}
+
+// batchArgsLabel is the extra-options field's name: submit lines on a
+// cluster that runs HTCondor, sbatch options elsewhere.
+export function batchArgsLabel(batch?: string): string {
+  return batch === 'htcondor' ? 'Extra submit lines' : 'Extra sbatch options';
 }
 
 // canLaunch is whether the form offers a cluster.

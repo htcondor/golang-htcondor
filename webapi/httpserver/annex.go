@@ -554,38 +554,24 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	}
 	v.Arch = annex.HTCondorArch(arch)
 
-	if haveReport {
-		if p, ok := report.Probes["batch.slurm"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexSlurmProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				for _, part := range data.Partitions {
-					q, nodes := slurmQueue(part.Name, part.Default, part.Available, part.TimeLimit, part.Nodes,
-						part.MemoryUnrecorded, part.NodeGroups)
-					v.Queues = append(v.Queues, q)
-					t.nodes[q.Name] = nodes
-					if q.Default {
-						v.DefaultQueue = q.Name
-					}
-				}
-			}
-		}
-		if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexArchProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				applyComputeArch(&v, data)
-			}
-		}
-		if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
-			var data annexAccountsProbe
-			if json.Unmarshal(p.Data, &data) == nil {
-				v.Accounts = data.Accounts
-				v.DefaultAccount = data.DefaultAccount
-			}
-		}
+	condor := row.BatchSystem == siteagent.BatchSystemHTCondor
+	condorNotReady := ""
+	if haveReport && condor {
+		// A login node with Slurm too reports its partitions and accounts;
+		// jobs go to the HTCondor pool, so they are not offered.
+		condorNotReady = applyCondorProbe(t, &v, report)
+	}
+	if haveReport && !condor {
+		applySlurmProbes(t, &v, report)
 	}
 	switch {
-	case row.BatchSystem != "" && row.BatchSystem != "slurm":
-		v.NotReady = fmt.Sprintf("Annexes need Slurm, and cluster %s runs %s.", row.Name, row.BatchSystem)
+	case row.BatchSystem != "" && row.BatchSystem != siteagent.BatchSystemSlurm && row.BatchSystem != siteagent.BatchSystemHTCondor:
+		v.NotReady = fmt.Sprintf("Annexes need Slurm or HTCondor, and cluster %s runs %s.", row.Name, row.BatchSystem)
+	case condorNotReady != "":
+		v.NotReady = fmt.Sprintf("The agent on cluster %s cannot use its HTCondor: %s", row.Name, condorNotReady)
+	case len(v.Queues) == 0 && row.BatchSystem == siteagent.BatchSystemHTCondor:
+		v.NotReady = fmt.Sprintf("The agent has not reported the slots of cluster %s's HTCondor pool; probe it "+
+			"(POST /api/v1/clusters/%s/probe) once its agent is running.", row.Name, row.Name)
 	case len(v.Queues) == 0:
 		v.NotReady = fmt.Sprintf("The agent has not reported cluster %s's partitions; probe it "+
 			"(POST /api/v1/clusters/%s/probe) once its agent is running.", row.Name, row.Name)
@@ -594,6 +580,38 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	}
 	t.view = v
 	return t
+}
+
+// applySlurmProbes sets the cluster's queues, architectures and
+// accounts from batch.slurm, batch.slurm.arch and batch.slurm.accounts.
+func applySlurmProbes(t *annexTarget, v *AnnexCluster, report siteagent.ProbeReport) {
+	if p, ok := report.Probes["batch.slurm"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexSlurmProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			for _, part := range data.Partitions {
+				q, nodes := slurmQueue(part.Name, part.Default, part.Available, part.TimeLimit, part.Nodes,
+					part.MemoryUnrecorded, part.NodeGroups)
+				v.Queues = append(v.Queues, q)
+				t.nodes[q.Name] = nodes
+				if q.Default {
+					v.DefaultQueue = q.Name
+				}
+			}
+		}
+	}
+	if p, ok := report.Probes["batch.slurm.arch"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexArchProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			applyComputeArch(v, data)
+		}
+	}
+	if p, ok := report.Probes["batch.slurm.accounts"]; ok && p.OK && len(p.Data) > 0 {
+		var data annexAccountsProbe
+		if json.Unmarshal(p.Data, &data) == nil {
+			v.Accounts = data.Accounts
+			v.DefaultAccount = data.DefaultAccount
+		}
+	}
 }
 
 // slurmQueue is a Slurm partition as a launch sees it.
@@ -892,6 +910,7 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	if refusal != nil {
 		return nil, refusal
 	}
+	condor := v.Agent != nil && v.Agent.BatchSystem == siteagent.BatchSystemHTCondor
 	l := &annex.Launch{
 		Kind: v.Kind, Cluster: v.Name, ClusterID: v.ID, Title: v.Title, Queue: q.Name, Owner: owner,
 		Nodes: req.Nodes, Hours: req.Hours, IdleMinutes: req.IdleMinutes, Project: strings.TrimSpace(req.Project),
@@ -913,13 +932,8 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	if refusal := checkLaunchLimits(l, q); refusal != nil {
 		return nil, refusal
 	}
-	if l.Project == "" && v.Kind == annex.KindAgent {
-		l.Project = v.DefaultAccount
-	}
-	if l.Project != "" && len(v.Accounts) > 0 &&
-		!slices.ContainsFunc(v.Accounts, func(a string) bool { return strings.EqualFold(a, l.Project) }) {
-		return nil, annexRefusal(http.StatusBadRequest, "%s lists no allocation %s for you; it lists %s",
-			v.Title, strconv.Quote(l.Project), strings.Join(v.Accounts, ", "))
+	if refusal := launchAllocation(v, l); refusal != nil {
+		return nil, refusal
 	}
 
 	if refusal := checkGPUs(q, req.GPUs); refusal != nil {
@@ -953,11 +967,15 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	}
 	if v.Kind == annex.KindAgent {
 		if l.GPUs > 0 && nodeFor(t.nodes[q.Name], cores, l.GPUs) == nil {
-			return nil, annexRefusal(http.StatusBadRequest, "No node of partition %s on %s has %d cores and %d GPUs",
-				q.Name, v.Title, cores, l.GPUs)
+			where := "node of partition"
+			if condor {
+				where = "slot of queue"
+			}
+			return nil, annexRefusal(http.StatusBadRequest, "No %s %s on %s has %d cores and %d GPUs",
+				where, q.Name, v.Title, cores, l.GPUs)
 		}
-		// Slurm gives the glidein these cores, GPUs and memory, not the
-		// node; the glidein offers what it was given.
+		// The batch system gives the glidein these cores, GPUs and
+		// memory, not the node; the glidein offers what it was given.
 		l.GlideinCPUs = cores
 		if !q.MemoryUnrecorded {
 			if mem := nodeMemoryFor(t.nodes[q.Name], cores, l.GPUs); mem > 1 {
@@ -967,6 +985,31 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 		}
 	}
 	return l, nil
+}
+
+// launchAllocation sets the launch's batch system and allocation: the
+// agent's default when it names none, one the batch system lists for the
+// caller, and none on an HTCondor pool.
+func launchAllocation(v AnnexCluster, l *annex.Launch) *annexError {
+	if v.Agent != nil {
+		l.BatchSystem = v.Agent.BatchSystem
+	}
+	if l.BatchSystem == siteagent.BatchSystemHTCondor {
+		if l.Project != "" {
+			return annexRefusal(http.StatusBadRequest, "%s runs HTCondor, which has no allocations: leave out the allocation, "+
+				"and set an accounting group or project in the extra submit lines (accounting_group = ..., +ProjectName = ...)", v.Title)
+		}
+		return nil
+	}
+	if l.Project == "" && v.Kind == annex.KindAgent {
+		l.Project = v.DefaultAccount
+	}
+	if l.Project != "" && len(v.Accounts) > 0 &&
+		!slices.ContainsFunc(v.Accounts, func(a string) bool { return strings.EqualFold(a, l.Project) }) {
+		return annexRefusal(http.StatusBadRequest, "%s lists no allocation %s for you; it lists %s",
+			v.Title, strconv.Quote(l.Project), strings.Join(v.Accounts, ", "))
+	}
+	return nil
 }
 
 // checkGPUs holds a launch's GPUs per glidein to what the queue's nodes

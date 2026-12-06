@@ -143,18 +143,37 @@ describe('the clusters', () => {
     await waitFor(() => expect(m.probe).toHaveBeenCalledWith('delta'));
   });
 
-  it("says a cluster that is not Slurm cannot have annexes, in the server's words", async () => {
+  it("says a cluster that is neither Slurm nor HTCondor cannot have annexes, in the server's words", async () => {
     const list = annexClustersFixture(NOW);
     list.clusters[1] = {
       ...list.clusters[1],
-      not_ready: 'Annexes need Slurm, and cluster delta runs htcondor.',
-      agent: { ...list.clusters[1].agent!, online: true, batch_system: 'htcondor' },
+      not_ready: 'Annexes need Slurm or HTCondor, and cluster delta runs pbs.',
+      agent: { ...list.clusters[1].agent!, online: true, batch_system: 'pbs' },
     };
     m.clusters.mockResolvedValue(list);
     await renderPage();
     const delta = await screen.findByTestId('cluster-agent:delta');
-    expect(delta).toHaveTextContent('Annexes need Slurm, and cluster delta runs htcondor.');
+    expect(delta).toHaveTextContent('Annexes need Slurm or HTCondor, and cluster delta runs pbs.');
     expect(delta).not.toHaveTextContent('partitions yet');
+  });
+
+  it('shows an HTCondor pool with queues as ready, and one without as waiting for its slots', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[0] = {
+      ...list.clusters[0],
+      accounts: undefined,
+      default_account: undefined,
+      agent: { ...list.clusters[0].agent!, batch_system: 'htcondor' },
+    };
+    list.clusters[1] = { ...list.clusters[1], agent: { ...list.clusters[1].agent!, online: true, batch_system: 'htcondor' } };
+    m.clusters.mockResolvedValue(list);
+    await renderPage();
+    const anvil = await screen.findByTestId('cluster-agent:anvil');
+    expect(within(anvil).getByText('Ready')).toBeInTheDocument();
+    expect(anvil).toHaveTextContent('HTCondor pool · 3 queues');
+    const delta = screen.getByTestId('cluster-agent:delta');
+    expect(delta).toHaveTextContent("The agent has not reported the slots of this cluster's HTCondor pool yet.");
+    expect(within(delta).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
   });
 
   it('waits for an agent that has never connected, with what to do if it does not', async () => {
@@ -640,6 +659,24 @@ describe('customizing at launch', () => {
     await waitFor(() => expect(m.launch).toHaveBeenCalled());
     expect(m.launch.mock.calls[0][0]).toMatchObject({ annex_name: 'other' });
     expect(m.launch.mock.calls[0][0]).not.toHaveProperty('customize');
+  });
+
+  it('offers extra submit lines, not sbatch options, on an HTCondor pool', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters[0] = { ...list.clusters[0], agent: { ...list.clusters[0].agent!, batch_system: 'htcondor' } };
+    m.clusters.mockResolvedValue(list);
+    m.launch.mockResolvedValue(launched);
+    const f = await form();
+    const lines = within(f).getByLabelText('Extra submit lines');
+    expect(lines.tagName).toBe('TEXTAREA');
+    expect(within(f).queryByLabelText('Extra sbatch options')).not.toBeInTheDocument();
+    await waitFor(() => expect(lines).toBeEnabled());
+    fireEvent.change(lines, { target: { value: '+ProjectName = "chtc"\naccounting_group = group_physics' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0].customize).toMatchObject({
+      batch_args: '+ProjectName = "chtc"\naccounting_group = group_physics',
+    });
   });
 
   it("offers no sbatch options on TACC's clusters", async () => {
