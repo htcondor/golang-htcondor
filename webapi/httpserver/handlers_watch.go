@@ -124,6 +124,7 @@ func (h *Handler) handleCollectorWatch(w http.ResponseWriter, r *http.Request) {
 					h.logger.Info(logging.DestinationSecurity,
 						"Ending a collector watch: the caller may no longer read the pool",
 						"ad_type", adType, "remote_addr", r.RemoteAddr, "reason", err.Error())
+					h.auditStreamEnded(ctx, r, "collector_watch", adType, err.Error())
 					_ = writeWatchSSE(w, flusher, "error", "", nil, nil,
 						"your privilege to read this stream has lapsed; reconnect")
 					return
@@ -232,6 +233,7 @@ func (h *Handler) watchAllJobsScope(ctx context.Context, r *http.Request, all bo
 					h.logger.Info(logging.DestinationSecurity,
 						"Ending a stream opened for every owner's jobs: the caller may no longer read them",
 						"remote_addr", r.RemoteAddr)
+					h.auditStreamEnded(ctx, r, "all_jobs", "", "")
 					return
 				}
 			}

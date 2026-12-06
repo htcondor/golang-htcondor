@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"golang.org/x/time/rate"
 )
@@ -675,6 +676,11 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	s.logger.Info(logging.DestinationSecurity, "Access request approval",
 		"admin", admin, "request", id, "identity", req.Identity, "account", account,
 		"operations", len(ops), "dry_run", dryRun, "error", err)
+	if !dryRun {
+		s.auditPlacementChangeset(r, admin, ops, results, opts.Comment, err, map[string]any{
+			"AccessRequest": id, "Identity": req.Identity, "Account": account,
+		})
+	}
 	if err != nil {
 		// Nothing was granted: the request is pending again.
 		if !dryRun {
@@ -882,6 +888,7 @@ func (s *Handler) denyPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 	}
 	s.logger.Info(logging.DestinationSecurity, "Access request denied",
 		"admin", admin, "request", id, "identity", req.Identity)
+	s.auditAccessRequest(r, admin, id, req.Identity, "", "denied")
 	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(req))
 }
 
@@ -947,6 +954,7 @@ func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	}
 	s.logger.Info(logging.DestinationSecurity, "Access request marked resolved",
 		"admin", admin, "request", id, "identity", req.Identity, "account", user.APUserID)
+	s.auditAccessRequest(r, admin, id, req.Identity, user.APUserID, "resolved")
 	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(decided))
 }
 
@@ -990,4 +998,15 @@ func (s *Handler) sweepPlacementAccessRequests(ctx context.Context) {
 		s.logger.Info(logging.DestinationHTTP, "Deleted old access requests", "count", n,
 			"retention", s.placementOnboard.requestRetention)
 	}
+}
+
+// auditAccessRequest records an administrator's decision on an access
+// request that changed no directory entry. An approval that did is a
+// placement changeset.
+func (s *Handler) auditAccessRequest(r *http.Request, admin string, id int64, identity, account, decision string) {
+	e := s.appEvent(r, audit.AppPlacementAccessRequest, admin, audit.OutcomeSuccess)
+	e.Subject = strconv.FormatInt(id, 10)
+	e.Target = account
+	e.Details = map[string]any{"Decision": decision, "Identity": identity}
+	s.recordApp(r.Context(), e)
 }

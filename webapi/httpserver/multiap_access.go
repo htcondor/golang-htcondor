@@ -9,6 +9,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
@@ -94,6 +95,14 @@ func (h *Handler) admitToAP(ctx context.Context, m apregistry.Member, user strin
 				Msg: fmt.Sprintf("access point %s refuses you: %s", m.Name, reason)}
 			h.logger.Info(logging.DestinationSecurity, "Refusing a request routed to an access point that disables its caller",
 				"access_point", m.Name, "user", user, "oracle", o.Name(), "reason", d.Reason)
+			ev := audit.NewAppEvent(audit.AppRequestRefused, user)
+			ev.Outcome = audit.OutcomeDenied
+			ev.Reason = "access_point_disables_caller"
+			ev.Error = reason
+			ev.Target = user
+			ev.Subject = m.Name
+			ev.Details = map[string]any{"Oracle": o.Name()}
+			h.recordApp(ctx, ev)
 			break
 		}
 	}

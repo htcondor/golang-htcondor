@@ -9,6 +9,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 )
@@ -255,6 +256,18 @@ func (s *Handler) handleAdminCreateAPIKey(w http.ResponseWriter, r *http.Request
 	s.logger.Info(logging.DestinationHTTP, "API key minted",
 		"key_id", minted.KeyID, "creator", creator,
 		"scopes", req.Scopes, "name", req.Name, "service", req.Service)
+	created := s.appEvent(r, audit.AppAPIKeyCreated, creator, audit.OutcomeSuccess)
+	created.Target = creator
+	created.Subject = minted.KeyID
+	created.Details = map[string]any{
+		"Name":    req.Name,
+		"Scopes":  append([]string(nil), req.Scopes...),
+		"Service": req.Service,
+	}
+	if req.ExpiresAt != nil {
+		created.Details["Expires"] = req.ExpiresAt.Unix()
+	}
+	s.recordApp(r.Context(), created)
 
 	dto := adminAPIKeyDTO{
 		KeyID:     minted.KeyID,
@@ -293,14 +306,20 @@ func (s *Handler) handleAdminDeleteAPIKey(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusBadRequest, "Invalid key_id")
 		return
 	}
+	revoked := s.appEvent(r, audit.AppAPIKeyRevoked, creator, audit.OutcomeSuccess)
+	revoked.Subject = keyID
 	if err := s.apiKeyStore.SoftDelete(r.Context(), keyID, creator); err != nil {
 		// 404 covers both "no such key" and "you don't own this key" —
 		// we deliberately don't leak which.
+		revoked.Outcome, revoked.Reason, revoked.Error = audit.OutcomeFailure, "not_found", err.Error()
+		s.recordApp(r.Context(), revoked)
 		s.writeError(w, http.StatusNotFound, "API key not found")
 		return
 	}
 	s.logger.Info(logging.DestinationHTTP, "API key soft-deleted",
 		"key_id", keyID, "creator", creator)
+	revoked.Target = creator
+	s.recordApp(r.Context(), revoked)
 	s.writeJSON(w, http.StatusOK, map[string]string{
 		"status": "deleted",
 		"key_id": keyID,

@@ -45,6 +45,7 @@ import (
 	"golang.org/x/time/rate"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
@@ -299,6 +300,9 @@ func (h *Handler) siteAgentEnrollmentReport(ctx context.Context, r *http.Request
 	if pending >= h.siteAgent.MaxPendingEnrollments {
 		h.logger.Warn(logging.DestinationSecurity, "Refusing a site agent enrollment: too many are pending",
 			"pending", pending, "setting", knobs.SiteAgentMaxPendingEnrollments.Name())
+		if h.auditThrottle.allow("siteagent.pending\x00"+clientIP(r, h.trustedProxies), auditRefusalEvery, time.Now()) {
+			h.auditSiteEnrollment(r, "", "", audit.OutcomeDenied, "too_many_pending", report.Platform.Host, report.Platform.User, nil)
+		}
 		return "", http.StatusTooManyRequests, "temporarily_unavailable",
 			"Too many agent enrollments are waiting for approval on this server; try again later"
 	}
@@ -556,6 +560,10 @@ func (h *Handler) handleSiteClusterItem(w http.ResponseWriter, r *http.Request, 
 	}
 	h.revokeSiteAgentGrant(ctx, grant, owner, name, "cluster removed")
 	h.logger.Info(logging.DestinationSecurity, "Cluster removed and its agent signed out", "owner", owner, "cluster", name)
+	removed := h.appEvent(r, audit.AppSiteAgentClusterRemoved, owner, audit.OutcomeSuccess)
+	removed.Target = owner
+	removed.Subject = name
+	h.recordApp(r.Context(), removed)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -680,6 +688,7 @@ func (h *Handler) handleSiteEnrollment(w http.ResponseWriter, r *http.Request, r
 		}
 		h.logger.Info(logging.DestinationSecurity, "Site agent enrollment denied", "owner", owner,
 			"host", report.Platform.Host, "remote_user", report.Platform.User)
+		h.auditSiteEnrollment(r, owner, "", audit.OutcomeDenied, "owner_denied", report.Platform.Host, report.Platform.User, nil)
 		h.writeJSON(w, http.StatusOK, siteagent.EnrollmentResult{Approved: false})
 		return
 	case "approve":
@@ -730,6 +739,8 @@ func (h *Handler) approveSiteEnrollment(ctx context.Context, w http.ResponseWrit
 		if all >= h.siteAgent.MaxClusters {
 			h.logger.Warn(logging.DestinationSecurity, "Refusing a cluster: the server holds as many as it allows",
 				"setting", knobs.SiteAgentMaxClusters.Name())
+			h.auditSiteEnrollment(r, owner, name, audit.OutcomeDenied, "server_cluster_limit",
+				report.Platform.Host, report.Platform.User, nil)
 			h.writeError(w, http.StatusTooManyRequests, "This server holds as many clusters as it allows; tell its administrator")
 			return
 		}
@@ -765,6 +776,8 @@ func (h *Handler) approveSiteEnrollment(ctx context.Context, w http.ResponseWrit
 	h.logger.Info(logging.DestinationSecurity, "Site agent enrollment approved",
 		"owner", owner, "cluster", name, "host", report.Platform.Host,
 		"remote_user", report.Platform.User, "replaced", replaced)
+	h.auditSiteEnrollment(r, owner, name, audit.OutcomeSuccess, "", report.Platform.Host, report.Platform.User,
+		map[string]any{"Replaced": replaced})
 	h.writeJSON(w, http.StatusOK, siteagent.EnrollmentResult{Approved: true, Cluster: name, Replaced: replaced})
 }
 
@@ -897,6 +910,16 @@ func (h *Handler) handleSiteAgentSession(w http.ResponseWriter, r *http.Request)
 		h.logger.Info(logging.DestinationSecurity, "Site agent session opened",
 			"owner", got.Owner, "cluster", got.Name, "host", req.Platform.Host,
 			"remote_user", req.Platform.User, "version", req.Platform.AgentVersion, "took_over", c.SessionID != "")
+		opened := h.appEvent(r, audit.AppSiteAgentSession, got.Owner, audit.OutcomeSuccess)
+		opened.Target = got.Owner
+		opened.Subject = got.Name
+		opened.Details = map[string]any{
+			"Host":       req.Platform.Host,
+			"RemoteUser": req.Platform.User,
+			"Version":    req.Platform.AgentVersion,
+			"TookOver":   c.SessionID != "",
+		}
+		h.recordApp(r.Context(), opened)
 	}
 	if req.UpdateError != "" && req.UpdateError != c.AgentUpdateError {
 		h.logger.Warn(logging.DestinationSecurity, "Site agent cannot update itself to this server's minimum version",
@@ -1130,4 +1153,18 @@ func (h *Handler) markSubmitting(ctx context.Context, c *siteClusterRow, tasks [
 	if err := h.siteAgents().markSubmitting(ctx, ids, time.Now()); err != nil {
 		h.logger.Warn(logging.DestinationHTTP, "Marking remote jobs submitting failed", "cluster", c.Name, "error", err)
 	}
+}
+
+// auditSiteEnrollment records a site agent enrollment approved by its
+// owner, denied by them, or refused by this server.
+func (h *Handler) auditSiteEnrollment(r *http.Request, owner, cluster, outcome, reason, host, remoteUser string, extra map[string]any) {
+	e := h.appEvent(r, audit.AppSiteAgentEnrollment, owner, outcome)
+	e.Reason = reason
+	e.Target = owner
+	e.Subject = cluster
+	e.Details = map[string]any{"Host": host, "RemoteUser": remoteUser}
+	for k, v := range extra {
+		e.Details[k] = v
+	}
+	h.recordApp(r.Context(), e)
 }

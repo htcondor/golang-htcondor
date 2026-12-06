@@ -96,6 +96,76 @@
 // every line parses. An attribute that still cannot be written is kept
 // hex-encoded in Unencodable.
 //
+// # Application events
+//
+// An application event (AppEvent, recorded with RecordApp; AppRecorder is
+// the interface) has a Type starting "app.". Actor is who acted,
+// OnBehalfOf the identity they acted as or for, Target whose resource it
+// was, and Subject what was touched. Outcome is "success", "failure" (the
+// action was attempted and failed, or the server refused a request it
+// could not attribute) or "denied" (a policy refused it). Peer is the
+// client's address when there is a client. Reason is a stable code;
+// Details carry the rest. No event holds a token, an API key's secret, a
+// cookie, a password, a device user code or a command's text.
+//
+// The web API (htcondor-api) records these types:
+//
+//   - app.superuser.mode: superuser mode armed or disarmed (Details.Action);
+//     OnBehalfOf is the identity it acts as, and Reason
+//     "no_longer_permitted" when the server disarmed it.
+//   - app.superuser.action: an action on another user's job under
+//     superuser mode or as a project lead. Actor is the person, OnBehalfOf
+//     the identity the schedd saw, Target the job's owner, Subject the job.
+//   - app.superuser.refused: a project lead refused ("no_such_job",
+//     "outside_led_project", "target_refused"), or a job application
+//     refused while the mode is on ("job_app_while_armed").
+//   - app.apikey.created, app.apikey.revoked: Subject is the key id.
+//   - app.apikey.used: a key authenticated a request; at most once an
+//     hour per key and client address.
+//   - app.apikey.entitlement: a key's entitlement scopes withheld
+//     ("creator_not_entitled", "unconfirmed"); at most once an hour per
+//     key and reason.
+//   - app.consent: a person approved (success) or denied (denied) a
+//     client's request for access, or the server refused the attempt
+//     (failure: "stale_form", "rate_limited"). Details.Flow is
+//     "authorize", "device", "placement_device" or "ssh_login"; Subject
+//     is the client id.
+//   - app.oauth.grant_revoked: by an administrator ("admin"), by the user
+//     ("user"), or by the server's re-authorization policy ("policy", with
+//     no Actor). app.oauth.grant_changed: an administrator changed a
+//     grant's scopes.
+//   - app.token.issued, app.token.revoked: Details.Kind is "job_idtoken"
+//     (with its Jti), "placement_token", "ssh_certificate" or
+//     "connector_token" (at most once an hour per user and connector).
+//   - app.identity.mapped: a sign-in through the placementd mapping; Actor
+//     is the external identity, Target the account.
+//   - app.session.upgraded, app.session.ended: a placement-only session
+//     replaced with a full one; a placementd session ended because its
+//     identity no longer maps to its account.
+//   - app.request.refused: a request refused before anyone was identified
+//     ("cross_site", "untrusted_user_header_source"; at most once a minute
+//     per reason and address), or routed to an access point that disables
+//     the caller ("access_point_disables_caller").
+//   - app.stream.ended: a watch or stream ended because its caller may no
+//     longer read it ("privilege_lapsed").
+//   - app.job.exec: the MCP exec_in_job tool, attempted or run: Details
+//     carry CommandSHA256 and CommandBytes, and the exit code.
+//   - app.job.ssh: a shell opened in a job, by the web terminal or the
+//     SSH gateway (Details.Via).
+//   - app.placement.changeset: one PLACEMENT_EDIT batch this server sent,
+//     with its operations and the entities they touched (not field
+//     values). app.placement.access_request: an access request denied or
+//     resolved without a change. app.placement.record: a schedd user
+//     record suspended or unsuspended.
+//   - app.siteagent.enrollment, app.siteagent.session,
+//     app.siteagent.cluster_removed, app.siteagent.job: site-agent
+//     enrollment decisions, agent sessions, removed clusters, and remote
+//     job submit, cancel, hold and release (by the owner, or by the
+//     server with Reason "agent_away" or "agent_back").
+//   - app.siteapp.incarnation: a site-app incarnation opened or closed
+//     (Details.Action; Reason "serving", "new", "changed", "withdrawn").
+//     The site-app incarnation table remains the record of them.
+//
 // # Reading
 //
 // NewReader reads the files in order; Journal.Follow returns a reader that

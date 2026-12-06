@@ -565,6 +565,14 @@ type Handler struct {
 	// per-request input (authenticated actor, granted scopes, security
 	// config) travels on the context instead.
 	mcpServer *mcpserver.Server
+	// auditRec is where application events go: the daemon's audit
+	// journal, installed by SetAuditRecorder. See audit.go.
+	auditRec auditHolder
+	// auditThrottle limits the events a caller can repeat at will.
+	auditThrottle auditThrottle
+	// siteAppJournal records site-app incarnations opening and closing
+	// in the audit journal. Nil when there is no site-app library.
+	siteAppJournal *siteapps.IncarnationJournal
 	// credentialSessions holds a private cedar session cache per session
 	// tag for credentials minted or forwarded for a caller, so none of
 	// them uses the process-global cache: the counterpart, keyed by
@@ -3210,6 +3218,9 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				"Refusing a state-changing request from another site",
 				"method", r.Method, "path", r.URL.Path,
 				"origin", r.Header.Get("Origin"), "host", r.Host)
+			h.auditRefusal(r, "cross_site", map[string]any{
+				"Method": r.Method, "Path": r.URL.Path, "Origin": r.Header.Get("Origin"),
+			})
 			h.writeError(w, http.StatusForbidden,
 				"That request did not come from this site.")
 			return

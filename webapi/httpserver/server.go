@@ -1406,6 +1406,7 @@ func (s *Handler) extractOrGenerateToken(r *http.Request) (token, mintedFor stri
 			s.logger.Warn(logging.DestinationSecurity,
 				"Refusing user-header authentication from untrusted source",
 				"remote_addr", r.RemoteAddr, "header", s.userHeader)
+			s.auditRefusal(r, "untrusted_user_header_source", map[string]any{"Header": s.userHeader})
 			return "", "", fmt.Errorf("user header authentication not permitted from this source")
 		}
 		username := r.Header.Get(s.userHeader)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -236,6 +237,11 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 	}
 	s.logger.Info(logging.DestinationSecurity, "Placement record "+state,
 		"kind", string(kind), "name", name, "admin", adminName)
+	ev := s.appEvent(r, audit.AppPlacementRecord, adminName, audit.OutcomeSuccess)
+	ev.Target = name
+	ev.Subject = name
+	ev.Details = map[string]any{"Kind": string(kind), "State": state}
+	s.recordApp(r.Context(), ev)
 
 	rec, err := s.queryPlacementRecord(r, kind, name)
 	if err != nil {

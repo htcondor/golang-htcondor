@@ -3129,6 +3129,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	if err != nil {
 		return fmt.Errorf("daemon bootstrap: %w", err)
 	}
+	// The daemon keeps the audit journal ($(LOG)/HttpApiAuditLog by
+	// default); the server's application events go to it.
+	if j := d.Audit(); j != nil {
+		server.SetAuditRecorder(j)
+	}
 
 	// Decide what a reconfigure (SIGHUP, or condor_reconfig via DC_RECONFIG)
 	// does beyond reloading the file and re-applying log levels, which the

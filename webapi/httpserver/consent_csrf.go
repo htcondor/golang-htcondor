@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -76,8 +77,22 @@ func (h *Handler) refuseStaleConsent(w http.ResponseWriter, r *http.Request, use
 		"Refusing a consent form that did not verify",
 		"reason", why, "username", username,
 		"path", r.URL.Path, "origin", r.Header.Get("Origin"))
+	h.auditConsent(r, username, consentFlowOf(why), audit.OutcomeFailure, consentStaleForm, "", nil)
 	h.renderResultPage(w, http.StatusBadRequest,
 		"Session Expired", "#b45309", "This form is no longer valid",
 		"Reload the page and try again.",
 		"If you did not open this page yourself, you can close it.")
+}
+
+// consentFlowOf names the consent flow refuseStaleConsent was told of.
+func consentFlowOf(why string) string {
+	switch why {
+	case "authorization consent":
+		return consentAuthorize
+	case "device verification":
+		return consentDevice
+	case "placement device verification":
+		return consentPlacementDevice
+	}
+	return why
 }

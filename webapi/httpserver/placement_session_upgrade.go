@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -121,6 +122,11 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 		"oidc_subject", sd.IDPSubject, "identity", sd.PlacementIdentity, "account", newSD.Username,
 		"placementd", newSD.IsPlacementd(),
 		"old_session_key", sessionLogID(sessionID), "session_key", sessionLogID(newID))
+	upgraded := h.appEvent(r, audit.AppSessionUpgraded, sd.PlacementIdentity, audit.OutcomeSuccess)
+	upgraded.OnBehalfOf = newSD.Username
+	upgraded.Target = newSD.Username
+	upgraded.Details = map[string]any{"OIDCSubject": sd.IDPSubject, "Placementd": newSD.IsPlacementd()}
+	h.recordApp(r.Context(), upgraded)
 	return newSD, requestWithSessionCookie(r, newID)
 }
 

@@ -425,4 +425,6 @@ active jobs, unless `?force=true`.
 Enrollments, approvals, denials, removals, each agent session that
 starts, each remote job's submit, cancel, hold and release, holds for an
 agent's absence, and agents that cannot update are logged to the
-security log.
+security log. Approvals, denials, refused enrollments, removals, agent
+sessions and remote job actions are also recorded in the
+[audit journal](auth.md#the-audit-journal).

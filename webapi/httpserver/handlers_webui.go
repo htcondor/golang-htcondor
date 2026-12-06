@@ -13,6 +13,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -339,10 +340,23 @@ func (s *Handler) handleSuperuserMode(w http.ResponseWriter, r *http.Request) {
 			"projects", resp.Projects,
 			"expires_at", until,
 			"remote_addr", r.RemoteAddr)
+		e := s.appEvent(r, audit.AppSuperuserMode, session.Username, audit.OutcomeSuccess)
+		e.OnBehalfOf = identity
+		e.Details = map[string]any{
+			"Action":                "armed",
+			"Scope":                 resp.Scope,
+			"Projects":              append([]string(nil), resp.Projects...),
+			"ActorIsQueueSuperUser": isSuper,
+			"Expires":               until.Unix(),
+		}
+		s.recordApp(r.Context(), e)
 	} else {
 		s.superuserArmed.Disarm(sessionID)
 		s.logger.Info(logging.DestinationSecurity, "Superuser mode disarmed",
 			"actor", session.Username, "remote_addr", r.RemoteAddr)
+		e := s.appEvent(r, audit.AppSuperuserMode, session.Username, audit.OutcomeSuccess)
+		e.Details = map[string]any{"Action": "disarmed"}
+		s.recordApp(r.Context(), e)
 	}
 
 	s.writeJSON(w, http.StatusOK, resp)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 )
@@ -585,6 +586,14 @@ func (h *Handler) connectorToken(w http.ResponseWriter, r *http.Request, session
 	// line; its existence is.
 	h.logger.Info(logging.DestinationHTTP, "issued a connector token to a browser session",
 		"connector", def.ID.String(), "user", session.Username)
+	// Once an hour per user and connector: a page asks on every load.
+	if h.auditThrottle.allow("connector\x00"+session.Username+"\x00"+def.ID.String(), auditUseEvery, time.Now()) {
+		issued := h.appEvent(r, audit.AppTokenIssued, session.Username, audit.OutcomeSuccess)
+		issued.Target = session.Username
+		issued.Subject = def.ID.String()
+		issued.Details = map[string]any{"Kind": "connector_token"}
+		h.recordApp(r.Context(), issued)
+	}
 
 	// No caching anywhere: this is a bearer credential with a short
 	// life, and a proxy keeping a copy would hand it to the next

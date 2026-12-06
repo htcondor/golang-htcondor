@@ -12,6 +12,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -195,6 +196,21 @@ func (h *Handler) auditSuperuserAction(r *http.Request, imp *Impersonation, acti
 		fields = append(fields, "outcome", "succeeded")
 	}
 	h.logger.Info(logging.DestinationSecurity, "Superuser action", fields...)
+
+	e := h.appEvent(r, audit.AppSuperuserAction, imp.Actor, outcomeOf(err))
+	e.OnBehalfOf = imp.Identity
+	e.Target = imp.Target
+	e.Subject = subject
+	e.Error = errText(err)
+	e.Details = map[string]any{
+		"Action":                action,
+		"Scope":                 imp.scopeName(),
+		"ActorIsQueueSuperUser": imp.ActorIsSuperUser,
+	}
+	if imp.Project != "" {
+		e.Details["Project"] = imp.Project
+	}
+	h.recordApp(r.Context(), e)
 }
 
 // scopeName is "project" or "global", for audit records.
@@ -360,13 +376,34 @@ func (h *Handler) jobLedProject(ctx context.Context, cluster, proc int, projects
 // auditProjectLeadRefusal records a project lead being refused, at Info and
 // unconditionally, like a superuser action: an attempt on a job outside the
 // lead's grant is the event an audit most needs to show.
-func (h *Handler) auditProjectLeadRefusal(r *http.Request, actor, subject, reason string) {
+//
+// code is the stable reason (one of the leadRefused* constants); reason is
+// the text for people.
+func (h *Handler) auditProjectLeadRefusal(r *http.Request, actor, subject, code, reason string) {
 	h.logger.Info(logging.DestinationSecurity, "Project lead refused",
 		"actor", actor,
 		"subject", subject,
 		"reason", reason,
 		"remote_addr", r.RemoteAddr)
+
+	e := h.appEvent(r, audit.AppSuperuserRefused, actor, audit.OutcomeDenied)
+	e.Reason = code
+	e.Error = reason
+	e.Subject = subject
+	e.Details = map[string]any{"Scope": "project"}
+	h.recordApp(r.Context(), e)
 }
+
+// Reasons on an app.superuser.refused event.
+//
+//nolint:gosec // G101: reason codes, not credentials
+const (
+	leadRefusedNoSuchJob     = "no_such_job"
+	leadRefusedOutsideLed    = "outside_led_project"
+	leadRefusedTarget        = "target_refused"
+	refusedJobAppWhileArmed  = "job_app_while_armed"
+	superuserNoLongerAllowed = "no_longer_permitted"
+)
 
 // refuseProjectLeadTarget is the check a project lead's impersonation of
 // owner must pass beyond project membership: owner must not be a queue
@@ -414,6 +451,10 @@ func (h *Handler) armedSuperuser(r *http.Request) (armedSession, superuserScope,
 		h.logger.Info(logging.DestinationSecurity,
 			"Superuser mode disarmed: the session is no longer permitted to use it",
 			"actor", session.Username, "remote_addr", r.RemoteAddr)
+		e := h.appEvent(r, audit.AppSuperuserMode, session.Username, audit.OutcomeSuccess)
+		e.Reason = superuserNoLongerAllowed
+		e.Details = map[string]any{"Action": "disarmed"}
+		h.recordApp(r.Context(), e)
 		return armedSession{}, superuserScope{}, nil, false, fmt.Errorf(
 			"superuser mode has been turned off: you are no longer permitted to use it")
 	}
@@ -453,7 +494,7 @@ func (h *Handler) superuserActionContext(ctx context.Context, r *http.Request, c
 	owner, user, err := h.jobOwner(ctx, cluster, proc)
 	if err != nil {
 		if !scope.Global && errors.Is(err, errNoSuchOwnedJob) {
-			h.auditProjectLeadRefusal(r, session.Username, subject, err.Error())
+			h.auditProjectLeadRefusal(r, session.Username, subject, leadRefusedNoSuchJob, err.Error())
 			return nil, nil, errNotInLedProject(cluster, proc)
 		}
 		return nil, nil, err
@@ -474,11 +515,11 @@ func (h *Handler) superuserActionContext(ctx context.Context, r *http.Request, c
 			// refusal: a lead has no business learning either for a
 			// job outside their projects, and probing job ids one by
 			// one should not tell them.
-			h.auditProjectLeadRefusal(r, session.Username, subject, "job is not in a project the actor leads")
+			h.auditProjectLeadRefusal(r, session.Username, subject, leadRefusedOutsideLed, "job is not in a project the actor leads")
 			return nil, nil, errNotInLedProject(cluster, proc)
 		}
 		if refusal := h.refuseProjectLeadTarget(owner, user); refusal != nil {
-			h.auditProjectLeadRefusal(r, session.Username, subject, refusal.Error())
+			h.auditProjectLeadRefusal(r, session.Username, subject, leadRefusedTarget, refusal.Error())
 			return nil, nil, refusal
 		}
 	}
@@ -602,7 +643,7 @@ func (h *Handler) planSuperuserBulkAction(ctx context.Context, r *http.Request, 
 				// skipping their jobs.
 				user, _ := ad.EvaluateAttrString("User")
 				if refusal := h.refuseProjectLeadTarget(owner, user); refusal != nil {
-					h.auditProjectLeadRefusal(r, session.Username, planConstraint, refusal.Error())
+					h.auditProjectLeadRefusal(r, session.Username, planConstraint, leadRefusedTarget, refusal.Error())
 					return refusal
 				}
 			}
@@ -753,6 +794,11 @@ func (h *Handler) refuseJobAppWhileArmed(r *http.Request, what string) error {
 		"action", what,
 		"path", r.URL.Path,
 		"remote_addr", r.RemoteAddr)
+	e := h.appEvent(r, audit.AppSuperuserRefused, session.Username, audit.OutcomeDenied)
+	e.Reason = refusedJobAppWhileArmed
+	e.Subject = r.URL.Path
+	e.Details = map[string]any{"Scope": scopeName, "Action": what}
+	h.recordApp(r.Context(), e)
 	return errJobAppWhileArmed
 }
 

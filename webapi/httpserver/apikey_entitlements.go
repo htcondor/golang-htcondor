@@ -19,6 +19,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
@@ -230,6 +231,7 @@ func (s *Handler) entitlementsFor(ctx context.Context, row *apiKeyRow, held []st
 				"key_id", row.KeyID, "creator", row.Creator,
 				"withheld", held, "reason", reason)
 		}
+		s.auditEntitlement(ctx, row, held, "creator_not_entitled", reason)
 		return withoutEntitlements(row.Scopes)
 
 	default: // entitlementUnanswered
@@ -244,8 +246,26 @@ func (s *Handler) entitlementsFor(ctx context.Context, row *apiKeyRow, held []st
 				"last_checked", row.EntitlementsCheckedAt,
 				"hint", "a credential meant to run unattended should be minted as a service key")
 		}
+		s.auditEntitlement(ctx, row, held, "unconfirmed", "")
 		return withoutEntitlements(row.Scopes)
 	}
+}
+
+// auditEntitlement records an API key's entitlement scopes being
+// withheld: once an hour per key and reason, since the decision is
+// re-made on each of the key's requests.
+func (s *Handler) auditEntitlement(ctx context.Context, row *apiKeyRow, held []string, code, reason string) {
+	if !s.auditThrottle.allow("apikey.entitlement\x00"+row.KeyID+"\x00"+code, auditUseEvery, time.Now()) {
+		return
+	}
+	e := audit.NewAppEvent(audit.AppAPIKeyEntitlement, row.Creator)
+	e.Outcome = audit.OutcomeDenied
+	e.Reason = code
+	e.Error = reason
+	e.Target = row.Creator
+	e.Subject = row.KeyID
+	e.Details = map[string]any{"Withheld": append([]string(nil), held...)}
+	s.recordApp(ctx, e)
 }
 
 // entitlementIsFresh reports whether the last successful verification

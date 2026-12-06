@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -261,6 +262,12 @@ func (h *Handler) handleGrantRevoke(w http.ResponseWriter, r *http.Request) {
 	// record that it was the user's own doing rather than an operator's.
 	h.logger.Info(logging.DestinationHTTP, "User revoked an app's grant",
 		"client_id", clientID, "subject", session.Username, "tokens", revoked)
+	ev := h.appEvent(r, audit.AppGrantRevoked, session.Username, audit.OutcomeSuccess)
+	ev.Reason = "user"
+	ev.Target = session.Username
+	ev.Subject = clientID
+	ev.Details = map[string]any{"Revoked": revoked}
+	h.recordApp(r.Context(), ev)
 
 	h.writeJSON(w, http.StatusOK, map[string]any{
 		"client_id": clientID,
