@@ -2821,9 +2821,20 @@ func parseSizeWithUnits(s string, base int64) (int64, bool) {
 		return 0, false
 	}
 
-	// Round up to whole base units, as condor_submit does.
-	bytes := int64((float64(val) + frac) * float64(mult))
-	return (bytes + base - 1) / base, true
+	// Round up to whole base units exactly as condor_submit does, which
+	// means doing the rounding in float64 and only then taking the
+	// integer: parse_int64_bytes is
+	//
+	//	val = (int64_t)((val + fract) * mult + base-1) / base;
+	//
+	// Adding base-1 to the int64 instead gives the mathematically right
+	// answer and the wrong one. Past 2^53 bytes the sum no longer lands
+	// on a representable double, and rounding it up can carry the
+	// ceiling a whole unit further: request_memory = 10000000000 is
+	// 10000000001 MiB in the job ad condor_submit writes, because
+	// 10485760000000000 + 1048575 rounds to 10485760001048576, which is
+	// exactly 10000000001 MiB.
+	return int64((float64(val)+frac)*float64(mult)+float64(base-1)) / base, true
 }
 
 // setSizeAttr assigns a size-valued job attribute. A parseable size becomes
