@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,15 +15,21 @@ import (
 // DefaultFlushInterval is AUDIT_FLUSH_INTERVAL's default.
 const DefaultFlushInterval = time.Second
 
+// maxFlushInterval bounds AUDIT_FLUSH_INTERVAL.
+const maxFlushInterval = time.Hour
+
 // OptionsFromConfig returns the journal options for the daemon subsys
 // (SCHEDD, HTTP_API, ...) from HTCondor configuration:
 //
 //   - <SUBSYS>_AUDIT_LOG: the active file. Default $(LOG)/<Subsys>AuditLog.
+//     Defined but empty, it turns the journal off: OptionsFromConfig
+//     returns Options with an empty Path and no error, and the caller
+//     does not Open a journal.
 //   - MAX_<SUBSYS>_AUDIT_LOG: the size at which it rotates. Default
 //     $(MAX_DEFAULT_LOG).
 //   - MAX_NUM_<SUBSYS>_AUDIT_LOG: rotated files kept. Default 1.
-//   - AUDIT_FLUSH_INTERVAL: seconds between writes. Default 1; 0 writes
-//     each event as it arrives.
+//   - AUDIT_FLUSH_INTERVAL: seconds between writes, at most 3600. Default
+//     1; 0 writes each event as it arrives.
 //   - AUDIT_COMMAND_LEVELS: the authorization levels whose allowed commands
 //     are recorded. Default WRITE, ADMINISTRATOR, CONFIG.
 //   - AUDIT_LOG_COMPRESS: gzip rotated files. Default true.
@@ -42,7 +49,10 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		FlushInterval: DefaultFlushInterval,
 		CommandLevels: DefaultCommandLevels,
 	}
-	if p, ok := cfg.Get(name + "_LOG"); ok && p != "" {
+	if p, ok := cfg.Get(name + "_LOG"); ok {
+		if strings.TrimSpace(p) == "" {
+			return Options{Subsys: subsys}, nil
+		}
 		opts.Path = p
 	} else if dir, ok := cfg.Get("LOG"); ok && dir != "" {
 		opts.Path = filepath.Join(dir, logging.LogFileName(name))
@@ -54,8 +64,8 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 
 	if s, ok := cfg.Get("AUDIT_FLUSH_INTERVAL"); ok && strings.TrimSpace(s) != "" {
 		secs, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		if err != nil || secs < 0 {
-			return Options{}, fmt.Errorf("audit: AUDIT_FLUSH_INTERVAL %q is not a number of seconds", s)
+		if err != nil || math.IsNaN(secs) || secs < 0 || secs > maxFlushInterval.Seconds() {
+			return Options{}, fmt.Errorf("audit: AUDIT_FLUSH_INTERVAL %q is not a number of seconds from 0 to %v", s, maxFlushInterval.Seconds())
 		}
 		opts.FlushInterval = time.Duration(secs * float64(time.Second))
 	}

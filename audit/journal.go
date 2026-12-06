@@ -42,6 +42,8 @@ type Rand interface {
 // Options configure a Journal.
 type Options struct {
 	// Path is the active file. Rotated files are Path.<N> and Path.<N>.gz.
+	// Open refuses an empty Path; OptionsFromConfig returns one when the
+	// configuration turns the journal off.
 	Path string
 	// MaxSize is the size in bytes at which the active file rotates.
 	// Zero means logging.DefaultMaxLogSize.

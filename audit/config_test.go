@@ -3,6 +3,7 @@ package audit
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,5 +75,44 @@ func TestOptionsFromConfigSettings(t *testing.T) {
 	cfg.Set("AUDIT_LOG_COMPRESS", "sometimes")
 	if _, err := OptionsFromConfig(cfg, "FOO"); err == nil {
 		t.Error("a non-boolean AUDIT_LOG_COMPRESS was accepted")
+	}
+}
+
+// <SUBSYS>_AUDIT_LOG defined but empty turns the journal off; undefined, it
+// defaults under $(LOG).
+func TestOptionsFromConfigDisabled(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := config.NewFromReader(strings.NewReader("LOG = " + dir + "\nFOO_AUDIT_LOG =\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := OptionsFromConfig(cfg, "FOO")
+	if err != nil || opts.Path != "" {
+		t.Errorf("empty FOO_AUDIT_LOG: Path %q, error %v; want the journal off", opts.Path, err)
+	}
+	opts, err = OptionsFromConfig(cfg, "BAR")
+	if err != nil || opts.Path != filepath.Join(dir, "BarAuditLog") {
+		t.Errorf("undefined BAR_AUDIT_LOG: Path %q, error %v", opts.Path, err)
+	}
+	cfg.Set("BAR_AUDIT_LOG", " ")
+	if opts, _ = OptionsFromConfig(cfg, "BAR"); opts.Path != "" {
+		t.Errorf("blank BAR_AUDIT_LOG: Path %q", opts.Path)
+	}
+}
+
+func TestOptionsFromConfigFlushInterval(t *testing.T) {
+	cfg := config.NewEmpty()
+	cfg.Set("LOG", t.TempDir())
+	for _, bad := range []string{"Inf", "+Inf", "NaN", "-1", "3601", "1e300", "soon"} {
+		cfg.Set("AUDIT_FLUSH_INTERVAL", bad)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err == nil {
+			t.Errorf("AUDIT_FLUSH_INTERVAL = %s accepted as %v", bad, opts.FlushInterval)
+		}
+	}
+	for in, want := range map[string]time.Duration{"0": 0, "3600": time.Hour, "0.5": 500 * time.Millisecond} {
+		cfg.Set("AUDIT_FLUSH_INTERVAL", in)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err != nil || opts.FlushInterval != want {
+			t.Errorf("AUDIT_FLUSH_INTERVAL = %s: %v, %v", in, opts.FlushInterval, err)
+		}
 	}
 }

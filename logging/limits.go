@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -47,47 +48,67 @@ func MaxNumLogsFromConfig(cfg *config.Config, name string) int {
 	return DefaultMaxNumLogs
 }
 
-// ParseLogSize parses a log size as HTCondor writes one: a number of bytes,
-// optionally followed by a unit K, M, G or T (powers of 1024, in any case,
-// optionally followed by b or B, with optional space between). "10485760",
-// "10 Mb" and "512k" are all sizes. A fractional number is rounded up to a
-// whole byte.
+// ParseLogSize parses a log size as HTCondor's dprintf_parse_log_size
+// reads MAX_<NAME>_LOG: an integer, optionally signed, then optionally a
+// unit, with spaces allowed around both. The units are B (bytes), K, M, G
+// and T (powers of 1024), in any case and optionally followed by more
+// letters ("Kb", "MiB", "Gbytes"). A lowercase m alone, or Min, is minutes,
+// and S, H, D and W are times: HTCondor rotates such a log by time, which
+// these logs do not, so they are not sizes. A negative size, a fraction, an
+// unknown unit, or a size that overflows is not a size either.
 func ParseLogSize(s string) (int64, bool) {
 	s = strings.TrimSpace(s)
 	end := 0
-	for end < len(s) && (s[end] >= '0' && s[end] <= '9' || s[end] == '.') {
+	if end < len(s) && (s[end] == '+' || s[end] == '-') {
 		end++
 	}
-	if end == 0 {
+	digits := end
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == digits {
 		return 0, false
 	}
-	num, err := strconv.ParseFloat(s[:end], 64)
-	if err != nil {
+	n, err := strconv.ParseInt(s[:end], 10, 64)
+	if err != nil || n < 0 {
 		return 0, false
 	}
-	unit := strings.ToLower(strings.TrimSpace(s[end:]))
-	unit = strings.TrimSuffix(unit, "b")
-	mult := 1.0
-	switch unit {
-	case "":
-	case "k":
-		mult = 1 << 10
-	case "m":
-		mult = 1 << 20
-	case "g":
-		mult = 1 << 30
-	case "t":
-		mult = 1 << 40
-	default:
+	shift, ok := logSizeShift(strings.TrimSpace(s[end:]))
+	if !ok || n > math.MaxInt64>>shift {
 		return 0, false
 	}
-	v := num * mult
-	if v >= 1<<63 {
-		return 0, false
+	return n << shift, true
+}
+
+// logSizeShift returns the power of two a ParseLogSize unit multiplies by.
+func logSizeShift(unit string) (uint, bool) {
+	for i := 0; i < len(unit); i++ {
+		c := unit[i] | 0x20 // lower case, for letters
+		if c < 'a' || c > 'z' {
+			return 0, false
+		}
 	}
-	n := int64(v)
-	if float64(n) < v {
-		n++
+	switch {
+	case unit == "":
+		return 0, true
+	case unit == "M":
+		return 20, true
+	case len(unit) >= 2 && (unit[0]|0x20) == 'm':
+		u := strings.ToUpper(unit)
+		if u[1] != 'B' && !strings.HasPrefix(u, "MIB") {
+			return 0, false // minutes, or not a unit
+		}
+		return 20, true
 	}
-	return n, true
+	switch unit[0] | 0x20 {
+	case 'b':
+		return 0, true
+	case 'k':
+		return 10, true
+	case 'g':
+		return 30, true
+	case 't':
+		return 40, true
+	}
+	return 0, false
 }
