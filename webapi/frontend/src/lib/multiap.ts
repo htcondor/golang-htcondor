@@ -6,6 +6,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { api, type Sources } from '@/lib/api';
+import { humanDuration } from '@/lib/duration';
 
 export function useMultiAP(): boolean {
   return useMultiAPMode() === true;
@@ -45,6 +46,10 @@ export function useKindAssignment(kind: string, enabled: boolean) {
 // spoke daemon on it, so the hub has no copy of its jobs.
 const NO_SPOKE_REASON = 'no spoke advertises MirroredScheddName for this schedd';
 
+// The hub's reason for an access point whose staleness_seconds is over the
+// hub's threshold. It names the threshold, not the amount.
+const OVER_THRESHOLD_REASON = /^staleness exceeds \d+s$/;
+
 // plainHubReason rewords a hub reason that names the hub's internals.
 // Any other reason is already in words and is returned as is.
 export function plainHubReason(reason: string): string {
@@ -60,14 +65,18 @@ export interface HubFreshness {
 }
 
 // describeFreshness says how current the hub's copy of an access point's
-// jobs is. The seconds figure is shown only when it bounds the copy
-// (staleness_bounded); otherwise it is only the age of the access
-// point's last heartbeat, and the reason is what is true. "" for a
-// current access point with nothing to add.
+// jobs is. The figure is shown as the amount only when it bounds the copy
+// (staleness_bounded). Otherwise the copy may be further behind than the
+// figure, so it is shown as a floor when the hub's reason is that it is
+// over the threshold, and left out next to any other reason, where a small
+// figure would read as nearly current. "" for a current access point with
+// nothing to add.
 export function describeFreshness(h: HubFreshness, trust?: { state: string; reason?: string }): string {
   const parts: string[] = [];
   if (h.staleness_seconds !== undefined && h.staleness_bounded) {
-    parts.push(`${h.staleness_seconds} s behind`);
+    parts.push(`${humanDuration(h.staleness_seconds)} behind`);
+  } else if (h.staleness_seconds !== undefined && h.reason && OVER_THRESHOLD_REASON.test(h.reason)) {
+    parts.push(`at least ${humanDuration(h.staleness_seconds)} behind`);
   } else if (h.reason) {
     parts.push(plainHubReason(h.reason));
   } else if (h.state === 'stale') {
@@ -82,7 +91,7 @@ export function describeFreshness(h: HubFreshness, trust?: { state: string; reas
 }
 
 // describeDegraded renders one degraded access point for a banner:
-// "ap17.example.org (stale, 412 s behind)", or the reason when there is
+// "ap17.example.org (stale, 6m52s behind)", or the reason when there is
 // no figure that bounds how far behind it is.
 export function describeDegraded(d: Sources['degraded'][number]): string {
   const parts: string[] = [d.state];
