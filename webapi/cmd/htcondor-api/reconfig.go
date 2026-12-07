@@ -454,6 +454,8 @@ var reconfigParams = []reconfigParam{
 	// surprised.
 	//nolint:staticcheck // SA1019: honoring a setting an operator may still have set
 	fromKnob(knobs.Listen.Knob),
+	// The HTCondor command socket, bound at the same time.
+	fromKnob(knobs.CommandListenAddr.Knob),
 	fromKnob(knobs.SigningKey.Knob),
 	fromKnob(knobs.KEKFile.Knob),
 	fromKnob(knobs.TLSCert.Knob),

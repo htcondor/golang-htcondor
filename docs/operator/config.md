@@ -296,6 +296,20 @@ rather than the first choice. A non-boolean refuses to start.
 
 See [Reaching jobs behind CCB](networking.md).
 
+### `HTTP_API_COMMAND_LISTEN_ADDR`
+
+**String.** Unset by default. Changing it needs a restart.
+
+A host:port to serve HTCondor commands on: condor_ping,
+condor_reconfig and condor_off sent to this daemon, and AUDIT_READ of
+its audit journal. Unset, the default, binds nothing. It is a TCP port
+of its own, never the HTTP listener or a shared-port endpoint.
+ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their
+_HTTP_API variants, decide who may send each command; AUDIT_READ needs
+DAEMON. While it is set, the collector ad's MyAddress is this address.
+
+See [The audit journal](auth.md#the-audit-journal).
+
 ### `HTTP_API_CONNECTORS`
 
 **Comma-separated list.** Unset by default. A change is installed by `condor_reconfig`.

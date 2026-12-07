@@ -2958,6 +2958,23 @@ knobs:
       without editing configuration. An older spelling of this setting
       is still honoured and names this one in the log when it is used.
 
+  - name: HTTP_API_COMMAND_LISTEN_ADDR
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: The audit journal
+        url: auth.md#the-audit-journal
+    doc: >
+      A host:port to serve HTCondor commands on: condor_ping,
+      condor_reconfig and condor_off sent to this daemon, and AUDIT_READ
+      of its audit journal. Unset, the default, binds nothing. It is a
+      TCP port of its own, never the HTTP listener or a shared-port
+      endpoint. ALLOW_DAEMON and the other ALLOW_ and DENY_ settings,
+      with their _HTTP_API variants, decide who may send each command;
+      AUDIT_READ needs DAEMON. While it is set, the collector ad's
+      MyAddress is this address.
+
   - name: HTTP_API_BASE_URL
     type: string
     default: ""

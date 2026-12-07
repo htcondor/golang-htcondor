@@ -260,6 +260,19 @@ var CCBLearnedTTL = config.DefineDuration("HTTP_API_CCB_LEARNED_TTL", time.Durat
 var CCBStreaming = config.DefineBool("HTTP_API_CCB_STREAMING", false, config.Startup,
 	"Allow asking the broker to relay a CCB connection instead of being dialed back. Unset follows how the server was started -- on standalone, off under condor_master -- which is the right answer for both; set it only to work around a reachability problem the default gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK rather than the first choice. A non-boolean refuses to start. See \"Reaching jobs behind CCB\" in the operator guide.")
 
+// CommandListenAddr is HTTP_API_COMMAND_LISTEN_ADDR.
+//
+// A host:port to serve HTCondor commands on: condor_ping,
+// condor_reconfig and condor_off sent to this daemon, and AUDIT_READ
+// of its audit journal. Unset, the default, binds nothing. It is a TCP
+// port of its own, never the HTTP listener or a shared-port endpoint.
+// ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their
+// _HTTP_API variants, decide who may send each command; AUDIT_READ
+// needs DAEMON. While it is set, the collector ad's MyAddress is this
+// address. See "The audit journal" in the operator guide.
+var CommandListenAddr = config.DefineString("HTTP_API_COMMAND_LISTEN_ADDR", "", config.Startup,
+	"A host:port to serve HTCondor commands on: condor_ping, condor_reconfig and condor_off sent to this daemon, and AUDIT_READ of its audit journal. Unset, the default, binds nothing. It is a TCP port of its own, never the HTTP listener or a shared-port endpoint. ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their _HTTP_API variants, decide who may send each command; AUDIT_READ needs DAEMON. While it is set, the collector ad's MyAddress is this address. See \"The audit journal\" in the operator guide.")
+
 // ConnectorCreddKeepalive is HTTP_API_CONNECTOR_CREDD_KEEPALIVE.
 //
 // How long after a user last stored a direct connector's token in the
@@ -2719,6 +2732,7 @@ var All = []config.Knob{
 	BulkFreshSeconds.Knob,
 	CCBLearnedTTL.Knob,
 	CCBStreaming.Knob,
+	CommandListenAddr.Knob,
 	ConnectorCreddKeepalive.Knob,
 	ConnectorOutputSweepInterval.Knob,
 	ConnectorPrefix.Knob,

@@ -3150,6 +3150,18 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	}
 	defer func() { _ = ln.Close() }()
 
+	// The HTCondor command socket, when HTTP_API_COMMAND_LISTEN_ADDR names
+	// one; nil otherwise. Bound here so a bad address fails at startup.
+	cmd, err := newCommandListener(context.Background(), d, knobs.CommandListenAddr.Get(cfg))
+	if err != nil {
+		return fmt.Errorf("command listener: %w", err)
+	}
+	if cmd != nil {
+		defer func() { _ = cmd.ln.Close() }()
+		logger.Info(logging.DestinationGeneral, "serving HTCondor commands on their own address",
+			"address", cmd.ln.Addr().String())
+	}
+
 	// serve runs the HTTP(S) server on the framework-provided listener and
 	// honors ctx cancellation by gracefully shutting the server down. When the
 	// listener is the shared-port endpoint inherited from condor_master,
@@ -3164,7 +3176,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		if httpAPIAdvertiseEnabled(cfg) {
 			go d.Advertise(ctx, daemon.AdvertiseConfig{
 				MyType:  apiad.AdType,
-				Augment: server.AdvertiseAugment(),
+				Augment: cmd.augment(d, server.AdvertiseAugment()),
 			})
 		}
 		go func() { //nolint:gosec // G118: ctx is Done before we shut down, so the deadline must be an independent context, not a child of ctx
@@ -3254,7 +3266,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		return nil
 	}
 
-	return d.Serve(context.Background(), ln, serve)
+	return serveDaemon(context.Background(), d, ln, cmd, serve)
 }
 
 // runDemoMode runs the server with a mini condor setup
