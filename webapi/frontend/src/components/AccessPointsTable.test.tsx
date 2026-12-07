@@ -5,11 +5,12 @@ import type { AccessPointsResponse } from '@/lib/api';
 
 // Rows as a multi-AP server reported them: one current, one whose jobs
 // stream is replaying (a heartbeat a few seconds old next to "behind"),
-// one whose spoke states no lag, and one with no htcondordb that also
-// refuses this server's tokens.
+// one over the threshold whose figure does not bound the copy, one whose
+// spoke states no lag, and one with no htcondordb that also refuses this
+// server's tokens.
 const response: AccessPointsResponse = {
   constraint: 'true',
-  sources: { aps: 4, fresh: 1, degraded: [] },
+  sources: { aps: 5, fresh: 1, degraded: [] },
   hub: { reachable: true },
   aps: [
     {
@@ -22,6 +23,12 @@ const response: AccessPointsResponse = {
       schedd: 'ap2002.example',
       in_collector: true,
       hub: { state: 'stale', staleness_seconds: 7, reason: 'the jobs stream is catching up' },
+      trust: { state: 'trusted' },
+    },
+    {
+      schedd: 'ap2003.example',
+      in_collector: true,
+      hub: { state: 'stale', staleness_seconds: 5187, reason: 'staleness exceeds 60s' },
       trust: { state: 'trusted' },
     },
     {
@@ -61,11 +68,14 @@ describe('AccessPointsTable', () => {
       </QueryClientProvider>,
     );
     const fresh = await rowOf('dap2000.example');
-    expect(within(fresh).getByText('7 s behind')).toBeTruthy();
+    expect(within(fresh).getByText('7s behind')).toBeTruthy();
 
     const replaying = await rowOf('ap2002.example');
     expect(within(replaying).getByText('the jobs stream is catching up')).toBeTruthy();
-    expect(within(replaying).queryByText(/7 s/)).toBeNull();
+    expect(within(replaying).queryByText(/7s/)).toBeNull();
+
+    const behind = await rowOf('ap2003.example');
+    expect(within(behind).getByText('at least 1h26m behind')).toBeTruthy();
 
     const unmeasured = await rowOf('learn.example');
     expect(within(unmeasured).getByText('no heartbeat with a measured lag received yet')).toBeTruthy();
