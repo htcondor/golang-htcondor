@@ -11,7 +11,7 @@ require (
 	github.com/PelicanPlatform/classad v0.47.2 // indirect
 	github.com/bbockelm/gosssd v0.0.4 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
-	github.com/htcondor/cedar v0.7.21 // indirect
+	github.com/htcondor/cedar v0.7.22 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
