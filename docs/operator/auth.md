@@ -1179,3 +1179,8 @@ another file for this daemon's subsystem; defined but empty, it is off. Log
 verbosity does not affect it. A record never holds a token, an API key's
 secret, a cookie, a password, a user code or the text of a command run in a
 job: an exec is recorded by the command's SHA-256 and length.
+
+With [`HTTP_API_COMMAND_LISTEN_ADDR`](config.md#http_api_command_listen_addr)
+set, the journal is read remotely with `AUDIT_READ` on that address, by an
+identity holding `DAEMON` (`ALLOW_DAEMON`, or `ALLOW_DAEMON_HTTP_API` for this
+daemon alone). htcondor-auditd collects it this way.

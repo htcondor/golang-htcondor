@@ -451,6 +451,15 @@ func (d *Daemon) AdvertisedAddress() string {
 	d.mu.Lock()
 	ln := d.commandListener
 	d.mu.Unlock()
+	return d.ListenerAddress(ln)
+}
+
+// ListenerAddress is the address a peer dials to reach ln, a socket this daemon bound
+// itself, unbracketed: ln's address with a wildcard host replaced as deWildcard does and
+// HOST_ALIAS attached as WithHostAlias does. It is "" for a nil listener. A daemon that
+// serves commands on a socket other than the one Listener returned advertises that
+// socket with it.
+func (d *Daemon) ListenerAddress(ln net.Listener) string {
 	if ln == nil || ln.Addr() == nil {
 		return ""
 	}
