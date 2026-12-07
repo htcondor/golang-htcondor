@@ -38,7 +38,7 @@ test('multi-AP: the jobs page shows both access points and the one behind', asyn
   await expect(page.getByText('smoke-ap1-batch')).toBeVisible();
   await expect(page.getByText('smoke-ap2-batch')).toBeVisible();
   await expect(page.getByRole('cell', { name: 'ap2.smoke.example' })).toBeVisible();
-  await expect(page.getByRole('status')).toContainText('ap2.smoke.example (stale, 412 s behind)');
+  await expect(page.getByRole('status')).toContainText('ap2.smoke.example (stale, 6m52s behind)');
   await expect(page.getByText('+ Submit a batch')).toHaveCount(0);
   await expect(page.getByTitle(/Remove batch/)).toHaveCount(0);
 });
