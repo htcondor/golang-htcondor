@@ -101,6 +101,8 @@ func TestSubmitPlacesSharedAttributesOnClusterAd(t *testing.T) {
 		t.Fatalf("schedd failed to start: %v", err)
 	}
 
+	withService(t, SubmittingService{Name: "test-service", Version: "v1.2.3", Host: "service.example.com"})
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -157,7 +159,9 @@ queue 3
 
 	// The attributes the submit file shares across all three procs belong on
 	// the cluster ad and on no proc ad.
-	for _, attr := range []string{"Cmd", "Owner", "JobUniverse", "Requirements", "RequestCpus", "RequestMemory", "Iwd", "QDate"} {
+	// ClusterId is what condor_q reads to key a cluster ad.
+	for _, attr := range []string{"ClusterId", "Cmd", "Owner", "JobUniverse", "Requirements", "RequestCpus", "RequestMemory", "Iwd", "QDate",
+		AttrGolangHTCondorVersion, AttrSubmitServiceName, AttrSubmitServiceVersion, AttrSubmitServiceHost} {
 		if _, ok := clusterAttrs[attr]; !ok {
 			t.Errorf("cluster ad is missing shared attribute %s", attr)
 		}
