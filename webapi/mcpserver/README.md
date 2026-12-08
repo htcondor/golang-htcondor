@@ -413,6 +413,23 @@ worth having over a batch job per command.
 
 Returns the current status and information about the HTCondor schedd from the collector.
 
+### openapi://index
+
+Every operation of the server's REST API, one line each (method, path,
+summary), grouped by the first segment of the path. Markdown, about 11 KB.
+
+### openapi://group/{group}
+
+A resource template: one path group of the REST API (for example `jobs` or
+`batches`) as a standalone OpenAPI 3.0 document holding that group's paths,
+the schemas they reference, and the security schemes. An unknown group is an
+error that lists the valid ones. The whole document is `GET /openapi.json`.
+
+### skill://index.json, skill://\<id\>
+
+Site-authored skills, when the deployment publishes any; see
+[Site skills](../../docs/operator/agents.md#site-skills).
+
 ## Integration with AI Assistants
 
 ### VS Code with GitHub Copilot

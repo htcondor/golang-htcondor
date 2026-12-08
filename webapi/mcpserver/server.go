@@ -27,6 +27,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/jobwatch"
 	"github.com/htcondor/golang-htcondor/webapi/matchanalyzer"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/openapispec"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
@@ -124,6 +125,9 @@ type Server struct {
 	auditRec atomic.Pointer[audit.AppRecorder]
 	// stats counts tool calls; nil when the embedder wants none.
 	stats ToolStatsRecorder
+	// openAPIOAuth2, when set, replaces the OAuth2 URLs in the OpenAPI
+	// group resources. See Config.OpenAPIOAuth2.
+	openAPIOAuth2 *openapispec.OAuth2URLs
 	// clients remembers what each MCP session declared at initialize,
 	// which is the only place MCP names the calling harness.
 	clients        *clientRegistry
@@ -436,7 +440,11 @@ type Config struct {
 	SkillsReloadInterval time.Duration
 	// SkillsDir is a directory of site-authored Markdown skills to publish
 	// to agents. Empty disables the feature.
-	SkillsDir       string
+	SkillsDir string
+	// OpenAPIOAuth2, when set, is where the OpenAPI group resources say the
+	// REST API's OAuth2 endpoints are -- the same rewrite /openapi.json
+	// gets. Nil serves the document's own URLs.
+	OpenAPIOAuth2   *openapispec.OAuth2URLs
 	EnableMetrics   bool            // Enable metrics collection (default: true if Collector is set)
 	MetricsCacheTTL time.Duration   // Metrics cache TTL (default: 10s)
 	Logger          *logging.Logger // Logger instance (optional, creates default if nil)
@@ -705,7 +713,8 @@ func NewServer(cfg Config) (*Server, error) {
 		apPolicy:            cfg.APPolicy,
 		// Never nil: query_pool asks the policy rather than checking for
 		// one, so an unconfigured server holds an open policy instead.
-		poolPolicy: cmpOrOpen(cfg.PoolPolicy),
+		poolPolicy:    cmpOrOpen(cfg.PoolPolicy),
+		openAPIOAuth2: cfg.OpenAPIOAuth2,
 	}
 	if s.apPolicy == nil {
 		s.apPolicy = appolicy.NewCache()
@@ -984,6 +993,8 @@ func (s *Server) handleMessage(ctx context.Context, msg *MCPMessage) *MCPMessage
 		}
 	case "resources/list":
 		response.Result = s.handleListResources(ctx, msg.Params)
+	case "resources/templates/list":
+		response.Result = s.handleListResourceTemplates(ctx, msg.Params)
 	case "resources/read":
 		result, err := s.handleReadResource(ctx, msg.Params)
 		if err != nil {
