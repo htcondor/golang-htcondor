@@ -614,6 +614,7 @@ either becomes visible next to the empty result it produced.
 | `htcondor_api_dbmirror_history_staleness_seconds` | Same for history (tolerance 300). |
 | `htcondor_api_dbmirror_history_gap` | 1 when the mirror reported a durability gap, which stops all history routing. |
 | `htcondor_api_dbmirror_conn_dials_total` / `_conn_reuses_total` | Connections opened to the mirror, and reads served by one already open. Reuses should dwarf dials; if they do not, look at the discards. |
+| `htcondor_api_dbmirror_conn_redials_total` | Connections dialled a second time because the mirror rejected the security session the first dial resumed. The request is sent again on the new connection and does not fail. |
 | `htcondor_api_dbmirror_conn_discards_total{reason}` | Connections closed instead of reused: `broken` (transport failed), `abandoned` (its request was cancelled), `idle` (unused 90s), `max_age` (10 minutes old), `full` (16 already idle), `flushed` (the mirror's address changed), `closed` (shutdown). |
 | `htcondor_api_dbmirror_conn_idle` | Connections open and waiting. |
 

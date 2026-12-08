@@ -559,6 +559,7 @@ type mirrorCollector struct {
 
 	connDialed    *prometheus.Desc
 	connReused    *prometheus.Desc
+	connRedialed  *prometheus.Desc
 	connDiscarded *prometheus.Desc
 	connIdle      *prometheus.Desc
 }
@@ -577,8 +578,9 @@ func newMirrorCollector(l *dbmirror.Locator) *mirrorCollector {
 		adAge:        n("ad_age_seconds", "Age of the mirror advertisement these figures come from. The mirror measures its own lag when it advertises and keeps syncing between advertisements, so this is the age of the information, not of the mirror's data."),
 		historyGap:   n("history_gap", "1 if the mirror reported a history durability gap, which stops all history routing."),
 
-		connDialed: n("conn_dials_total", "Connections opened to the htcondordb mirror."),
-		connReused: n("conn_reuses_total", "Mirror reads served by a connection that was already open, saving a dial and handshake."),
+		connDialed:   n("conn_dials_total", "Connections opened to the htcondordb mirror."),
+		connReused:   n("conn_reuses_total", "Mirror reads served by a connection that was already open, saving a dial and handshake."),
+		connRedialed: n("conn_redials_total", "Mirror connections dialled again because the mirror rejected the resumed security session; also counted in conn_dials_total."),
 		connDiscarded: prometheus.NewDesc(metricsNamespace+"_dbmirror_conn_discards_total",
 			"Mirror connections closed instead of reused, by reason (broken, abandoned, idle, max_age, full, flushed, closed).",
 			[]string{"reason"}, nil),
@@ -596,6 +598,7 @@ func (c *mirrorCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.adAge
 	ch <- c.connDialed
 	ch <- c.connReused
+	ch <- c.connRedialed
 	ch <- c.connDiscarded
 	ch <- c.connIdle
 }
@@ -635,6 +638,7 @@ func (c *mirrorCollector) collectConns(ch chan<- prometheus.Metric) {
 	s := c.locator.ConnStats()
 	ch <- prometheus.MustNewConstMetric(c.connDialed, prometheus.CounterValue, float64(s.Dialed))
 	ch <- prometheus.MustNewConstMetric(c.connReused, prometheus.CounterValue, float64(s.Reused))
+	ch <- prometheus.MustNewConstMetric(c.connRedialed, prometheus.CounterValue, float64(s.Redialed))
 	for reason, n := range s.Discarded {
 		ch <- prometheus.MustNewConstMetric(c.connDiscarded, prometheus.CounterValue, float64(n), reason)
 	}

@@ -9,7 +9,7 @@ require (
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
-	github.com/htcondor/cedar v0.7.23
+	github.com/htcondor/cedar v0.7.24
 	github.com/klauspost/compress v1.20.1
 	github.com/pressly/goose/v3 v3.27.3
 	github.com/stretchr/testify v1.12.1

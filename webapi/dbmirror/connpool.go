@@ -90,6 +90,10 @@ type ConnStats struct {
 	Dialed uint64
 	// Reused counts requests served by a connection already open.
 	Reused uint64
+	// Redialed counts connections dialled again because the mirror
+	// rejected the CEDAR session the first dial resumed (see redialConn).
+	// Each is also counted in Dialed.
+	Redialed uint64
 	// Discarded counts connections closed rather than reused, by reason
 	// (the Discard* constants).
 	Discarded map[string]uint64
@@ -220,6 +224,7 @@ type connPool struct {
 
 	dialed   atomic.Uint64
 	reused   atomic.Uint64
+	redialed atomic.Uint64
 	discards sync.Map // reason -> *atomic.Uint64
 }
 
@@ -290,7 +295,14 @@ func (p *connPool) get(ctx context.Context, key connKey, dial dialFunc) (c *dbrp
 		return nil, nil, false, err
 	}
 	p.dialed.Add(1)
-	tc := &trackedConn{MsgConn: mc}
+	tc := &trackedConn{MsgConn: newRedialConn(connCtx, mc, func(ctx context.Context) (dbrpc.MsgConn, error) {
+		mc, _, err := dial(ctx, connCtx)
+		if err == nil {
+			p.dialed.Add(1)
+			p.redialed.Add(1)
+		}
+		return mc, err
+	})}
 	pc := &pooledConn{
 		key:     key,
 		conn:    tc,
@@ -517,7 +529,7 @@ func (p *connPool) close() {
 }
 
 func (p *connPool) stats() ConnStats {
-	s := ConnStats{Dialed: p.dialed.Load(), Reused: p.reused.Load(), Discarded: map[string]uint64{}}
+	s := ConnStats{Dialed: p.dialed.Load(), Reused: p.reused.Load(), Redialed: p.redialed.Load(), Discarded: map[string]uint64{}}
 	for _, r := range discardReasons {
 		if v, ok := p.discards.Load(r); ok {
 			s.Discarded[r] = v.(*atomic.Uint64).Load()
