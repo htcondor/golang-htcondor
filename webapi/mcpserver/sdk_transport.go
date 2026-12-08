@@ -60,7 +60,7 @@ func (s *Server) sdkServerFor(g scopeGrant) *mcp.Server {
 		Instructions: instructions,
 		SetCacheable: privateToTheCaller,
 	})
-	srv.AddReceivingMiddleware(s.logMCPRequest)
+	srv.AddReceivingMiddleware(s.logMCPRequest, s.auditSDKInitialize)
 	s.addOpenAPIResources(srv)
 	for _, t := range s.toolsFor(withGrant(context.Background(), g)) {
 		srv.AddTool(
@@ -147,6 +147,7 @@ func (s *Server) sdkToolHandler(name string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		ctx, stop := withClientGoneCancel(ctx)
 		defer stop()
+		ctx = withSDKTransport(ctx)
 
 		args := req.Params.Arguments
 		if len(args) == 0 {

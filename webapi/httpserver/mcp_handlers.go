@@ -148,6 +148,12 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 	token, err := h.validateOAuth2Token(r)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Token validation failed", "error", err)
+		// A request with no credential is how an MCP client discovers
+		// the authorization server; only a credential refused is
+		// recorded.
+		if r.Header.Get("Authorization") != "" {
+			h.auditRefusal(r, "mcp_invalid_token", map[string]any{"Route": mcpPath})
+		}
 		h.writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "Invalid or missing token")
 		return nil, nil, false
 	}
@@ -168,7 +174,17 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 		return nil, nil, false
 	}
 
-	ctx := r.Context()
+	// The client's address and how it authenticated, for the audit
+	// events its requests record.
+	ctx := mcpserver.WithClientAddr(r.Context(), clientIP(r, h.trustedProxies))
+	caller := mcpserver.AuditCaller{Auth: authViaHTCondorToken}
+	if token != nil {
+		caller = mcpserver.AuditCaller{Auth: authViaOAuth}
+		if c := token.GetClient(); c != nil {
+			caller.ClientID = c.GetID()
+		}
+	}
+	ctx = mcpserver.WithAuditCaller(ctx, caller)
 
 	if token == nil {
 		// A forwarded HTCondor token: HTCondor validates it, not us.
@@ -269,8 +285,6 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 	// The caller's granted scopes, so the catalogue can be filtered and every
 	// other tool can consult them.
 	ctx = mcpserver.WithGrantedScopes(ctx, token.GetGrantedScopes())
-	// The client's address, for the audit events a tool records.
-	ctx = mcpserver.WithClientAddr(ctx, clientIP(r, h.trustedProxies))
 	// The subject and groups the grant was issued with: access point
 	// assignment may place work by them.
 	ctx = apassign.WithCaller(ctx, claimsFromSession(token.GetSession()))
@@ -328,6 +342,9 @@ func (h *Handler) handleMCPMessage(w http.ResponseWriter, r *http.Request) {
 	if token != nil && !h.isMethodAllowedByScopes(token, &mcpRequest) {
 		h.logger.Warn(logging.DestinationHTTP, "MCP method not allowed by scopes",
 			"method", mcpRequest.Method, "scopes", token.GetGrantedScopes())
+		if mcpRequest.Method == "tools/call" && h.mcpServer != nil {
+			h.mcpServer.AuditRefusedToolCall(ctx, mcpRequest.Params)
+		}
 		h.writeOAuthError(w, http.StatusForbidden, "insufficient_scope", "Insufficient permissions for requested operation")
 		return
 	}

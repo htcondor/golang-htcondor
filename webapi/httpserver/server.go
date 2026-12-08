@@ -1647,6 +1647,9 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 			var scoped bool
 			condorCredential, cachedScopes, scoped = resolveCachedBearer(entry, token)
 			remint = s.cachedGrantReminter(entry, token, condorCredential)
+			// The grant's client, learned when the bearer was first
+			// seen; "" for a bearer that is not this server's grant.
+			noteRESTClient(ctx, s.tokenCache.ClientLabel(token))
 			if scoped {
 				// Same reasoning: a handler that gates on scopes would
 				// otherwise see an approved-for-less grant -- or one
@@ -1719,6 +1722,7 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 						// call says what it is rather than leaving us
 						// to guess from a User-Agent.
 						noteRESTClient(ctx, oauthClientLabel(ar))
+						s.tokenCache.SetClientLabel(token, oauthClientLabel(ar))
 						// Remember both, so the next request for this
 						// bearer resolves the same way this one did.
 						s.tokenCache.SetCondorCredential(token, condorCredential, ar.GetGrantedScopes())

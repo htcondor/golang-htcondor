@@ -1044,6 +1044,7 @@ func (s *Server) handleInitialize(ctx context.Context, params json.RawMessage) i
 		s.logger.Info(logging.DestinationMCP, "MCP client identified itself",
 			"client", name, "session_id", SessionIDFromContext(ctx))
 	}
+	s.auditInitializeParams(ctx, params)
 
 	result := map[string]interface{}{
 		"protocolVersion": builtinProtocolVersion,

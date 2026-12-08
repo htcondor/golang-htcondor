@@ -570,6 +570,9 @@ type Handler struct {
 	auditRec auditHolder
 	// auditThrottle limits the events a caller can repeat at will.
 	auditThrottle auditThrottle
+	// auditReads coalesces repeated reads into one app.api.request event a
+	// minute (audit_request.go).
+	auditReads auditCoalescer
 	// siteAppJournal records site-app incarnations opening and closing
 	// in the audit journal. Nil when there is no site-app library.
 	siteAppJournal *siteapps.IncarnationJournal
@@ -3118,7 +3121,8 @@ func (h *Handler) ensureOAuth2ClientRegistered(clientID, _ /* clientSecret */, _
 // explicitly changed.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := restUsageName(r.Method, r.URL.Path)
-	if h.restStats == nil || name == "" {
+	auditing := name != "" && h.auditRec.get() != nil
+	if name == "" || (h.restStats == nil && !auditing) {
 		h.serveHTTP(w, r)
 		return
 	}
@@ -3153,6 +3157,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p := recover(); p != nil {
 			status = http.StatusInternalServerError
 			defer panic(p)
+		}
+		// Before the User-Agent fallback below: the audit event names
+		// only a client the authentication path established.
+		if auditing {
+			h.auditRESTRequest(r, call, status, time.Since(start))
 		}
 		// The User-Agent is the last resort, not the first: an
 		// authenticated caller has already said what it is, and a

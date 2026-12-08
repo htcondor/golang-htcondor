@@ -309,6 +309,10 @@ type TokenCacheEntry struct {
 	// scopes, and is still not a bearer with no scope model.
 	Scoped bool
 
+	// ClientLabel is the OAuth2 client behind an access token this server
+	// issued ("oauth:<id>"), for the requests after the first.
+	ClientLabel string
+
 	Expiration   time.Time
 	SessionCache *security.SessionCache
 
@@ -334,6 +338,25 @@ func (tc *TokenCache) SetCondorCredential(token, credential string, scopes []str
 	entry.CondorCredential = credential
 	entry.Scopes = append([]string(nil), scopes...)
 	entry.Scoped = true
+}
+
+// SetClientLabel records the OAuth2 client a cached bearer belongs to.
+func (tc *TokenCache) SetClientLabel(token, label string) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if entry, ok := tc.entries[token]; ok {
+		entry.ClientLabel = label
+	}
+}
+
+// ClientLabel is the OAuth2 client a cached bearer belongs to, or "".
+func (tc *TokenCache) ClientLabel(token string) string {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if entry, ok := tc.entries[token]; ok {
+		return entry.ClientLabel
+	}
+	return ""
 }
 
 const (

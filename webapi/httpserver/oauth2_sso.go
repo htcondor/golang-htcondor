@@ -16,6 +16,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/droppriv"
 	"github.com/htcondor/golang-htcondor/logging"
 )
@@ -371,7 +372,9 @@ func (s *Handler) signInFailed(w http.ResponseWriter, statusCode int, message, d
 
 // handleOAuth2Callback handles the OAuth2 callback from the IDP
 func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
+	si := signInAudit{issuer: s.ssoIssuer(nil)}
 	if s.oauth2Provider == nil || s.oauth2Config == nil {
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInNotConfigured)
 		s.signInFailed(w, http.StatusInternalServerError,
 			"Single sign-on is not configured on this server.", "")
 		return
@@ -385,11 +388,14 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	errorParam := r.URL.Query().Get("error")
 
 	if errorParam != "" {
+		si.idpError = idpErrorCode(errorParam)
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInIDPRefused)
 		s.reportCallbackRefusal(w, r, errorParam, state)
 		return
 	}
 
 	if state == "" || code == "" {
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInIncomplete)
 		s.signInFailed(w, http.StatusBadRequest,
 			"This sign-in link is incomplete.",
 			"Start again from the page you were trying to reach.")
@@ -402,6 +408,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	entry, ok := s.oauth2StateStore.Take(state)
 	if !ok {
 		s.logger.Error(logging.DestinationHTTP, "Invalid or expired OAuth2 state", "state", state)
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInInvalidState)
 		s.signInFailed(w, http.StatusBadRequest,
 			"This sign-in has expired or was already used.",
 			"Start again from the page you were trying to reach.")
@@ -414,6 +421,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn(logging.DestinationHTTP,
 			"Refusing OAuth2 callback from a browser that did not start the login",
 			"state", state, "bound", entry.BrowserBinding != "")
+		s.auditSignIn(r, si, "", audit.OutcomeDenied, signInOtherBrowser)
 		s.signInFailed(w, http.StatusBadRequest,
 			"This sign-in was not started in this browser.",
 			"Start again in the browser you want to sign in with.")
@@ -423,6 +431,11 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 
 	// Check if this is a browser-initiated flow (no authorize request)
 	isBrowserFlow := (ar == nil)
+	si.flow = signInBrowser
+	if !isBrowserFlow {
+		si.flow = signInAuthorize
+		si.clientID = ar.GetClient().GetID()
+	}
 
 	if !isBrowserFlow {
 		s.logger.Info(logging.DestinationHTTP, "Processing OAuth2 callback", "state", state, "client_id", ar.GetClient().GetID())
@@ -438,6 +451,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	token, err := s.oauth2Config.Exchange(ctx, code)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to exchange code for token", "error", err)
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInCodeExchange)
 		s.signInFailed(w, http.StatusUnauthorized,
 			"Could not complete the sign-in with the identity provider.", "")
 		return
@@ -448,16 +462,20 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	userInfo, err := s.fetchUserInfo(ctx, token.AccessToken)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to fetch user info", "error", err)
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInUserInfo)
 		s.signInFailed(w, http.StatusUnauthorized,
 			"Could not read your account from the identity provider.", "")
 		return
 	}
+
+	si.issuer, si.idpSubject = s.ssoIssuer(userInfo.Claims), boundAuditText(userInfo.Subject)
 
 	// Apply the admin's login policy before anything is derived from the
 	// claims the IDP supplied.
 	if err := s.evaluateLoginRequirements(userInfo.Claims); err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "Login refused by OAuth2 requirements",
 			"requirements", s.oauth2RequirementsText, "claims_returned", claimNames(userInfo.Claims))
+		s.auditSignIn(r, si, "", audit.OutcomeDenied, signInRequirements)
 		s.signInFailed(w, http.StatusForbidden, "This account may not sign in here.", err.Error())
 		return
 	}
@@ -469,6 +487,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		// operator cannot tell which from the log.
 		s.logger.Error(logging.DestinationHTTP, "User info missing subject claim",
 			"claim", s.oauth2UsernameClaim, "claims_returned", claimNames(userInfo.Claims))
+		s.auditSignIn(r, si, "", audit.OutcomeFailure, signInNoSubject)
 		s.signInFailed(w, http.StatusUnauthorized,
 			"The identity provider did not say who you are.",
 			fmt.Sprintf("It returned no %q claim.", s.oauth2UsernameClaim))
@@ -496,6 +515,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	li := loginIdentity{
 		subject: subject, groups: userGroups, placementID: placementID, placementName: placementName,
 		browser: isBrowserFlow, originalURL: originalURL,
+		issuer: si.issuer, clientID: si.clientID,
 	}
 	// Kept only with a placement identity: it goes on an access request.
 	if placementID != "" {
@@ -535,9 +555,10 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 			"error", accessErr)
 
 		if placementOnly {
-			s.startPlacementOnlySession(w, li, userInfo.Subject, accessErr)
+			s.startPlacementOnlySession(w, r, li, userInfo.Subject, accessErr)
 			return
 		}
+		s.auditSignIn(r, li.signIn(), subject, audit.OutcomeDenied, signInGroupPolicy)
 		// A browser gets a page. This used to return the API's JSON error
 		// body, which is unreadable in a tab and gives somebody who has
 		// just logged in successfully nothing to act on.
@@ -555,7 +576,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 
 	// For browser flow, create session and redirect back to original URL
 	if isBrowserFlow && mapped.placement != nil {
-		s.startPlacementdSession(w, li, mapped, userInfo.Subject)
+		s.startPlacementdSession(w, r, li, mapped, userInfo.Subject)
 		return
 	}
 	if isBrowserFlow {
@@ -564,10 +585,14 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.logger.Error(logging.DestinationHTTP, "Failed to create HTTP session",
 				"error", err, "subject", subject)
+			s.auditSignIn(r, li.signIn(), subject, audit.OutcomeFailure, signInSessionFailed)
 			s.writeError(w, http.StatusInternalServerError, "Failed to create session")
 			return
 		}
 		s.setSessionCookie(w, sessionID, sessionData.ExpiresAt)
+		signedIn := li.signIn()
+		signedIn.session = signInSessionFull
+		s.auditSignIn(r, signedIn, subject, audit.OutcomeSuccess, "")
 		s.logger.Info(logging.DestinationHTTP, "Created HTTP session cookie for browser flow",
 			"subject", subject, "session_key", sessionLogID(sessionID),
 			"expires_at", sessionData.ExpiresAt)
@@ -615,6 +640,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to generate consent state",
 			"error", err, "subject", subject)
+		s.auditSignIn(r, li.signIn(), subject, audit.OutcomeFailure, signInSessionFailed)
 		s.oauth2Provider.GetProvider().WriteAuthorizeError(ctx, w, ar,
 			fosite.ErrServerError.WithDescription("Failed to continue authorization"))
 		return
@@ -625,6 +651,8 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.oauth2StateStore.StoreForConsent(consentState, ar, subject, userGroups, placementIdentity)
 	s.oauth2StateStore.Remove(state)
+	// Signed in; the client's access is app.consent's to record.
+	s.auditSignIn(r, li.signIn(), subject, audit.OutcomeSuccess, "")
 
 	s.logger.Info(logging.DestinationHTTP, "Authenticated via SSO, redirecting to consent",
 		"subject", subject,
@@ -771,7 +799,7 @@ func (s *Handler) renderAccessDeniedPage(w http.ResponseWriter, required *princi
 // full one: the mapping error, or the group policy that refused it. It is
 // logged because the two are indistinguishable from the outside -- both
 // land the person on /placement -- and they are not the same problem.
-func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, li loginIdentity, oidcSubject string, reason error) {
+func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, r *http.Request, li loginIdentity, oidcSubject string, reason error) {
 	sessionID, sessionData, err := s.sessionStore.CreateSession(SessionData{
 		Groups:            li.groups,
 		PlacementIdentity: li.placementID,
@@ -783,10 +811,14 @@ func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, li loginIdent
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to create a placement-only session",
 			"error", err, "oidc_subject", oidcSubject)
+		s.auditSignIn(r, li.signIn(), "", audit.OutcomeFailure, signInSessionFailed)
 		s.writeError(w, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
 	s.setSessionCookie(w, sessionID, sessionData.ExpiresAt)
+	signedIn := li.signIn()
+	signedIn.session = signInSessionPlacement
+	s.auditSignIn(r, signedIn, "", audit.OutcomeSuccess, "")
 	s.logger.Info(logging.DestinationHTTP, "Created a placement-only session, which reaches only placement",
 		"oidc_subject", oidcSubject, "identity", li.placementID,
 		"reason", describeUnmapped(reason), "session_key", sessionLogID(sessionID))
@@ -820,9 +852,12 @@ var errNoPlacementAccount = errors.New("the placement service maps this sign-in 
 type loginIdentity struct {
 	subject, placementID, placementName, originalURL string
 	// email is the provider's, kept when there is a placement identity.
-	email   string
-	groups  []string
-	browser bool
+	email string
+	// issuer names the provider and clientID the OAuth2 client a
+	// non-browser sign-in authorizes, for the audit event.
+	issuer, clientID string
+	groups           []string
+	browser          bool
 }
 
 // loginMapping is HTTP_API_IDENTITY_MAP's answer for a sign-in.
@@ -1023,11 +1058,12 @@ func (s *Handler) resolveLoginIdentity(w http.ResponseWriter, r *http.Request, l
 	m := s.mapLoginIdentity(ctx, li, hint)
 	switch {
 	case m.placementOnly:
-		s.startPlacementOnlySession(w, li, li.subject, m.unmapped)
+		s.startPlacementOnlySession(w, r, li, li.subject, m.unmapped)
 		return m, true
 	case m.refused != nil:
 		s.logger.Warn(logging.DestinationHTTP, "Refusing a login that maps to no account",
 			"oidc_subject", li.subject, "identity", li.placementID, "error", m.refused)
+		s.auditSignIn(r, li.signIn(), "", audit.OutcomeDenied, signInUnmapped)
 		// A browser is on the other end of the SSO callback, so this
 		// renders like the group-policy refusal next to it rather than
 		// handing the person a JSON object to read.
@@ -1040,6 +1076,7 @@ func (s *Handler) resolveLoginIdentity(w http.ResponseWriter, r *http.Request, l
 	}
 	if err := s.commitLoginMapping(ctx, w, li, m); err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to record a placementd account", "error", err, "account", m.subject)
+		s.auditSignIn(r, li.signIn(), m.subject, audit.OutcomeFailure, signInMappingFailed)
 		s.writeError(w, http.StatusInternalServerError, "Failed to complete sign-in")
 		return m, true
 	}

@@ -1013,14 +1013,27 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 	return filtered
 }
 
-// handleCallTool executes a tool call.
+// handleCallTool executes a tool call and records it in the audit
+// journal (app.mcp.tool_call). Both transports call it.
+func (s *Server) handleCallTool(ctx context.Context, params json.RawMessage) (interface{}, error) {
+	if s.auditRec.Load() == nil {
+		return s.callTool(ctx, params)
+	}
+	a := &toolAudit{}
+	started := time.Now()
+	result, err := s.callTool(context.WithValue(ctx, toolAuditKey{}, a), params)
+	s.auditToolCall(ctx, params, a, started, result, err)
+	return result, err
+}
+
+// callTool executes a tool call.
 //
 // The flat per-tool switch below is intentional: a `grep "case \""`
 // finds any tool's entry point. Refactoring to a handler map would
 // hide the call graph and isn't worth the cyclomatic-score saving.
 //
 //nolint:gocyclo // dispatch table by design; each new tool adds one branch
-func (s *Server) handleCallTool(ctx context.Context, params json.RawMessage) (interface{}, error) {
+func (s *Server) callTool(ctx context.Context, params json.RawMessage) (interface{}, error) {
 	var request struct {
 		Name      string                 `json:"name"`
 		Arguments map[string]interface{} `json:"arguments"`
