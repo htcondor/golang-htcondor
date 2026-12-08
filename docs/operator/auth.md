@@ -1176,7 +1176,11 @@ package documentation.
 
 The journal is `$(LOG)/HttpApiAuditLog` unless `<SUBSYS>_AUDIT_LOG` names
 another file for this daemon's subsystem; defined but empty, it is off. Log
-verbosity does not affect it. A record never holds a token, an API key's
+verbosity does not affect it. Rotated files are compressed with zstd
+(`HttpApiAuditLog.<N>.zst`, readable with `zstdcat`); `AUDIT_LOG_COMPRESS =
+gzip` writes `.gz` files instead (readable with `zcat`), and a false value
+leaves them uncompressed. `htcondor-audit cat` and `htcondor-audit verify`
+read every form. A record never holds a token, an API key's
 secret, a cookie, a password, a user code or the text of a command run in a
 job: an exec is recorded by the command's SHA-256 and length.
 

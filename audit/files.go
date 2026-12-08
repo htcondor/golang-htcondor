@@ -6,8 +6,10 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,14 +17,111 @@ import (
 	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/htcondor/golang-htcondor/config"
 )
 
-// rotatedFile is one rotated journal file, Path.<N>, compressed or not. When
-// both forms exist the gzip is complete (it is renamed into place only after
-// it is synced), and the plain file is about to be removed.
+// Compression is how rotated journal files are compressed. The zero value
+// is CompressZstd.
+type Compression uint8
+
+const (
+	// CompressZstd writes rotated files as <name>.<N>.zst.
+	CompressZstd Compression = iota
+	// CompressGzip writes rotated files as <name>.<N>.gz.
+	CompressGzip
+	// CompressNone leaves rotated files uncompressed.
+	CompressNone
+)
+
+// String returns the AUDIT_LOG_COMPRESS spelling of c.
+func (c Compression) String() string {
+	switch c {
+	case CompressZstd:
+		return "zstd"
+	case CompressGzip:
+		return "gzip"
+	case CompressNone:
+		return "none"
+	}
+	return fmt.Sprintf("Compression(%d)", uint8(c))
+}
+
+// suffix is the file name suffix c gives a rotated file.
+func (c Compression) suffix() string {
+	switch c {
+	case CompressZstd:
+		return zstdSuffix
+	case CompressGzip:
+		return gzipSuffix
+	}
+	return ""
+}
+
+// ParseCompression parses an AUDIT_LOG_COMPRESS value: zstd, gzip, none,
+// or a boolean, where true means zstd and false means none.
+func ParseCompression(s string) (Compression, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "zstd":
+		return CompressZstd, nil
+	case "gzip":
+		return CompressGzip, nil
+	case "none":
+		return CompressNone, nil
+	}
+	b, ok := config.StringIsBooleanParam(s)
+	if !ok {
+		return 0, fmt.Errorf("%q is not zstd, gzip, none or a boolean", s)
+	}
+	if b {
+		return CompressZstd, nil
+	}
+	return CompressNone, nil
+}
+
+const (
+	zstdSuffix = ".zst"
+	gzipSuffix = ".gz"
+)
+
+// compressedSuffixes are the suffixes of a compressed rotated file, in the
+// order a reader looks for them. Every reader reads every form, whatever
+// the journal writes now: a site that changes AUDIT_LOG_COMPRESS keeps
+// files of the old form.
+var compressedSuffixes = []string{zstdSuffix, gzipSuffix}
+
+// Bounds on what decoding a zstd file may allocate. A frame's window is the
+// memory its decoder needs; one that declares a larger window is refused
+// rather than allocated. The journal writes 8 MiB windows, as does the
+// zstd command at every level below --ultra.
+const zstdMaxWindow = 16 << 20
+
+// zstdEncoderOptions compress rotated files in the background, one
+// goroutine each, in bounded memory: daemons run many journals on shared
+// hosts.
+var zstdEncoderOptions = []zstd.EOption{
+	zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
+	zstd.WithEncoderConcurrency(1),
+	zstd.WithWindowSize(8 << 20),
+	zstd.WithLowerEncoderMem(true),
+}
+
+var zstdDecoderOptions = []zstd.DOption{
+	zstd.WithDecoderConcurrency(1),
+	zstd.WithDecoderLowmem(true),
+	zstd.WithDecoderMaxWindow(zstdMaxWindow),
+	zstd.WithDecoderMaxMemory(zstdMaxWindow),
+}
+
+// rotatedFile is one rotated journal file, Path.<N>, compressed or not.
+// When the plain file and a compressed one both exist, the compressed one
+// is complete (it is renamed into place only after it is synced), and the
+// plain file is about to be removed.
 type rotatedFile struct {
 	n     int64
 	plain string // path, or "" when absent
+	zst   string // path, or "" when absent
 	gz    string // path, or "" when absent
 }
 
@@ -30,24 +129,48 @@ func (rf rotatedFile) path() string {
 	if rf.plain != "" {
 		return rf.plain
 	}
+	return rf.compressed()
+}
+
+// compressed returns a compressed form of the file, or "".
+func (rf rotatedFile) compressed() string {
+	if rf.zst != "" {
+		return rf.zst
+	}
 	return rf.gz
 }
 
-// parseRotatedName reports whether name is <base>.<N> or <base>.<N>.gz.
-func parseRotatedName(base, name string) (n int64, gz bool, ok bool) {
+// parseRotatedName reports whether name is <base>.<N>, <base>.<N>.zst or
+// <base>.<N>.gz. suffix is the compressed suffix, or "".
+func parseRotatedName(base, name string) (n int64, suffix string, ok bool) {
 	rest, found := strings.CutPrefix(name, base+".")
 	if !found {
-		return 0, false, false
+		return 0, "", false
 	}
-	rest, gz = strings.CutSuffix(rest, ".gz")
+	for _, sfx := range compressedSuffixes {
+		if r, cut := strings.CutSuffix(rest, sfx); cut {
+			rest, suffix = r, sfx
+			break
+		}
+	}
 	if rest == "" || strings.TrimLeft(rest, "0123456789") != "" {
-		return 0, false, false
+		return 0, "", false
 	}
 	n, err := strconv.ParseInt(rest, 10, 64)
 	if err != nil || n <= 0 {
-		return 0, false, false
+		return 0, "", false
 	}
-	return n, gz, true
+	return n, suffix, true
+}
+
+// compressedSuffix returns path's compressed suffix, or "".
+func compressedSuffix(path string) string {
+	for _, sfx := range compressedSuffixes {
+		if strings.HasSuffix(path, sfx) {
+			return sfx
+		}
+	}
+	return ""
 }
 
 // listRotated returns the rotated files beside active, oldest first.
@@ -65,7 +188,7 @@ func listRotated(active string) ([]rotatedFile, error) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		n, gz, ok := parseRotatedName(base, e.Name())
+		n, sfx, ok := parseRotatedName(base, e.Name())
 		if !ok {
 			continue
 		}
@@ -75,9 +198,12 @@ func listRotated(active string) ([]rotatedFile, error) {
 			byN[n] = rf
 		}
 		p := filepath.Join(dir, e.Name())
-		if gz {
+		switch sfx {
+		case zstdSuffix:
+			rf.zst = p
+		case gzipSuffix:
 			rf.gz = p
-		} else {
+		default:
 			rf.plain = p
 		}
 	}
@@ -89,21 +215,64 @@ func listRotated(active string) ([]rotatedFile, error) {
 	return out, nil
 }
 
-// openRead opens a journal file for reading, decompressing a .gz file.
+// findRotated returns rotated file n of the journal whose active file is
+// active, uncompressed or compressed. It looks the names up rather than
+// listing the directory: the writer renames a compressed file into place
+// before removing the plain one, so one of them is always there, where a
+// listing taken meanwhile can miss both.
+func findRotated(active string, n int64) (string, bool) {
+	p := fmt.Sprintf("%s.%d", active, n)
+	if _, err := os.Lstat(p); err == nil {
+		return p, true
+	}
+	for _, sfx := range compressedSuffixes {
+		if _, err := os.Lstat(p + sfx); err == nil {
+			return p + sfx, true
+		}
+	}
+	return "", false
+}
+
+// openRead opens a journal file for reading, decompressing a .zst or .gz
+// file.
 func openRead(path string) (io.ReadCloser, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0) //nolint:gosec // G304: a journal file the caller named
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasSuffix(path, ".gz") {
-		return f, nil
+	switch compressedSuffix(path) {
+	case zstdSuffix:
+		zr, err := zstd.NewReader(f, zstdDecoderOptions...)
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		return &zstdFile{Decoder: zr, f: f}, nil
+	case gzipSuffix:
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		return &gzipFile{Reader: gz, f: f}, nil
 	}
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
+	return f, nil
+}
+
+// openReadMoved opens a journal file, or, when a rotated file named
+// uncompressed is gone, the compressed file it became since it was named.
+// It returns the path it opened.
+func openReadMoved(path string) (io.ReadCloser, string, error) {
+	rc, err := openRead(path)
+	if !errors.Is(err, fs.ErrNotExist) || compressedSuffix(path) != "" {
+		return rc, path, err
 	}
-	return &gzipFile{Reader: gz, f: f}, nil
+	for _, sfx := range compressedSuffixes {
+		if crc, cerr := openRead(path + sfx); cerr == nil {
+			return crc, path + sfx, nil
+		}
+	}
+	return nil, path, err
 }
 
 type gzipFile struct {
@@ -113,6 +282,27 @@ type gzipFile struct {
 
 func (g *gzipFile) Close() error {
 	return errors.Join(g.Reader.Close(), g.f.Close())
+}
+
+type zstdFile struct {
+	*zstd.Decoder
+	f *os.File
+}
+
+func (z *zstdFile) Close() error {
+	z.Decoder.Close()
+	return z.f.Close()
+}
+
+// newCompressor returns a writer that compresses to w as c says.
+func newCompressor(c Compression, w io.Writer) (io.WriteCloser, error) {
+	switch c {
+	case CompressZstd:
+		return zstd.NewWriter(w, zstdEncoderOptions...)
+	case CompressGzip:
+		return gzip.NewWriter(w), nil
+	}
+	return nil, fmt.Errorf("audit: no compressor for %v", c)
 }
 
 // forEachLine calls fn with each line of r, newline included. complete is

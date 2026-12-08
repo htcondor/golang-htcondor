@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"strings"
 
 	"github.com/PelicanPlatform/classad/classad"
 )
@@ -111,12 +109,9 @@ func (r *Reader) Follow(wait func(ctx context.Context, afterSeq int64) error) {
 }
 
 // firstRecord returns the Seq and StreamId of the first record in the file
-// at path, or of path.gz if path has since been compressed.
+// at path, or of path.zst or path.gz if path has since been compressed.
 func firstRecord(path string) (seq int64, stream string, ok bool) {
-	rc, err := openRead(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		rc, err = openRead(path + ".gz")
-	}
+	rc, _, err := openReadMoved(path)
 	if err != nil {
 		return 0, "", false
 	}
@@ -322,18 +317,10 @@ func (r *Reader) resumeFrom() int64 {
 	return r.lastRot + 1
 }
 
-// rotatedPath returns rotated file n, uncompressed or compressed. It looks
-// the names up rather than listing the directory: the writer renames a
-// file's gzip into place before removing the file, so one of the two is
-// always there, where a listing taken meanwhile can miss both.
+// rotatedPath returns rotated file n, uncompressed or compressed (see
+// findRotated).
 func (r *Reader) rotatedPath(n int64) (string, bool) {
-	p := fmt.Sprintf("%s.%d", r.active, n)
-	for _, c := range []string{p, p + ".gz"} {
-		if _, err := os.Lstat(c); err == nil {
-			return c, true
-		}
-	}
-	return "", false
+	return findRotated(r.active, n)
 }
 
 // requeue sets the files to read next: rotated files from number from on,
@@ -369,11 +356,13 @@ func (r *Reader) openNext() error {
 		if r.beforeOpen != nil {
 			r.beforeOpen(p)
 		}
-		rc, err := openRead(p)
-		if errors.Is(err, fs.ErrNotExist) && p != r.active && !strings.HasSuffix(p, ".gz") {
-			// Compressed since it was listed.
-			p += ".gz"
+		var rc io.ReadCloser
+		var err error
+		if p == r.active {
 			rc, err = openRead(p)
+		} else {
+			// Perhaps compressed since it was listed.
+			rc, p, err = openReadMoved(p)
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

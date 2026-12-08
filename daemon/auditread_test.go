@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -136,6 +137,42 @@ func TestAuditReadAll(t *testing.T) {
 	seqs := checkLines(t, res.lines)
 	if seqs[0] != 1 || seqs[len(seqs)-1] < h.HeadSeq {
 		t.Errorf("read Seq %d-%d, head %d", seqs[0], seqs[len(seqs)-1], h.HeadSeq)
+	}
+}
+
+// The daemon reads a journal whose rotated files are gzip, from before a
+// change of AUDIT_LOG_COMPRESS, and zstd, its default, in one stream.
+func TestAuditReadMixedCompression(t *testing.T) {
+	logDir := t.TempDir()
+	j, err := audit.Open(audit.Options{
+		Path: filepath.Join(logDir, "TestdAuditLog"), MaxSize: 2000, MaxNum: 100,
+		Compression: audit.CompressGzip, SessionKey: []byte("k"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; j.Stats().RotationSeq < 3; i++ {
+		j.Record(context.Background(), cedaraudit.Event{Type: cedaraudit.SessionCreated, Outcome: cedaraudit.Success, Peer: fmt.Sprintf("192.0.2.%d:9618", i%250)})
+		if err := j.Flush(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	as := startAuditReadServer(t, map[string]string{"LOG": logDir, "MAX_TESTD_AUDIT_LOG": "2000", "MAX_NUM_TESTD_AUDIT_LOG": "100"})
+	as.rotateTo(as.d.Audit().Stats().RotationSeq + 3)
+	res, err := as.read(auditReader, audit.ReadRequest{FromSeq: 1, MaxRecords: audit.MaxReadMaxRecords})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seqs := checkLines(t, res.lines)
+	if seqs[0] != 1 || seqs[len(seqs)-1] < res.header.HeadSeq {
+		t.Errorf("read Seq %d-%d, head %d", seqs[0], seqs[len(seqs)-1], res.header.HeadSeq)
+	}
+	gz, _ := filepath.Glob(filepath.Join(logDir, "TestdAuditLog.*.gz"))
+	if len(gz) < 3 {
+		t.Errorf("gzip files %v", gz)
 	}
 }
 

@@ -35,9 +35,13 @@
 // own Seq) and FileHash, the SHA-256 of every byte before that line. It
 // renames the file to <name>.<RotationSeq>, opens a new active file whose
 // first record is audit.rotated with Position "start" and the same
-// RotationSeq, naming the Predecessor, and, when compression is on, gzips
-// the rotated file in the background to <name>.<RotationSeq>.gz. When more
-// than MaxNum rotated files exist, the oldest is deleted and an
+// RotationSeq, naming the Predecessor, and compresses the rotated file in
+// the background, as Options.Compression says: to <name>.<RotationSeq>.zst
+// with zstd (the default; read it with zstdcat), or to
+// <name>.<RotationSeq>.gz with gzip (read it with zcat). The compressed
+// file is synced and renamed into place before the plain file is removed.
+// Reader, Verify and AUDIT_READ read plain, zstd and gzip files in any mix.
+// When more than MaxNum rotated files exist, the oldest is deleted and an
 // audit.expired record names it and its Seq range. These are ordinary
 // chained records. A RotationSeq is never used twice: if the rename fails,
 // the file stays active and the next rotation takes the next number.

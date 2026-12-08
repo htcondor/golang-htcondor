@@ -68,19 +68,25 @@ func breakKinds(rep *Report) map[string]int {
 }
 
 // The chain runs across several rotations and compressed files, and the
-// reader returns every record in order.
-func TestChainAcrossRotationsAndGzip(t *testing.T) {
+// reader returns every record in order, with each compression.
+func TestChainAcrossRotationsCompressed(t *testing.T) {
+	for _, c := range []Compression{CompressZstd, CompressGzip} {
+		t.Run(c.String(), func(t *testing.T) { testChainAcrossRotations(t, c) })
+	}
+}
+
+func testChainAcrossRotations(t *testing.T, c Compression) {
 	opts := testOptions(t)
 	opts.MaxSize = 800
 	opts.MaxNum = 100
-	opts.Compress = true
+	opts.Compression = c
 	rotatingJournal(t, opts, 40)
 
 	files := journalFiles(t, opts.Path)
 	var gz, plain int
 	for _, f := range files {
 		switch {
-		case strings.HasSuffix(f, ".gz"):
+		case strings.HasSuffix(f, c.suffix()):
 			gz++
 		case f != opts.Path:
 			plain++
@@ -94,7 +100,7 @@ func TestChainAcrossRotationsAndGzip(t *testing.T) {
 		}
 	}
 	if gz < 3 || plain != 0 {
-		t.Fatalf("got %d compressed and %d uncompressed rotated files, want >= 3 and 0: %v", gz, plain, files)
+		t.Fatalf("got %d %s and %d other rotated files, want >= 3 and 0: %v", gz, c.suffix(), plain, files)
 	}
 
 	lines := readLines(t, opts.Path, 0)
@@ -622,9 +628,16 @@ func TestOutsideChanges(t *testing.T) {
 }
 
 func TestExpiry(t *testing.T) {
+	for _, c := range []Compression{CompressNone, CompressZstd, CompressGzip} {
+		t.Run(c.String(), func(t *testing.T) { testExpiry(t, c) })
+	}
+}
+
+func testExpiry(t *testing.T, c Compression) {
 	opts := testOptions(t)
 	opts.MaxSize = 800
 	opts.MaxNum = 2
+	opts.Compression = c
 	rotatingJournal(t, opts, 30)
 
 	rotated, err := listRotated(opts.Path)
@@ -632,7 +645,12 @@ func TestExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(rotated) != 2 {
-		t.Fatalf("%d rotated files kept, want 2", len(rotated))
+		t.Fatalf("%d rotated files kept, want 2: %v", len(rotated), journalFiles(t, opts.Path))
+	}
+	for _, rf := range rotated {
+		if !strings.HasSuffix(rf.path(), fmt.Sprintf(".%d%s", rf.n, c.suffix())) {
+			t.Errorf("rotated file %s, want it written with %v", rf.path(), c)
+		}
 	}
 	newest := rotated[1].n
 	if rotated[0].n != newest-1 || newest < 4 {
@@ -665,7 +683,7 @@ func TestExpiry(t *testing.T) {
 		if got, _ := adInt(ad, AttrRotationSeq); got != n {
 			t.Errorf("expiry record %d is for rotation %d, want %d", i, got, n)
 		}
-		if want := fmt.Sprintf("%s.%d", filepath.Base(opts.Path), n); adString(ad, AttrFile) != want {
+		if want := fmt.Sprintf("%s.%d%s", filepath.Base(opts.Path), n, c.suffix()); adString(ad, AttrFile) != want {
 			t.Errorf("File = %q, want %q", adString(ad, AttrFile), want)
 		}
 		fs, _ := adInt(ad, AttrFirstSeq)
@@ -748,16 +766,24 @@ func TestVerifyActiveNamedLikeRotated(t *testing.T) {
 	requireOK(t, Verify(files...))
 }
 
-// A rotated file listed before it was compressed is read from its .gz.
+// A rotated file listed before it was compressed is read from its .zst or
+// .gz.
 func TestVerifyReadsCompressedSinceListed(t *testing.T) {
-	opts := testOptions(t)
-	opts.MaxSize = 800
-	opts.MaxNum = 100
-	opts.Compress = true
-	rotatingJournal(t, opts, 30)
-	var listed []string
-	for _, f := range journalFiles(t, opts.Path) {
-		listed = append(listed, strings.TrimSuffix(f, ".gz"))
+	for _, c := range []Compression{CompressZstd, CompressGzip} {
+		t.Run(c.String(), func(t *testing.T) {
+			opts := testOptions(t)
+			opts.MaxSize = 800
+			opts.MaxNum = 100
+			opts.Compression = c
+			rotatingJournal(t, opts, 30)
+			var listed []string
+			for _, f := range journalFiles(t, opts.Path) {
+				listed = append(listed, strings.TrimSuffix(f, c.suffix()))
+			}
+			if len(listed) < 3 {
+				t.Fatalf("files %v", listed)
+			}
+			requireOK(t, Verify(listed...))
+		})
 	}
-	requireOK(t, Verify(listed...))
 }

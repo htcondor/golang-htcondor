@@ -79,7 +79,8 @@ func testOptions(t *testing.T) Options {
 	t.Helper()
 	return Options{
 		Path:          filepath.Join(t.TempDir(), "TestAuditLog"),
-		FlushInterval: time.Hour, // tests write with Flush
+		Compression:   CompressNone, // tests that compress say so
+		FlushInterval: time.Hour,    // tests write with Flush
 		SessionKey:    []byte("test-session-key"),
 		Host:          "host.example.org",
 		Subsys:        "TEST",

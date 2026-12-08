@@ -28,8 +28,8 @@ func TestOptionsFromConfigDefaults(t *testing.T) {
 	if opts.MaxNum != 1 {
 		t.Errorf("MaxNum = %d, want 1", opts.MaxNum)
 	}
-	if !opts.Compress {
-		t.Error("Compress off by default")
+	if opts.Compression != CompressZstd {
+		t.Errorf("Compression = %v, want zstd by default", opts.Compression)
 	}
 	if opts.FlushInterval != time.Second {
 		t.Errorf("FlushInterval = %v", opts.FlushInterval)
@@ -56,7 +56,7 @@ func TestOptionsFromConfigSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opts.Path != "/var/log/condor/Audit" || opts.MaxSize != 2<<20 || opts.MaxNum != 4 ||
-		opts.Compress || opts.FlushInterval != 250*time.Millisecond ||
+		opts.Compression != CompressNone || opts.FlushInterval != 250*time.Millisecond ||
 		fmt.Sprint(opts.CommandLevels) != "[WRITE DAEMON]" {
 		t.Errorf("options %+v", opts)
 	}
@@ -75,6 +75,39 @@ func TestOptionsFromConfigSettings(t *testing.T) {
 	cfg.Set("AUDIT_LOG_COMPRESS", "sometimes")
 	if _, err := OptionsFromConfig(cfg, "FOO"); err == nil {
 		t.Error("a non-boolean AUDIT_LOG_COMPRESS was accepted")
+	}
+}
+
+func TestOptionsFromConfigCompression(t *testing.T) {
+	cfg := config.NewEmpty()
+	cfg.Set("LOG", t.TempDir())
+	for in, want := range map[string]Compression{
+		"zstd":  CompressZstd,
+		"ZSTD":  CompressZstd,
+		"gzip":  CompressGzip,
+		"Gzip":  CompressGzip,
+		"none":  CompressNone,
+		"false": CompressNone,
+		"FALSE": CompressNone,
+		"0":     CompressNone,
+		"true":  CompressZstd, // a true value means the default
+		"1":     CompressZstd,
+		"":      CompressZstd, // unset
+	} {
+		cfg.Set("AUDIT_LOG_COMPRESS", in)
+		opts, err := OptionsFromConfig(cfg, "FOO")
+		if err != nil || opts.Compression != want {
+			t.Errorf("AUDIT_LOG_COMPRESS = %q: %v, %v; want %v", in, opts.Compression, err, want)
+		}
+	}
+	for _, bad := range []string{"lz4", "zstd9", "xz"} {
+		cfg.Set("AUDIT_LOG_COMPRESS", bad)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err == nil {
+			t.Errorf("AUDIT_LOG_COMPRESS = %q accepted as %v", bad, opts.Compression)
+		}
+	}
+	if _, err := Open(Options{Path: filepath.Join(t.TempDir(), "A"), Compression: CompressNone + 1}); err == nil {
+		t.Error("Open accepted an unknown Compression")
 	}
 }
 

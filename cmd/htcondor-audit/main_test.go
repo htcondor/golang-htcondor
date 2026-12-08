@@ -17,7 +17,14 @@ import (
 func writeJournal(t *testing.T, maxSize int64) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "CliAuditLog")
-	j, err := audit.Open(audit.Options{Path: path, MaxSize: maxSize, MaxNum: 10, Compress: true, SessionKey: []byte("k")})
+	appendJournal(t, path, maxSize, audit.CompressZstd)
+	return path
+}
+
+// appendJournal writes 20 events to the journal at path.
+func appendJournal(t *testing.T, path string, maxSize int64, c audit.Compression) {
+	t.Helper()
+	j, err := audit.Open(audit.Options{Path: path, MaxSize: maxSize, MaxNum: 100, Compression: c, SessionKey: []byte("k")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +37,6 @@ func writeJournal(t *testing.T, maxSize int64) string {
 	if err := j.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return path
 }
 
 func files(t *testing.T, path string) []string {
@@ -68,6 +74,33 @@ func TestVerifyAndCat(t *testing.T) {
 	some := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	if len(some) != len(all)-4 || !strings.Contains(some[0], "Seq = 5;") {
 		t.Errorf("cat -from 5 printed %d of %d lines, first %q", len(some), len(all), some[0])
+	}
+}
+
+// verify and cat read rotated files of every form, as a site that changed
+// AUDIT_LOG_COMPRESS has them.
+func TestVerifyAndCatMixedCompression(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "CliAuditLog")
+	for _, c := range []audit.Compression{audit.CompressGzip, audit.CompressZstd, audit.CompressNone} {
+		appendJournal(t, path, 600, c)
+	}
+	seen := map[string]int{}
+	for _, f := range files(t, path) {
+		seen[filepath.Ext(f)]++
+	}
+	if seen[".gz"] == 0 || seen[".zst"] == 0 {
+		t.Fatalf("files %v", files(t, path))
+	}
+	var out, errb bytes.Buffer
+	if code := run(append([]string{"verify"}, files(t, path)...), &out, &errb); code != 0 || !strings.Contains(out.String(), " 0 breaks") {
+		t.Fatalf("verify exit %d:\n%s%s", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := run([]string{"cat", path}, &out, &errb); code != 0 {
+		t.Fatalf("cat exit %d: %s", code, errb.String())
+	}
+	if n := strings.Count(out.String(), "session.created"); n != 60 {
+		t.Errorf("cat printed %d events, want 60", n)
 	}
 }
 
