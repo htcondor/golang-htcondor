@@ -2806,6 +2806,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	useTLS := tlsCertFile != "" && tlsKeyFile != ""
 	httpBaseURL := loadHTTPBaseURL(cfg, listenAddrFromConfig, useTLS)
 	log.Printf("HTTP base URL: %s (public: %q)", httpBaseURL, publicBaseURL(cfg))
+	registerSubmittingService(httpBaseURL)
 
 	// LLM / chat-feature config. Zero-strings = chat disabled.
 	llmAPIKeyFile, llmAPIURL, llmModel, llmAuthScheme, llmOperatorInstructions := loadLLMConfig(cfg)
@@ -3499,6 +3500,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 	// substitutes "localhost" when listenAddr is in ":port" form.
 	httpBaseURL := loadHTTPBaseURL(cfg, *listenAddr, useTLS)
 	log.Printf("HTTP base URL: %s (public: %q)", httpBaseURL, publicBaseURL(cfg))
+	registerSubmittingService(httpBaseURL)
 
 	placement.printBanner(os.Stdout, httpBaseURL)
 	demoIdentityMap, demoPasswdFile := placement.identityMap()

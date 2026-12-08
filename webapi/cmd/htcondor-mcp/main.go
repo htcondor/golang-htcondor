@@ -46,6 +46,7 @@ func runNormalMode() error {
 	if err != nil {
 		return fmt.Errorf("failed to load HTCondor configuration: %w", err)
 	}
+	registerSubmittingService(cfg)
 
 	// Get schedd configuration
 	scheddName, _ := cfg.Get("SCHEDD_NAME")
@@ -220,6 +221,7 @@ func runDemoMode() error {
 	if err != nil {
 		return fmt.Errorf("failed to load HTCondor configuration: %w", err)
 	}
+	registerSubmittingService(cfg)
 
 	// Start condor_master
 	log.Println("Starting condor_master...")

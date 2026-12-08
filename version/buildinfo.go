@@ -71,6 +71,30 @@ type Build struct {
 	Revision string `json:"revision,omitempty"`
 	Dirty    bool   `json:"dirty,omitempty"`
 	Stack    Stack  `json:"stack"`
+
+	// selfLinked reports that the library linked in is this build's own
+	// source: the main module is this repository's root, or one of its
+	// satellite modules replacing the library with the local checkout.
+	selfLinked bool
+}
+
+// Library names the version of this library linked into the running
+// binary, or "unknown".
+//
+// When the library is the build's own source, the build's identity is
+// the library's, so the revision and dirty flag are included. Otherwise
+// it is the dependency version the toolchain recorded, which for an
+// untagged commit is a pseudo-version carrying the revision. A library
+// replaced with a local directory by some other module has no version
+// the toolchain can give.
+func (b Build) Library() string {
+	if b.selfLinked {
+		return b.BuildID()
+	}
+	if b.Stack.GolangHTCondor != "" {
+		return b.Stack.GolangHTCondor
+	}
+	return "unknown"
 }
 
 // Stamped reports whether this binary carries any identity at all: a
@@ -186,11 +210,15 @@ func buildFrom(bi *debug.BuildInfo, ok bool) Build {
 		b.Stack.GolangHTCondor = bi.Main.Version
 	}
 	linkedIn := bi.Main.Path == pathGolangHTCondor
+	b.selfLinked = linkedIn
 	for _, d := range bi.Deps {
 		switch d.Path {
 		case pathGolangHTCondor:
 			linkedIn = true
 			b.Stack.GolangHTCondor = depVersion(d)
+			// A module of this repository that replaces the library with
+			// the checkout it sits in links this build's own source.
+			b.selfLinked = d.Replace != nil && strings.HasPrefix(bi.Main.Path, pathGolangHTCondor+"/")
 		case pathClassAd:
 			b.Stack.ClassAd = depVersion(d)
 		case pathCedar:

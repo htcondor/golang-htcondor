@@ -335,3 +335,70 @@ func TestUnlinkedLibraryIsNotInvented(t *testing.T) {
 		t.Errorf("Stack.GolangHTCondor = %q for a binary that does not link it", b.Stack.GolangHTCondor)
 	}
 }
+
+// TestLibraryNamesTheLinkedLibrary covers the three ways the library
+// reaches a binary. A dev build of this repository is the case that
+// matters most: it has no tag, so only the revision and dirty flag say
+// which code submitted a job.
+func TestLibraryNamesTheLinkedLibrary(t *testing.T) {
+	savedVersion, savedCommit := Version, Commit
+	defer func() { Version, Commit = savedVersion, savedCommit }()
+	Version, Commit = "dev", "unknown"
+
+	stamp := []debug.BuildSetting{
+		{Key: "vcs.revision", Value: "fab851d0c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6"},
+		{Key: "vcs.modified", Value: "true"},
+	}
+	cases := []struct {
+		name string
+		bi   *debug.BuildInfo
+		want string
+	}{{
+		name: "the root module itself",
+		bi: &debug.BuildInfo{
+			Main:     debug.Module{Path: "github.com/htcondor/golang-htcondor", Version: devel},
+			Settings: stamp,
+		},
+		want: "fab851d0c1e2-dirty",
+	}, {
+		name: "a satellite module replacing the library with its checkout",
+		bi: &debug.BuildInfo{
+			Main: debug.Module{Path: "github.com/htcondor/golang-htcondor/webapi", Version: devel},
+			Deps: []*debug.Module{{
+				Path:    "github.com/htcondor/golang-htcondor",
+				Version: zeroPseudo,
+				Replace: &debug.Module{Path: "../", Version: devel},
+			}},
+			Settings: stamp,
+		},
+		want: "fab851d0c1e2-dirty",
+	}, {
+		name: "a downstream binary depending on a release",
+		bi: &debug.BuildInfo{
+			Main:     debug.Module{Path: "github.com/htcondor/htcondordb", Version: "v0.30.2"},
+			Deps:     []*debug.Module{{Path: "github.com/htcondor/golang-htcondor", Version: "v0.29.1"}},
+			Settings: stamp,
+		},
+		want: "v0.29.1",
+	}, {
+		// Its revision is the downstream repository's, not the library's.
+		name: "a downstream binary replacing the library with a local checkout",
+		bi: &debug.BuildInfo{
+			Main: debug.Module{Path: "github.com/htcondor/htcondordb", Version: devel},
+			Deps: []*debug.Module{{
+				Path:    "github.com/htcondor/golang-htcondor",
+				Version: zeroPseudo,
+				Replace: &debug.Module{Path: "../golang-htcondor", Version: devel},
+			}},
+			Settings: stamp,
+		},
+		want: "unknown",
+	}}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := buildFrom(c.bi, true).Library(); got != c.want {
+				t.Errorf("Library() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

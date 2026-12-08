@@ -656,6 +656,7 @@ func (s *Schedd) Submit(ctx context.Context, submitFileContent string) (string, 
 		return "", submissionErr
 	}
 	stampSubmitMethod(ctx, submitResult)
+	stampSubmitter(submitResult)
 
 	if factory := submitResult.Factory; factory != nil {
 		// The itemdata goes first, because the digest's queue statement
@@ -787,6 +788,7 @@ func (s *Schedd) SubmitRemote(ctx context.Context, submitFileContent string) (cl
 		return 0, nil, submissionErr
 	}
 	stampSubmitMethod(ctx, submitResult)
+	stampSubmitter(submitResult)
 
 	// Whether the submit FILE named leave_in_queue, under either spelling.
 	// The parser's default for it is a local submission's, which a spooling
