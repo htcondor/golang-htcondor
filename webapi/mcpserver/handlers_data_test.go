@@ -197,3 +197,51 @@ func TestListDataIsAllowedOnAReadOnlyToken(t *testing.T) {
 		t.Fatalf("list_data on a read-only token:\n%s", raw)
 	}
 }
+
+// fakeGrants holds one user's token for one connector.
+type fakeGrants struct {
+	actor, token string
+}
+
+func (g fakeGrants) Token(_ context.Context, actor string, id connectors.ID) (string, error) {
+	if actor != g.actor {
+		return "", dataapi.Refuse(dataapi.ErrNotConnected, "you have not connected your "+id.String()+
+			" account; connect it at https://ap.example/api/v1/connect/"+id.String())
+	}
+	return g.token, nil
+}
+
+func (g fakeGrants) Connected(_ context.Context, actor string, _ connectors.ID) bool {
+	return actor == g.actor
+}
+
+func (g fakeGrants) ConnectURL(id connectors.ID) string {
+	return "https://ap.example/api/v1/connect/" + id.String()
+}
+
+// A source tied to an account says so, and tells a caller who has not
+// connected it where to.
+func TestListDataSaysWhereToConnect(t *testing.T) {
+	s := dataServer(t)
+	sources := s.data.Sources
+	s.data.Sources = func() []connectors.DataSource {
+		out := sources()
+		out[0].Connector = "site:ospool"
+		return out
+	}
+	s.data.Grants = fakeGrants{actor: "bob@test.domain", token: "tok-bob"}
+
+	text, structured := callListData(t, s, nil)
+	if !strings.Contains(text, "connect it at https://ap.example/api/v1/connect/site:ospool") {
+		t.Errorf("the sources do not say where to connect:\n%s", text)
+	}
+	report, _ := structured.(dataSourcesReport)
+	if report.Sources[0].Connector != "site:ospool" || report.Sources[0].Connected {
+		t.Errorf("sources = %+v", report.Sources)
+	}
+
+	_, err := s.toolListData(asAlice(), map[string]interface{}{"source": "osdf"})
+	if err == nil || !strings.Contains(err.Error(), "connect it at") {
+		t.Errorf("listing without a grant: %v", err)
+	}
+}

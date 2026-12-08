@@ -64,6 +64,29 @@ func TestADataSourcesBadSettingsAreProblems(t *testing.T) {
 	}
 }
 
+func TestADataSourceNamesItsConnector(t *testing.T) {
+	src := NewConfigSource(fakeParams{
+		"HTTP_API_DATA_SOURCES":                "home",
+		"HTTP_API_DATA_SOURCE_HOME_FEDERATION": "osg-htc.org",
+		"HTTP_API_DATA_SOURCE_HOME_ROOT":       "/ospool/ap40/data/{user}",
+		"HTTP_API_DATA_SOURCE_HOME_CONNECTOR":  " site:ospool ",
+	})
+	d, ok := src.DataSource("home")
+	if !ok || d.Connector != "site:ospool" {
+		t.Fatalf("DataSource = %+v, %v; want connector site:ospool, trimmed", d, ok)
+	}
+	if problems := d.Problems(); len(problems) != 0 {
+		t.Errorf("problems = %v", problems)
+	}
+	for _, bad := range []string{"ospool", "nowhere:ospool", "site:OSPool"} {
+		d.Connector = bad
+		problems := d.Problems()
+		if len(problems) != 1 || !strings.Contains(problems[0], "HTTP_API_DATA_SOURCE_HOME_CONNECTOR") {
+			t.Errorf("connector %q: problems = %v", bad, problems)
+		}
+	}
+}
+
 func TestTwoSourcesFoldingOntoOneNameAreBothProblems(t *testing.T) {
 	src := NewConfigSource(fakeParams{
 		"HTTP_API_DATA_SOURCES":                 "lab-a, lab_a",

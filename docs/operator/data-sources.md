@@ -31,9 +31,41 @@ point's `UID_DOMAIN` has no per-user area.
 ## What is listed
 
 This server asks the federation's director where the collection lives
-and lists it at the origin, without a credential. A collection that
-needs a token is reported as not public, so only public data can be
-listed.
+and lists it at the origin. Without a connector it sends no credential,
+and a collection that needs a token is reported as not public.
+
+## Data that needs a token
+
+A source can name an `oauth2` [connector](connectors.md) for the
+federation's token issuer. Each caller's listing then carries their own
+access token from that connector, so they see what their token allows:
+
+```
+HTTP_API_CONNECTORS = site:ospool
+HTTP_API_CONNECTOR_SITE_OSPOOL_KIND              = oauth2
+HTTP_API_CONNECTOR_SITE_OSPOOL_CLIENT_ID         = <client id>
+HTTP_API_CONNECTOR_SITE_OSPOOL_CLIENT_SECRET_FILE = /etc/condor/connectors/ospool.secret
+HTTP_API_CONNECTOR_SITE_OSPOOL_AUTHORIZATION_URL = https://issuer.example.org/authorize
+HTTP_API_CONNECTOR_SITE_OSPOOL_TOKEN_URL         = https://issuer.example.org/token
+HTTP_API_CONNECTOR_SITE_OSPOOL_SCOPES            = offline_access storage.read:/
+HTTP_API_CONNECTOR_SITE_OSPOOL_GROUPS            = *
+
+HTTP_API_DATA_SOURCES = home
+HTTP_API_DATA_SOURCE_HOME_FEDERATION = osg-htc.org
+HTTP_API_DATA_SOURCE_HOME_ROOT       = /ospool/ap40/data/{user}
+HTTP_API_DATA_SOURCE_HOME_CONNECTOR  = site:ospool
+```
+
+The director names a namespace's issuer in its
+`X-Pelican-Token-Generation` header, and the issuer's
+`/.well-known/openid-configuration` has the two endpoints. Register
+the client with the callback `<server>/api/v1/connect/site:ospool/callback`.
+
+A caller who has not connected the account gets 403 naming where to
+connect it, and `GET /api/v1/data` reports `connected` and `connect`
+for each such source. The token goes only to the origin the director
+names, never to the director. A connector that is not configured, is
+turned off or is not `oauth2` makes the source answer 503.
 
 ## The API and MCP
 
@@ -42,7 +74,9 @@ listed.
 | `GET /api/v1/data` | The sources the caller can list, each with the caller's root |
 | `GET /api/v1/data/<name>/list?path=...` | One collection's entries, each with its `pelican://` URL; `path` defaults to the root |
 
-Both take a bearer token or API key as well as a browser session. An
+Both take a bearer token or API key as well as a browser session. A
+grant made in a browser serves the same account's bearer and API key
+callers. An
 entry's URL goes into `transfer_input_files` as it is, and the execute
 point fetches it with the Pelican transfer plugin.
 

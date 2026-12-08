@@ -1801,6 +1801,18 @@
           "list": {
             "type": "string",
             "description": "Where to list a collection in this source"
+          },
+          "connector": {
+            "type": "string",
+            "description": "The connector whose token you list this source with, e.g. site:ospool; absent for a source listed anonymously"
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Whether you have connected the connector"
+          },
+          "connect": {
+            "type": "string",
+            "description": "Where to connect the connector, while you have not"
           }
         }
       },
@@ -7952,7 +7964,7 @@
     "/data": {
       "get": {
         "summary": "List the data sources you can list",
-        "description": "The collections in a Pelican federation that this server lists for you, as configured by HTTP_API_DATA_SOURCES. A source whose root is per-user, such as /ospool/ap40/data/{user}, is shown with your own root. Listing is anonymous to the federation, so a source lists public data only.",
+        "description": "The collections in a Pelican federation that this server lists for you, as configured by HTTP_API_DATA_SOURCES. A source whose root is per-user, such as /ospool/ap40/data/{user}, is shown with your own root. A source with no connector is listed anonymously, so it lists public data only; one with a connector is listed with your own token from it, once you have connected it.",
         "operationId": "listDataSources",
         "responses": {
           "200": {
@@ -8048,7 +8060,7 @@
             }
           },
           "403": {
-            "description": "The collection is not public, or the source is per-user and you have no area in it",
+            "description": "The collection is not public, your connected account does not allow listing it, you have not connected the source's account, or the source is per-user and you have no area in it",
             "content": {
               "application/json": {
                 "schema": {
@@ -8079,6 +8091,16 @@
           },
           "502": {
             "description": "The federation could not be reached or answered with an error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The source's connector is not configured, is turned off, or cannot be used",
             "content": {
               "application/json": {
                 "schema": {

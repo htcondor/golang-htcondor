@@ -32,6 +32,15 @@ type testFederation struct {
 	origin func(w http.ResponseWriter, objectPath string)
 	// listings by object path, as an origin would return them.
 	listings map[string]string
+	// client trusts the federation's certificate, which its token
+	// endpoint shares.
+	client *http.Client
+	// tokenRequests counts refreshes at /token, which answers with
+	// accessToken; the origin lists /pub/private only with it.
+	tokenRequests atomic.Int32
+	accessToken   string
+	// originAuth is the Authorization the origin last saw.
+	originAuth atomic.Value
 }
 
 func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
@@ -50,15 +59,28 @@ func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
 			[2]string{"/pub/home/alice/", "collection"},
 			[2]string{"/pub/home/alice/mine.csv", ""},
 		),
-	}}
+		"/pub/private/alice": multistatusOf(
+			[2]string{"/pub/private/alice/", "collection"},
+			[2]string{"/pub/private/alice/secret.csv", ""},
+		),
+	}, accessToken: "tok-alice"}
 	var self string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/.well-known/pelican-configuration":
 			_, _ = fmt.Fprintf(w, `{"director_endpoint": %q}`, self)
+		case r.URL.Path == "/token":
+			tf.tokenRequests.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"access_token": %q, "token_type": "bearer", "expires_in": 600}`, tf.accessToken)
 		case strings.HasPrefix(r.URL.Path, "/origin/"):
 			tf.requests.Add(1)
 			objectPath := strings.TrimPrefix(r.URL.Path, "/origin")
+			tf.originAuth.Store(r.Header.Get("Authorization"))
+			if strings.HasPrefix(objectPath, "/pub/private") && r.Header.Get("Authorization") != "Bearer "+tf.accessToken {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			if tf.origin != nil {
 				tf.origin(w, objectPath)
 				return
@@ -80,6 +102,7 @@ func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
 	self = srv.URL
 	u, _ := url.Parse(srv.URL)
 	tf.host = u.Host
+	tf.client = srv.Client()
 	return tf, pelican.NewWithClient(srv.Client())
 }
 
@@ -103,6 +126,13 @@ func multistatusOf(entries ...[2]string) string {
 // federation -- osdf at /pub/data, home at /pub/home/{user}, and broken,
 // which has no federation -- authenticating callers by X-Test-User.
 func newDataServer(t *testing.T) (*Server, *testFederation) {
+	t.Helper()
+	return newDataServerWith(t, nil)
+}
+
+// newDataServerWith is newDataServer with more configuration, given the
+// test federation's host.
+func newDataServerWith(t *testing.T, extra func(host string) []string) (*Server, *testFederation) {
 	t.Helper()
 	server, err := NewServer(Config{
 		Logger:                   testLogger(t),
@@ -130,6 +160,9 @@ func newDataServer(t *testing.T) (*Server, *testFederation) {
 		"HTTP_API_DATA_SOURCE_HOME_FEDERATION = " + tf.host,
 		"HTTP_API_DATA_SOURCE_HOME_ROOT = /pub/home/{user}",
 		"HTTP_API_DATA_SOURCE_BROKEN_ROOT = /pub/data",
+	}
+	if extra != nil {
+		lines = append(lines, extra(tf.host)...)
 	}
 	cfg, err := config.NewFromReader(strings.NewReader(strings.Join(lines, "\n")))
 	if err != nil {

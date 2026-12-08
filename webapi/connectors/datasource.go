@@ -21,6 +21,9 @@ type DataSource struct {
 	// Root is the collection a listing starts at and never leaves. It
 	// may name the caller; see RootFor.
 	Root string
+	// Connector, when set, is the connector whose token the caller
+	// lists with. Empty lists anonymously.
+	Connector string
 	// shared is set when this source's name folds onto the same
 	// parameters as another's.
 	shared string
@@ -73,6 +76,12 @@ func (d DataSource) Problems() []string {
 	// A per-user root is checked as it would be for a plain name, so a
 	// template that could never come out as a path is caught here and
 	// not by the first person to list it.
+	if d.Connector != "" {
+		if _, err := ParseID(d.Connector); err != nil {
+			out = append(out, fmt.Sprintf("its connector %q is not a connector id such as site:ospool: %v (set %s)",
+				d.Connector, err, DataSourceConfigKey(d.Name, "CONNECTOR")))
+		}
+	}
 	if err := usertemplate.Check(d.Root); err != nil {
 		out = append(out, fmt.Sprintf("its root %q %s (set %s)", d.Root, err, DataSourceConfigKey(d.Name, "ROOT")))
 	} else if root, err := usertemplate.Expand(d.Root, "user"); err != nil || !pelican.CleanPath(root) {
@@ -114,6 +123,7 @@ func (c *ConfigSource) DataSources() []DataSource {
 			Name:       name,
 			Federation: strings.TrimSpace(set.Federation().Get(c.params)),
 			Root:       strings.TrimSpace(set.Root().Get(c.params)),
+			Connector:  strings.TrimSpace(set.Connector().Get(c.params)),
 			shared:     shared[name],
 		})
 	}

@@ -502,8 +502,18 @@ then configured by the `HTTP_API_DATA_SOURCE_<instance>_*` settings.
 ### `HTTP_API_DATA_SOURCE_<instance>_*`
 
 A collection in a Pelican federation that users of this server can
-list, through GET /api/v1/data/<name>/list. Listing is anonymous, so
-only public data can be listed.
+list, through GET /api/v1/data/<name>/list and the list_data MCP tool.
+Without a CONNECTOR, listing is anonymous, so only public data can be
+listed.
+
+#### `HTTP_API_DATA_SOURCE_<instance>_CONNECTOR`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+An oauth2 connector, one of `HTTP_API_CONNECTORS` such as site:ospool,
+whose token this source is listed with: each caller's own, so they see
+what their token allows. A caller who has not connected that account
+is told to. Unset lists anonymously.
 
 #### `HTTP_API_DATA_SOURCE_<instance>_FEDERATION`
 

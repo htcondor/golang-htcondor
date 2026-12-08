@@ -2571,8 +2571,9 @@ func (s ConnectorSettings) Enabled() config.BoolKnob {
 // DataSourceSettings names the DataSource settings of one instance.
 //
 // A collection in a Pelican federation that users of this server can
-// list, through GET /api/v1/data/<name>/list. Listing is anonymous, so
-// only public data can be listed.
+// list, through GET /api/v1/data/<name>/list and the list_data MCP
+// tool. Without a CONNECTOR, listing is anonymous, so only public data
+// can be listed.
 type DataSourceSettings struct{ id string }
 
 // DataSource returns the settings of one DataSource instance. The name is
@@ -2603,6 +2604,17 @@ func (s DataSourceSettings) Federation() config.StringKnob {
 func (s DataSourceSettings) Root() config.StringKnob {
 	return config.DefineString("HTTP_API_DATA_SOURCE_"+s.id+"_ROOT", "", config.Reconfig,
 		"The collection a listing starts at and cannot go above, such as /ospool/uc-shared/public. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user area can be written /ospool/ap40/data/{user}.")
+}
+
+// Connector is HTTP_API_DATA_SOURCE_<instance>_CONNECTOR.
+//
+// An oauth2 connector, one of HTTP_API_CONNECTORS such as site:ospool,
+// whose token this source is listed with: each caller's own, so they
+// see what their token allows. A caller who has not connected that
+// account is told to. Unset lists anonymously.
+func (s DataSourceSettings) Connector() config.StringKnob {
+	return config.DefineString("HTTP_API_DATA_SOURCE_"+s.id+"_CONNECTOR", "", config.Reconfig,
+		"An oauth2 connector, one of HTTP_API_CONNECTORS such as site:ospool, whose token this source is listed with: each caller's own, so they see what their token allows. A caller who has not connected that account is told to. Unset lists anonymously.")
 }
 
 // PickerSettings names the Picker settings of one instance.

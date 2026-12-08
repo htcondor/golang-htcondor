@@ -24,6 +24,7 @@ func (s *Handler) newDataService() *dataapi.Service {
 		ForeignAccount: func(ctx context.Context, actor string) bool {
 			return s.placementOutsideUIDDomain(ctx, actor)
 		},
+		Grants: dataGrants{s},
 	}
 }
 
@@ -48,8 +49,11 @@ func dataStatus(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, dataapi.ErrNoSource), errors.Is(err, pelican.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, dataapi.ErrNotYours), errors.Is(err, pelican.ErrNotPublic):
+	case errors.Is(err, dataapi.ErrNotYours), errors.Is(err, dataapi.ErrNotConnected),
+		errors.Is(err, pelican.ErrNotPublic), errors.Is(err, pelican.ErrDenied):
 		return http.StatusForbidden
+	case errors.Is(err, dataapi.ErrUnavailable):
+		return http.StatusServiceUnavailable
 	case errors.Is(err, dataapi.ErrBadPath):
 		return http.StatusBadRequest
 	default:

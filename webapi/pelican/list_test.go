@@ -222,6 +222,46 @@ func TestErrorsAreClassified(t *testing.T) {
 	}
 }
 
+// A token goes to the origin and to nothing else: the director only
+// says where the collection is, and has no business seeing the
+// caller's credential.
+func TestATokenGoesOnlyToTheOrigin(t *testing.T) {
+	f := newFederation(t)
+	var originAuth []string
+	f.origin = func(w http.ResponseWriter, r *http.Request) {
+		originAuth = append(originAuth, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = w.Write([]byte(listing))
+	}
+	entries, err := f.lister.ListWithToken(t.Context(), f.host, "/pub/data", "tok123")
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("ListWithToken: %v, %d entries", err, len(entries))
+	}
+	if len(originAuth) != 1 || originAuth[0] != "Bearer tok123" {
+		t.Errorf("the origin saw Authorization %q", originAuth)
+	}
+	// seen is the director's request, then the origin's.
+	if len(f.seen) != 2 {
+		t.Fatalf("%d requests, want the director's and the origin's", len(f.seen))
+	}
+	if got := f.seen[0].Header.Get("Authorization"); got != "" {
+		t.Errorf("the director saw Authorization %q", got)
+	}
+}
+
+// With a token, a refusal is the token's scope, not the collection
+// being private.
+func TestARefusedTokenIsDenied(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized} {
+		f := newFederation(t)
+		f.origin = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+		_, err := f.lister.ListWithToken(t.Context(), f.host, "/pub/data", "tok123")
+		if !errors.Is(err, ErrDenied) {
+			t.Errorf("origin %d: err = %v, want ErrDenied", status, err)
+		}
+	}
+}
+
 func TestOtherFailuresAreErrors(t *testing.T) {
 	cases := []struct {
 		name     string

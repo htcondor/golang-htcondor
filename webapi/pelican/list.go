@@ -55,6 +55,8 @@ var (
 	ErrNotFound = errors.New("no such collection")
 	// ErrNotPublic is a collection that cannot be read without a token.
 	ErrNotPublic = errors.New("this collection is not public")
+	// ErrDenied is a collection the token given does not allow reading.
+	ErrDenied = errors.New("the token does not allow listing this collection")
 )
 
 const (
@@ -101,6 +103,14 @@ func NewWithClient(client *http.Client) *Lister {
 // The collection's own entry, which PROPFIND also returns, is not
 // included, and neither is anything the origin names outside it.
 func (l *Lister) List(ctx context.Context, federation, objectPath string) ([]Entry, error) {
+	return l.ListWithToken(ctx, federation, objectPath, "")
+}
+
+// ListWithToken is List with a bearer token, for a collection that is
+// not public. The token goes to the origin the director names, as a
+// Pelican client sends it, and never to the discovery host or the
+// director. An empty token lists anonymously.
+func (l *Lister) ListWithToken(ctx context.Context, federation, objectPath, token string) ([]Entry, error) {
 	dir, err := l.director(ctx, federation)
 	if err != nil {
 		return nil, err
@@ -109,7 +119,7 @@ func (l *Lister) List(ctx context.Context, federation, objectPath string) ([]Ent
 	if err != nil {
 		return nil, err
 	}
-	all, err := l.propfind(ctx, origin)
+	all, err := l.propfind(ctx, origin, token)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +179,7 @@ func (l *Lister) director(ctx context.Context, federation string) (*url.URL, err
 // resolve asks the director which origin holds objectPath.
 func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (*url.URL, error) {
 	target := dir.JoinPath(objectPath)
-	resp, err := l.do(ctx, target)
+	resp, err := l.do(ctx, target, "")
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the federation's director: %w", err)
 	}
@@ -191,9 +201,9 @@ func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (
 	return loc, nil
 }
 
-// propfind lists the collection at u.
-func (l *Lister) propfind(ctx context.Context, u *url.URL) ([]Entry, error) {
-	resp, err := l.do(ctx, u)
+// propfind lists the collection at u, with token when it is not empty.
+func (l *Lister) propfind(ctx context.Context, u *url.URL, token string) ([]Entry, error) {
+	resp, err := l.do(ctx, u, token)
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the origin at %s: %w", u.Host, err)
 	}
@@ -201,6 +211,9 @@ func (l *Lister) propfind(ctx context.Context, u *url.URL) ([]Entry, error) {
 	switch resp.StatusCode {
 	case http.StatusMultiStatus, http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
+		if token != "" {
+			return nil, ErrDenied
+		}
 		return nil, ErrNotPublic
 	case http.StatusNotFound:
 		return nil, ErrNotFound
@@ -217,13 +230,17 @@ func (l *Lister) propfind(ctx context.Context, u *url.URL) ([]Entry, error) {
 	return parseMultistatus(body)
 }
 
-// do sends an unauthenticated PROPFIND with Depth: 1.
-func (l *Lister) do(ctx context.Context, u *url.URL) (*http.Response, error) {
+// do sends a PROPFIND with Depth: 1, carrying token when it is not
+// empty.
+func (l *Lister) do(ctx context.Context, u *url.URL, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Depth", "1")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	return l.client.Do(req) //nolint:gosec // G704: URL from the federation's own director, public-address-only client
 }
 

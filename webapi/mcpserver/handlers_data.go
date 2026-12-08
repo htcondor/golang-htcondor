@@ -22,7 +22,8 @@ func listDataTool() Tool {
 			"With source, lists one collection: path defaults to your root and cannot go above it. " +
 			"Each entry has its size, when it changed, whether it is a collection you can list in turn, " +
 			"and its pelican:// URL, which goes into transfer_input_files as it is. " +
-			"Only public data can be listed.",
+			"A source tied to an account (connector) is listed with the user's own token from it; " +
+			"until they have connected that account, the answer says where they can connect it.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -80,7 +81,14 @@ func renderDataSources(sources []dataapi.Source) string {
 	var sb strings.Builder
 	sb.WriteString("Data sources (pass one as source):\n")
 	for _, d := range sources {
-		fmt.Fprintf(&sb, "- %s: %s in the %s federation\n", d.Name, d.Root, d.Federation)
+		fmt.Fprintf(&sb, "- %s: %s in the %s federation", d.Name, d.Root, d.Federation)
+		switch {
+		case d.Connector != "" && d.Connected:
+			fmt.Fprintf(&sb, ", listed with your %s account", d.Connector)
+		case d.Connector != "":
+			fmt.Fprintf(&sb, "; needs your %s account, which you have not connected: connect it at %s", d.Connector, d.Connect)
+		}
+		sb.WriteString("\n")
 	}
 	return sb.String()
 }
