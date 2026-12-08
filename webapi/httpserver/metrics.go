@@ -383,6 +383,7 @@ var routePatterns = []routePattern{
 	{re: regexp.MustCompile(`^/oauth2/.*$`), template: "/oauth2/*"},
 	{exact: "/mcp", template: "/mcp"},
 	{exact: "/mcp/message", template: "/mcp/message"},
+	{exact: "/mcp/server-card", template: "/mcp/server-card"},
 	{re: regexp.MustCompile(`^/idp/.*$`), template: "/idp/*"},
 	{re: regexp.MustCompile(`^/.well-known/.*$`), template: "/.well-known/*"},
 }
