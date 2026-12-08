@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -217,4 +218,27 @@ func TestAuditMCPRefusedToolCall(t *testing.T) {
 	}
 	var nilServer *Server
 	nilServer.AuditRefusedToolCall(context.Background(), params)
+}
+
+// The caller chooses argument names, so the event bounds their number and
+// length.
+func TestAuditMCPToolCallArgNamesBounded(t *testing.T) {
+	s, rec := auditMCPServer(t)
+	// All a: it sorts first, so it is among the names kept.
+	args := map[string]any{strings.Repeat("a", 10000): 1}
+	for i := range 2 * maxAuditArgNames {
+		args[fmt.Sprintf("arg%03d", i)] = i
+	}
+	s.HandleMessage(callerContext(context.Background()), auditRPC("tools/call", 1, map[string]any{
+		"name": "get_version", "arguments": args,
+	}))
+	names, _ := rec.one(t, audit.AppMCPToolCall).Details["Args"].([]string)
+	if len(names) != maxAuditArgNames {
+		t.Errorf("%d names recorded, want %d", len(names), maxAuditArgNames)
+	}
+	for _, n := range names {
+		if len(n) > maxAuditArgName {
+			t.Errorf("a %d-byte name was recorded", len(n))
+		}
+	}
 }

@@ -229,6 +229,8 @@ const (
 	maxAuditArgValue = 128
 	maxAuditArgItems = 20
 	maxAuditArgNames = 64
+	// maxAuditArgName bounds one recorded argument name.
+	maxAuditArgName = 64
 )
 
 // auditToolCall records one tools/call.
@@ -276,6 +278,12 @@ func (s *Server) auditToolCall(ctx context.Context, params json.RawMessage, a *t
 	if names := argKeys(req.Arguments); len(names) > 0 {
 		if len(names) > maxAuditArgNames {
 			names = names[:maxAuditArgNames]
+		}
+		// The client chooses the names, so their length is bounded too.
+		for i, n := range names {
+			if len(n) > maxAuditArgName {
+				names[i] = n[:maxAuditArgName]
+			}
 		}
 		e.Details["Args"] = names
 	}
