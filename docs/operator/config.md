@@ -492,6 +492,35 @@ An absolute path to condor_dagman on the ACCESS POINT. Normally
 unnecessary: set it only where the schedd refuses the READ-level
 config query that discovery uses.
 
+### `HTTP_API_DATA_SOURCES`
+
+**Comma-separated list.** Unset by default. A change is installed by `condor_reconfig`.
+
+Names the data sources this server lists on its users' behalf. Each is
+then configured by the `HTTP_API_DATA_SOURCE_<instance>_*` settings.
+
+### `HTTP_API_DATA_SOURCE_<instance>_*`
+
+A collection in a Pelican federation that users of this server can
+list, through GET /api/v1/data/<name>/list. Listing is anonymous, so
+only public data can be listed.
+
+#### `HTTP_API_DATA_SOURCE_<instance>_FEDERATION`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The discovery host of the federation, such as osg-htc.org for the
+OSDF.
+
+#### `HTTP_API_DATA_SOURCE_<instance>_ROOT`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The collection a listing starts at and cannot go above, such as
+/ospool/uc-shared/public. It may be a template: {user} expands to the
+authenticated caller and {initial} to the first letter of that name,
+so a per-user area can be written /ospool/ap40/data/{user}.
+
 ### `HTTP_API_DBMIRROR_ADDRESS`
 
 **String.** Unset by default. Changing it needs a restart.

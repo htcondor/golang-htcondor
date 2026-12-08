@@ -38,6 +38,7 @@ configured server. Each larger feature has a page of its own:
 | [Runtime and drain estimates](estimates.md) | How long a job will run; when a node would be empty |
 | [Web UI branding](branding.md) | Making the pages say who runs this access point |
 | [Connected accounts](connectors.md) | Letting users grant this access point files from their Drive, Box or OneDrive |
+| [Data sources](data-sources.md) | Letting users and agents list public data in a Pelican federation, such as the OSDF |
 | [Container builds](container-builds.md) | Building Apptainer images as jobs, and bounding what one may take |
 | [Idempotent submission](idempotency.md) | Making a retried submission safe, and what bounds that |
 | [Site submit policy](submit-policy.md) | Adding submit-file lines to every submission, and what that is equivalent to |

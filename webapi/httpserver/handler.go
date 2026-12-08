@@ -47,6 +47,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/matchanalyzer"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/pelican"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
 	"github.com/htcondor/golang-htcondor/webapi/reservation"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
@@ -534,6 +535,10 @@ type Handler struct {
 	// points it at its stand-in so the policy under test is the policy
 	// that ships.
 	connectorPickerOverride *PickerOrigins
+	// pelicanLister lists collections for the data API. Built on
+	// first use; a test sets one that can reach its loopback federation.
+	pelicanLister     *pelican.Lister
+	pelicanListerOnce sync.Once
 
 	siteApps *siteapps.Library
 	// siteAppConfig is the configuration-backed policy alone. Kept
