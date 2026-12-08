@@ -38,10 +38,17 @@ const (
 	AppTokenRevoked = "app.token.revoked"
 
 	AppIdentityMapped  = "app.identity.mapped"
+	AppSessionSignIn   = "app.session.signin"
+	AppSessionSignOut  = "app.session.signout"
 	AppSessionUpgraded = "app.session.upgraded"
 	AppSessionEnded    = "app.session.ended"
 	AppRequestRefused  = "app.request.refused"
 	AppStreamEnded     = "app.stream.ended"
+
+	AppAPIRequest = "app.api.request"
+
+	AppMCPInitialize = "app.mcp.initialize"
+	AppMCPToolCall   = "app.mcp.tool_call"
 
 	AppJobExec = "app.job.exec"
 	AppJobSSH  = "app.job.ssh"

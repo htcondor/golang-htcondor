@@ -204,6 +204,9 @@ func (h *Handler) auditConsent(r *http.Request, actor, flow, outcome, reason, cl
 // repeat it at will. The claimed user is never recorded; an unverified
 // claim is not an actor.
 func (h *Handler) auditRefusal(r *http.Request, reason string, details map[string]any) {
+	// The request event leaves a refused request to this one, recorded
+	// or throttled.
+	restCallFrom(r.Context()).markRefused()
 	peer := clientIP(r, h.trustedProxies)
 	if !h.auditThrottle.allow("refused\x00"+reason+"\x00"+peer, auditRefusalEvery, time.Now()) {
 		return

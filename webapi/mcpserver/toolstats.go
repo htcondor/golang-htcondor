@@ -40,6 +40,7 @@ type ToolStatsRecorder interface {
 // recorder, having no database to persist to and no /metrics to serve
 // -- so neither step runs there.
 func (s *Server) recordToolCall(ctx context.Context, tool, outcome string, d time.Duration) {
+	noteToolOutcome(ctx, outcome)
 	if s.stats == nil || tool == "" {
 		return
 	}

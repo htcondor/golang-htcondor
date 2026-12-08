@@ -2796,6 +2796,10 @@ func (s *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if s.sessionStore != nil {
 		sessionID, err := getSessionCookie(r)
 		if err == nil && sessionID != "" {
+			if sd := s.sessionStore.Get(sessionID); sd != nil {
+				noteRESTActor(r.Context(), sd.Username)
+				s.auditSignOut(r, sd)
+			}
 			s.sessionStore.Delete(sessionID)
 			// Disarm superuser mode with the session rather than
 			// leaving the entry to time out. Deleting the session row

@@ -259,11 +259,14 @@ func (h *Handler) placementdMapLogin(ctx context.Context, identity string) *Plac
 
 // startPlacementdSession finishes a browser login mapped through the
 // placementd: a full session as the placementd account.
-func (h *Handler) startPlacementdSession(w http.ResponseWriter, li loginIdentity, m loginMapping, oidcSubject string) {
+func (h *Handler) startPlacementdSession(w http.ResponseWriter, r *http.Request, li loginIdentity, m loginMapping, oidcSubject string) {
+	signedIn := li.signIn()
+	signedIn.mapping = signInPlacementdMapping
 	sessionID, sessionData, err := h.sessionStore.CreateSession(browserSessionData(li, m))
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Failed to create a placementd session",
 			"error", err, "oidc_subject", oidcSubject)
+		h.auditSignIn(r, signedIn, m.placement.Account, audit.OutcomeFailure, signInSessionFailed)
 		h.writeError(w, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
@@ -282,6 +285,8 @@ func (h *Handler) startPlacementdSession(w http.ResponseWriter, li loginIdentity
 		"Project":     m.placement.Project,
 	}
 	h.recordApp(context.Background(), mapped)
+	signedIn.session = signInSessionFull
+	h.auditSignIn(r, signedIn, m.placement.Account, audit.OutcomeSuccess, "")
 
 	redirectURL := li.originalURL
 	if redirectURL == "" || !isSafeLocalRedirect(redirectURL) {

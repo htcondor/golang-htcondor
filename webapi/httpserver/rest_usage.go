@@ -39,6 +39,9 @@ type restCall struct {
 	mu     sync.Mutex
 	actor  string
 	client string
+	// refused is set when an app.request.refused event was recorded for
+	// this request, so the request event does not record it again.
+	refused bool
 }
 
 func (c *restCall) setActor(v string) {
@@ -71,6 +74,24 @@ func (c *restCall) read() (actor, client string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.actor, c.client
+}
+
+func (c *restCall) markRefused() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refused = true
+}
+
+func (c *restCall) wasRefused() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused
 }
 
 type restCallKey struct{}

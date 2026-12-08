@@ -143,13 +143,49 @@
 //     "connector_token" (at most once an hour per user and connector).
 //   - app.identity.mapped: a sign-in through the placementd mapping; Actor
 //     is the external identity, Target the account.
+//   - app.session.signin: an SSO sign-in's end. Actor is the local account
+//     ("" when the sign-in maps to none), Peer the client, Subject the
+//     OAuth2 client for a sign-in that authorizes one. Details: Flow
+//     ("browser", "authorize"), Issuer, IdPSubject, Session ("full",
+//     "placement_only"), PlacementIdentity, Mapping ("placementd"),
+//     IdPError. Reasons: "sso_not_configured", "idp_refused",
+//     "incomplete_callback", "invalid_state", "browser_mismatch",
+//     "code_exchange_failed", "userinfo_failed", "no_subject",
+//     "mapping_failed", "session_failed" (failure); "login_requirements"
+//     (HTTP_API_OAUTH2_REQUIREMENTS), "unmapped_identity", "group_policy"
+//     (denied). A failure before the provider named anybody is recorded
+//     at most once a minute per reason and address.
+//   - app.session.signout: a session ended by sign-out; Actor is its user.
 //   - app.session.upgraded, app.session.ended: a placement-only session
 //     replaced with a full one; a placementd session ended because its
 //     identity no longer maps to its account.
 //   - app.request.refused: a request refused before anyone was identified
-//     ("cross_site", "untrusted_user_header_source"; at most once a minute
-//     per reason and address), or routed to an access point that disables
-//     the caller ("access_point_disables_caller").
+//     ("cross_site", "untrusted_user_header_source", "unauthenticated"
+//     for a /api/v1 request answered 401 or 403, "mcp_invalid_token"; at
+//     most once a minute per reason and address), or routed to an access
+//     point that disables the caller ("access_point_disables_caller").
+//   - app.api.request: an authenticated /api/v1 request. Subject is the
+//     job id of a job route. Details: Method, Route (the route template,
+//     never the path or query), Status, DurationMs, Auth
+//     ("session_cookie", "oauth", "api_key", "htcondor_token",
+//     "user_header"), Client, ClientID (an OAuth2 client). Outcome is
+//     denied for 401 and 403 and failure for other statuses from 400. A
+//     GET or HEAD is recorded at most once a minute per actor, client,
+//     route, job, address and status; Details.Repeats counts the ones held
+//     back since the last.
+//   - app.mcp.initialize: an MCP session's initialize, on either
+//     transport. Details: ClientName, ClientVersion, ClientProtocolVersion,
+//     ProtocolVersion (negotiated), Transport ("builtin", "sdk"), Auth
+//     ("oauth", "htcondor_token"), ClientID.
+//   - app.mcp.tool_call: one MCP tools/call. Details: Tool, IsError,
+//     DurationMs, TraceID, Client, Transport, Auth, ClientID, Args (the
+//     argument names), ArgValues (values of identifier arguments only:
+//     job_id, job_ids, cluster, cluster_id, proc, proc_id, schedd,
+//     access_point, ap, watch_id, session, service). Subject is the job it
+//     names. Reasons: "tool_error", "unknown_tool", "invalid_params"
+//     (failure), "refused" (denied: disabled, read-only, outside the
+//     granted scopes, or stopped by the built-in transport's scope gate),
+//     "awaiting_person" (success: the call asked for confirmation).
 //   - app.stream.ended: a watch or stream ended because its caller may no
 //     longer read it ("privilege_lapsed").
 //   - app.job.exec: the MCP exec_in_job tool, attempted or run: Details
