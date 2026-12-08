@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The chooser itself is mocked here: this file is about what the page
+// does around it. The real one runs in the e2e suite, in a browser.
+const { openPublicChooser } = vi.hoisted(() => ({ openPublicChooser: vi.fn() }));
+vi.mock('./publicChooser', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./publicChooser')>()),
+  openPublicChooser,
+}));
+
+import {
+  chooseFiles,
+  fileReference,
+  isPublicPicker,
+  objectPathProblem,
+  partitionPicked,
+  type Picker,
+} from './picker';
+import { publicLister } from './publicChooser';
+
+const osdf: Picker = {
+  name: 'osdf',
+  provider: 'pelican',
+  connector: '',
+  service: '',
+  method: '',
+  script: '',
+  source: 'osdf',
+  list: '/api/v1/data/osdf/list',
+  root: '/ospool/uc-shared/public',
+  reference_prefix: 'pelican://osg-htc.org',
+};
+
+const drive: Picker = {
+  name: 'drive',
+  provider: 'gdrive',
+  connector: 'builtin:gdrive',
+  service: 'webapi-builtin-gdrive',
+  method: 'gdrive2',
+  script: '/picker/gdrive.js',
+};
+
+afterEach(() => {
+  openPublicChooser.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe('a public chooser', () => {
+  it('is told apart by its listing endpoint', () => {
+    expect(isPublicPicker(osdf)).toBe(true);
+    expect(isPublicPicker(drive)).toBe(false);
+  });
+
+  it('names a chosen object by its URL', () => {
+    expect(
+      fileReference(osdf, { id: '/ospool/uc-shared/public/runs/a.csv', name: 'a.csv' }),
+    ).toBe('pelican://osg-htc.org/ospool/uc-shared/public/runs/a.csv');
+  });
+
+  it('opens without asking for a connector token', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    openPublicChooser.mockImplementation((_p, cb) => {
+      cb.onOpened();
+      cb.onPicked([{ id: '/ospool/uc-shared/public/a.csv', name: 'a.csv' }]);
+    });
+    const opened = vi.fn();
+
+    await expect(chooseFiles(osdf, { onOpened: opened })).resolves.toEqual({
+      kind: 'picked',
+      files: [{ id: '/ospool/uc-shared/public/a.csv', name: 'a.csv' }],
+    });
+    expect(openPublicChooser).toHaveBeenCalledWith(osdf, expect.anything());
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports cancelling as an outcome and an error as an error', async () => {
+    openPublicChooser.mockImplementationOnce((_p, cb) => cb.onCancel());
+    await expect(chooseFiles(osdf)).resolves.toEqual({ kind: 'cancelled' });
+
+    openPublicChooser.mockImplementationOnce((_p, cb) => cb.onError('no root'));
+    await expect(chooseFiles(osdf)).rejects.toThrow('no root');
+  });
+});
+
+describe('objectPathProblem', () => {
+  it('passes ordinary paths', () => {
+    expect(objectPathProblem('/ospool/uc-shared/public/runs/a-1_b.csv')).toBeNull();
+  });
+
+  it('names the file when the file is the problem', () => {
+    expect(objectPathProblem('/pub/my data.csv')).toMatch(/^has a space/);
+  });
+
+  it('names the folder when a folder is the problem', () => {
+    expect(objectPathProblem('/pub/my data/a.csv')).toMatch(
+      /^is in the folder my data, which has a space/,
+    );
+  });
+
+  it('refuses what would change what a URL names', () => {
+    expect(objectPathProblem('/pub/a#1.csv')).toMatch(/hash sign/);
+    expect(objectPathProblem('/pub/a?.csv')).toMatch(/question mark/);
+    expect(objectPathProblem('/pub/100%/a.csv')).toMatch(/percent sign/);
+  });
+
+  it('refuses an empty path', () => {
+    expect(objectPathProblem('/')).toBe('has no name');
+  });
+});
+
+describe('partitionPicked', () => {
+  const picked = [
+    { id: '/pub/ok/a.csv', name: 'a.csv' },
+    { id: '/pub/bad dir/b.csv', name: 'b.csv' },
+  ];
+
+  it('checks the whole path for a public chooser', () => {
+    const { usable, rejected } = partitionPicked(picked, osdf);
+    expect(usable.map((f) => f.id)).toEqual(['/pub/ok/a.csv']);
+    expect(rejected.map((r) => r.file.id)).toEqual(['/pub/bad dir/b.csv']);
+  });
+
+  it('checks only the name for any other chooser', () => {
+    expect(partitionPicked(picked, drive).rejected).toEqual([]);
+    expect(partitionPicked(picked).rejected).toEqual([]);
+  });
+});
+
+describe('publicLister', () => {
+  it('lists through the data API with the path escaped', async () => {
+    const fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        source: 'osdf',
+        path: '/pub/a b&c',
+        entries: [
+          { name: 'x.csv', path: '/pub/a b&c/x.csv', url: 'pelican://osg-htc.org/pub/a%20b&c/x.csv', collection: false, size: 12, modified: '2026-12-01T00:00:00Z' },
+          { name: 'runs', path: '/pub/a b&c/runs', url: 'pelican://osg-htc.org/pub/a%20b&c/runs', collection: true, size: 0 },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const list = await publicLister(osdf)('/pub/a b&c');
+
+    expect(list).toEqual([
+      { href: '/pub/a b&c/x.csv', getcontentlength: 12, getlastmodified: '2026-12-01T00:00:00Z', resourcetype: '', iscollection: false, executable: '', status: '' },
+      { href: '/pub/a b&c/runs', getcontentlength: 0, getlastmodified: '', resourcetype: 'collection', iscollection: true, executable: '', status: '' },
+    ]);
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/data/osdf/list?path=%2Fpub%2Fa%20b%26c');
+    expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+  });
+
+  it("passes on the server's reason for a failure", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        json: async () => ({ error: 'Forbidden', message: '/pub/x is not public', code: 403 }),
+      }),
+    );
+    await expect(publicLister(osdf)('/pub/x')).rejects.toThrow('/pub/x is not public');
+  });
+});

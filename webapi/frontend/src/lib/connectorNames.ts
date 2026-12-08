@@ -22,6 +22,7 @@ export const providerNames: Record<string, string> = {
   box: 'Box',
   onedrive: 'OneDrive',
   dropbox: 'Dropbox',
+  pelican: 'Pelican',
 };
 
 /**

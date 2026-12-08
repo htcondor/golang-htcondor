@@ -34,8 +34,29 @@ export interface Picker {
    */
   api_key?: string;
   app_id?: string;
+  /**
+   * A public chooser's data source and where to list it (GET
+   * /api/v1/data/{source}/list). Set only for a public chooser, which
+   * has no connector, service, method or script: the page draws it,
+   * the server lists for it, and a chosen object is named by its path
+   * appended to reference_prefix.
+   */
+  source?: string;
+  list?: string;
+  /** The collection a public chooser opens at and stays under. */
+  root?: string;
+  reference_prefix?: string;
 }
 
+/** Whether a chooser is drawn by this page and lists public data. */
+export function isPublicPicker(p: Picker): boolean {
+  return Boolean(p.list);
+}
+
+/**
+ * A chosen file. For a public chooser the id is the object's path in
+ * the federation and the name is its last segment.
+ */
 export interface PickedFile {
   id: string;
   name: string;
@@ -134,6 +155,7 @@ export async function fetchConnectorToken(
  * accepts: if the composition changes, it changes in the fields.
  */
 export function fileReference(p: Picker, f: PickedFile): string {
+  if (isPublicPicker(p)) return `${p.reference_prefix ?? ''}${f.id}`;
   return `${p.service}+${p.method}://${f.id}/${f.name}`;
 }
 
@@ -187,15 +209,48 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+/**
+ * What stops an object path being usable in a public chooser's
+ * reference, or null.
+ *
+ * The whole path lands in transfer_input_files, so every folder on the
+ * way has to pass the same rule as the file's own name. It is also a
+ * URL, where '#', '?' and '%' would change what is fetched.
+ */
+export function objectPathProblem(path: string): string | null {
+  const segments = path.split('/').filter((s) => s !== '');
+  if (segments.length === 0) return 'has no name';
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    const last = i === segments.length - 1;
+    let problem = nameProblem(segment);
+    for (const [ch, described] of [
+      ['#', 'a hash sign'],
+      ['?', 'a question mark'],
+      ['%', 'a percent sign'],
+    ] as const) {
+      if (!problem && segment.includes(ch)) {
+        problem = `has ${described} in its name, which changes what a URL names`;
+      }
+    }
+    if (problem) return last ? problem : `is in the folder ${segment}, which ${problem}`;
+  }
+  return null;
+}
+
 /** Split what a chooser returned into what can be used and what cannot. */
-export function partitionPicked(files: PickedFile[]): {
+export function partitionPicked(
+  files: PickedFile[],
+  picker?: Picker,
+): {
   usable: PickedFile[];
   rejected: { file: PickedFile; problem: string }[];
 } {
   const usable: PickedFile[] = [];
   const rejected: { file: PickedFile; problem: string }[] = [];
+  const check = picker && isPublicPicker(picker) ? (f: PickedFile) => objectPathProblem(f.id) : (f: PickedFile) => nameProblem(f.name);
   for (const f of files) {
-    const problem = nameProblem(f.name);
+    const problem = check(f);
     if (problem) rejected.push({ file: f, problem });
     else usable.push(f);
   }
@@ -276,6 +331,18 @@ export async function chooseFiles(
   p: Picker,
   hooks?: { onOpened?: () => void },
 ): Promise<ChooseOutcome> {
+  if (isPublicPicker(p)) {
+    // Loaded only when opened: it brings its own component library.
+    const { openPublicChooser } = await import('./publicChooser');
+    return new Promise<ChooseOutcome>((resolve, reject) => {
+      openPublicChooser(p, {
+        onPicked: (files) => resolve({ kind: 'picked', files }),
+        onCancel: () => resolve({ kind: 'cancelled' }),
+        onError: (message) => reject(new Error(message)),
+        onOpened: () => hooks?.onOpened?.(),
+      });
+    });
+  }
   const token = await fetchConnectorToken(p.connector);
   if (!token.connected) {
     return {
