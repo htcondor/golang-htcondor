@@ -225,3 +225,58 @@ func TestSDKIsToldWhatTheCallerWasGranted(t *testing.T) {
 		t.Errorf("a forwarded token was told %+v, want the unscoped mark", got)
 	}
 }
+
+// A read-only token completes the handshake every client performs --
+// initialize, notifications/initialized, tools/list -- on both transports.
+// The builtin transport used to refuse notifications/initialized as a write,
+// so clients that stop on that refusal never listed any tools.
+func TestReadOnlyTokenCompletesTheHandshake(t *testing.T) {
+	t.Parallel()
+	const (
+		initialize  = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test-client","version":"1"}}}`
+		initialized = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+		ping        = `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+		toolsList   = `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`
+	)
+	for _, useSDK := range []bool{false, true} {
+		t.Run(transportName(useSDK), func(t *testing.T) {
+			s := newMCPScopeServer(t, useSDK)
+			tok := mintMCPAccessToken(t, s, []string{"mcp:read"})
+
+			var session string
+			post := func(body string) (int, string) {
+				t.Helper()
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Authorization", "Bearer "+tok)
+				if session != "" {
+					req.Header.Set("Mcp-Session-Id", session)
+				}
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, req)
+				if id := w.Result().Header.Get("Mcp-Session-Id"); id != "" {
+					session = id
+				}
+				return w.Result().StatusCode, w.Body.String()
+			}
+
+			if code, resp := post(initialize); code != http.StatusOK {
+				t.Fatalf("initialize: got %d:\n%s", code, resp)
+			}
+			if code, resp := post(initialized); code != http.StatusAccepted || strings.TrimSpace(resp) != "" {
+				t.Errorf("notifications/initialized: got %d %q, want 202 with no body", code, resp)
+			}
+			if code, resp := post(ping); code != http.StatusOK || strings.Contains(resp, "insufficient_scope") {
+				t.Errorf("ping: got %d:\n%s", code, resp)
+			}
+			code, listed := post(toolsList)
+			if code != http.StatusOK {
+				t.Fatalf("tools/list: got %d:\n%s", code, listed)
+			}
+			if !strings.Contains(listed, `"query_jobs"`) {
+				t.Errorf("tools/list is missing query_jobs:\n%s", listed)
+			}
+		})
+	}
+}
