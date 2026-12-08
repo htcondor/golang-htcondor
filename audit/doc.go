@@ -192,6 +192,14 @@
 //     carry CommandSHA256 and CommandBytes, and the exit code.
 //   - app.job.ssh: a shell opened in a job, by the web terminal or the
 //     SSH gateway (Details.Via).
+//   - app.sshgateway.lockout.start, app.sshgateway.lockout.end: the SSH
+//     gateway locking out a source that kept failing to log in, and the
+//     lockout ending. Subject is the host or network locked out, Peer the
+//     address whose failure started it, Reason "host" or "network",
+//     Outcome "enforced". Details: Failure (what started it), Strike,
+//     Until; on the end also Duration (seconds), Refused (connections
+//     refused) and Cause ("expired", "login_succeeded", or "stopped" when
+//     the server shut down).
 //   - app.placement.changeset: one PLACEMENT_EDIT batch this server sent,
 //     with its operations and the entities they touched (not field
 //     values). app.placement.access_request: an access request denied or

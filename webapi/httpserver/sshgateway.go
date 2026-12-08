@@ -398,6 +398,18 @@ func (h *Handler) startSSHGateway(ctx context.Context, issuer string) error {
 	if err := listener.Listen(ctx); err != nil {
 		return err
 	}
+	// Run reports lockouts as they expire. Stopping it waits for its
+	// last reports, so they reach the journal before shutdown closes it.
+	bansCtx, stopBans := context.WithCancel(ctx)
+	bansDone := make(chan struct{})
+	go func() {
+		defer close(bansDone)
+		bans.Run(bansCtx)
+	}()
+	h.sshGatewayStopBans = func() {
+		stopBans()
+		<-bansDone
+	}
 	go func() {
 		if err := listener.Serve(ctx); err != nil {
 			h.logger.Error(logging.DestinationHTTP, "The SSH gateway stopped", "error", err)
@@ -480,6 +492,10 @@ func (h *Handler) stopSSHGateway() {
 		h.logger.Error(logging.DestinationHTTP, "Closing the SSH gateway", "error", err)
 	}
 	h.sshGateway = nil
+	if h.sshGatewayStopBans != nil {
+		h.sshGatewayStopBans()
+		h.sshGatewayStopBans = nil
+	}
 }
 
 // sshGatewayPromptName is what the login prompt calls this service.
@@ -1018,7 +1034,39 @@ func (h *Handler) sshGatewayBanlist() (*sshgateway.Banlist, error) {
 		MaxBanTime:    cfg.MaxBanTime,
 		Trusted:       trusted,
 		Logger:        h.logger,
+		OnLockout:     h.recordSSHGatewayLockout,
 	}), nil
+}
+
+// recordSSHGatewayLockout journals a lockout starting or ending.
+func (h *Handler) recordSSHGatewayLockout(l sshgateway.Lockout) {
+	typ, at := audit.AppSSHGatewayLockoutStart, l.Start
+	if l.Ended {
+		typ, at = audit.AppSSHGatewayLockoutEnd, l.End
+	}
+	scope := "host"
+	if l.Network {
+		scope = "network"
+	}
+	e := audit.NewAppEvent(typ, "")
+	e.Time = at
+	e.Outcome = "enforced"
+	e.Reason = scope
+	e.Subject = l.Source.String()
+	if l.Addr.IsValid() {
+		e.Peer = l.Addr.String()
+	}
+	e.Details = map[string]any{
+		"Failure": l.Reason,
+		"Strike":  l.Strike,
+		"Until":   l.Until.Unix(),
+	}
+	if l.Ended {
+		e.Details["Duration"] = int64(l.End.Sub(l.Start) / time.Second)
+		e.Details["Refused"] = l.Refused
+		e.Details["Cause"] = l.Cause
+	}
+	h.recordApp(context.Background(), e)
 }
 
 // sshCertRevocations adapts the issuance record to the gateway's
