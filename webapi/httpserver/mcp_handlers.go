@@ -332,6 +332,13 @@ func (h *Handler) handleMCPMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Streamable HTTP answers a notification with 202 and no body. The
+	// server acts on none of them, so there is nothing to dispatch.
+	if isMCPNotification(&mcpRequest) {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
 	if h.mcpServer == nil {
 		h.logger.Error(logging.DestinationHTTP, "MCP server not initialized")
 		h.writeError(w, http.StatusInternalServerError, "Internal server error")
@@ -3244,12 +3251,23 @@ func (h *Handler) isMethodAllowedByScopes(token fosite.AccessRequester, mcpReque
 	return false
 }
 
+// isMCPNotification reports whether msg is a client notification: a
+// notifications/* method with no id, which takes no response.
+func isMCPNotification(msg *mcpserver.MCPMessage) bool {
+	return msg.ID == nil && strings.HasPrefix(msg.Method, "notifications/")
+}
+
 // methodRequiresWrite determines if an MCP method requires write access
 func (h *Handler) methodRequiresWrite(mcpRequest *mcpserver.MCPMessage) bool {
-	// Read-only methods
+	// Read-only methods, including the protocol's own housekeeping:
+	// every client sends notifications/initialized straight after
+	// initialize, and one refused there never reaches tools/list.
 	readOnlyMethods := map[string]bool{
 		"initialize":               true,
+		"ping":                     true,
+		"server/discover":          true,
 		"tools/list":               true,
+		"prompts/list":             true,
 		"resources/list":           true,
 		"resources/read":           true,
 		"resources/templates/list": true,
@@ -3257,6 +3275,12 @@ func (h *Handler) methodRequiresWrite(mcpRequest *mcpserver.MCPMessage) bool {
 
 	// Check if method itself is read-only
 	if readOnlyMethods[mcpRequest.Method] {
+		return false
+	}
+
+	// Client notifications (initialized, cancelled, progress,
+	// roots/list_changed) carry no request and change nothing here.
+	if isMCPNotification(mcpRequest) {
 		return false
 	}
 
