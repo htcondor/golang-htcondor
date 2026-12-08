@@ -2682,6 +2682,15 @@ func (s PickerSettings) Origin() config.StringKnob {
 		"The origin the chooser is loaded from, when it is not the provider's default.")
 }
 
+// Source is HTTP_API_PICKER_<instance>_SOURCE.
+//
+// For a pelican chooser, the data source it browses, one of
+// HTTP_API_DATA_SOURCES. Defaults to the chooser's own name.
+func (s PickerSettings) Source() config.StringKnob {
+	return config.DefineString("HTTP_API_PICKER_"+s.id+"_SOURCE", "", config.Reconfig,
+		"For a pelican chooser, the data source it browses, one of HTTP_API_DATA_SOURCES. Defaults to the chooser's own name.")
+}
+
 // SiteAppSettings names the SiteApp settings of one instance.
 //
 // A lab's own web interface, published to the people it belongs to.

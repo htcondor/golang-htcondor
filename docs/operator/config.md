@@ -1602,6 +1602,13 @@ default.
 Which shipped chooser to run. Defaults to the chooser's own name, so
 the common case needs one line.
 
+#### `HTTP_API_PICKER_<instance>_SOURCE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+For a pelican chooser, the data source it browses, one of
+`HTTP_API_DATA_SOURCES`. Defaults to the chooser's own name.
+
 ### `HTTP_API_PING_INTERVAL`
 
 **Duration.** Default `1m`. Changing it needs a restart.

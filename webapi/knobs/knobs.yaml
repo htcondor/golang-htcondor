@@ -3372,6 +3372,13 @@ families:
         doc: >
           The origin the chooser is loaded from, when it is not the
           provider's default.
+      - name: SOURCE
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          For a pelican chooser, the data source it browses, one of
+          HTTP_API_DATA_SOURCES. Defaults to the chooser's own name.
 
   - family: DataSource
     prefix: HTTP_API_DATA_SOURCE_

@@ -63,6 +63,13 @@ type PickerProvider struct {
 	// not a connector flag.
 	NeedsAPIKey bool
 
+	// Public reports a chooser over one of this server's data sources,
+	// which the page lists through the data API. It borrows no
+	// connector, ships no adapter script, needs no origins in the
+	// page's policy, and names a chosen object by its URL rather than
+	// by <service>+<method>://.
+	Public bool
+
 	// Summary is one line for the admin page.
 	Summary string
 }
@@ -89,6 +96,10 @@ var pickerProviders = map[string]PickerProvider{
 		Method:      "gdrive2",
 		NeedsAPIKey: true,
 		Summary:     "Google Drive file chooser",
+	},
+	"pelican": {
+		Public:  true,
+		Summary: "Public objects in a Pelican federation, such as the OSDF",
 	},
 }
 
@@ -129,7 +140,15 @@ type Picker struct {
 	// means this server's own; a test points it at a stand-in so the
 	// production path and the tested path are the same path.
 	Origin string
+	// Source names the data source a Public chooser browses. Pickers
+	// resolves it into source, or leaves sourceFound false.
+	Source      string
+	source      DataSource
+	sourceFound bool
 }
+
+// DataSource is the data source a Public chooser browses.
+func (p Picker) DataSource() (DataSource, bool) { return p.source, p.sourceFound }
 
 // Def returns the shipped definition behind this picker.
 func (p Picker) Def() (PickerProvider, bool) { return LookupPickerProvider(p.Provider) }
@@ -193,6 +212,11 @@ func (c *ConfigSource) Pickers() []Picker {
 		}
 	}
 
+	sources := map[string]DataSource{}
+	for _, d := range c.DataSources() {
+		sources[d.Name] = d
+	}
+
 	var out []Picker
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -219,6 +243,11 @@ func (c *ConfigSource) Pickers() []Picker {
 		p.APIKey = set.APIKey().Get(c.params)
 		p.AppID = set.AppID().Get(c.params)
 		p.Origin = set.Origin().Get(c.params)
+		p.Source = strings.TrimSpace(set.Source().Get(c.params))
+		if p.Source == "" {
+			p.Source = name
+		}
+		p.source, p.sourceFound = sources[p.Source]
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -264,6 +293,16 @@ func (p Picker) Problems() []string {
 	if !ok {
 		return []string{fmt.Sprintf("no chooser ships for the provider %q; known: %s",
 			p.Provider, strings.Join(PickerProviderNames(), ", "))}
+	}
+	if def.Public {
+		if !p.sourceFound {
+			return []string{fmt.Sprintf("browses the data source %q, which HTTP_API_DATA_SOURCES does not name (set %s)",
+				p.Source, PickerConfigKey(p.Name, "SOURCE"))}
+		}
+		for _, problem := range p.source.Problems() {
+			out = append(out, fmt.Sprintf("its data source %q %s", p.Source, problem))
+		}
+		return out
 	}
 	if p.Connector == (ID{}) {
 		out = append(out, fmt.Sprintf("names no connector, so it has no credential to show files with (set %s)",
