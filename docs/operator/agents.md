@@ -55,6 +55,35 @@ The page names this server and the address to connect to, and says
 nothing about who may connect or which tools are on offer. There is no
 setting for it.
 
+## Discovery documents
+
+With MCP enabled, two unauthenticated JSON documents describe the
+endpoint. Both are served with `Access-Control-Allow-Origin: *`.
+
+- `/mcp/server-card` is an
+  [MCP Server Card](https://github.com/modelcontextprotocol/ext-server-card)
+  (`application/mcp-server-card+json`). Its `name` is the public host's
+  DNS labels reversed plus `/htcondor` (`ap.example.org` gives
+  `org.example.ap/htcondor`), its `version` is this server's, and its one
+  remote is `<base>/mcp` with the MCP protocol versions the configured
+  transport supports. It carries an `ETag`, answers `If-None-Match`
+  with 304, and may be cached for an hour.
+- `/.well-known/ai-catalog.json` is an
+  [AI Catalog](https://ai-catalog.io/spec) (`application/ai-catalog+json`,
+  spec version 0.9) with one entry, `urn:air:<host>:htcondor:mcp`,
+  pointing at the server card. It may be cached for five minutes.
+
+`<base>` is `HTTP_API_BASE_URL` when set, otherwise the scheme and host
+the request arrived with, `X-Forwarded-Proto` and `X-Forwarded-Host`
+included. Neither document describes authentication: a client learns it
+from the endpoint's 401 and
+`/.well-known/oauth-protected-resource/mcp`.
+
+Both formats are drafts. The server card is an experimental MCP
+extension and the AI Catalog is a release candidate.
+
+With MCP disabled, neither path is served.
+
 ## MCP is not a sandbox
 
 Enabling MCP hands an agent the access point with the privileges of

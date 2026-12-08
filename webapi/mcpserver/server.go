@@ -1046,7 +1046,7 @@ func (s *Server) handleInitialize(ctx context.Context, params json.RawMessage) i
 	}
 
 	result := map[string]interface{}{
-		"protocolVersion": "2024-11-05",
+		"protocolVersion": builtinProtocolVersion,
 		"capabilities": map[string]interface{}{
 			"tools":     map[string]interface{}{},
 			"resources": map[string]interface{}{},

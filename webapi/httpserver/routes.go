@@ -580,6 +580,11 @@ func (h *Handler) setupRoutes() {
 		// {$} so this is /mcp/ alone and not a prefix: a wrong path
 		// under /mcp/ should still be reported wrong.
 		mux.HandleFunc(mcpPath+"/{$}", h.handleMCPTrailingSlash)
+		// Discovery documents describing the endpoint, unauthenticated;
+		// see mcp_server_card.go. The catalog's exact path wins over the
+		// /.well-known/ subtree, which answers 404 when MCP is off.
+		mux.HandleFunc(mcpServerCardPath, h.handleMCPServerCard)
+		mux.HandleFunc(aiCatalogPath, h.handleAICatalog)
 
 		h.logger.Info(logging.DestinationHTTP, "MCP endpoints enabled",
 			"path_prefix", "/mcp", "transport", transport, "oauth2", h.mcpOAuth2)

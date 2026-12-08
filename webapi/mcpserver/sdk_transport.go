@@ -26,6 +26,20 @@ import (
 // form hands back raw arguments, which is what handleCallTool already takes.
 // The SDK owns the wire and nothing else.
 
+// builtinProtocolVersion is the one protocol revision the built-in
+// transport answers initialize with, whatever the client asked for.
+const builtinProtocolVersion = "2024-11-05"
+
+// SupportedProtocolVersions is the protocol revisions the HTTP endpoint
+// serves, newest first: the SDK's list over the SDK transport, the built-in
+// transport's single revision otherwise.
+func SupportedProtocolVersions(sdkTransport bool) []string {
+	if sdkTransport {
+		return mcp.SupportedProtocolVersions()
+	}
+	return []string{builtinProtocolVersion}
+}
+
 // sdkImplementation is how this server identifies itself over the SDK
 // transport. Unchanged from the built-in one so a client cannot tell which
 // transport answered by the name.
