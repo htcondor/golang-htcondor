@@ -111,6 +111,12 @@ contents:
     file_info:
       mode: 0644
 
+  - src: docs/operator/data-sources.md
+    dst: /usr/share/doc/htcondor-api/operator/data-sources.md
+    type: doc
+    file_info:
+      mode: 0644
+
   - src: docs/operator/container-builds.md
     dst: /usr/share/doc/htcondor-api/operator/container-builds.md
     type: doc

@@ -172,6 +172,13 @@
           "order": 78
         },
         {
+          "path": "operator/data-sources.md",
+          "url": "/docs/operator/data-sources",
+          "title": "Data sources",
+          "audience": "operator",
+          "order": 79
+        },
+        {
           "path": "operator/site-apps.md",
           "url": "/docs/operator/site-apps",
           "title": "Site apps",
