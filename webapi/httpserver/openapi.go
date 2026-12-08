@@ -1,25 +1,20 @@
 package httpserver
 
 import (
-	_ "embed"
 	"encoding/json"
 	"net/http"
 
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/openapispec"
 )
 
-// OpenAPI schema for the HTCondor RESTful API
-// openAPISchema is the served OpenAPI document. It lives in a file
-// rather than a Go string literal so that a change to it shows up as a
-// diff of the document, can be validated and linted as a document, and
-// can be read by anything that reads OpenAPI.
+// openAPISchema is the served OpenAPI document, kept in the openapispec
+// package so the MCP server can serve slices of the same bytes.
 //
-// The handler parses and re-encodes it, so the key order here does not
+// The handler parses and re-encodes it, so the key order there does not
 // reach the wire; what is served is this content with the OAuth2 URLs
 // pointed at the endpoints this server actually routes.
-//
-//go:embed openapi.json
-var openAPISchema []byte
+var openAPISchema = openapispec.Document()
 
 // handleOpenAPISchema serves the OpenAPI schema
 func (s *Handler) handleOpenAPISchema(w http.ResponseWriter, r *http.Request) {
@@ -50,25 +45,15 @@ func (s *Handler) handleOpenAPISchema(w http.ResponseWriter, r *http.Request) {
 // endpoints this server advertises. The literal in openAPISchema names
 // the /mcp/ spelling, which a server without MCP does not route.
 func (s *Handler) setOpenAPIOAuth2URLs(schema map[string]any) {
-	flow, ok := nestedMap(schema, "components", "securitySchemes", "oauth2", "flows", "authorizationCode")
-	if !ok {
-		return
-	}
-	flow["authorizationUrl"] = s.oauth2EndpointPath("authorize")
-	flow["tokenUrl"] = s.oauth2EndpointPath("token")
+	openapispec.SetOAuth2URLs(schema, s.openAPIOAuth2URLs())
 }
 
-// nestedMap walks m through the named keys, each of which must hold an
-// object.
-func nestedMap(m map[string]any, keys ...string) (map[string]any, bool) {
-	for _, k := range keys {
-		next, ok := m[k].(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		m = next
+// openAPIOAuth2URLs are the OAuth2 endpoints this server routes.
+func (s *Handler) openAPIOAuth2URLs() openapispec.OAuth2URLs {
+	return openapispec.OAuth2URLs{
+		Authorize: s.oauth2EndpointPath("authorize"),
+		Token:     s.oauth2EndpointPath("token"),
 	}
-	return m, true
 }
 
 // handleSwaggerUI serves the Swagger UI

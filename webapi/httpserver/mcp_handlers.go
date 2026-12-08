@@ -3248,10 +3248,11 @@ func (h *Handler) isMethodAllowedByScopes(token fosite.AccessRequester, mcpReque
 func (h *Handler) methodRequiresWrite(mcpRequest *mcpserver.MCPMessage) bool {
 	// Read-only methods
 	readOnlyMethods := map[string]bool{
-		"initialize":     true,
-		"tools/list":     true,
-		"resources/list": true,
-		"resources/read": true,
+		"initialize":               true,
+		"tools/list":               true,
+		"resources/list":           true,
+		"resources/read":           true,
+		"resources/templates/list": true,
 	}
 
 	// Check if method itself is read-only

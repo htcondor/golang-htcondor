@@ -9,3 +9,7 @@ below.
 
 A submit description sent to the API follows the same rules as one sent
 through the tools (see the "submit_files" topic).
+
+The OpenAPI document is readable here too: the resource `openapi://index`
+lists every operation by path group, and `openapi://group/{group}` is one
+group's paths with the schemas they use, as a standalone OpenAPI document.

@@ -1,13 +1,16 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/webapi/openapispec"
 )
 
-// The document now lives in openapi.json rather than a Go string
+// The document lives in openapispec/openapi.json rather than a Go string
 // literal, so these are the checks the compiler used to make for free
 // plus the ones it never made.
 
@@ -73,15 +76,33 @@ func TestOpenAPIDocumentIsWellFormed(t *testing.T) {
 // does not route it, with nothing saying so.
 func TestOpenAPIOAuth2FlowIsWhereTheHandlerLooks(t *testing.T) {
 	doc := specDoc(t)
-	flow, ok := nestedMap(doc, "components", "securitySchemes", "oauth2", "flows", "authorizationCode")
-	if !ok {
-		t.Fatal("components.securitySchemes.oauth2.flows.authorizationCode is not an object; " +
-			"setOpenAPIOAuth2URLs would silently do nothing")
+	want := openapispec.OAuth2URLs{Authorize: "/probe/authorize", Token: "/probe/token"}
+	openapispec.SetOAuth2URLs(doc, want)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, k := range []string{"authorizationUrl", "tokenUrl"} {
-		if _, has := flow[k]; !has {
-			t.Errorf("the flow has no %s for the handler to replace", k)
-		}
+	var probe struct {
+		Components struct {
+			SecuritySchemes struct {
+				OAuth2 struct {
+					Flows struct {
+						AuthorizationCode struct {
+							AuthorizationURL string `json:"authorizationUrl"`
+							TokenURL         string `json:"tokenUrl"`
+						} `json:"authorizationCode"`
+					} `json:"flows"`
+				} `json:"oauth2"`
+			} `json:"securitySchemes"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		t.Fatal(err)
+	}
+	flow := probe.Components.SecuritySchemes.OAuth2.Flows.AuthorizationCode
+	if flow.AuthorizationURL != want.Authorize || flow.TokenURL != want.Token {
+		t.Errorf("components.securitySchemes.oauth2.flows.authorizationCode = %+v after "+
+			"setOpenAPIOAuth2URLs; the flow is not where the handler looks", flow)
 	}
 }
 

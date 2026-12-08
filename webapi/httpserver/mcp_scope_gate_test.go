@@ -35,6 +35,8 @@ func TestIsMethodAllowedByScopes(t *testing.T) {
 		want   bool
 	}{
 		{"read allows tools/list", []string{"mcp:read"}, method("tools/list"), true},
+		{"read allows resources/read", []string{"mcp:read"}, method("resources/read"), true},
+		{"read allows resources/templates/list", []string{"mcp:read"}, method("resources/templates/list"), true},
 		{"read allows a read-only tool", []string{"mcp:read"}, toolsCall("query_jobs"), true},
 		{"read denies a write tool", []string{"mcp:read"}, toolsCall("submit_job"), false},
 		{"write allows a write tool", []string{"mcp:write"}, toolsCall("submit_job"), true},

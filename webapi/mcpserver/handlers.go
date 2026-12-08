@@ -2247,6 +2247,7 @@ func (s *Server) handleListResources(_ context.Context, _ json.RawMessage) inter
 		},
 	}
 
+	resources = append(resources, openAPIIndexResource())
 	resources = append(resources, s.skillResources()...)
 
 	return map[string]interface{}{
@@ -2269,6 +2270,8 @@ func (s *Server) handleReadResource(ctx context.Context, params json.RawMessage)
 		return s.resourceScheddStatus(ctx)
 	case strings.HasPrefix(request.URI, skillURIPrefix):
 		return s.readSkillResource(request.URI)
+	case strings.HasPrefix(request.URI, "openapi://"):
+		return s.readOpenAPIResource(request.URI)
 	default:
 		return nil, fmt.Errorf("unknown resource: %s", request.URI)
 	}

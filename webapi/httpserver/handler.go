@@ -2972,6 +2972,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		h.poolQueryPolicy = poolpolicy.New(poolpolicy.ModeOpen, nil)
 	}
 
+	openAPIOAuth2 := h.openAPIOAuth2URLs()
 	mcpServer, err := mcpserver.NewServer(mcpserver.Config{
 		// Multi-AP mode: the read tools over the hub, and nothing that
 		// needs a single schedd.
@@ -2980,6 +2981,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		ToolStats:            h.toolStats,
 		SkillsDir:            h.mcpSkillsDir,
 		SkillsReloadInterval: h.mcpSkillsReloadInterval,
+		// The group resources name the OAuth2 endpoints /openapi.json does.
+		OpenAPIOAuth2: &openAPIOAuth2,
 		// A getter, not the handle: this server replaces its schedd when
 		// the collector reports a new address, and MCP holding the old
 		// pointer is how it kept dialling a socket that no longer existed.

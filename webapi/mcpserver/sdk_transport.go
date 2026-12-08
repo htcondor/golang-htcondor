@@ -47,6 +47,7 @@ func (s *Server) sdkServerFor(g scopeGrant) *mcp.Server {
 		SetCacheable: privateToTheCaller,
 	})
 	srv.AddReceivingMiddleware(s.logMCPRequest)
+	s.addOpenAPIResources(srv)
 	for _, t := range s.toolsFor(withGrant(context.Background(), g)) {
 		srv.AddTool(
 			&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Annotations: t.Annotations, OutputSchema: t.OutputSchema},
