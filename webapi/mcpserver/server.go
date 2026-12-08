@@ -21,6 +21,7 @@ import (
 	"github.com/htcondor/golang-htcondor/metricsd"
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 	"github.com/htcondor/golang-htcondor/webapi/dagman"
+	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/idempotency"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
@@ -190,6 +191,8 @@ type Server struct {
 	// the cross-user read privilege may read. Never nil after
 	// NewServer. See webapi/poolpolicy.
 	poolPolicy *poolpolicy.Policy
+	// data answers list_data; nil when there are no data sources.
+	data *dataapi.Service
 	// policySourceFn replaces the schedd the policy is read from, so the
 	// tool and the submit defaults can be tested without one. nil reads
 	// through scheddFor.
@@ -604,6 +607,10 @@ type Config struct {
 	// PoolPolicy restricts which collector attributes an unprivileged
 	// caller reads through query_pool. Nil means no restriction.
 	PoolPolicy *poolpolicy.Policy
+
+	// Data answers list_data. The HTTP server passes the service behind
+	// /api/v1/data; nil leaves the tool out.
+	Data *dataapi.Service
 }
 
 // NewServer creates a new MCP server
@@ -714,6 +721,7 @@ func NewServer(cfg Config) (*Server, error) {
 		// Never nil: query_pool asks the policy rather than checking for
 		// one, so an unconfigured server holds an open policy instead.
 		poolPolicy:    cmpOrOpen(cfg.PoolPolicy),
+		data:          cfg.Data,
 		openAPIOAuth2: cfg.OpenAPIOAuth2,
 	}
 	if s.apPolicy == nil {

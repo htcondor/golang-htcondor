@@ -16,6 +16,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 	"github.com/htcondor/golang-htcondor/webapi/condordocs"
+	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 )
 
 // These tests exist because the published outputSchema is enforced by the
@@ -474,6 +475,9 @@ func emptyCases(t *testing.T) []emptyCase {
 		// A pool summary that matched nothing. The listing's empty shape
 		// is checked in TestPoolEmptyAnswers, through the dispatcher.
 		{"query_pool", newPoolAggregator(&poolAdKinds[0], nil).structured("true")},
+		// No sources for this caller. An empty collection is checked in
+		// TestListDataAnswersMatchTheSchema.
+		{"list_data", dataSourcesReport{Sources: []dataapi.Source{}}},
 
 		{"submit_job", map[string]interface{}{
 			"cluster_id": 0, "job_ids": []string(nil), "proc_count": 0,

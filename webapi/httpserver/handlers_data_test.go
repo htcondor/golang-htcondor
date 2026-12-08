@@ -14,6 +14,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
+	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/pelican"
 )
@@ -120,7 +121,7 @@ func newDataServer(t *testing.T) (*Server, *testFederation) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	tf, lister := newTestFederation(t)
-	server.pelicanLister = lister
+	server.data.Lister = lister
 
 	lines := []string{
 		"HTTP_API_DATA_SOURCES = osdf, home, broken",
@@ -156,9 +157,9 @@ func serveData(t *testing.T, server *Server, method, target, user string, header
 	return rec.Code, rec.Body.String()
 }
 
-func decodeListing(t *testing.T, body string) DataListing {
+func decodeListing(t *testing.T, body string) dataapi.Listing {
 	t.Helper()
-	var got DataListing
+	var got dataapi.Listing
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode %q: %v", body, err)
 	}
@@ -171,12 +172,12 @@ func TestTheDataSourcesAreTheUsableOnes(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status %d: %s", status, body)
 	}
-	var got []DataSourceInfo
+	var got []dataapi.Source
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
 	host := server.connectorConfig.DataSources()[1].Federation
-	want := []DataSourceInfo{
+	want := []dataapi.Source{
 		{Name: "home", Federation: host, Root: "/pub/home/alice", List: "/api/v1/data/home/list"},
 		{Name: "osdf", Federation: host, Root: "/pub/data", List: "/api/v1/data/osdf/list"},
 	}
@@ -330,21 +331,21 @@ func TestOnlyAUsableSourceLists(t *testing.T) {
 // user of the same name, so it gets no per-user root -- but a fixed one
 // is anybody's.
 func TestAForeignPlacementAccountHasNoPerUserRoot(t *testing.T) {
-	h := &Handler{uidDomain: "test.htcondor.org"}
+	data := (&Handler{uidDomain: "test.htcondor.org"}).newDataService()
 	home := connectors.DataSource{Name: "home", Federation: "osg-htc.org", Root: "/pub/home/{user}"}
 	fixed := connectors.DataSource{Name: "osdf", Federation: "osg-htc.org", Root: "/pub/data"}
 	scoped := ownerscope.WithUserScope(context.Background())
 
-	if root, err := h.dataRoot(scoped, "alice@elsewhere.edu", home); err == nil {
+	if root, err := data.Root(scoped, "alice@elsewhere.edu", home); err == nil {
 		t.Errorf("a foreign account got the per-user root %q", root)
 	}
-	if root, err := h.dataRoot(scoped, "alice@test.htcondor.org", home); err != nil || root != "/pub/home/alice" {
+	if root, err := data.Root(scoped, "alice@test.htcondor.org", home); err != nil || root != "/pub/home/alice" {
 		t.Errorf("a placement account in UID_DOMAIN: %q, %v", root, err)
 	}
-	if root, err := h.dataRoot(scoped, "alice@elsewhere.edu", fixed); err != nil || root != "/pub/data" {
+	if root, err := data.Root(scoped, "alice@elsewhere.edu", fixed); err != nil || root != "/pub/data" {
 		t.Errorf("a fixed root: %q, %v", root, err)
 	}
-	if root, err := h.dataRoot(context.Background(), "alice@elsewhere.edu", home); err != nil || root != "/pub/home/alice" {
+	if root, err := data.Root(context.Background(), "alice@elsewhere.edu", home); err != nil || root != "/pub/home/alice" {
 		t.Errorf("an ordinary caller: %q, %v", root, err)
 	}
 }

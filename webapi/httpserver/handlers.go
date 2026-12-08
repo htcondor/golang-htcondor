@@ -24,6 +24,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 	"github.com/htcondor/golang-htcondor/webapi/submitlint"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
@@ -1410,20 +1411,9 @@ func (s *Handler) jobsOwnerScope(ctx context.Context, r *http.Request, raw strin
 	return scopeToActor(ctx, actor, raw)
 }
 
-// ownerFromActor maps an authenticated actor to the value HTCondor
-// stores in a job's Owner attribute: the bare username. An actor can
-// arrive qualified — a JWT subject is "user@domain" — while Owner never
-// is, so comparing them verbatim matches no jobs.
-//
-// The split is at the LAST "@", because "@" is legal in a Linux username
-// and SSSD issues names containing one: "foo@bar@uid.domain" is the user
-// "foo@bar".
+// ownerFromActor is ownerscope.Owner.
 func ownerFromActor(actor string) string {
-	i := strings.LastIndex(actor, "@")
-	if i < 0 {
-		return actor
-	}
-	return actor[:i]
+	return ownerscope.Owner(actor)
 }
 
 // localReadOwnerScope confines a read this server answers from its own

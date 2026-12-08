@@ -106,7 +106,9 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	"skills_get":             readOnlyAnn("Read a site skill", false),
 	"get_version":            readOnlyAnn("Server version", false),
 	"whoami":                 readOnlyAnn("Who am I here", false),
-	"check_watches":          readOnlyAnn("Collect watch results", false),
+	// list_data asks a federation, whose contents change.
+	"list_data":     readOnlyAnn("List data in a federation", true),
+	"check_watches": readOnlyAnn("Collect watch results", false),
 	// analyze_issues reads the queue and run-attempt history and groups
 	// what it finds. Open-world: what it reports depends on what the
 	// access point is doing, so two calls a minute apart legitimately

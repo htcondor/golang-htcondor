@@ -202,6 +202,8 @@ var readOnlyMCPTools = map[string]bool{
 	// get_version reports only this binary's build identity.
 	"get_version": true,
 	"whoami":      true,
+	// list_data lists public collections in a federation.
+	"list_data": true,
 	// Retrieving a finished job's output reads its sandbox and changes
 	// nothing -- which is what annotations.go has always told clients.
 	// The three were missing here while annotations.go declared them
@@ -950,6 +952,11 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 		tools = append(tools, queryPoolTool())
 	}
 
+	// Data sources, offered only when one is configured.
+	if s.offersListData() {
+		tools = append(tools, listDataTool())
+	}
+
 	// Workflows. A DAG is submitted and tracked differently enough from
 	// a job that it gets its own pair rather than more arguments on
 	// submit_job.
@@ -1201,6 +1208,8 @@ func (s *Server) handleCallTool(ctx context.Context, params json.RawMessage) (in
 		result, err = s.toolGetVersion(ctx, request.Arguments)
 	case "whoami":
 		result, err = s.toolWhoami(ctx, request.Arguments)
+	case "list_data":
+		result, err = s.toolListData(ctx, request.Arguments)
 	case "tail_job_output":
 		result, err = s.toolTailJobOutput(ctx, request.Arguments)
 	case "exec_in_job":

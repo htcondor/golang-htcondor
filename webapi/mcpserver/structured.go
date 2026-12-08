@@ -640,6 +640,27 @@ var outputSchemas = map[string]map[string]interface{}{
 		"Dirty":    boolSchema,
 	}),
 
+	// list_data: dataSourcesReport without a source, dataapi.Listing
+	// with one.
+	"list_data": obj(map[string]interface{}{
+		"sources": arr(obj(map[string]interface{}{
+			"name":       strSchema,
+			"federation": strSchema,
+			"root":       strSchema,
+			"list":       strSchema,
+		}, "name", "federation", "root")),
+		"source": strSchema,
+		"path":   strSchema,
+		"entries": arr(obj(map[string]interface{}{
+			"name":       strSchema,
+			"path":       strSchema,
+			"url":        strSchema,
+			"collection": boolSchema,
+			"size":       intSchema,
+			"modified":   strSchema,
+		}, "name", "path", "url", "collection", "size")),
+	}),
+
 	// Mirrors whoamiReport field for field. oauth_scopes is the list of
 	// scope strings the token carries, not an object: the schema said
 	// object, which no caller could have discovered while the tool was

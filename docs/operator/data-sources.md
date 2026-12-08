@@ -35,7 +35,7 @@ and lists it at the origin, without a credential. A collection that
 needs a token is reported as not public, so only public data can be
 listed.
 
-## The API
+## The API and MCP
 
 | Request | Answer |
 |---------|--------|
@@ -45,3 +45,9 @@ listed.
 Both take a bearer token or API key as well as a browser session. An
 entry's URL goes into `transfer_input_files` as it is, and the execute
 point fetches it with the Pelican transfer plugin.
+
+The MCP tool `list_data` answers the same two questions. It is offered
+while at least one data source is configured, and is allowed on a
+read-only token.
+
+Data sources are not served in [multi-AP mode](multi-ap.md).
