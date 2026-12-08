@@ -177,6 +177,11 @@ func (h *Handler) setupRoutes() {
 	// subtree's dispatcher would try to route it as one.
 	mux.Handle("/api/v1/jobs/dag", cors(h.requireCondorScope(http.HandlerFunc(h.handleSubmitDag))))
 
+	// Data sources: public collections in a Pelican federation, listed
+	// for the caller.
+	mux.Handle("/api/v1/data", cors(h.requireCondorScope(http.HandlerFunc(h.handleDataSources))))
+	mux.Handle("/api/v1/data/", cors(h.requireCondorScope(http.HandlerFunc(h.handleDataItem))))
+
 	// Credential management endpoints (credd)
 	// Watch share URLs. Only the {id}/share form is served; watches
 	// themselves are registered through MCP.

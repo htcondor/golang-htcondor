@@ -16,6 +16,8 @@ var reconfigExempt = map[string]string{
 	// are therefore dynamic without being listed.
 	knobs.ConnectorInstances.Name(): "connector definitions are re-read wholesale",
 	knobs.PickerInstances.Name():    "picker definitions are re-read wholesale",
+	// Data sources are read from the same configuration, on every request.
+	knobs.DataSourceInstances.Name(): "data source definitions are re-read with the connector configuration",
 	// Read by SetConnectorConfig, which every reconfigure calls.
 	knobs.ConnectorCreddKeepalive.Name(): "re-read with the connector definitions",
 	// Deprecated and ignored: a change to it really does nothing, and

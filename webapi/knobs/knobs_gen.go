@@ -2568,6 +2568,55 @@ func (s ConnectorSettings) Enabled() config.BoolKnob {
 		"Whether the connector is offered at all. Default true, so a connector is turned off by setting this rather than by removing its configuration.")
 }
 
+// DataSourceSettings names the DataSource settings of one instance.
+//
+// A collection in a Pelican federation that users of this server can
+// list, through GET /api/v1/data/<name>/list and the list_data MCP
+// tool. Without a CONNECTOR, listing is anonymous, so only public data
+// can be listed.
+type DataSourceSettings struct{ id string }
+
+// DataSource returns the settings of one DataSource instance. The name is
+// folded into the parameter form here, once, so no caller repeats it.
+func DataSource(instance string) DataSourceSettings {
+	return DataSourceSettings{config.InstanceID(instance)}
+}
+
+// DataSourceInstances is the parameter naming every DataSource that exists.
+var DataSourceInstances = config.DefineCommaList("HTTP_API_DATA_SOURCES", nil, config.Reconfig,
+	"Names the data sources this server lists on its users' behalf. Each is then configured by the HTTP_API_DATA_SOURCE_<instance>_* settings.")
+
+// Federation is HTTP_API_DATA_SOURCE_<instance>_FEDERATION.
+//
+// The discovery host of the federation, such as osg-htc.org for the
+// OSDF.
+func (s DataSourceSettings) Federation() config.StringKnob {
+	return config.DefineString("HTTP_API_DATA_SOURCE_"+s.id+"_FEDERATION", "", config.Reconfig,
+		"The discovery host of the federation, such as osg-htc.org for the OSDF.")
+}
+
+// Root is HTTP_API_DATA_SOURCE_<instance>_ROOT.
+//
+// The collection a listing starts at and cannot go above, such as
+// /ospool/uc-shared/public. It may be a template: {user} expands to
+// the authenticated caller and {initial} to the first letter of that
+// name, so a per-user area can be written /ospool/ap40/data/{user}.
+func (s DataSourceSettings) Root() config.StringKnob {
+	return config.DefineString("HTTP_API_DATA_SOURCE_"+s.id+"_ROOT", "", config.Reconfig,
+		"The collection a listing starts at and cannot go above, such as /ospool/uc-shared/public. It may be a template: {user} expands to the authenticated caller and {initial} to the first letter of that name, so a per-user area can be written /ospool/ap40/data/{user}.")
+}
+
+// Connector is HTTP_API_DATA_SOURCE_<instance>_CONNECTOR.
+//
+// An oauth2 connector, one of HTTP_API_CONNECTORS such as site:ospool,
+// whose token this source is listed with: each caller's own, so they
+// see what their token allows. A caller who has not connected that
+// account is told to. Unset lists anonymously.
+func (s DataSourceSettings) Connector() config.StringKnob {
+	return config.DefineString("HTTP_API_DATA_SOURCE_"+s.id+"_CONNECTOR", "", config.Reconfig,
+		"An oauth2 connector, one of HTTP_API_CONNECTORS such as site:ospool, whose token this source is listed with: each caller's own, so they see what their token allows. A caller who has not connected that account is told to. Unset lists anonymously.")
+}
+
 // PickerSettings names the Picker settings of one instance.
 //
 // A file chooser the submit page offers, so a user can pick input
@@ -2948,6 +2997,7 @@ var All = []config.Knob{
 	WebUITermsURL.Knob,
 	WriteTimeout.Knob,
 	ConnectorInstances.Knob,
+	DataSourceInstances.Knob,
 	PickerInstances.Knob,
 }
 

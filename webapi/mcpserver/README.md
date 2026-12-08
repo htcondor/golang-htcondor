@@ -95,6 +95,7 @@ it is the same split a client sees.
 | `get_version` | Server version |
 | `interactive_session_list` | List interactive sessions |
 | `list_access_points` | List access points (multi-AP mode) |
+| `list_data` | List data in a federation |
 | `list_service_credentials` | List stored credentials |
 | `query_history_db` | Query the history database |
 | `query_job_archive` | Search completed jobs |
@@ -270,6 +271,18 @@ commit it was built from (and whether that tree was dirty), and the
 versions of the golang-htcondor, ClassAd, and CEDAR libraries linked in.
 Read-only, no arguments. Use it to confirm which code is actually
 deployed — for example, after a redeploy.
+
+### list_data
+
+List public data in the server's data sources (`HTTP_API_DATA_SOURCES`),
+as `GET /api/v1/data` does. Read-only; offered when a data source is
+configured.
+
+**Input:**
+- `source` (string, optional): a data source; omit it to list the sources and your root in each
+- `path` (string, optional): the collection to list, under the source's root; defaults to the root
+
+Each entry carries its `pelican://` URL for `transfer_input_files`.
 
 ### query_pool
 

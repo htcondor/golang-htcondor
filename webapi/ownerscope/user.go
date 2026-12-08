@@ -37,6 +37,22 @@ func CopyUserScope(dst, src context.Context) context.Context {
 	return dst
 }
 
+// Owner maps an authenticated actor to the value HTCondor stores in a
+// job's Owner attribute: the bare username. An actor can arrive
+// qualified — a JWT subject is "user@domain" — while Owner never is, so
+// comparing them verbatim matches no jobs.
+//
+// The split is at the LAST "@", because "@" is legal in a Linux username
+// and SSSD issues names containing one: "foo@bar@uid.domain" is the user
+// "foo@bar".
+func Owner(actor string) string {
+	i := strings.LastIndex(actor, "@")
+	if i < 0 {
+		return actor
+	}
+	return actor[:i]
+}
+
 // OwnerClause is the ClassAd clause naming actor's own jobs: for a
 // context marked by WithUserScope, User == actor, the full user name;
 // otherwise Owner == the part of actor before its last "@" ("@" is legal

@@ -3373,6 +3373,48 @@ families:
           The origin the chooser is loaded from, when it is not the
           provider's default.
 
+  - family: DataSource
+    prefix: HTTP_API_DATA_SOURCE_
+    enumerated_by: HTTP_API_DATA_SOURCES
+    enumerated_scope: reconfig
+    enumerated_doc: >
+      Names the data sources this server lists on its users' behalf.
+      Each is then configured by the HTTP_API_DATA_SOURCE_<instance>_*
+      settings.
+    doc: >
+      A collection in a Pelican federation that users of this server
+      can list, through GET /api/v1/data/<name>/list and the list_data
+      MCP tool. Without a CONNECTOR, listing is anonymous, so only
+      public data can be listed.
+    settings:
+      - name: FEDERATION
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          The discovery host of the federation, such as osg-htc.org
+          for the OSDF.
+      - name: ROOT
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          The collection a listing starts at and cannot go above, such
+          as /ospool/uc-shared/public. It may be a template: {user}
+          expands to the authenticated caller and {initial} to the
+          first letter of that name, so a per-user area can be written
+          /ospool/ap40/data/{user}.
+      - name: CONNECTOR
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          An oauth2 connector, one of HTTP_API_CONNECTORS such as
+          site:ospool, whose token this source is listed with: each
+          caller's own, so they see what their token allows. A caller
+          who has not connected that account is told to. Unset lists
+          anonymously.
+
   - family: Connector
     prefix: HTTP_API_CONNECTOR_
     enumerated_by: HTTP_API_CONNECTORS

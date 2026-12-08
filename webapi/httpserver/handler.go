@@ -35,6 +35,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 	"github.com/htcondor/golang-htcondor/webapi/dagman"
+	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb/seal"
@@ -534,6 +535,9 @@ type Handler struct {
 	// points it at its stand-in so the policy under test is the policy
 	// that ships.
 	connectorPickerOverride *PickerOrigins
+	// data answers the data API, over HTTP and as the list_data MCP
+	// tool. A test sets its Lister to reach a loopback federation.
+	data *dataapi.Service
 
 	siteApps *siteapps.Library
 	// siteAppConfig is the configuration-backed policy alone. Kept
@@ -2975,8 +2979,12 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		h.poolQueryPolicy = poolpolicy.New(poolpolicy.ModeOpen, nil)
 	}
 
+	h.data = h.newDataService()
+
 	openAPIOAuth2 := h.openAPIOAuth2URLs()
 	mcpServer, err := mcpserver.NewServer(mcpserver.Config{
+		// list_data answers from the same service as /api/v1/data.
+		Data: h.data,
 		// Multi-AP mode: the read tools over the hub, and nothing that
 		// needs a single schedd.
 		MultiAP:              mcpMulti,

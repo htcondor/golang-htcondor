@@ -1777,6 +1777,106 @@
           "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"}
         }
       },
+      "DataSource": {
+        "type": "object",
+        "required": [
+          "name",
+          "federation",
+          "root",
+          "list"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The source's name, as configured"
+          },
+          "federation": {
+            "type": "string",
+            "description": "The federation's discovery host, e.g. osg-htc.org"
+          },
+          "root": {
+            "type": "string",
+            "description": "The collection your listings start at and cannot go above"
+          },
+          "list": {
+            "type": "string",
+            "description": "Where to list a collection in this source"
+          },
+          "connector": {
+            "type": "string",
+            "description": "The connector whose token you list this source with, e.g. site:ospool; absent for a source listed anonymously"
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Whether you have connected the connector"
+          },
+          "connect": {
+            "type": "string",
+            "description": "Where to connect the connector, while you have not"
+          }
+        }
+      },
+      "DataListing": {
+        "type": "object",
+        "required": [
+          "source",
+          "path",
+          "entries"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The collection listed"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataEntry"
+            }
+          }
+        }
+      },
+      "DataEntry": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "url",
+          "collection",
+          "size"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The last element of path"
+          },
+          "path": {
+            "type": "string",
+            "description": "The object's path in the federation"
+          },
+          "url": {
+            "type": "string",
+            "description": "The object's URL for a submit file, e.g. pelican://osg-htc.org/ospool/uc-shared/public/a.csv"
+          },
+          "collection": {
+            "type": "boolean",
+            "description": "Whether this is a collection, which can itself be listed"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length in bytes; 0 for a collection"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the origin says it last changed; absent when it does not say"
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -7858,6 +7958,157 @@
           "200": {"description": "Credential", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OAuthCredentialResponse"}}}},
           "404": {"description": "Not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "500": {"description": "Internal server error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/data": {
+      "get": {
+        "summary": "List the data sources you can list",
+        "description": "The collections in a Pelican federation that this server lists for you, as configured by HTTP_API_DATA_SOURCES. A source whose root is per-user, such as /ospool/ap40/data/{user}, is shown with your own root. A source with no connector is listed anonymously, so it lists public data only; one with a connector is listed with your own token from it, once you have connected it.",
+        "operationId": "listDataSources",
+        "responses": {
+          "200": {
+            "description": "The data sources, which may be an empty list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DataSource"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data/{source}/list": {
+      "get": {
+        "summary": "List a collection in a data source",
+        "description": "What one collection holds: its objects and the collections inside it, not the collection itself. Each entry carries the URL that names it in a submit file, for transfer_input_files. Lists the source's root when path is omitted; a path outside the root is refused, so a source cannot be used to browse the rest of the federation.",
+        "operationId": "listDataCollection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The data source's name, from GET /data"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The collection to list, an absolute path under the source's root with no trailing slash, '.', '..' or empty segments. Defaults to the root."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collection's contents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataListing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The path is not a collection path under the source's root",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The collection is not public, your connected account does not allow listing it, you have not connected the source's account, or the source is per-user and you have no area in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such data source, or no such collection in the federation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The federation could not be reached or answered with an error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The source's connector is not configured, is turned off, or cannot be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },

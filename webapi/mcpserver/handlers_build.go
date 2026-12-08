@@ -28,12 +28,14 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
 	"testing/fstest"
 
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/internal/usertemplate"
 )
 
 // Built-in resource defaults, used when the operator sets none. They match
@@ -446,12 +448,6 @@ func buildDestination(destination, stagingBase, name, owner string) (string, err
 	return strings.TrimSuffix(base, "/") + "/" + path.Base(name), nil
 }
 
-// Placeholders accepted in HTTP_API_BUILD_STAGING_BASE.
-const (
-	stagingPlaceholderUser    = "{user}"
-	stagingPlaceholderInitial = "{initial}"
-)
-
 // expandStagingBase substitutes the caller into a staging template.
 //
 // A site whose staging area is per user cannot be described by a fixed
@@ -462,54 +458,16 @@ const (
 //
 // A base with no placeholders is returned unchanged, so a site with one
 // shared area keeps working without knowing this exists.
-//
-// The owner comes from the authenticated caller, never from the request,
-// so a caller cannot aim the expansion at somebody else's directory. It
-// is still validated here: this value becomes part of a path, and a
-// username carrying a separator or a ".." would walk out of the staging
-// area. Defense in depth against an identity source that admits one.
 func expandStagingBase(base, owner string) (string, error) {
-	hasUser := strings.Contains(base, stagingPlaceholderUser)
-	hasInitial := strings.Contains(base, stagingPlaceholderInitial)
-	if !hasUser && !hasInitial {
-		// Reject a leftover brace rather than publishing to a path with
-		// a literal "{netid}" in it, which would look like it worked.
-		if i := strings.IndexByte(base, '{'); i >= 0 {
-			return "", fmt.Errorf("staging base %q contains an unknown placeholder at %q; "+
-				"only %s and %s are substituted", base, base[i:], stagingPlaceholderUser, stagingPlaceholderInitial)
-		}
-		return base, nil
-	}
-
-	if owner == "" {
+	expanded, err := usertemplate.Expand(base, owner)
+	if errors.Is(err, usertemplate.ErrNoCaller) {
 		return "", fmt.Errorf("staging base %q is per-user but the caller could not be identified; "+
 			"pass an explicit destination instead", base)
 	}
-	if err := validateStagingOwner(owner); err != nil {
-		return "", err
-	}
-
-	expanded := strings.ReplaceAll(base, stagingPlaceholderUser, owner)
-	if hasInitial {
-		expanded = strings.ReplaceAll(expanded, stagingPlaceholderInitial, strings.ToLower(owner[:1]))
-	}
-	if i := strings.IndexByte(expanded, '{'); i >= 0 {
-		return "", fmt.Errorf("staging base %q contains an unknown placeholder at %q; "+
-			"only %s and %s are substituted", base, expanded[i:], stagingPlaceholderUser, stagingPlaceholderInitial)
+	if err != nil {
+		return "", fmt.Errorf("staging base %q %w", base, err)
 	}
 	return expanded, nil
-}
-
-// validateStagingOwner rejects a username that would not be safe as a
-// path component.
-func validateStagingOwner(owner string) error {
-	if strings.ContainsAny(owner, "/\\") {
-		return fmt.Errorf("cannot build a per-user staging path: the caller name %q contains a path separator", owner)
-	}
-	if owner == "." || owner == ".." || strings.Contains(owner, "..") {
-		return fmt.Errorf("cannot build a per-user staging path: the caller name %q is not a usable path component", owner)
-	}
-	return nil
 }
 
 // buildSubmitFile renders the submit file for a build job.
