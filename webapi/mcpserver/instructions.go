@@ -59,6 +59,7 @@ func genericInstructions(docsEmbedded bool) string {
 		"What the pool has (slots, CPUs, GPUs, memory free): query_pool.\n\n")
 
 	b.WriteString("## More\n")
+	b.WriteString(restAPIInstruction)
 	fmt.Fprintf(&b, "doc_guide(topic) has the details and every tool: %s.", strings.Join(guideTopicNames(), ", "))
 	if docsEmbedded {
 		b.WriteString(" doc_search and doc_submit_syntax look up the HTCondor manual.")
@@ -66,6 +67,13 @@ func genericInstructions(docsEmbedded bool) string {
 	b.WriteString("\n")
 	return b.String()
 }
+
+// restAPIInstruction points an agent building its own client at the REST
+// API. Nothing else in the instructions or the tool list says the API
+// exists, and an agent asked to write a web portal has no reason to call
+// doc_guide on a hunch.
+const restAPIInstruction = "Writing your own client, script or web portal? This host also serves a REST API " +
+	"(OpenAPI at /openapi.json): doc_guide(\"rest_api\").\n"
 
 // buildInstructions assembles the initialize text: which access point this
 // is, then what is specific to this site (the operator's MCP_INSTRUCTIONS and
@@ -109,6 +117,7 @@ func buildMultiAPInstructions(constraint, customInstructions, skillsSection stri
 		b.WriteString("\n")
 	}
 	b.WriteString("JobStatus: 1 Idle, 2 Running, 3 Removed, 4 Completed, 5 Held, 6 Transferring Output, 7 Suspended.\n")
+	b.WriteString(restAPIInstruction)
 	return b.String()
 }
 

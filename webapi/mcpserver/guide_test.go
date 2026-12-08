@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/webapi/agentguide"
 )
 
 // TestGuideTopicsMatchFiles: every indexed topic has a file, and every file
@@ -60,5 +62,33 @@ func TestDocGuideServesTopicAndIndex(t *testing.T) {
 	if _, err := s.toolDocGuide(context.Background(), map[string]interface{}{"topic": "nope"}); err == nil ||
 		!strings.Contains(err.Error(), "workflow") {
 		t.Errorf("unknown topic: got %v, want an error naming the topics", err)
+	}
+}
+
+// TestRESTAPITopicCarriesTheSharedGuide: the topic is a short MCP-side
+// introduction followed by agentguide.RESTAPI, which /llms.txt serves too.
+// Losing the appendix would leave the topic saying the API exists and
+// nothing a client has to get right.
+func TestRESTAPITopicCarriesTheSharedGuide(t *testing.T) {
+	text, ok := guideText("rest_api")
+	if !ok {
+		t.Fatal("no rest_api topic")
+	}
+	if !strings.Contains(text, agentguide.RESTAPI()) {
+		t.Error("the rest_api topic does not include agentguide.RESTAPI")
+	}
+}
+
+// TestInstructionsPointAtTheRESTAPI: an agent asked to build a portal does
+// not open doc_guide on a hunch, so both instruction variants say the API
+// exists.
+func TestInstructionsPointAtTheRESTAPI(t *testing.T) {
+	for name, text := range map[string]string{
+		"single-AP": buildInstructions("ap.example", "", ""),
+		"multi-AP":  buildMultiAPInstructions("true", "", ""),
+	} {
+		if !strings.Contains(text, `doc_guide("rest_api")`) {
+			t.Errorf("%s instructions do not point at the rest_api topic:\n%s", name, text)
+		}
 	}
 }

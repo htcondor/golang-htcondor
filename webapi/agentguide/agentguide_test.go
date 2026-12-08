@@ -42,3 +42,31 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// TestRESTAPIStatesTheTraps: the parts of the REST guide that the OpenAPI
+// document does not say, and that a client gets wrong without them.
+func TestRESTAPIStatesTheTraps(t *testing.T) {
+	text := RESTAPI()
+	for _, want := range []string{
+		"/openapi.json",
+		"POST /api/v1/jobs",
+		"PUT /api/v1/jobs/{id}/input", // the second submit step
+		"HoldReasonCode 16",
+		"silently dropped", // the input tar filter
+		"Idempotency-Key",  // retry safety
+		"404, not 403",     // owner scoping
+		"site app",         // the browser-page answer
+		"CORS",             // why a page elsewhere cannot call in
+		"htcondor-api token fetch",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the REST API guide no longer mentions %q", want)
+		}
+	}
+	if !strings.HasPrefix(text, "## ") {
+		t.Errorf("the block should open with a Markdown heading, got %q", firstLine(text))
+	}
+	if strings.HasSuffix(text, "\n\n") {
+		t.Error("the block should end with a single newline; the caller adds the separation")
+	}
+}
