@@ -35,3 +35,15 @@ var submitOutput string
 // warns about the same mistake after the fact; this is the half that can
 // still prevent it.
 func SubmitOutput() string { return submitOutput }
+
+//go:embed rest_api.md
+var restAPI string
+
+// RESTAPI is the guide to this server's REST API for an agent writing a
+// client of its own: where the API and its OpenAPI document are, which
+// way to authenticate for which kind of client, and the behaviour the
+// OpenAPI document does not state (the held-until-uploaded submit, the
+// silently filtered input tar, owner scoping).
+//
+// The MCP guide's rest_api topic and /llms.txt both serve it.
+func RESTAPI() string { return restAPI }

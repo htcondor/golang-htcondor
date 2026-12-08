@@ -54,6 +54,7 @@ var guideTopics = []guideTopic{
 	{"dag", "multi-step workflows with DAGMan", []string{"submit_dag"}},
 	{"interactive", "interactive sessions, and one command in a running job", []string{"interactive_session_start", "exec_in_job"}},
 	{"containers", "building Apptainer images with build_container", []string{"build_container"}},
+	{"rest_api", "the REST API: writing your own client, script or web portal for this access point", nil},
 	{"tools", "every tool, grouped by task", nil},
 }
 
@@ -76,6 +77,7 @@ func guideTopicNames() []string {
 // rule entirely.
 var guideAppendix = map[string]func() string{
 	"submit_files": agentguide.SubmitOutput,
+	"rest_api":     agentguide.RESTAPI,
 }
 
 func guideText(topic string) (string, bool) {

@@ -144,6 +144,10 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc("/login", h.handleLogin)
 	mux.HandleFunc("/logout", h.handleLogout)
 
+	// Discovery documents for the REST API (discovery.go).
+	mux.HandleFunc(apiCatalogPath, h.handleAPICatalog)
+	mux.HandleFunc(llmsTxtPath, h.handleLLMsTxt)
+
 	// OpenAPI schema and Swagger UI
 	mux.Handle("/openapi.json", cors(http.HandlerFunc(h.handleOpenAPISchema)))
 	mux.HandleFunc("/docs", h.handleSwaggerUI)

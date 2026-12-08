@@ -11,6 +11,22 @@ is in [httpserver/README.md](../../webapi/httpserver/README.md) and the
 OpenAPI document at `/openapi.json`. Part of the
 [HTTP API + MCP server](../operator/index.md) documentation.
 
+**Discovery** (unauthenticated, readable cross-origin)
+
+- `GET /.well-known/api-catalog` — an
+  [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727) API catalog: a
+  linkset anchored at `/api/v1` naming `/openapi.json`
+  (`service-desc`), `/docs` and `/llms.txt` (`service-doc`) and
+  `/healthz` (`status`). `HEAD` answers with
+  `Link: </.well-known/api-catalog>; rel="api-catalog"`.
+- `GET /llms.txt` — the same links, followed by a guide to the API for
+  a language model: authentication by kind of client, the two-step
+  submit, and the input-tar filter. MCP agents read the same guide as
+  the `rest_api` topic of `doc_guide`.
+
+Both use `HTTP_API_BASE_URL` for their absolute links, or the request's
+host when it is unset.
+
 
 **Jobs** (authenticated, owner-scoped)
 
