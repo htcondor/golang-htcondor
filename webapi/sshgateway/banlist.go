@@ -15,6 +15,7 @@
 package sshgateway
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -52,6 +53,10 @@ type Banlist struct {
 	issued    uint64
 	refused   uint64
 	untracked uint64
+
+	// pending holds lockout reports made under mu, for unlockAndReport
+	// to deliver once mu is released.
+	pending []Lockout
 }
 
 // BanlistOptions configures a Banlist. The zero value is usable and
@@ -97,6 +102,12 @@ type BanlistOptions struct {
 	Trusted []netip.Prefix
 
 	Logger *logging.Logger
+
+	// OnLockout, if set, is called when a lockout starts and when it
+	// ends. It is called without the Banlist's lock held, on the
+	// goroutine that caused it: a failed login for a start, and Run, a
+	// connection or a successful login for an end.
+	OnLockout func(Lockout)
 
 	// Now is the clock, for tests.
 	Now func() time.Time
@@ -157,7 +168,59 @@ const (
 	WeightForged = 5
 )
 
+// Lockout reports a lockout starting or ending, to
+// BanlistOptions.OnLockout.
+type Lockout struct {
+	// Ended is false when the lockout starts and true when it ends.
+	Ended bool
+	// Source is the host or network locked out.
+	Source netip.Prefix
+	// Network is true when Source is a network rather than one host.
+	Network bool
+	// Addr is the address whose failure started the lockout.
+	Addr netip.Addr
+	// Start is when the lockout started, and Until when it was set to
+	// end.
+	Start, Until time.Time
+	// Strike counts this source's lockouts, this one included.
+	Strike int
+	// Reason is the failure that started the lockout.
+	Reason string
+
+	// The rest are set only when Ended.
+
+	// End is when the lockout ended: Until, unless Cause says
+	// otherwise.
+	End time.Time
+	// Cause is why it ended: LockoutExpired, LockoutLoginSucceeded or
+	// LockoutStopped.
+	Cause string
+	// Refused counts the connections refused during the lockout.
+	Refused uint64
+}
+
+// Why a lockout ended.
+const (
+	// LockoutExpired is a lockout that ran its course.
+	LockoutExpired = "expired"
+	// LockoutLoginSucceeded is a host lockout ended early by a login
+	// from that host succeeding on a connection opened before it
+	// started.
+	LockoutLoginSucceeded = "login_succeeded"
+	// LockoutStopped is a lockout dropped because the Banlist stopped,
+	// as when the server shuts down.
+	LockoutStopped = "stopped"
+)
+
+// sweepEvery is how often Run looks for lockouts that have expired.
+// The end report carries the time the lockout ended, not the time it
+// was noticed, so this only bounds how late the report is.
+const sweepEvery = time.Minute
+
 type banEntry struct {
+	key     netip.Prefix
+	network bool
+
 	score       int
 	windowStart time.Time
 	lastSeen    time.Time
@@ -167,6 +230,15 @@ type banEntry struct {
 	// about recent behaviour and this is about history.
 	strikes int
 	why     string
+
+	// The lockout in force or last in force: when it started, the
+	// address and failure that started it, and the connections it has
+	// refused. open is true from its start until its end is reported.
+	start   time.Time
+	addr    netip.Addr
+	banWhy  string
+	refused uint64
+	open    bool
 }
 
 // NewBanlist returns a Banlist with opts' defaults filled in.
@@ -222,6 +294,7 @@ func (b *Banlist) Allow(addr net.Addr) (bool, time.Time) {
 		if e == nil || !e.until.After(now) {
 			continue
 		}
+		e.refused++
 		if e.until.After(until) {
 			until = e.until
 		}
@@ -235,8 +308,8 @@ func (b *Banlist) Allow(addr net.Addr) (bool, time.Time) {
 
 // Fail records a failed login from addr, worth weight.
 //
-// Fail never blocks and never reports anything: the caller is on an
-// error path and has its own answer to give.
+// Fail never blocks and returns nothing: the caller is on an error path
+// and has its own answer to give.
 func (b *Banlist) Fail(addr net.Addr, weight int, why string) {
 	if b == nil || weight <= 0 {
 		return
@@ -245,10 +318,11 @@ func (b *Banlist) Fail(addr net.Addr, weight int, why string) {
 	if !ok || b.trusted(host.Addr()) {
 		return
 	}
+	ip, _ := banAddr(addr)
 
 	now := b.opts.Now()
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	defer b.unlockAndReport()
 
 	// A host already locked out costs nothing further -- not even
 	// against its network.
@@ -263,10 +337,10 @@ func (b *Banlist) Fail(addr net.Addr, weight int, why string) {
 		return
 	}
 
-	if e := b.charge(b.hosts, host, weight, why, now, b.opts.HostThreshold); e != nil {
+	if e := b.charge(b.hosts, host, false, ip, weight, why, now, b.opts.HostThreshold); e != nil {
 		b.logBan("SSH gateway locked out a host", host, e)
 	}
-	if e := b.charge(b.nets, network, weight, why, now, b.opts.NetThreshold); e != nil {
+	if e := b.charge(b.nets, network, true, ip, weight, why, now, b.opts.NetThreshold); e != nil {
 		b.logBan("SSH gateway locked out a network", network, e)
 	}
 }
@@ -303,9 +377,17 @@ func (b *Banlist) Succeed(addr net.Addr) {
 		return
 	}
 
+	now := b.opts.Now()
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.hosts, host)
+	defer b.unlockAndReport()
+	if e := b.hosts[host]; e != nil {
+		if e.until.After(now) {
+			b.endLocked(e, LockoutLoginSucceeded, now)
+		} else {
+			b.endLocked(e, LockoutExpired, e.until)
+		}
+		delete(b.hosts, host)
+	}
 	if e := b.nets[network]; e != nil && e.until.IsZero() {
 		if e.score <= 1 {
 			delete(b.nets, network)
@@ -317,14 +399,14 @@ func (b *Banlist) Succeed(addr net.Addr) {
 
 // charge adds weight to one table's entry and returns it if this was
 // the charge that locked it out.
-func (b *Banlist) charge(table map[netip.Prefix]*banEntry, key netip.Prefix, weight int, why string, now time.Time, threshold int) *banEntry {
+func (b *Banlist) charge(table map[netip.Prefix]*banEntry, key netip.Prefix, network bool, ip netip.Addr, weight int, why string, now time.Time, threshold int) *banEntry {
 	e := table[key]
 	if e == nil {
 		if !b.makeRoom(table, now) {
 			b.untracked++
 			return nil
 		}
-		e = &banEntry{windowStart: now}
+		e = &banEntry{key: key, network: network, windowStart: now}
 		table[key] = e
 	}
 	if now.Sub(e.windowStart) > b.opts.Window {
@@ -354,11 +436,22 @@ func (b *Banlist) charge(table map[netip.Prefix]*banEntry, key netip.Prefix, wei
 	if ban > b.opts.MaxBanTime {
 		ban = b.opts.MaxBanTime
 	}
+	// The previous lockout expired without Run noticing yet. Its end
+	// goes first, so a reader never sees two lockouts of one source
+	// open at once.
+	b.endLocked(e, LockoutExpired, e.until)
+
 	e.until = now.Add(ban)
 	e.strikes++
 	e.score = 0
 	e.windowStart = now
+	e.start = now
+	e.addr = ip
+	e.banWhy = why
+	e.refused = 0
+	e.open = true
 	b.issued++
+	b.pending = append(b.pending, e.lockout())
 	return e
 }
 
@@ -384,6 +477,7 @@ func (b *Banlist) makeRoom(table map[netip.Prefix]*banEntry, now time.Time) bool
 			continue
 		}
 		if now.Sub(e.lastSeen) > b.opts.Window {
+			b.endLocked(e, LockoutExpired, e.until)
 			delete(table, k)
 		}
 	}
@@ -405,8 +499,112 @@ func (b *Banlist) makeRoom(table map[netip.Prefix]*banEntry, now time.Time) bool
 	if !found {
 		return false
 	}
+	b.endLocked(table[oldestKey], LockoutExpired, table[oldestKey].until)
 	delete(table, oldestKey)
 	return true
+}
+
+// lockout is the start report for e's lockout.
+func (e *banEntry) lockout() Lockout {
+	return Lockout{
+		Source:  e.key,
+		Network: e.network,
+		Addr:    e.addr,
+		Start:   e.start,
+		Until:   e.until,
+		Strike:  e.strikes,
+		Reason:  e.banWhy,
+	}
+}
+
+// endLocked reports the end of e's lockout, if one is open: for cause,
+// at end. It does nothing to e's lockout itself, which has either
+// passed or is about to be deleted with e.
+func (b *Banlist) endLocked(e *banEntry, cause string, end time.Time) {
+	if e == nil || !e.open {
+		return
+	}
+	e.open = false
+	l := e.lockout()
+	l.Ended = true
+	l.End = end
+	l.Cause = cause
+	l.Refused = e.refused
+	b.pending = append(b.pending, l)
+	if b.opts.Logger != nil {
+		b.opts.Logger.Info(logging.DestinationHTTP, "SSH gateway lockout ended",
+			"source", e.key.String(),
+			"cause", cause,
+			"strike", e.strikes,
+			"refused", e.refused)
+	}
+}
+
+// unlockAndReport releases mu and then delivers what was reported
+// while it was held.
+func (b *Banlist) unlockAndReport() {
+	pending := b.pending
+	b.pending = nil
+	b.mu.Unlock()
+	if b.opts.OnLockout == nil {
+		return
+	}
+	for _, l := range pending {
+		b.opts.OnLockout(l)
+	}
+}
+
+// sweep reports the end of every lockout that has expired.
+func (b *Banlist) sweep() {
+	now := b.opts.Now()
+	b.mu.Lock()
+	defer b.unlockAndReport()
+	for _, table := range []map[netip.Prefix]*banEntry{b.hosts, b.nets} {
+		for _, e := range table {
+			if e.open && !e.until.After(now) {
+				b.endLocked(e, LockoutExpired, e.until)
+			}
+		}
+	}
+}
+
+// stop reports the end of every open lockout, as dropped if it had
+// not yet expired.
+func (b *Banlist) stop() {
+	now := b.opts.Now()
+	b.mu.Lock()
+	defer b.unlockAndReport()
+	for _, table := range []map[netip.Prefix]*banEntry{b.hosts, b.nets} {
+		for _, e := range table {
+			if e.until.After(now) {
+				b.endLocked(e, LockoutStopped, now)
+			} else {
+				b.endLocked(e, LockoutExpired, e.until)
+			}
+		}
+	}
+}
+
+// Run reports lockouts as they expire, until ctx ends; then it reports
+// every lockout still in force as stopped, since nothing will enforce
+// it. Without Run, an expired lockout is reported only when its source
+// is locked out again or its entry is dropped, which may be never.
+// Returns at once for a nil Banlist.
+func (b *Banlist) Run(ctx context.Context) {
+	if b == nil {
+		return
+	}
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			b.stop()
+			return
+		case <-t.C:
+			b.sweep()
+		}
+	}
 }
 
 func (b *Banlist) trusted(addr netip.Addr) bool {

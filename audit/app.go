@@ -53,6 +53,9 @@ const (
 	AppJobExec = "app.job.exec"
 	AppJobSSH  = "app.job.ssh"
 
+	AppSSHGatewayLockoutStart = "app.sshgateway.lockout.start"
+	AppSSHGatewayLockoutEnd   = "app.sshgateway.lockout.end"
+
 	AppPlacementChangeset     = "app.placement.changeset"
 	AppPlacementAccessRequest = "app.placement.access_request"
 	AppPlacementRecord        = "app.placement.record"

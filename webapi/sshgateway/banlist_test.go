@@ -15,6 +15,7 @@
 package sshgateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -338,6 +339,7 @@ func TestNilBanlistPermitsEverything(t *testing.T) {
 	if (b.Stats() != BanlistStats{}) {
 		t.Fatal("a nil Banlist has no statistics")
 	}
+	b.Run(context.Background()) // returns at once
 }
 
 // fakeConnMetadata is the little of ssh.ConnMetadata the callback reads.

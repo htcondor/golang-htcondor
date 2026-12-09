@@ -831,10 +831,15 @@ type Handler struct {
 	sshGatewayIssuer     string
 	sshHostKeyFile       string
 	sshGatewayPublicHost string
-	sandboxCacheDir      string
-	sandboxCacheMB       int
-	sandboxMaxGB         int
-	sandboxStore         *sandboxfs.Store
+
+	// sshGatewayStopBans ends the Run of the gateway's lockout list
+	// and waits for it.
+	sshGatewayStopBans func()
+
+	sandboxCacheDir string
+	sandboxCacheMB  int
+	sandboxMaxGB    int
+	sandboxStore    *sandboxfs.Store
 	// sftpUploads is what the +jobs file service remembers about dropped
 	// files, shared by every connection. One per server, because an SFTP
 	// session is one connection and a client that puts a file and
