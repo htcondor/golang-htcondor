@@ -32,7 +32,11 @@ const TREE: Record<string, ReturnType<typeof entry>[]> = {
 /** Install one public chooser; returns the paths it was asked to list. */
 async function installPublicChooser(
   page: Page,
-  opts: { refuse?: Record<string, { status: number; message: string }> } = {},
+  opts: {
+    refuse?: Record<string, { status: number; message: string }>;
+    /** List with the caller's token from this connector, connected or not. */
+    connector?: { id: string; connected: boolean };
+  } = {},
 ) {
   const asked: string[] = [];
   await page.route('**/api/v1/pickers', (route) =>
@@ -43,7 +47,7 @@ async function installPublicChooser(
         {
           name: 'osdf',
           provider: 'pelican',
-          connector: '',
+          connector: opts.connector?.id ?? '',
           service: '',
           method: '',
           script: '',
@@ -51,6 +55,29 @@ async function installPublicChooser(
           list: '/api/v1/data/osdf/list',
           root: ROOT,
           reference_prefix: PREFIX,
+        },
+      ]),
+    }),
+  );
+  await page.route('**/api/v1/data', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          name: 'osdf',
+          federation: 'osg-htc.org',
+          root: ROOT,
+          list: '/api/v1/data/osdf/list',
+          ...(opts.connector
+            ? {
+                connector: opts.connector.id,
+                connected: opts.connector.connected,
+                ...(opts.connector.connected
+                  ? {}
+                  : { connect: `https://ap.example/api/v1/connect/${opts.connector.id}` }),
+              }
+            : {}),
         },
       ]),
     }),
@@ -161,5 +188,32 @@ test.describe('a public chooser', () => {
     );
     await expect(page.getByTestId('picker-chosen')).toContainText(`${PREFIX}${ROOT}/a.csv`);
     await expect(page.getByTestId('picker-chosen')).not.toContainText('c.csv');
+  });
+
+  // A source listed with the caller's own token: without one, the page
+  // offers to connect it rather than opening a chooser that cannot list.
+  test('a source whose account is not connected offers to connect it', async ({ page }) => {
+    const asked = await installPublicChooser(page, { connector: { id: 'site:chtc', connected: false } });
+    await openSubmit(page);
+
+    await page.getByTestId('picker-open-osdf').click();
+
+    const notice = page.getByTestId('picker-needs-connect');
+    await expect(notice).toContainText('no chtc authorization from you yet');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute(
+      'href',
+      'https://ap.example/api/v1/connect/site:chtc',
+    );
+    await expect(dialog(page)).toHaveCount(0);
+    expect(asked).toEqual([]);
+  });
+
+  test('a source whose account is connected opens the chooser', async ({ page }) => {
+    await installPublicChooser(page, { connector: { id: 'site:chtc', connected: true } });
+    await openSubmit(page);
+
+    await page.getByTestId('picker-open-osdf').click();
+    await expect(dialog(page).getByRole('checkbox', { name: `Select ${ROOT}/a.csv` })).toBeVisible();
+    await expect(page.getByTestId('picker-needs-connect')).toHaveCount(0);
   });
 });

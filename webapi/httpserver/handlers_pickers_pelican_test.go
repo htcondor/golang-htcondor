@@ -123,3 +123,27 @@ func TestAPublicChooserNeedsNothingInThePolicyAndShipsNoAdapter(t *testing.T) {
 		t.Errorf("/picker/pelican.js: status %d, want 404", resp.StatusCode)
 	}
 }
+
+// A chooser over a source listed with a connector's token is offered
+// only to the connector's groups, and names the connector so the page
+// can offer to connect it.
+func TestAChooserOverAConnectorsSourceFollowsItsGroups(t *testing.T) {
+	f, _ := newPublicPickerFixture(t, "HTTP_API_DATA_SOURCE_OSDF_CONNECTOR = builtin:gdrive")
+
+	got := decodePickers(t, f, f.login(t, "alice", "smith_lab"))
+	if len(got) != 1 || got[0].Connector != "builtin:gdrive" || got[0].List != "/api/v1/data/osdf/list" {
+		t.Errorf("in the connector's group: pickers = %+v, want the chooser naming builtin:gdrive", got)
+	}
+	if got := decodePickers(t, f, f.login(t, "mallory", "other_lab")); len(got) != 0 {
+		t.Errorf("outside the connector's group: pickers = %+v, want none", got)
+	}
+}
+
+// A chooser whose source names a connector this server does not
+// configure is not offered.
+func TestAChooserOverAnUnconfiguredConnectorIsNotOffered(t *testing.T) {
+	f, _ := newPublicPickerFixture(t, "HTTP_API_DATA_SOURCE_OSDF_CONNECTOR = site:nowhere")
+	if got := decodePickers(t, f, f.login(t, "alice", "smith_lab")); len(got) != 0 {
+		t.Errorf("pickers = %+v, want none", got)
+	}
+}

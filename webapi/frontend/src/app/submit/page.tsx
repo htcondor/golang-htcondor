@@ -74,6 +74,7 @@ import {
 } from '@/lib/sheets';
 import {
   chooseFiles,
+  connectAccountLabel,
   fetchPickers,
   fileReference,
   isPublicPicker,
@@ -3286,7 +3287,7 @@ function DriveSource({
       const out = await chooseFiles(p, { onOpened: () => setChoosing(true) });
       if (out.kind === 'cancelled') return;
       if (out.kind === 'needs-connect') {
-        setConnect({ url: out.connectUrl, label: providerNames[p.provider] ?? p.name });
+        setConnect({ url: out.connectUrl, label: connectAccountLabel(p) });
         return;
       }
       const { usable, rejected } = partitionPicked(out.files, p);

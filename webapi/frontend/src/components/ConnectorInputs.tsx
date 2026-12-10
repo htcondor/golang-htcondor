@@ -14,6 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ensureTransferInput } from '@/lib/submitFile';
 import {
   chooseFiles,
+  connectAccountLabel,
   fetchPickers,
   fileReference,
   isPublicPicker,
@@ -162,8 +163,8 @@ export function ConnectorInputs({
           data-testid="picker-needs-connect"
         >
           {connect.needsConsent
-            ? `Your ${labelFor(connect.picker, list)} authorization is no longer valid.`
-            : `This access point has no ${labelFor(connect.picker, list)} authorization from you yet.`}{' '}
+            ? `Your ${noticeLabel(connect.picker, list)} authorization is no longer valid.`
+            : `This access point has no ${noticeLabel(connect.picker, list)} authorization from you yet.`}{' '}
           <a
             className="underline"
             href={connect.url}
@@ -239,6 +240,11 @@ export function ConnectorInputs({
  * provider needs them told apart, and one with a single Drive chooser
  * does not need its internal name on a button.
  */
+/** The account a connect notice names: a public chooser's connector, else the chooser. */
+function noticeLabel(p: Picker, all: Picker[]): string {
+  return isPublicPicker(p) && p.connector ? connectAccountLabel(p) : labelFor(p, all);
+}
+
 function labelFor(p: Picker, all: Picker[]): string {
   const friendly = providerNames[p.provider] ?? p.provider;
   const sameProvider = all.filter((o) => o.provider === p.provider).length;

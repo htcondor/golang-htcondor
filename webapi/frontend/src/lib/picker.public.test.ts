@@ -84,6 +84,55 @@ describe('a public chooser', () => {
   });
 });
 
+describe('a chooser over a connected account', () => {
+  const staging: Picker = { ...osdf, name: 'staging', source: 'staging', connector: 'site:chtc', list: '/api/v1/data/staging/list' };
+  const sources = (connected: boolean) =>
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { name: 'osdf', federation: 'osg-htc.org', root: '/pub', list: '/api/v1/data/osdf/list' },
+        {
+          name: 'staging',
+          federation: 'osg-htc.org',
+          root: '/chtc/staging/a/alice',
+          list: '/api/v1/data/staging/list',
+          connector: 'site:chtc',
+          connected,
+          ...(connected ? {} : { connect: 'https://ap.example/api/v1/connect/site/chtc' }),
+        },
+      ],
+    });
+
+  it('offers to connect instead of opening, and asks for no token', async () => {
+    const fetch = sources(false);
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(chooseFiles(staging)).resolves.toEqual({
+      kind: 'needs-connect',
+      connectUrl: 'https://ap.example/api/v1/connect/site/chtc',
+      needsConsent: false,
+    });
+    expect(openPublicChooser).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(['/api/v1/data']);
+  });
+
+  it('opens once the account is connected', async () => {
+    vi.stubGlobal('fetch', sources(true));
+    openPublicChooser.mockImplementationOnce((_p, cb) => cb.onCancel());
+
+    await expect(chooseFiles(staging)).resolves.toEqual({ kind: 'cancelled' });
+    expect(openPublicChooser).toHaveBeenCalledWith(staging, expect.anything());
+  });
+
+  it('reports a source the access point no longer offers', async () => {
+    vi.stubGlobal('fetch', sources(true));
+    await expect(chooseFiles({ ...staging, source: 'gone' })).rejects.toThrow(
+      'does not offer the data source gone',
+    );
+  });
+});
+
 describe('objectPathProblem', () => {
   it('passes ordinary paths', () => {
     expect(objectPathProblem('/ospool/uc-shared/public/runs/a-1_b.csv')).toBeNull();

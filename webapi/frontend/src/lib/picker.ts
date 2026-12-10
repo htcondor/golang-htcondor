@@ -17,6 +17,8 @@
 // under test is then the page code that ships -- rather than a second
 // path that only ever tests itself.
 
+import { connectorLabel, providerNames } from './connectorNames';
+
 export interface Picker {
   name: string;
   provider: string;
@@ -37,15 +39,25 @@ export interface Picker {
   /**
    * A public chooser's data source and where to list it (GET
    * /api/v1/data/{source}/list). Set only for a public chooser, which
-   * has no connector, service, method or script: the page draws it,
-   * the server lists for it, and a chosen object is named by its path
-   * appended to reference_prefix.
+   * has no service, method or script: the page draws it, the server
+   * lists for it, and a chosen object is named by its path appended to
+   * reference_prefix. Its connector, when set, is the account the
+   * server lists with, and the caller must have connected it.
    */
   source?: string;
   list?: string;
   /** The collection a public chooser opens at and stays under. */
   root?: string;
   reference_prefix?: string;
+}
+
+/**
+ * The account a connect notice for p is about: a public chooser's
+ * connector, else the chooser's own provider.
+ */
+export function connectAccountLabel(p: Picker): string {
+  if (isPublicPicker(p) && p.connector) return connectorLabel(p.connector);
+  return providerNames[p.provider] ?? p.name;
 }
 
 /** Whether a chooser is drawn by this page and lists public data. */
@@ -145,6 +157,40 @@ export async function fetchConnectorToken(
     throw new Error("the access point returned no token");
   }
   return { connected: true, token: body.access_token };
+}
+
+/**
+ * Whether the caller has connected the account a data source lists
+ * with, from GET /api/v1/data. Asked instead of the token endpoint: the
+ * server lists for a public chooser, so the page has no use for a token.
+ */
+export async function fetchSourceConnection(
+  source: string,
+): Promise<TokenOutcome> {
+  const res = await fetch('/api/v1/data', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || body.error || `HTTP ${res.status}`);
+  }
+  const body = await res.json();
+  const found = Array.isArray(body)
+    ? body.find((s: { name?: string }) => s?.name === source)
+    : undefined;
+  if (!found) {
+    throw new Error(`the access point does not offer the data source ${source}`);
+  }
+  if (found.connector && !found.connected) {
+    return {
+      connected: false,
+      connectUrl: found.connect || `/api/v1/connect/${found.connector}`,
+      // The listing reports no grant at all, never a dead one.
+      needsConsent: false,
+    };
+  }
+  return { connected: true, token: '' };
 }
 
 /**
@@ -332,6 +378,16 @@ export async function chooseFiles(
   hooks?: { onOpened?: () => void },
 ): Promise<ChooseOutcome> {
   if (isPublicPicker(p)) {
+    if (p.connector && p.source) {
+      const status = await fetchSourceConnection(p.source);
+      if (!status.connected) {
+        return {
+          kind: 'needs-connect',
+          connectUrl: status.connectUrl,
+          needsConsent: status.needsConsent,
+        };
+      }
+    }
     // Loaded only when opened: it brings its own component library.
     const { openPublicChooser } = await import('./publicChooser');
     return new Promise<ChooseOutcome>((resolve, reject) => {

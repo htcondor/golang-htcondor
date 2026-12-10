@@ -41,10 +41,11 @@ type Picker struct {
 	APIKey string `json:"api_key,omitempty"`
 	AppID  string `json:"app_id,omitempty"`
 
-	// A public chooser has no connector, service, method or script. It
-	// browses the data source Source: the page lists through List (see
+	// A public chooser has no service, method or script. It browses the
+	// data source Source: the page lists through List (see
 	// handleDataItem), opens at Root, and names a chosen object by
-	// appending its path to ReferencePrefix.
+	// appending its path to ReferencePrefix. Connector is set when the
+	// source lists with the caller's token from that connector.
 	Source          string `json:"source,omitempty"`
 	List            string `json:"list,omitempty"`
 	Root            string `json:"root,omitempty"`
@@ -78,9 +79,21 @@ func (s *Handler) handlePickers(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if def.Public {
-			// Public data borrows no connector, so there is no
-			// connector's group list to gate it on.
+			// A source listed with a connector's token is gated on that
+			// connector's groups; one listed anonymously is not gated.
 			source, _ := p.DataSource()
+			connector := ""
+			if source.Connector != "" {
+				id, err := connectors.ParseID(source.Connector)
+				if err != nil {
+					continue
+				}
+				connector = id.String()
+				conn, found := s.connectorDefinition(id)
+				if !found || !conn.Enabled || !conn.Permits(session.Groups) {
+					continue
+				}
+			}
 			ctx := s.withPlacementOwnerScope(r.Context(), r, session.Username)
 			root, err := s.data.Root(ctx, session.Username, source)
 			if err != nil {
@@ -89,6 +102,7 @@ func (s *Handler) handlePickers(w http.ResponseWriter, r *http.Request) {
 			out = append(out, Picker{
 				Name:            p.Name,
 				Provider:        p.Provider,
+				Connector:       connector,
 				Source:          source.Name,
 				List:            dataapi.ListPath(source.Name),
 				Root:            root,
