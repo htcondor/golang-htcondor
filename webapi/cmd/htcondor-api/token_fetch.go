@@ -44,6 +44,10 @@ type TokenFetchConfig struct {
 	Scopes       []string
 	ClientID     string
 	ClientSecret string
+	// IDToken asks for an HTCondor IDTOKEN as well (--idtoken), valid
+	// for IDTokenLifetime, or the server's default when that is zero.
+	IDToken         bool
+	IDTokenLifetime time.Duration
 }
 
 // printTokenFetchHelp prints comprehensive help for the token fetch command
@@ -90,6 +94,19 @@ OPTIONS:
                     for tokens a cron job or other unattended script must
                     refresh, since nothing can type a passphrase for it.
 
+    --idtoken       Also get an HTCondor IDTOKEN from the access point, for
+                    condor_q, condor_submit and the other HTCondor tools to
+                    present to its schedd. It is written beside the access
+                    token, as <trust-domain>.idtoken, and carries the
+                    HTCondor levels (READ, WRITE) the access token holds
+                    and the access point allows. The access point's
+                    administrator has to enable this.
+
+    --lifetime DURATION
+                    How long the IDTOKEN is valid, e.g. 8h. Defaults to a
+                    day, or the access point's limit if that is shorter.
+                    Only with --idtoken.
+
     --help, -h      Show this help message
 
 EXAMPLES:
@@ -104,6 +121,9 @@ EXAMPLES:
 
     # Keep the refresh token unencrypted, for a script run from cron
     htcondor-api token fetch https://localhost:8080 --protect none
+
+    # An IDTOKEN for condor_q and condor_submit, valid for 8 hours
+    htcondor-api token fetch https://localhost:8080 --idtoken --lifetime 8h
 
 TOKEN STORAGE:
     The access token is written to your HTCondor token directory
@@ -140,6 +160,8 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 	trustDomain := fs.String("trust-domain", "", "")
 	scopes := fs.String("scopes", "", "")
 	protect := fs.String("protect", "", "")
+	idToken := fs.Bool("idtoken", false, "")
+	lifetime := fs.Duration("lifetime", 0, "")
 	help := fs.Bool("help", false, "")
 	fs.BoolVar(help, "h", false, "")
 	positional, err := parseCommandFlags(fs, args)
@@ -150,12 +172,21 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 		return nil, "", nil
 	}
 	if len(positional) != 1 {
-		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--protect MODE]")
+		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--protect MODE] [--idtoken [--lifetime DURATION]]")
 	}
 
-	cfg := &TokenFetchConfig{IssuerURL: positional[0], TrustDomain: *trustDomain, Scopes: defaultFetchScopes}
+	cfg := &TokenFetchConfig{IssuerURL: positional[0], TrustDomain: *trustDomain, Scopes: defaultFetchScopes,
+		IDToken: *idToken, IDTokenLifetime: *lifetime}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["lifetime"] {
+		if !cfg.IDToken {
+			return nil, "", errors.New("--lifetime is the IDTOKEN's, and needs --idtoken")
+		}
+		if cfg.IDTokenLifetime < time.Second {
+			return nil, "", errors.New("--lifetime must be at least a second, e.g. 8h")
+		}
+	}
 	if set["scopes"] {
 		cfg.Scopes = transformScopes(strings.Split(*scopes, ","))
 		if len(cfg.Scopes) == 0 {
@@ -206,6 +237,16 @@ func runTokenFetch(args []string) error {
 	}
 	store.requested = protection
 
+	// Likewise a still-valid IDTOKEN, when that is what was asked for.
+	if config.IDToken && !store.needsRewrite() {
+		if path, ok := validIDToken(trustDomain, time.Now()); ok {
+			fmt.Println("Found existing valid IDTOKEN in tokens.d")
+			fmt.Printf("IDTOKEN is valid for at least 5 more minutes\n")
+			fmt.Printf("IDTOKEN location: %s\n", path)
+			return nil
+		}
+	}
+
 	// A still-valid access token needs neither the network nor the
 	// store's key, so this answer never asks for a passphrase.
 	existingToken, err := checkExistingToken(trustDomain)
@@ -218,7 +259,7 @@ func runTokenFetch(args []string) error {
 		fmt.Println("Found existing valid token in tokens.d")
 		fmt.Printf("Token is valid for at least 5 more minutes\n")
 		fmt.Printf("Token location: %s\n", tokenPath)
-		return nil
+		return idTokenStep(config, existingToken)
 	}
 
 	// Unlock the store, or set up its key, before signing in: a sign-in
@@ -238,7 +279,7 @@ func runTokenFetch(args []string) error {
 		fmt.Printf("Token store: %s\n", describeStore(store))
 		fmt.Println("Found existing valid token in tokens.d")
 		fmt.Printf("Token location: %s\n", tokenPath)
-		return nil
+		return idTokenStep(config, existingToken)
 	}
 
 	// Check if we have a valid token for this trust domain
@@ -249,7 +290,10 @@ func runTokenFetch(args []string) error {
 		newTokenInfo, err := refreshToken(tokenInfo)
 		if err == nil {
 			fmt.Println("Successfully refreshed access token!")
-			return storeFetchedToken(store, newTokenInfo)
+			if err := storeFetchedToken(store, newTokenInfo); err != nil {
+				return err
+			}
+			return idTokenStep(config, newTokenInfo.AccessToken)
 		}
 		fmt.Printf("Refresh failed: %v, falling back to device code flow\n", err)
 	}
@@ -278,7 +322,19 @@ func runTokenFetch(args []string) error {
 		return fmt.Errorf("device code flow failed: %w", err)
 	}
 	fmt.Println("Successfully obtained tokens!")
-	return storeFetchedToken(store, newTokenInfo)
+	if err := storeFetchedToken(store, newTokenInfo); err != nil {
+		return err
+	}
+	return idTokenStep(config, newTokenInfo.AccessToken)
+}
+
+// idTokenStep fetches an IDTOKEN with accessToken when --idtoken asked
+// for one.
+func idTokenStep(config *TokenFetchConfig, accessToken string) error {
+	if !config.IDToken {
+		return nil
+	}
+	return fetchAndSaveIDToken(config, accessToken)
 }
 
 // storeFetchedToken writes a new access token to the token directory and

@@ -873,13 +873,14 @@ Offer VS Code sessions. On by default, and otherwise exactly as above.
 **String.** Unset lets nobody have a token minted, whatever HTTP_API_JOB_IDTOKEN_SCOPES says. Changing it needs a restart.
 
 Group(s) whose members may have an IDTOKEN minted into their job's
-input sandbox. Comma-separated, or a JSON array to spell a group name
-containing a comma; "*" is every signed-in user. Unset means nobody,
-as for a connector's or a site app's GROUPS: an empty value is far
-more often a mistake than a deliberate "everyone". The groups are read
-from the caller's sign-in session, or from this machine's account
-database for a request made without one; a caller whose membership
-neither can report is refused.
+input sandbox, or returned to them by POST /api/v1/idtoken.
+Comma-separated, or a JSON array to spell a group name containing a
+comma; "*" is every signed-in user. Unset means nobody, as for a
+connector's or a site app's GROUPS: an empty value is far more often a
+mistake than a deliberate "everyone". The groups are read from the
+caller's sign-in session, or from this machine's account database for
+a request made without one; a caller whose membership neither can
+report is refused.
 
 See [An IDTOKEN in a job's
 sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
@@ -889,10 +890,11 @@ sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
 **Whole number.** Unset allows up to seven days (604800 seconds). Changing it needs a restart.
 
 The longest, in whole seconds, an IDTOKEN minted into a job's input
-sandbox may be valid. A request for longer is refused rather than
-shortened. A pilot can wait in a batch queue for days before it
-starts, so this wants to cover that wait. A value that is not a
-positive whole number is reported and the default applies.
+sandbox, or returned by POST /api/v1/idtoken, may be valid. A request
+for longer is refused rather than shortened. A pilot can wait in a
+batch queue for days before it starts, so this wants to cover that
+wait. A value that is not a positive whole number is reported and the
+default applies.
 
 See [An IDTOKEN in a job's
 sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
@@ -904,13 +906,14 @@ sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).
 The HTCondor authorization levels an IDTOKEN minted into a job's input
 sandbox may carry, separated by commas or whitespace, e.g. "READ,
 ADVERTISE_STARTD, ADVERTISE_MASTER" for a pilot startd reporting to
-this access point. A request names the levels it wants, and each must
-be in this list and held by the credential the request was made with.
-Only READ, WRITE, ADVERTISE_MASTER, ADVERTISE_STARTD and
-ADVERTISE_SCHEDD may be listed; any other entry is reported and
-ignored. The token is the user's own, readable by them in the job's
-spool, so this is what they could get from condor_token_fetch, bounded
-by this list.
+this access point. The same list governs POST /api/v1/idtoken, which
+returns such a token to the caller (htcondor-api token fetch
+--idtoken). A request names the levels it wants, and each must be in
+this list and held by the credential the request was made with. Only
+READ, WRITE, ADVERTISE_MASTER, ADVERTISE_STARTD and ADVERTISE_SCHEDD
+may be listed; any other entry is reported and ignored. The token is
+the user's own, readable by them in the job's spool, so this is what
+they could get from condor_token_fetch, bounded by this list.
 
 See [An IDTOKEN in a job's
 sandbox](auth.md#an-idtoken-in-a-jobs-sandbox).

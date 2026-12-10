@@ -114,6 +114,32 @@ set both ([`HTTP_API_IDP_ACCESS_TOKEN_LIFESPAN`](../operator/config.md#http_api_
 and a site using an upstream identity provider instead has whatever
 lifetimes that provider issues.
 
+### An IDTOKEN for HTCondor's own tools
+
+The access token is for the REST API; HTCondor's own tools —
+`condor_q`, `condor_submit`, `condor_rm` — cannot use it. `--idtoken`
+also gets an HTCondor IDTOKEN for the access point's schedd:
+
+```bash
+htcondor-api token fetch "$AP" --idtoken
+```
+
+It is written beside the access token, as `<access point>.idtoken`, in
+the same token directory, where those tools find it. It carries `READ`
+and `WRITE`, narrowed to what your access token holds and the access
+point grants, and lasts a day unless `--lifetime` says otherwise
+(`--lifetime 8h`) or the access point's limit is shorter. Run the
+command again to replace it once it is within five minutes of expiring.
+`token delete` removes it with the rest.
+
+The tools still have to be pointed at the access point, by your
+configuration or by `-name` and `-pool` on the command line. The access
+point's administrator has to enable this; until then the command says
+which setting it needs.
+
+An IDTOKEN cannot be revoked short of the access point's administrator
+blocking it, so it is valid until it expires wherever it is copied.
+
 ## A token your pool already gave you
 
 If you already hold an HTCondor token for this pool — an IDTOKEN in

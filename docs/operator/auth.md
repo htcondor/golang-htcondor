@@ -1140,6 +1140,24 @@ Not available in multi-AP mode (501): the signing key is this server's,
 and a routed job may live on an access point that does not trust it. A
 sign-in assigned by condor_placementd is refused as well.
 
+## An IDTOKEN for the user
+
+`POST /api/v1/idtoken` mints the same kind of token for the caller and
+returns it, for HTCondor's own tools to present to this access point's
+schedd. `htcondor-api token fetch --idtoken` calls it and writes the
+token to the user's token directory.
+
+It is governed by the settings above: off until
+`HTTP_API_JOB_IDTOKEN_SCOPES` and `HTTP_API_JOB_IDTOKEN_GROUPS` are set,
+and capped by `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`. A request may name
+`scopes` and a `lifetime` in seconds; without them it gets `READ` and
+`WRITE`, narrowed to the list and to the caller's credential, for a day
+or the cap if that is shorter. An HTCondor IDTOKEN is not accepted as
+the credential for this request, so a token cannot be renewed by
+exchanging it for a new one; the caller signs in with an OAuth2 access
+token, an API key or a browser session. The log line and audit record
+are those of a job's token, with kind `user_idtoken` and no job.
+
 ## Requests from other sites
 
 Every state-changing request -- anything that is not GET, HEAD, OPTIONS or

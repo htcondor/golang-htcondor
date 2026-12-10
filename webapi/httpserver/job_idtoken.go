@@ -199,15 +199,12 @@ func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, re
 		return nil, idTokenRefusal(http.StatusBadRequest,
 			"%s name %q is also the name of an uploaded file", jobIDTokenField, req.Name)
 	}
-	scopes, refusal := s.jobIDTokenScopesFor(ctx, r, req.Scopes)
+	scopes, refusal := s.idTokenScopesFor(ctx, r, req.Scopes, jobIDTokenField)
 	if refusal != nil {
 		return nil, refusal
 	}
 
-	maxLifetime := s.jobIDTokenMaxLifetime
-	if maxLifetime <= 0 {
-		maxLifetime = DefaultJobIDTokenMaxLifetime
-	}
+	maxLifetime := s.idTokenMaxLifetime()
 	if req.Lifetime <= 0 {
 		return nil, idTokenRefusal(http.StatusBadRequest,
 			"%s lifetime is required, in seconds, and must be positive", jobIDTokenField)
@@ -218,24 +215,9 @@ func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, re
 			jobIDTokenField, req.Lifetime, int64(maxLifetime/time.Second)).bySetting(knobs.JobIDTokenMaxLifetime.Name())
 	}
 
-	// A placementd account's tokens are held to what the identity that
-	// approved it holds, and carry its project. This mint knows neither.
-	if ownerscope.UserScoped(ctx) {
-		return nil, idTokenRefusal(http.StatusForbidden,
-			"an account assigned by condor_placementd cannot have an IDTOKEN minted into a job")
-	}
-
-	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
-	if actor == "" {
-		return nil, idTokenRefusal(http.StatusUnauthorized, "cannot determine the authenticated user")
-	}
-	subject := actor
-	if !strings.Contains(subject, "@") {
-		if s.uidDomain == "" {
-			return nil, idTokenRefusal(http.StatusNotImplemented,
-				"this server cannot mint IDTOKENs: UID_DOMAIN is not configured")
-		}
-		subject += "@" + s.uidDomain
+	subject, refusal := s.idTokenSubject(ctx, jobIDTokenFeature)
+	if refusal != nil {
+		return nil, refusal
 	}
 
 	return &jobIDTokenPlan{
@@ -246,28 +228,44 @@ func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, re
 	}, nil
 }
 
+// jobIDTokenFeature names the job-sandbox mint in a refusal.
+//
+//nolint:gosec // G101: a phrase for refusals, not a credential
+const jobIDTokenFeature = "minting an IDTOKEN into a job's sandbox"
+
 // jobIDTokenPolicy refuses a caller this server will not mint a job's
-// IDTOKEN for at all: in multi-AP mode, with the feature off, outside
-// HTTP_API_JOB_IDTOKEN_GROUPS, or without a key to sign with.
+// IDTOKEN for at all.
 func (s *Handler) jobIDTokenPolicy(ctx context.Context, r *http.Request) *jobIDTokenError {
-	// The signing key is this access point's. In multi-AP mode the job
-	// may live on another one, whose schedd would not accept the token.
+	return s.idTokenPolicy(ctx, r, jobIDTokenFeature)
+}
+
+// idTokenPolicy refuses a caller this server will not mint an IDTOKEN
+// for at all: in multi-AP mode, with the feature off, outside
+// HTTP_API_JOB_IDTOKEN_GROUPS, or without a key to sign with. feature
+// names what is refused, as the subject of the refusal's sentence.
+//
+// A job's IDTOKEN and one handed to the caller directly are governed by
+// the same settings: the job's owner can read its sandbox, so either
+// way the caller ends up holding the token.
+func (s *Handler) idTokenPolicy(ctx context.Context, r *http.Request, feature string) *jobIDTokenError {
+	// The signing key is this access point's. In multi-AP mode the token
+	// may be used against another one, whose schedd would not accept it.
 	if s.multi != nil {
 		return idTokenRefusal(http.StatusNotImplemented,
 			"%s is not available in multi-AP mode: the token would be signed by this server's "+
-				"key, and the job's access point may not trust it", jobIDTokenField)
+				"key, and the other access points may not trust it", feature)
 	}
 	if len(s.jobIDTokenScopes) == 0 {
 		return idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is disabled on this access point; "+
-				"the administrator enables it by setting HTTP_API_JOB_IDTOKEN_SCOPES").bySetting(knobs.JobIDTokenScopes.Name())
+			"%s is disabled on this access point; "+
+				"the administrator enables it by setting HTTP_API_JOB_IDTOKEN_SCOPES", feature).bySetting(knobs.JobIDTokenScopes.Name())
 	}
 	if len(s.jobIDTokenGroups) == 0 {
 		return idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is open to nobody on this access point; "+
-				"the administrator names who may in HTTP_API_JOB_IDTOKEN_GROUPS").bySetting(knobs.JobIDTokenGroups.Name())
+			"%s is open to nobody on this access point; "+
+				"the administrator names who may in HTTP_API_JOB_IDTOKEN_GROUPS", feature).bySetting(knobs.JobIDTokenGroups.Name())
 	}
-	if refusal := s.jobIDTokenGroupRefusal(ctx, r); refusal != nil {
+	if refusal := s.idTokenGroupRefusal(ctx, r, feature); refusal != nil {
 		return refusal.bySetting(knobs.JobIDTokenGroups.Name())
 	}
 	if s.signingKeyPath == "" || s.trustDomain == "" {
@@ -282,7 +280,7 @@ func (s *Handler) jobIDTokenPolicy(ctx context.Context, r *http.Request) *jobIDT
 // user, spelled as a connector's or a site app's GROUPS spells it.
 const jobIDTokenEveryone = "*"
 
-// jobIDTokenGroupRefusal refuses a caller outside HTTP_API_JOB_IDTOKEN_GROUPS.
+// idTokenGroupRefusal refuses a caller outside HTTP_API_JOB_IDTOKEN_GROUPS.
 //
 // Membership comes from the caller's sign-in session when the request
 // carries one for the same user, and otherwise from this machine's
@@ -290,7 +288,7 @@ const jobIDTokenEveryone = "*"
 // is refused: this setting exists to confine the feature to people the
 // operator chose, and "could not ask" is not one of them. The refusal
 // does not name the groups, as a connector's does not.
-func (s *Handler) jobIDTokenGroupRefusal(ctx context.Context, r *http.Request) *jobIDTokenError {
+func (s *Handler) idTokenGroupRefusal(ctx context.Context, r *http.Request, feature string) *jobIDTokenError {
 	if slices.Contains(s.jobIDTokenGroups, jobIDTokenEveryone) {
 		return nil
 	}
@@ -307,14 +305,45 @@ func (s *Handler) jobIDTokenGroupRefusal(ctx context.Context, r *http.Request) *
 	}
 	if !answered {
 		return idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is limited to certain groups, and this server "+
-				"cannot read yours from this request; sign in to the web interface and try again")
+			"%s is limited to certain groups, and this server "+
+				"cannot read yours from this request; sign in to the web interface and try again", feature)
 	}
 	if !groupListMatches(s.jobIDTokenGroups, groups) {
 		return idTokenRefusal(http.StatusForbidden,
-			"minting an IDTOKEN into a job's sandbox is not available to you on this access point")
+			"%s is not available to you on this access point", feature)
 	}
 	return nil
+}
+
+// idTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME, or its default.
+func (s *Handler) idTokenMaxLifetime() time.Duration {
+	if s.jobIDTokenMaxLifetime > 0 {
+		return s.jobIDTokenMaxLifetime
+	}
+	return DefaultJobIDTokenMaxLifetime
+}
+
+// idTokenSubject is the sub an IDTOKEN for the caller carries: their
+// name, qualified with UID_DOMAIN when it is bare.
+func (s *Handler) idTokenSubject(ctx context.Context, feature string) (string, *jobIDTokenError) {
+	// A placementd account's tokens are held to what the identity that
+	// approved it holds, and carry its project. This mint knows neither.
+	if ownerscope.UserScoped(ctx) {
+		return "", idTokenRefusal(http.StatusForbidden,
+			"%s is not available to an account assigned by condor_placementd", feature)
+	}
+	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
+	if actor == "" {
+		return "", idTokenRefusal(http.StatusUnauthorized, "cannot determine the authenticated user")
+	}
+	if strings.Contains(actor, "@") {
+		return actor, nil
+	}
+	if s.uidDomain == "" {
+		return "", idTokenRefusal(http.StatusNotImplemented,
+			"this server cannot mint IDTOKENs: UID_DOMAIN is not configured")
+	}
+	return actor + "@" + s.uidDomain, nil
 }
 
 // validateJobIDTokenName refuses anything but a plain file name in the
@@ -329,20 +358,21 @@ func validateJobIDTokenName(name string) error {
 	return validateTarEntryName(name)
 }
 
-// jobIDTokenScopesFor checks the requested levels: each must be one the
+// idTokenScopesFor checks the requested levels: each must be one the
 // operator allows and one the caller's own credential holds. It returns
-// them upper-cased and de-duplicated, in the order asked.
-func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requested []string) ([]string, *jobIDTokenError) {
+// them upper-cased and de-duplicated, in the order asked. field names
+// the request in a refusal.
+func (s *Handler) idTokenScopesFor(ctx context.Context, r *http.Request, requested []string, field string) ([]string, *jobIDTokenError) {
 	if len(requested) == 0 {
 		return nil, idTokenRefusal(http.StatusBadRequest,
-			"%s scopes must name at least one authorization level", jobIDTokenField)
+			"%s scopes must name at least one authorization level", field)
 	}
 	var levels []string
 	for _, raw := range requested {
 		level := strings.ToUpper(strings.TrimSpace(raw))
 		if !authzLevelPattern.MatchString(level) {
 			return nil, idTokenRefusal(http.StatusBadRequest,
-				"%s scope %q is not an HTCondor authorization level", jobIDTokenField, raw)
+				"%s scope %q is not an HTCondor authorization level", field, raw)
 		}
 		if !slices.Contains(levels, level) {
 			levels = append(levels, level)
@@ -352,7 +382,7 @@ func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requ
 		if !slices.Contains(s.jobIDTokenScopes, level) {
 			return nil, idTokenRefusal(http.StatusForbidden,
 				"%s scope %s is not one this access point grants (HTTP_API_JOB_IDTOKEN_SCOPES allows %s)",
-				jobIDTokenField, level, strings.Join(s.jobIDTokenScopes, ", ")).bySetting(knobs.JobIDTokenScopes.Name())
+				field, level, strings.Join(s.jobIDTokenScopes, ", ")).bySetting(knobs.JobIDTokenScopes.Name())
 		}
 	}
 	if held, bounded := s.callerAuthzBound(ctx, r); bounded {
@@ -360,7 +390,7 @@ func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requ
 			if !slices.Contains(held, level) {
 				return nil, idTokenRefusal(http.StatusForbidden,
 					"%s scope %s exceeds the credential this request was made with, which holds %s",
-					jobIDTokenField, level, describeLevels(held))
+					field, level, describeLevels(held))
 			}
 		}
 	}
@@ -499,28 +529,37 @@ func checkJobIDTokenAllowSet(name string, ads []*classad.ClassAd) *jobIDTokenErr
 			"or the schedd discards it", jobIDTokenField, name, strings.Join(missing, ", "))
 }
 
+// signIDToken signs an IDTOKEN for subject, returning it, its jti and
+// when it expires.
+func (s *Handler) signIDToken(subject string, scopes []string, lifetime time.Duration) (token, jti string, exp time.Time, err error) {
+	now := time.Now()
+	exp = now.Add(lifetime)
+	token, err = generateMCPAccessJWT(
+		filepath.Dir(s.signingKeyPath),
+		filepath.Base(s.signingKeyPath),
+		subject,
+		s.trustDomain,
+		now.Unix(),
+		exp.Unix(),
+		scopes,
+	)
+	if err != nil {
+		return "", "", time.Time{}, fmt.Errorf("failed to mint an IDTOKEN for %s", subject)
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err == nil {
+		jti, _ = claims["jti"].(string)
+	}
+	return token, jti, time.Unix(exp.Unix(), 0), nil
+}
+
 // mintJobIDToken signs the token a plan describes, and records that it
 // did: who, which job, which file, which levels, for how long, and the
 // token's jti. Never the token.
 func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToken, error) {
-	now := time.Now()
-	exp := now.Add(plan.Lifetime)
-	token, err := generateMCPAccessJWT(
-		filepath.Dir(s.signingKeyPath),
-		filepath.Base(s.signingKeyPath),
-		plan.Subject,
-		s.trustDomain,
-		now.Unix(),
-		exp.Unix(),
-		plan.Scopes,
-	)
+	token, jti, exp, err := s.signIDToken(plan.Subject, plan.Scopes, plan.Lifetime)
 	if err != nil {
-		return nil, fmt.Errorf("failed to mint an IDTOKEN for %s", plan.Subject)
-	}
-	jti := ""
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err == nil {
-		jti, _ = claims["jti"].(string)
+		return nil, err
 	}
 	s.logger.Info(logging.DestinationSecurity, "Minted an IDTOKEN into a job's input sandbox",
 		"user", plan.Subject,
@@ -546,7 +585,7 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 	return &jobIDToken{
 		Name:      plan.Name,
 		Scopes:    plan.Scopes,
-		ExpiresAt: time.Unix(exp.Unix(), 0),
+		ExpiresAt: exp,
 		JTI:       jti,
 		token:     token,
 	}, nil

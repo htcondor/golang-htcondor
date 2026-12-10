@@ -2183,6 +2183,54 @@
           "source": {"type": "string"}
         }
       },
+      "UserIDTokenRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "HTCondor authorization levels, e.g. READ. Omitted: READ and WRITE, narrowed to what the access point grants and the credential holds."
+          },
+          "lifetime": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Seconds the token is valid. Omitted: 24 hours, or HTTP_API_JOB_IDTOKEN_MAX_LIFETIME if that is shorter."
+          }
+        }
+      },
+      "UserIDTokenResponse": {
+        "type": "object",
+        "required": ["token", "trust_domain", "subject", "scopes", "expires_at"],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The IDTOKEN, a signed JWT."
+          },
+          "trust_domain": {
+            "type": "string",
+            "description": "The token's issuer: this access point's TRUST_DOMAIN."
+          },
+          "subject": {
+            "type": "string",
+            "description": "The identity the token authenticates as."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The authorization levels it carries."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "WhoAmIResponse": {
         "type": "object",
         "required": ["authenticated"],
@@ -10325,6 +10373,75 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WhoAmIResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/idtoken": {
+      "post": {
+        "summary": "Mint an IDTOKEN for the caller",
+        "description": "Signs an HTCondor IDTOKEN for the authenticated user, for HTCondor's own tools to present to this access point's schedd. Governed by the settings that govern a job's IDTOKEN: HTTP_API_JOB_IDTOKEN_SCOPES (which levels may be granted; unset disables this endpoint), HTTP_API_JOB_IDTOKEN_GROUPS (who may ask) and HTTP_API_JOB_IDTOKEN_MAX_LIFETIME. Every level must also be held by the credential the request is made with. An HTCondor token is not accepted as that credential: present an OAuth2 access token, an API key or a browser session. Not available in multi-AP mode.",
+        "operationId": "mintUserIDToken",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserIDTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The token. The response is marked not to be cached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserIDTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, or a lifetime over the limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Disabled, not open to the caller, a level the access point or the caller's credential does not grant, or an HTCondor token presented as the credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Multi-AP mode, or no signing key, TRUST_DOMAIN or UID_DOMAIN configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

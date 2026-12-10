@@ -433,7 +433,7 @@ func (h *Handler) siteAgentUser(w http.ResponseWriter, r *http.Request) (context
 }
 
 // siteAgentGroupRefusal refuses a caller outside HTTP_API_SITE_AGENT_GROUPS,
-// reading membership as jobIDTokenGroupRefusal does.
+// reading membership as idTokenGroupRefusal does.
 func (h *Handler) siteAgentGroupRefusal(ctx context.Context, r *http.Request) (int, string) {
 	if slices.Contains(h.siteAgentGroups, jobIDTokenEveryone) {
 		return 0, ""

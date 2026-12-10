@@ -303,6 +303,7 @@ func (p routePattern) match(path string) bool {
 var routePatterns = []routePattern{
 	// Auth / session
 	{exact: "/api/v1/whoami", template: "/api/v1/whoami"},
+	{exact: "/api/v1/idtoken", template: "/api/v1/idtoken"},
 	{exact: "/api/v1/auth/me", template: "/api/v1/auth/me"},
 	{exact: "/api/v1/auth/logout", template: "/api/v1/auth/logout"},
 	{exact: "/api/v1/webui/branding", template: "/api/v1/webui/branding"},

@@ -220,6 +220,7 @@ func (h *Handler) setupRoutes() {
 
 	// Authentication endpoint
 	mux.Handle("/api/v1/whoami", cors(http.HandlerFunc(h.handleWhoAmI)))
+	mux.Handle(userIDTokenPath, cors(http.HandlerFunc(h.handleUserIDToken))) // an IDTOKEN for the caller
 
 	// Site agents (siteagent_*.go). Registered whether or not the
 	// feature is on: off, they answer 503 naming HTTP_API_SITE_AGENT.

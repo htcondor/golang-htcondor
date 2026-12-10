@@ -201,14 +201,15 @@ func printTokenDeleteHelp() {
 DESCRIPTION:
     Delete the tokens "token fetch" stored for an access point: its refresh
     token and client registration in the token store, and its access token
-    file in the HTCondor token directory. The next "token fetch" for that
-    access point signs in through a browser again.
+    and IDTOKEN files in the HTCondor token directory. The next "token
+    fetch" for that access point signs in through a browser again.
 
     The trust domain is the name "token list" shows, which is also the name
     of the access token's file.
 
     Deleting does not revoke anything at the access point; a deleted
-    refresh token stays valid there until it expires.
+    refresh token, or a copy of the IDTOKEN, stays valid there until it
+    expires.
 
 OPTIONS:
     --all       Delete every stored token, the token store itself, and its
@@ -265,16 +266,18 @@ func deleteTokens(store *tokenStore, domains []string, all bool) error {
 	}
 
 	// Check every name before changing anything.
-	accessTokenFiles := make(map[string]string)
+	tokenFiles := make(map[string][]string)
 	for _, d := range domains {
-		path, err := getAccessTokenPath(d)
-		if err != nil {
-			return err
+		for _, pathOf := range []func(string) (string, error){getAccessTokenPath, getIDTokenPath} {
+			path, err := pathOf(d)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(path); err == nil {
+				tokenFiles[d] = append(tokenFiles[d], path)
+			}
 		}
-		if _, err := os.Stat(path); err == nil {
-			accessTokenFiles[d] = path
-		}
-		if !held[d] && accessTokenFiles[d] == "" {
+		if !held[d] && len(tokenFiles[d]) == 0 {
 			return fmt.Errorf("no stored token for %q; 'htcondor-api token list' shows what is stored", d)
 		}
 	}
@@ -303,9 +306,9 @@ func deleteTokens(store *tokenStore, domains []string, all bool) error {
 	}
 
 	for _, d := range domains {
-		if path := accessTokenFiles[d]; path != "" {
+		for _, path := range tokenFiles[d] {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("removing access token %s: %w", path, err)
+				return fmt.Errorf("removing token %s: %w", path, err)
 			}
 		}
 		fmt.Printf("Deleted tokens for %s\n", d)
