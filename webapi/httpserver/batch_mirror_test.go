@@ -434,7 +434,14 @@ func (g *gatedReads) read(ctx context.Context, started, other chan struct{}, fai
 	select {
 	case <-other:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		// The other side may have started, failed and cancelled ctx
+		// before this select ran; then both cases are ready and either
+		// may be chosen.
+		select {
+		case <-other:
+		default:
+			return "", ctx.Err()
+		}
 	}
 	if fail != nil {
 		return "", fail
