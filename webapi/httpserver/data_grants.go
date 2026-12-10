@@ -75,7 +75,7 @@ func (g dataGrants) Token(ctx context.Context, actor string, id connectors.ID) (
 		return "", dataapi.Refuse(dataapi.ErrNotConnected,
 			fmt.Sprintf("you are no longer in a group that may use the connector %s", id))
 	}
-	token, err := g.h.connectorAccessToken(ctx, def, subject)
+	token, err := g.h.connectorListingToken(ctx, def, subject)
 	if errors.Is(err, errSecretUnreadable) {
 		return "", dataapi.Refuse(dataapi.ErrUnavailable, err.Error())
 	}

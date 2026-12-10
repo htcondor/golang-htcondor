@@ -3527,6 +3527,17 @@ families:
           Authenticator, which wraps its tokens in a result envelope;
           with it, the client credentials go in a Basic Authorization
           header.
+      - name: KEEP_REFRESH_TOKEN
+        type: bool
+        default: "false"
+        scope: reconfig
+        doc: >
+          Keep renewing with the refresh token from the user's original
+          grant and ignore any new one the provider returns. For a
+          provider that issues a new refresh token on each renewal and
+          then refuses it, as the OA4MP 5.3 token issuer does. Leave it
+          false for any other provider: one that rotates refresh tokens
+          may revoke the whole grant when an old token is reused.
       - name: ENABLED
         type: bool
         default: "true"

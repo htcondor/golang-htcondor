@@ -381,6 +381,17 @@ re-read on each use rather than recorded when the account was
 connected, so removing somebody from the group takes their access
 away.
 
+#### `HTTP_API_CONNECTOR_<instance>_KEEP_REFRESH_TOKEN`
+
+**Boolean.** Default `false`. A change is installed by `condor_reconfig`.
+
+Keep renewing with the refresh token from the user's original grant
+and ignore any new one the provider returns. For a provider that
+issues a new refresh token on each renewal and then refuses it, as the
+OA4MP 5.3 token issuer does. Leave it false for any other provider:
+one that rotates refresh tokens may revoke the whole grant when an old
+token is reused.
+
 #### `HTTP_API_CONNECTOR_<instance>_KIND`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.

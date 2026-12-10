@@ -61,6 +61,11 @@ The director names a namespace's issuer in its
 `/.well-known/openid-configuration` has the two endpoints. Register
 the client with the callback `<server>/api/v1/connect/site:ospool/callback`.
 
+An OA4MP 5.3 issuer returns a new refresh token on each renewal and
+then refuses it. For one, set
+`HTTP_API_CONNECTOR_<instance>_KEEP_REFRESH_TOKEN = true`, so renewals
+keep using the token from the original grant.
+
 A caller who has not connected the account gets 403 naming where to
 connect it, and `GET /api/v1/data` reports `connected` and `connect`
 for each such source. The token goes only to the origin the director

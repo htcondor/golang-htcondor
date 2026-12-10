@@ -20,14 +20,14 @@ var ospoolConnector, _ = connectors.ParseID("site:ospool")
 // newPrivateDataServer adds "private", rooted at /pub/private/{user}
 // and listed with site:ospool, an oauth2 connector whose token endpoint
 // is the test federation's.
-func newPrivateDataServer(t *testing.T, connector string) (*Server, *testFederation) {
+func newPrivateDataServer(t *testing.T, connector string, extra ...string) (*Server, *testFederation) {
 	t.Helper()
 	secret := filepath.Join(t.TempDir(), "ospool.secret")
 	if err := os.WriteFile(secret, []byte("s3cret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server, tf := newDataServerWith(t, func(host string) []string {
-		return []string{
+		return append([]string{
 			"HTTP_API_DATA_SOURCES = osdf, home, broken, private",
 			"HTTP_API_DATA_SOURCE_PRIVATE_FEDERATION = " + host,
 			"HTTP_API_DATA_SOURCE_PRIVATE_ROOT = /pub/private/{user}",
@@ -39,7 +39,7 @@ func newPrivateDataServer(t *testing.T, connector string) (*Server, *testFederat
 			"HTTP_API_CONNECTOR_SITE_OSPOOL_AUTHORIZATION_URL = https://" + host + "/authorize",
 			"HTTP_API_CONNECTOR_SITE_OSPOOL_TOKEN_URL = https://" + host + "/token",
 			"HTTP_API_CONNECTOR_SITE_OSPOOL_GROUPS = *",
-		}
+		}, extra...)
 	})
 	server.connectorFlows.Client = tf.client
 	return server, tf

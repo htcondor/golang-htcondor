@@ -107,7 +107,11 @@ func (s *Handler) refreshConnectorGrant(
 	if err != nil {
 		return connectors.AccessToken{}, err
 	}
-	if err := store.Refreshed(ctx, user, def.ID, []byte(tok.RefreshToken)); err != nil {
+	rotated := tok.RefreshToken
+	if def.KeepRefreshToken {
+		rotated = ""
+	}
+	if err := store.Refreshed(ctx, user, def.ID, []byte(rotated)); err != nil {
 		// The access token is good. Losing a rotated refresh token
 		// shortens the grant, so it is worth an error line, not a
 		// failed request.

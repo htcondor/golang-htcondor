@@ -39,6 +39,8 @@ type testFederation struct {
 	// accessToken; the origin lists /pub/private only with it.
 	tokenRequests atomic.Int32
 	accessToken   string
+	// token answers /token in place of the default when set.
+	token func(w http.ResponseWriter, r *http.Request)
 	// originAuth is the Authorization the origin last saw.
 	originAuth atomic.Value
 }
@@ -71,6 +73,10 @@ func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
 			_, _ = fmt.Fprintf(w, `{"director_endpoint": %q}`, self)
 		case r.URL.Path == "/token":
 			tf.tokenRequests.Add(1)
+			if tf.token != nil {
+				tf.token(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"access_token": %q, "token_type": "bearer", "expires_in": 600}`, tf.accessToken)
 		case strings.HasPrefix(r.URL.Path, "/origin/"):
