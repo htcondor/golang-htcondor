@@ -168,9 +168,9 @@ not double your jobs, whether or not it reconnects first. After that hour the
 same file is a new submission, because deliberately running the same work
 again is your decision rather than the server's.
 
-Every outcome, including every refusal, is written to `status/`, because the
-one error string a close reply carries is rendered by most clients as "could
-not close file" and nothing more. Those entries outlive your connection, which
+Every outcome, including every refusal, is written to `status/`. A refused
+upload shows only `close remote: Failure` in OpenSSH's `sftp`; the reason is
+in `status/`. Those entries outlive your connection, which
 matters for exactly the case that produces them: `sftp -b` and `scp` close the
 channel when the command ends, so the answer is read by a later session. They
 are held in memory for a week, so a restart of the API server forgets them;

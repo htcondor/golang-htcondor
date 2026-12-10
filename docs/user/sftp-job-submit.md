@@ -152,10 +152,17 @@ hello.tar.gz                                  100%  412     8.7KB/s   00:00
 uploads. An interrupted transfer submits nothing at all — there is no
 half-submitted state to clean up.
 
-The upload itself says almost nothing about what happened next, and that is a
-limit of the protocol rather than of this service: an SFTP close carries one
-error string, which most clients render as "could not close file" and discard
-the rest. So the answer is written to a file instead.
+A refused submission looks like this:
+
+```
+sftp> put hello.tar.gz /submit/
+Uploading hello.tar.gz to /submit/hello.tar.gz
+hello.tar.gz                                  100%  412     8.7KB/s   00:00
+close remote: Failure
+```
+
+Older OpenSSH prints `Couldn't close file: Failure` instead. Either way the
+client shows no reason; the reason is in the receipt.
 
 ### 5. Read the receipt
 
@@ -439,7 +446,7 @@ the protocol gives the client one error string and most clients throw it away.
 
 | What you see | What happened | What to do |
 | --- | --- | --- |
-| `Couldn't close file: Failure` | the submission was refused | `get /submit/status/<name>` — the reason is in `error:` |
+| `close remote: Failure` or `Couldn't close file: Failure` after a `put` | the submission was refused | `get /submit/status/<name>` — the reason is in `error:` |
 | `error: the archive has no job.sub in it` | the submit description is missing or misnamed | name it exactly `job.sub` |
 | `error: the archive has job.sub at mydir/job.sub, but it has to be at the top level` | you packed a directory | `tar czf x.tar.gz job.sub run.sh`, not the directory above it |
 | `error: job.sub asks for hello.sh, which the archive does not carry` | a name in `transfer_input_files`, or the executable, is not in the archive | pack it, or make it a URL |

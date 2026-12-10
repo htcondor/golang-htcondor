@@ -246,6 +246,8 @@ func readmeText(t templates.Template) string {
 	}
 
 	fmt.Fprintf(&b, "What happened to an upload is in status/ under the same name.\n")
+	fmt.Fprintf(&b, "If put ends with \"close remote: Failure\" (older clients: \"Couldn't\n")
+	fmt.Fprintf(&b, "close file\"), nothing was submitted and the reason is there.\n")
 	fmt.Fprintf(&b, "Output comes back under /%s/<cluster>.<proc>/%s/ once the jobs\n",
 		outputsDir, dataDirName)
 	fmt.Fprintf(&b, "finish, beside a %s saying what each one did.\n", JobAdFileName)
