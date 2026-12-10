@@ -34,11 +34,18 @@ sftp -P 2222 +jobs@ap.example.edu
 The first connection asks you to approve in a browser:
 
 ```
-Approve at https://ap.example.edu/mcp/oauth2/device/verify?user_code=WDJB-MJHT (code WDJB-MJHT), then press Enter:
+To sign in, open this link in your web browser:
+
+    https://ap.example.edu/mcp/oauth2/device/verify?user_code=WDJB-MJHT
+
+Sign in if asked, then click "Approve sign-in".
+The page should show the code WDJB-MJHT.
+
+When you have approved it in the browser, press Enter here:
 ```
 
-Open the link, check that the code matches the one in your terminal, approve,
-and press Enter. The username `+jobs` carries no identity — the browser
+Open the link, check that the code matches the one in your terminal, click
+**Approve sign-in**, then come back and press Enter. The username `+jobs` carries no identity — the browser
 approval does — so it is the same for everybody. For scripts and cron jobs,
 where nobody is there to approve, get a certificate instead: see
 [Certificates, for scripts and for not approving every

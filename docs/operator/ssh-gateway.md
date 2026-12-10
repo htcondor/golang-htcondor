@@ -35,17 +35,25 @@ A user connects with a stock `ssh` and sees:
 
 ```
 $ ssh 12345.0@ap.example.edu -p 2222
-Approve at https://ap.example.edu/mcp/oauth2/device/verify?user_code=WDJB-MJHT (code WDJB-MJHT), then press Enter:
+(12345.0@ap.example.edu)
+To sign in, open this link in your web browser:
+
+    https://ap.example.edu/mcp/oauth2/device/verify?user_code=WDJB-MJHT
+
+Sign in if asked, then click "Approve sign-in".
+The page should show the code WDJB-MJHT.
+
+When you have approved it in the browser, press Enter here:
 ```
 
-Approve in the browser, press Enter, and the session opens. Clients that
-render the longer RFC 4256 instruction show the URL and code on their own
-lines above that prompt; OpenSSH on Linux shows only the prompt, which is why
-everything needed to act is repeated there.
+Approve in the browser, press Enter, and the session opens. Enter pressed
+before the approval shows `Not approved yet.` and the link again, and the
+next Enter checks again. Everything needed to act is in the prompt itself:
+OpenSSH on Linux shows the prompt and not the RFC 4256 instruction above it.
 
 No client configuration, no key to distribute: the prompt is an ordinary
 RFC 4256 keyboard-interactive challenge, which every SSH client already
-renders. Approving in the browser lets the session continue by itself.
+renders.
 
 ## The approval screen
 
