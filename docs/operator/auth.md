@@ -928,7 +928,9 @@ take.
 Clients of the MCP OAuth2 endpoint can register and authenticate several ways.
 The admin UI at `/admin/clients` lists every client, creates one, and lets an
 operator edit its permitted grant types (and, for `client_credentials`, its
-service identity); other fields are read-only.
+service identity) and whether it may issue
+[IDTOKEN access tokens](#access-tokens-as-idtokens); other fields are
+read-only.
 
 Every client records how it came to exist, in its `origin`: `dynamic`
 registered itself, `seeded` was created by the server at startup, `admin` was
@@ -977,6 +979,38 @@ up but not yet signed in to.
   like any other principal. A client with no service identity configured is
   refused a `client_credentials` token rather than minting one for an ambiguous
   subject. Not available to public clients.
+
+## Access tokens as IDTOKENs
+
+A grant holding the `htcondor:idtoken` scope gets HTCondor IDTOKENs as
+its access tokens, so `condor_q`, `condor_submit` and the other tools
+accept them. `htcondor-api token fetch --idtoken` asks for it.
+
+Each IDTOKEN is:
+
+- signed with the pool signing key (`HTTP_API_SIGNING_KEY`), with `iss`
+  set to `TRUST_DOMAIN`;
+- for the grant's user, qualified with `UID_DOMAIN`;
+- limited to the levels the grant's scopes map to, as the IDTOKEN this
+  server mints for its own schedd requests is. A grant whose scopes map
+  to no level gets an opaque access token instead;
+- valid as long as the access token, `HTTP_API_OAUTH2_ACCESS_TOKEN_LIFESPAN`
+  (an hour by default), and renewed through the refresh token.
+
+The scope claim lists the levels and then the grant's other scopes,
+`htcondor:idtoken` among them. The API refuses an IDTOKEN carrying that
+scope once its grant is revoked or expired, as it refuses an opaque
+token. The schedd does not consult this server, so it accepts the token
+until it expires whatever happened to the grant.
+
+The scope is not in the discovery document's `scopes_supported`. Every
+client may request it unless an operator turns it off for that client on
+`/admin/clients` (`idtoken_allowed` on
+`PATCH /api/v1/admin/oauth2/clients/{id}`). Turning it off takes effect
+at each grant's next refresh, which then fails, and the user signs in
+again; an IDTOKEN already issued stays valid until it expires. The
+placement client never holds it. In multi-AP mode, or with no signing
+key, the scope is never granted.
 
 ## A user's own integrations
 

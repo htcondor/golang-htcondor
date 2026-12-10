@@ -60,7 +60,8 @@ func placementOnlyScopes(scopes []string) bool {
 }
 
 // seedPlacementClient makes sure placement_client exists: a public client
-// with the device and refresh grants, allowed only the placement scopes.
+// with the device and refresh grants, allowed only the placement scopes --
+// idTokenScope, which every other client holds by default, included.
 func (h *Handler) seedPlacementClient(ctx context.Context) error {
 	storage := h.oauth2Provider.GetStorage()
 	if c, err := storage.GetClient(ctx, placementClientID); err == nil {
@@ -74,7 +75,7 @@ func (h *Handler) seedPlacementClient(ctx context.Context) error {
 		scopes, _ := json.Marshal(placementClientScopes)
 		grants, _ := json.Marshal([]string{deviceCodeGrant, "refresh_token"})
 		_, err := storage.db.ExecContext(ctx,
-			`UPDATE oauth2_clients SET scopes = ?, grant_types = ?, public = 1, client_secret = '' WHERE id = ?`,
+			`UPDATE oauth2_clients SET scopes = ?, grant_types = ?, public = 1, client_secret = '', allow_idtoken = 0 WHERE id = ?`,
 			string(scopes), string(grants), placementClientID)
 		return err
 	}
@@ -85,6 +86,9 @@ func (h *Handler) seedPlacementClient(ctx context.Context) error {
 		Public:     true,
 	}
 	if err := storage.CreateClient(ctx, client); err != nil {
+		return err
+	}
+	if _, err := setClientIDTokenAllowed(ctx, storage.db, placementClientID, false); err != nil {
 		return err
 	}
 	h.markSeededClient(ctx, placementClientID, "placement-client")

@@ -213,6 +213,14 @@ func (s *Handler) getScopesForGroups(actor string, userGroups []string, requeste
 			if s.anyUserWrite.allows(actor, userGroups) {
 				grantedScopes = append(grantedScopes, scope)
 			}
+		case idTokenScope:
+			// Changes the access token's form, not what it may do: its
+			// levels come from the grant's other scopes. Withheld where
+			// this server cannot sign one, so the grant does not
+			// promise a token it will not get.
+			if s.grantIDTokensAvailable() {
+				grantedScopes = append(grantedScopes, scope)
+			}
 		default:
 			// condor:/WRITE is the same authorization as mcp:write --
 			// both mint an IDTOKEN carrying WRITE -- so it follows the

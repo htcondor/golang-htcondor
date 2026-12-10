@@ -81,6 +81,12 @@ export default function AdminClientsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'clients'] }),
   });
 
+  const setIDToken = useMutation({
+    mutationFn: ({ id, allowed }: { id: string; allowed: boolean }) =>
+      api.admin.updateClient(id, { idtoken_allowed: allowed }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'clients'] }),
+  });
+
   const [minted, setMinted] = useState<
     (IntegrationCreated & { origin?: string }) | null
   >(null);
@@ -162,6 +168,8 @@ export default function AdminClientsPage() {
                       ? (editPolicy.error as Error).message
                       : undefined
                   }
+                  onSetIDToken={(allowed) => setIDToken.mutate({ id: c.id, allowed })}
+                  savingIDToken={setIDToken.isPending && setIDToken.variables?.id === c.id}
                   busy={remove.isPending && remove.variables === c.id}
                 />
               ))}
@@ -198,6 +206,8 @@ function ClientRow({
   onSavePolicy,
   savingPolicy,
   policyError,
+  onSetIDToken,
+  savingIDToken,
   busy,
 }: {
   client: AdminClient;
@@ -207,6 +217,8 @@ function ClientRow({
   onSavePolicy: (grantTypes: string[], serviceSubject: string) => void;
   savingPolicy: boolean;
   policyError?: string;
+  onSetIDToken: (allowed: boolean) => void;
+  savingIDToken: boolean;
   busy: boolean;
 }) {
   const named = !!client.name?.trim();
@@ -290,6 +302,18 @@ function ClientRow({
       </td>
       <td className="px-3 py-2 text-xs text-gray-700">
         <ChipList items={client.scopes} tone="blue" />
+        <label
+          className="mt-1 flex items-center gap-1.5 text-[11px] text-gray-600"
+          title="Lets this client's users get tokens that HTCondor command-line tools accept. Turned off, users who hold one must sign in again when it expires."
+        >
+          <input
+            type="checkbox"
+            checked={client.idtoken_allowed ?? true}
+            disabled={savingIDToken}
+            onChange={(e) => onSetIDToken(e.target.checked)}
+          />
+          HTCondor tool tokens
+        </label>
       </td>
       <td className="px-3 py-2 text-xs text-gray-500">
         {new Date(client.created_at).toLocaleString()}

@@ -414,6 +414,11 @@ type AdminClient struct {
 	// set by an admin; required before client_credentials will issue a token.
 	ServiceSubject string `json:"service_subject,omitempty"`
 
+	// IDTokenAllowed is whether the client may hold the htcondor:idtoken
+	// scope, which makes its grants' access tokens HTCondor IDTOKENs. On
+	// unless an admin turned it off.
+	IDTokenAllowed bool `json:"idtoken_allowed"`
+
 	// Name is what the client called itself at registration (RFC 7591
 	// client_name). Empty for seeded clients and for anything registered
 	// before we started keeping it.
@@ -511,7 +516,7 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 	db := s.oauth2Provider.GetStorage().GetDB()
 	rows, err := db.QueryContext(r.Context(),
 		`SELECT id, redirect_uris, grant_types, response_types, scopes, public, created_at,
-		        client_name, notes, origin, last_used_at, recent_users, service_subject
+		        client_name, notes, origin, last_used_at, recent_users, service_subject, allow_idtoken
 		 FROM oauth2_clients ORDER BY created_at DESC`)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "Failed to list OAuth2 clients", "error", err)
@@ -524,12 +529,12 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		var c AdminClient
 		var redirectURIs, grantTypes, responseTypes, scopes string
-		var public int
+		var public, allowIDToken int
 		var name, notes, origin, recentUsers string
 		var lastUsed sql.NullTime
 		if err := rows.Scan(&c.ID, &redirectURIs, &grantTypes, &responseTypes,
 			&scopes, &public, &c.CreatedAt,
-			&name, &notes, &origin, &lastUsed, &recentUsers, &c.ServiceSubject); err != nil {
+			&name, &notes, &origin, &lastUsed, &recentUsers, &c.ServiceSubject, &allowIDToken); err != nil {
 			s.logger.Warn(logging.DestinationHTTP, "Skipping malformed client row", "error", err)
 			continue
 		}
@@ -538,6 +543,7 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 		c.ResponseTypes = decodeStringList(responseTypes)
 		c.Scopes = decodeStringList(scopes)
 		c.Public = public != 0
+		c.IDTokenAllowed = allowIDToken != 0
 
 		c.RefreshBlockedBy = refreshBlockedBy(c.GrantTypes, c.Scopes)
 
@@ -559,6 +565,11 @@ type adminClientUpdateRequest struct {
 	Notes          *string  `json:"notes"`
 	GrantTypes     []string `json:"grant_types"`
 	ServiceSubject *string  `json:"service_subject"`
+	// IDTokenAllowed turns the htcondor:idtoken scope on or off for the
+	// client. Off, a grant that holds it fails its next refresh, since
+	// fosite re-checks every granted scope against the client's; an
+	// access token already issued stays valid until it expires.
+	IDTokenAllowed *bool `json:"idtoken_allowed"`
 }
 
 // maxClientNotesLen bounds an operator annotation. Generous for a note
@@ -571,8 +582,9 @@ const maxServiceSubjectLen = 256
 
 // handleAdminUpdateClient handles PATCH /api/v1/admin/oauth2/clients/{id}.
 //
-// Editable fields are the operator's note, the permitted grant types, and the
-// client_credentials service identity. These are things an operator legitimately
+// Editable fields are the operator's note, the permitted grant types, the
+// client_credentials service identity, and whether the client may hold the
+// htcondor:idtoken scope. These are things an operator legitimately
 // SETS: policy, not provenance. The provenance columns (origin, last_used,
 // recent_users) and the client's own registration assertions (redirect_uris,
 // scopes, public) remain read-only -- letting an admin rewrite those would turn
@@ -617,6 +629,22 @@ func (s *Handler) handleAdminUpdateClient(w http.ResponseWriter, r *http.Request
 		if err := s.updateClientPolicy(w, r, storage, clientID, req); err != nil {
 			return // updateClientPolicy already wrote the error
 		}
+	}
+
+	if req.IDTokenAllowed != nil {
+		found, err := setClientIDTokenAllowed(r.Context(), storage.GetDB(), clientID, *req.IDTokenAllowed)
+		if err != nil {
+			s.logger.Error(logging.DestinationHTTP, "Failed to update client IDTOKEN policy",
+				"client_id", clientID, "error", err)
+			s.writeError(w, http.StatusInternalServerError, "Failed to update client")
+			return
+		}
+		if !found {
+			s.writeError(w, http.StatusNotFound, "Client not found")
+			return
+		}
+		s.logger.Info(logging.DestinationSecurity, "Client IDTOKEN access tokens set",
+			"client_id", clientID, "allowed", *req.IDTokenAllowed)
 	}
 
 	if req.Notes != nil {

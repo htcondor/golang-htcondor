@@ -46,7 +46,7 @@ import (
 // short-circuits to the token's subject because in deployments using
 // the userHeader path, the configured custom claim isn't populated —
 // `sub` is the source of truth.
-func (h *Handler) extractUsernameFromToken(token fosite.AccessRequester) string {
+func (h *Handler) extractUsernameFromToken(token fosite.Requester) string {
 	if h.userHeader != "" {
 		return token.GetSession().GetSubject()
 	}
@@ -532,6 +532,9 @@ type tokenInspection struct {
 	Issuer  string
 	Subject string
 	KeyID   string // header.kid; identifies the signing key in passwords.d/
+	// AccessIDToken is set when the scope claim lists idTokenScope: an
+	// access token this server issued, never a pool token to forward.
+	AccessIDToken bool
 }
 
 // inspectToken extracts the diagnostic-useful claims from a JWT
@@ -554,6 +557,7 @@ func inspectToken(tokenString string) tokenInspection {
 		if v, ok := claims["sub"].(string); ok {
 			out.Subject = v
 		}
+		out.AccessIDToken = carriesIDTokenScope(claims)
 	}
 	// Header is a map[string]any; kid may be absent or non-string on
 	// malformed tokens — return "" silently in either case.
@@ -570,6 +574,7 @@ type tokenClass string
 
 const (
 	tokenClassOurIDP        tokenClass = "ours-rejected"  // iss matches our IDP; treat as 401
+	tokenClassAccessIDToken tokenClass = "ours-idtoken"   // an IDTOKEN access token of ours; 401
 	tokenClassPoolIDToken   tokenClass = "pool-idtoken"   // iss matches TRUST_DOMAIN; forward
 	tokenClassUnknownIssuer tokenClass = "unknown-issuer" // unrecognized iss; 401
 	tokenClassUnparseable   tokenClass = "unparseable"    // not a JWT at all; 401
@@ -590,7 +595,8 @@ const (
 //   - matches our OAuth2 issuer → 401 (a stale token we minted before
 //     this server returned fosite tokens, or a forgery);
 //   - matches TRUST_DOMAIN → forward to the schedd for signature
-//     verification;
+//     verification, unless its scope claim lists idTokenScope, which
+//     makes it one of this server's access tokens (401);
 //   - anything else → 401.
 //
 // The classifier never verifies the signature — fosite (already
@@ -602,6 +608,13 @@ func (h *Handler) classifyUnknownToken(tokenString string) tokenClass {
 		// parseable JWT at all (e.g. an opaque fosite access token).
 		// Treat as unparseable → 401.
 		return tokenClassUnparseable
+	}
+	// An access token this server issued in IDTOKEN form has iss equal
+	// to TRUST_DOMAIN, like a pool token, but fosite turning it away
+	// means it expired or its grant was revoked. Forwarded, the schedd
+	// would accept it on its signature alone.
+	if insp.AccessIDToken {
+		return tokenClassAccessIDToken
 	}
 	if insp.Issuer == "" {
 		return tokenClassUnknownIssuer
@@ -933,6 +946,7 @@ func getScopeDescription(scope string) string {
 		"condor:/CONFIG":        "HTCondor CONFIG authorization - allows modifying configuration",
 		"condor:/DAEMON":        "HTCondor DAEMON authorization - allows daemon-to-daemon communication",
 		"condor:/NEGOTIATOR":    "HTCondor NEGOTIATOR authorization - allows negotiator operations",
+		idTokenScope:            "Use this sign-in with HTCondor command-line tools; each token keeps working with them until it expires, even after you sign out",
 	}
 
 	if desc, ok := descriptions[scope]; ok {
@@ -3480,12 +3494,43 @@ func (h *Handler) generateHTCondorTokenWithScopes(username string, scopes []stri
 // that identity approved; identity is the grant's own (grantIdentity),
 // never one read from the request or from the stored bounds.
 func (h *Handler) generateGrantHTCondorToken(username, identity string, scopes []string) (string, error) {
+	// This IDTOKEN is minted on demand for a single schedd interaction
+	// and never handed to the client, so it can be short-lived. cedar
+	// caches the authenticated session after the first handshake, so a
+	// short expiry doesn't force a re-handshake mid-session; a fresh
+	// token is minted on the next cache-miss request anyway.
+	now := time.Now()
+	token, _, err := h.mintGrantIDToken(grantIDTokenRequest{
+		username:  username,
+		identity:  identity,
+		scopes:    scopes,
+		issuedAt:  now,
+		expiresAt: now.Add(condorIDTokenLifetime),
+	})
+	return token, err
+}
+
+// grantIDTokenRequest is what mintGrantIDToken signs.
+type grantIDTokenRequest struct {
+	username, identity string
+	// scopes are the grant's; they bound the token's levels.
+	scopes              []string
+	issuedAt, expiresAt time.Time
+	// extraScopes are carried in the token's scope claim after the
+	// levels. No entry may start with condor:/.
+	extraScopes []string
+}
+
+// mintGrantIDToken mints the IDTOKEN for a grant and returns it with its
+// jti. generateGrantHTCondorToken is the short-lived form.
+func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, error) {
+	username, identity, scopes := req.username, req.identity, req.scopes
 	if h.signingKeyPath == "" {
-		return "", fmt.Errorf("signing key path not configured")
+		return "", "", fmt.Errorf("signing key path not configured")
 	}
 
 	if h.trustDomain == "" {
-		return "", fmt.Errorf("trust domain not configured")
+		return "", "", fmt.Errorf("trust domain not configured")
 	}
 
 	// The setting names the key FILE -- HTTP_API_SIGNING_KEY defaults to
@@ -3496,7 +3541,7 @@ func (h *Handler) generateGrantHTCondorToken(username, identity string, scopes [
 	// library as "is a directory" against a path the operator never
 	// typed. Say which setting is wrong instead.
 	if info, statErr := os.Stat(h.signingKeyPath); statErr == nil && info.IsDir() {
-		return "", fmt.Errorf(
+		return "", "", fmt.Errorf(
 			"signing key path %s is a directory; it must name the key file inside it (for example %s)",
 			h.signingKeyPath, filepath.Join(h.signingKeyPath, "POOL"))
 	}
@@ -3504,18 +3549,13 @@ func (h *Handler) generateGrantHTCondorToken(username, identity string, scopes [
 	// Ensure username has domain suffix
 	if !strings.Contains(username, "@") {
 		if h.uidDomain == "" {
-			return "", fmt.Errorf("UID domain not configured")
+			return "", "", fmt.Errorf("UID domain not configured")
 		}
 		username = username + "@" + h.uidDomain
 	}
 
-	// This IDTOKEN is minted on demand for a single schedd interaction
-	// and never handed to the client, so it can be short-lived. cedar
-	// caches the authenticated session after the first handshake, so a
-	// short expiry doesn't force a re-handshake mid-session; a fresh
-	// token is minted on the next cache-miss request anyway.
-	iat := time.Now().Unix()
-	exp := time.Now().Add(condorIDTokenLifetime).Unix()
+	iat := req.issuedAt.Unix()
+	exp := req.expiresAt.Unix()
 
 	// Check if condor:/* scopes are present
 	var authz []string
@@ -3553,13 +3593,13 @@ func (h *Handler) generateGrantHTCondorToken(username, identity string, scopes [
 	// tokens carry that identity's project.
 	bound, err := h.placementSubjectBound(context.Background(), username, identity)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var extra map[string]any
 	if bound != nil {
 		authz = boundPlacementAuthz(authz, bound)
 		if len(authz) == 0 {
-			return "", fmt.Errorf("account %s holds none of the permissions this grant asks for: %w",
+			return "", "", fmt.Errorf("account %s holds none of the permissions this grant asks for: %w",
 				username, errNoAuthorizationLimits)
 		}
 		extra = placementProjectClaim(bound.Project)
@@ -3577,21 +3617,22 @@ func (h *Handler) generateGrantHTCondorToken(username, identity string, scopes [
 	// so we can backdate the `nbf` claim to absorb clock skew between
 	// this server and the schedd (we've seen even 1s of skew cause
 	// rejections). The token is otherwise a standard HTCondor IDTOKEN.
-	token, err := generateMCPAccessJWTWithClaims(
-		filepath.Dir(h.signingKeyPath),
-		filepath.Base(h.signingKeyPath),
-		username,
-		h.trustDomain,
-		iat,
-		exp,
-		authz,
-		extra,
-	)
+	token, jti, err := mintPoolJWT(poolJWTRequest{
+		keyDir:      filepath.Dir(h.signingKeyPath),
+		keyID:       filepath.Base(h.signingKeyPath),
+		subject:     username,
+		issuer:      h.trustDomain,
+		issuedAt:    iat,
+		expiration:  exp,
+		authzLimits: authz,
+		extraScopes: req.extraScopes,
+		extraClaims: extra,
+	})
 	if err != nil {
-		return "", fmt.Errorf("failed to generate JWT: %w", err)
+		return "", "", fmt.Errorf("failed to generate JWT: %w", err)
 	}
 
-	return token, nil
+	return token, jti, nil
 }
 
 // bearerFromRequest returns the raw bearer credential presented on this

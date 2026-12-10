@@ -1672,6 +1672,11 @@ export interface AdminClient {
   // set it; required before client_credentials will issue a token.
   service_subject?: string;
 
+  // Whether the client may hold the htcondor:idtoken scope, which makes
+  // its grants' access tokens HTCondor IDTOKENs. True unless an admin
+  // turned it off.
+  idtoken_allowed?: boolean;
+
   // What the client called itself at registration (RFC 7591
   // client_name). Absent for seeded clients and for anything registered
   // before the server started keeping it.
@@ -3276,13 +3281,14 @@ export const api = {
         body: JSON.stringify({ notes }),
       }),
     // updateClient edits the admin-settable policy on a client: its permitted
-    // grant types and (for client_credentials) the service identity its tokens
-    // assert. Only the provided fields are touched. The server enforces the
+    // grant types, (for client_credentials) the service identity its tokens
+    // assert, and whether it may hold htcondor:idtoken. Only the provided
+    // fields are touched. The server enforces the
     // guardrails (supported grants only, no client_credentials on a public
     // client, a non-empty service_subject whenever client_credentials is set).
     updateClient: (
       id: string,
-      body: { grant_types?: string[]; service_subject?: string },
+      body: { grant_types?: string[]; service_subject?: string; idtoken_allowed?: boolean },
     ): Promise<{ ok: boolean }> =>
       fetchJSON(`${BASE}/admin/oauth2/clients/${encodeURIComponent(id)}`, {
         method: "PATCH",

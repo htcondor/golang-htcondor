@@ -104,6 +104,29 @@ htcondor-api token fetch "$AP" --scopes openid,READ
 expanded to `condor:/READ` or `condor:/WRITE`; anything that already
 carries a prefix, such as `mcp:read`, is passed through as written.
 
+### For condor_q and the other HTCondor tools
+
+`--idtoken` asks for the access token as an HTCondor IDTOKEN:
+
+```bash
+htcondor-api token fetch "$AP" --idtoken
+condor_q
+```
+
+HTCondor's tools read the token directory, so with this token there
+`condor_q`, `condor_submit` and the rest authenticate as you, limited to
+what the token allows: reading and writing by default, or what
+`--scopes` narrowed it to. `curl` takes the same token.
+
+It expires with the access token, an hour by default. Run
+`token fetch --idtoken` again to renew it. Revoking the sign-in stops
+the API accepting it at once, but the HTCondor tools keep working with
+it until it expires.
+
+If the access point does not issue IDTOKENs, or your administrator has
+turned them off for this client, `token fetch --idtoken` saves the token
+it did get and exits with an error saying so.
+
 ### How long it lasts
 
 An access token from this server's own identity provider lives an hour

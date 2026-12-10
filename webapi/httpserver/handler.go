@@ -2643,6 +2643,10 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 			"access_token_lifespan", oauth2AccessLifespan,
 			"refresh_token_lifespan", oauth2RefreshLifespan)
 		h.oauth2Provider = oauth2Provider
+		oauth2Provider.idTokens.setHooks(&grantIDTokenHooks{
+			mint:   h.mintAccessIDToken,
+			verify: h.verifyAccessIDToken,
+		})
 		logger.Info(logging.DestinationHTTP, "OAuth2 provider enabled", "issuer", oauth2Issuer,
 			"web_ui", cfg.WebUIEnabled, "mcp", cfg.MCPOAuth2Enabled())
 		// placement-client's client (placement_scope.go).

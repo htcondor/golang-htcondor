@@ -75,6 +75,10 @@ var supportedClientScopes = map[string]bool{
 	// server can carry (mapCondorScopesToAuthz).
 	condorScopeRead:  true,
 	condorScopeWrite: true,
+	// Not advertised, and held by every client unless an admin turns it
+	// off (withIDTokenScope); accepted here so a client that names it
+	// when registering is not refused.
+	idTokenScope: true,
 }
 
 const (
