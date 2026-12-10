@@ -142,3 +142,23 @@ func TestATokenNearItsEndIsNotReused(t *testing.T) {
 		t.Error("a token with no expiry was cached")
 	}
 }
+
+// A spool, an output write or the browser's chooser may hold its token
+// for minutes, so each renews rather than taking a listing's leftover.
+func TestOnlyListingsReuseAToken(t *testing.T) {
+	server, tf := newPrivateDataServer(t, "site:ospool")
+	grantOSPool(t, server, "alice@test.domain")
+	if status := listPrivate(t, server); status != http.StatusOK {
+		t.Fatalf("listing: status %d", status)
+	}
+	def, ok := server.connectorDefinition(ospoolConnector)
+	if !ok {
+		t.Fatal("site:ospool is not configured")
+	}
+	if _, err := server.connectorAccessToken(t.Context(), def, "alice@test.domain"); err != nil {
+		t.Fatalf("a spool's token: %v", err)
+	}
+	if n := tf.tokenRequests.Load(); n != 2 {
+		t.Errorf("%d renewals, want the spool to renew (2)", n)
+	}
+}

@@ -68,8 +68,9 @@ func (c *connectorTokenCache) put(user string, id connectors.ID, grant []byte, t
 // a token now: it serves the last one while it has more than
 // connectorTokenReuseMargin left. The caller holds the grant's lock.
 //
-// Not for the credd keepalive, which hands its token to jobs and wants
-// the full lifetime of a fresh one.
+// Only for a data listing, which is done with the token within
+// seconds. A spool, an output write or the browser's chooser may hold a
+// token for minutes, and each gets a fresh one.
 func (s *Handler) connectorGrantToken(
 	ctx context.Context,
 	def connectors.Definition,

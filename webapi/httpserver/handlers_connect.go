@@ -535,7 +535,7 @@ func (h *Handler) connectorToken(w http.ResponseWriter, r *http.Request, session
 		h.writeError(w, http.StatusServiceUnavailable, "This credential is busy; try again")
 		return
 	}
-	tok, err := h.connectorGrantToken(r.Context(), def, session.Username)
+	tok, err := h.refreshConnectorGrant(r.Context(), def, session.Username)
 	unlock()
 	if errors.Is(err, errSecretUnreadable) {
 		h.logger.Error(logging.DestinationHTTP, "connector has no usable client secret",

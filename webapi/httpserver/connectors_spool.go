@@ -179,11 +179,31 @@ func (s *Handler) connectorAccessToken(
 	def connectors.Definition,
 	user string,
 ) (string, error) {
+	return s.mintConnectorToken(ctx, def, user, s.refreshConnectorGrant)
+}
+
+// connectorListingToken is connectorAccessToken for one listing, which
+// is done with the token within seconds: it reuses the last token while
+// it lasts (see connectorGrantToken).
+func (s *Handler) connectorListingToken(
+	ctx context.Context,
+	def connectors.Definition,
+	user string,
+) (string, error) {
+	return s.mintConnectorToken(ctx, def, user, s.connectorGrantToken)
+}
+
+func (s *Handler) mintConnectorToken(
+	ctx context.Context,
+	def connectors.Definition,
+	user string,
+	mint func(context.Context, connectors.Definition, string) (connectors.AccessToken, error),
+) (string, error) {
 	unlock, err := s.connectorGrantLocks.lock(ctx, user, def.ID)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", def.ID, err)
 	}
-	tok, err := s.connectorGrantToken(ctx, def, user)
+	tok, err := mint(ctx, def, user)
 	unlock()
 	if errors.Is(err, errNotConnected) {
 		return "", fmt.Errorf("you have not connected %s; visit %s",
