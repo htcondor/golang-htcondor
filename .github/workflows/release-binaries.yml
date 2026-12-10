@@ -4,6 +4,12 @@ name: Release Binaries
 # tunnel helper, packages each target as a tar.gz with a SHA-256
 # checksum, and uploads the bundle to the GitHub Release for the tag.
 #
+# The release also carries the Web UI's static export by itself,
+# htcondor-api-webui-<tag>.tar.gz (top directory webui/), for builds
+# that compile the Go code from source without Node.js, such as the
+# OSG's RPM: they unpack it into webapi/httpserver/webui/dist and build
+# with -tags embed_frontend.
+#
 # The site agent builds go two ways. The tarball's binary embeds them
 # (-tags embed_site_agent), since a tarball is a single file. The RPM
 # installs them as files under /usr/share/htcondor-api/site-agent, which
@@ -77,6 +83,27 @@ jobs:
         # the builds into bin/site-agent for the RPM, and gzipped copies
         # into webapi/httpserver/siteagent_builds for the tarball's binary.
         run: make embed-site-agent VERSION="${{ steps.ver.outputs.version }}"
+
+      - name: Package the Web UI export
+        # Reproducible: sorted names, fixed mtime and owner, gzip -n.
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p webui-artifact
+          NAME="htcondor-api-webui-${VERSION}.tar.gz"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            --transform 's,^\.,webui,' -C webapi/frontend/out -cf - . \
+            | gzip -9 -n > "webui-artifact/${NAME}"
+          (cd webui-artifact && sha256sum "${NAME}" > "${NAME}.sha256")
+          ls -l webui-artifact
+
+      - name: Upload the Web UI export
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: htcondor-api-webui
+          path: webui-artifact/*
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload prepared assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
