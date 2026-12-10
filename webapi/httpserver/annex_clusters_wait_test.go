@@ -459,19 +459,35 @@ func TestAnnexClustersWakeOnLookupSubmitted(t *testing.T) {
 		t.Fatalf("listing: %d %s", status, raw)
 	}
 	v := decodeAs[AnnexClusterList](t, raw)
+	poll := func(after string) <-chan annexListing {
+		done := make(chan annexListing, 1)
+		go func() {
+			status, raw := f.do(t, alice, http.MethodGet, annexClustersPath+"?wait=60s&after="+after, nil)
+			var l AnnexClusterList
+			_ = json.Unmarshal(raw, &l)
+			done <- annexListing{status: status, list: l, raw: string(raw)}
+		}()
+		return done
+	}
+	lookupOf := func(l annexListing) *AnnexAccountLookup {
+		if c := clusterNamed(l.list, "stampede3"); c != nil && c.Tapis != nil {
+			return c.Tapis.AccountLookup
+		}
+		return nil
+	}
 	before := f.s.annexWake.waiting("alice")
-	done := make(chan annexListing, 1)
-	go func() {
-		status, raw := f.do(t, alice, http.MethodGet, annexClustersPath+"?wait=60s&after="+v.Version, nil)
-		var l AnnexClusterList
-		_ = json.Unmarshal(raw, &l)
-		done <- annexListing{status: status, list: l, raw: string(raw)}
-	}()
+	done := poll(v.Version)
 	waitUntil(t, "the request to wait", func() bool { return f.s.annexWake.waiting("alice") > before })
 	f.submitLookup(t, alice, "tapis:stampede3")
+	// The submission changes the list twice: it stores a fresh TACC token,
+	// then queues the job. A request that reads the list between the two is
+	// answered with the token and no lookup; the page asks again past that
+	// version, and is answered once the job is queued.
 	got := answerOf(t, done)
-	c := clusterNamed(got.list, "stampede3")
-	if got.status != http.StatusOK || c == nil || c.Tapis.AccountLookup == nil || !c.Tapis.AccountLookup.Running {
+	for i := 0; i < 2 && got.status == http.StatusOK && lookupOf(got) == nil; i++ {
+		got = answerOf(t, poll(got.list.Version))
+	}
+	if l := lookupOf(got); got.status != http.StatusOK || l == nil || !l.Running {
 		t.Errorf("once submitted: %d %s", got.status, got.raw)
 	}
 }
