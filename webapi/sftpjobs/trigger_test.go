@@ -412,3 +412,18 @@ func TestWithoutATemplateSourceTheTreeIsAbsent(t *testing.T) {
 		t.Error("an upload was accepted without a template source")
 	}
 }
+
+// TestReadmesSayWhereARefusalsReasonIs: OpenSSH's sftp reports a refused
+// upload as "close remote: Failure" and nothing else, so each README a
+// user reads before uploading names that message and points at status/.
+func TestReadmesSayWhereARefusalsReasonIs(t *testing.T) {
+	f := newTriggerFS(t)
+	for _, p := range []string{"/submit/README", blastDir + "/README"} {
+		readme := readStatus(t, f.FS, p)
+		for _, want := range []string{"close remote: Failure", "status/"} {
+			if !strings.Contains(readme, want) {
+				t.Errorf("%s does not mention %q:\n%s", p, want, readme)
+			}
+		}
+	}
+}
