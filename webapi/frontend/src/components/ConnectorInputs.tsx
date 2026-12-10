@@ -14,8 +14,10 @@ import { useQuery } from '@tanstack/react-query';
 import { ensureTransferInput } from '@/lib/submitFile';
 import {
   chooseFiles,
+  connectAccountLabel,
   fetchPickers,
   fileReference,
+  isPublicPicker,
   partitionPicked,
   type Picker,
 } from '@/lib/picker';
@@ -100,8 +102,13 @@ export function ConnectorInputs({
       // the rest are still added: picking three files and being told
       // "no" about all of them because one is called "my data.csv"
       // loses the two choices that were fine.
-      const { usable, rejected } = partitionPicked(out.files);
-      setRefused(rejected.map((r) => ({ name: r.file.name, problem: r.problem })));
+      const { usable, rejected } = partitionPicked(out.files, p);
+      setRefused(
+        rejected.map((r) => ({
+          name: isPublicPicker(p) ? r.file.id : r.file.name,
+          problem: r.problem,
+        })),
+      );
 
       const have = new Set(value.map((v) => v.reference));
       const add: ConnectorInput[] = [];
@@ -143,8 +150,9 @@ export function ConnectorInputs({
         ))}
         {list.length > 0 && (
           <span className="text-gray-500">
-            Fetched by the access point when the job is submitted — nothing
-            is uploaded from this browser.
+            {list.some(isPublicPicker)
+              ? 'Nothing is uploaded from this browser.'
+              : 'Fetched by the access point when the job is submitted — nothing is uploaded from this browser.'}
           </span>
         )}
       </div>
@@ -155,8 +163,8 @@ export function ConnectorInputs({
           data-testid="picker-needs-connect"
         >
           {connect.needsConsent
-            ? `Your ${labelFor(connect.picker, list)} authorization is no longer valid.`
-            : `This access point has no ${labelFor(connect.picker, list)} authorization from you yet.`}{' '}
+            ? `Your ${noticeLabel(connect.picker, list)} authorization is no longer valid.`
+            : `This access point has no ${noticeLabel(connect.picker, list)} authorization from you yet.`}{' '}
           <a
             className="underline"
             href={connect.url}
@@ -232,6 +240,11 @@ export function ConnectorInputs({
  * provider needs them told apart, and one with a single Drive chooser
  * does not need its internal name on a button.
  */
+/** The account a connect notice names: a public chooser's connector, else the chooser. */
+function noticeLabel(p: Picker, all: Picker[]): string {
+  return isPublicPicker(p) && p.connector ? connectAccountLabel(p) : labelFor(p, all);
+}
+
 function labelFor(p: Picker, all: Picker[]): string {
   const friendly = providerNames[p.provider] ?? p.provider;
   const sameProvider = all.filter((o) => o.provider === p.provider).length;

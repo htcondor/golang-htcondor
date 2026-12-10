@@ -228,6 +228,30 @@ HTTP_API_PICKER_GDRIVE_APP_ID    = ...
 A chooser with no `_CONNECTOR` is not offered: it has no credential to
 show files with.
 
+### Public data in a Pelican federation
+
+A `pelican` chooser browses a [data source](data-sources.md) and needs no
+connector:
+
+```
+HTTP_API_DATA_SOURCES = osdf
+HTTP_API_DATA_SOURCE_OSDF_FEDERATION = osg-htc.org
+HTTP_API_DATA_SOURCE_OSDF_ROOT       = /ospool/uc-shared/public
+
+HTTP_API_PICKERS = osdf
+HTTP_API_PICKER_OSDF_PROVIDER = pelican
+```
+
+The chooser browses the data source of its own name unless
+`HTTP_API_PICKER_<name>_SOURCE` names another. It opens at the source's
+root, or the caller's own root for a per-user source, and cannot go
+above it. A chosen object goes into the submit file as its `pelican://`
+URL.
+
+A source listed anonymously is offered to every signed-in user. A source
+with a `_CONNECTOR` is offered only to that connector's groups, and a
+user who has not connected it is sent to connect it first.
+
 ## Results into a spreadsheet
 
 A submission may nominate a spreadsheet; each job's result file is

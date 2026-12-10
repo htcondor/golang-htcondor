@@ -145,3 +145,58 @@ func TestNoChoosersConfiguredIsNone(t *testing.T) {
 		t.Errorf("read %d choosers with no configuration at all", n)
 	}
 }
+
+// A pelican chooser needs a data source, and no connector. Its source
+// defaults to its own name.
+func TestAPelicanChooserBrowsesADataSource(t *testing.T) {
+	src := NewConfigSource(fakeParams{
+		"HTTP_API_DATA_SOURCES":                "osdf",
+		"HTTP_API_DATA_SOURCE_OSDF_FEDERATION": "osg-htc.org",
+		"HTTP_API_DATA_SOURCE_OSDF_ROOT":       "/ospool/uc-shared/public",
+		"HTTP_API_PICKERS":                     "osdf, other",
+		"HTTP_API_PICKER_OSDF_PROVIDER":        "pelican",
+		"HTTP_API_PICKER_OTHER_PROVIDER":       "pelican",
+		"HTTP_API_PICKER_OTHER_SOURCE":         "osdf",
+	})
+	pickers := src.Pickers()
+	if len(pickers) != 2 {
+		t.Fatalf("pickers = %+v", pickers)
+	}
+	for _, p := range pickers {
+		d, ok := p.DataSource()
+		if !ok || d.Name != "osdf" || d.Federation != "osg-htc.org" || d.Root != "/ospool/uc-shared/public" {
+			t.Errorf("%s: DataSource = %+v, %v", p.Name, d, ok)
+		}
+		if problems := p.Problems(); len(problems) != 0 {
+			t.Errorf("%s: problems = %v, want none", p.Name, problems)
+		}
+	}
+}
+
+func TestAPelicanChooserOverAMissingSourceIsAProblem(t *testing.T) {
+	src := NewConfigSource(fakeParams{
+		"HTTP_API_PICKERS":              "osdf",
+		"HTTP_API_PICKER_OSDF_PROVIDER": "pelican",
+		"HTTP_API_PICKER_OSDF_SOURCE":   "nowhere",
+	})
+	problems := src.Pickers()[0].Problems()
+	if len(problems) != 1 || !strings.Contains(problems[0], "HTTP_API_PICKER_OSDF_SOURCE") ||
+		!strings.Contains(problems[0], `"nowhere"`) {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+// A chooser over a misconfigured source is itself misconfigured, and
+// says which setting of the source to fix.
+func TestAPelicanChooserReportsItsSourcesProblems(t *testing.T) {
+	src := NewConfigSource(fakeParams{
+		"HTTP_API_DATA_SOURCES":          "osdf",
+		"HTTP_API_DATA_SOURCE_OSDF_ROOT": "/pub",
+		"HTTP_API_PICKERS":               "osdf",
+		"HTTP_API_PICKER_OSDF_PROVIDER":  "pelican",
+	})
+	problems := src.Pickers()[0].Problems()
+	if len(problems) != 1 || !strings.Contains(problems[0], "HTTP_API_DATA_SOURCE_OSDF_FEDERATION") {
+		t.Errorf("problems = %v", problems)
+	}
+}

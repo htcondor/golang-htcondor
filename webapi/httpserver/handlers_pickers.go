@@ -9,6 +9,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
+	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 )
 
 // The browser file choosers this access point offers.
@@ -39,6 +40,16 @@ type Picker struct {
 	// this server holds on anybody's behalf.
 	APIKey string `json:"api_key,omitempty"`
 	AppID  string `json:"app_id,omitempty"`
+
+	// A public chooser has no service, method or script. It browses the
+	// data source Source: the page lists through List (see
+	// handleDataItem), opens at Root, and names a chosen object by
+	// appending its path to ReferencePrefix. Connector is set when the
+	// source lists with the caller's token from that connector.
+	Source          string `json:"source,omitempty"`
+	List            string `json:"list,omitempty"`
+	Root            string `json:"root,omitempty"`
+	ReferencePrefix string `json:"reference_prefix,omitempty"`
 }
 
 // handlePickers answers GET /api/v1/pickers.
@@ -65,6 +76,38 @@ func (s *Handler) handlePickers(w http.ResponseWriter, r *http.Request) {
 		}
 		def, ok := p.Def()
 		if !ok {
+			continue
+		}
+		if def.Public {
+			// A source listed with a connector's token is gated on that
+			// connector's groups; one listed anonymously is not gated.
+			source, _ := p.DataSource()
+			connector := ""
+			if source.Connector != "" {
+				id, err := connectors.ParseID(source.Connector)
+				if err != nil {
+					continue
+				}
+				connector = id.String()
+				conn, found := s.connectorDefinition(id)
+				if !found || !conn.Enabled || !conn.Permits(session.Groups) {
+					continue
+				}
+			}
+			ctx := s.withPlacementOwnerScope(r.Context(), r, session.Username)
+			root, err := s.data.Root(ctx, session.Username, source)
+			if err != nil {
+				continue
+			}
+			out = append(out, Picker{
+				Name:            p.Name,
+				Provider:        p.Provider,
+				Connector:       connector,
+				Source:          source.Name,
+				List:            dataapi.ListPath(source.Name),
+				Root:            root,
+				ReferencePrefix: source.ReferencePrefix(),
+			})
 			continue
 		}
 		conn, found := s.connectorDefinition(p.Connector)

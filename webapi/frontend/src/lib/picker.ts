@@ -17,6 +17,8 @@
 // under test is then the page code that ships -- rather than a second
 // path that only ever tests itself.
 
+import { connectorLabel, providerNames } from './connectorNames';
+
 export interface Picker {
   name: string;
   provider: string;
@@ -34,8 +36,39 @@ export interface Picker {
    */
   api_key?: string;
   app_id?: string;
+  /**
+   * A public chooser's data source and where to list it (GET
+   * /api/v1/data/{source}/list). Set only for a public chooser, which
+   * has no service, method or script: the page draws it, the server
+   * lists for it, and a chosen object is named by its path appended to
+   * reference_prefix. Its connector, when set, is the account the
+   * server lists with, and the caller must have connected it.
+   */
+  source?: string;
+  list?: string;
+  /** The collection a public chooser opens at and stays under. */
+  root?: string;
+  reference_prefix?: string;
 }
 
+/**
+ * The account a connect notice for p is about: a public chooser's
+ * connector, else the chooser's own provider.
+ */
+export function connectAccountLabel(p: Picker): string {
+  if (isPublicPicker(p) && p.connector) return connectorLabel(p.connector);
+  return providerNames[p.provider] ?? p.name;
+}
+
+/** Whether a chooser is drawn by this page and lists public data. */
+export function isPublicPicker(p: Picker): boolean {
+  return Boolean(p.list);
+}
+
+/**
+ * A chosen file. For a public chooser the id is the object's path in
+ * the federation and the name is its last segment.
+ */
 export interface PickedFile {
   id: string;
   name: string;
@@ -127,6 +160,40 @@ export async function fetchConnectorToken(
 }
 
 /**
+ * Whether the caller has connected the account a data source lists
+ * with, from GET /api/v1/data. Asked instead of the token endpoint: the
+ * server lists for a public chooser, so the page has no use for a token.
+ */
+export async function fetchSourceConnection(
+  source: string,
+): Promise<TokenOutcome> {
+  const res = await fetch('/api/v1/data', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || body.error || `HTTP ${res.status}`);
+  }
+  const body = await res.json();
+  const found = Array.isArray(body)
+    ? body.find((s: { name?: string }) => s?.name === source)
+    : undefined;
+  if (!found) {
+    throw new Error(`the access point does not offer the data source ${source}`);
+  }
+  if (found.connector && !found.connected) {
+    return {
+      connected: false,
+      connectUrl: found.connect || `/api/v1/connect/${found.connector}`,
+      // The listing reports no grant at all, never a dead one.
+      needsConsent: false,
+    };
+  }
+  return { connected: true, token: '' };
+}
+
+/**
  * The submit-file reference for a chosen file.
  *
  * Composed from the service and method the server sent rather than
@@ -134,6 +201,7 @@ export async function fetchConnectorToken(
  * accepts: if the composition changes, it changes in the fields.
  */
 export function fileReference(p: Picker, f: PickedFile): string {
+  if (isPublicPicker(p)) return `${p.reference_prefix ?? ''}${f.id}`;
   return `${p.service}+${p.method}://${f.id}/${f.name}`;
 }
 
@@ -187,15 +255,48 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+/**
+ * What stops an object path being usable in a public chooser's
+ * reference, or null.
+ *
+ * The whole path lands in transfer_input_files, so every folder on the
+ * way has to pass the same rule as the file's own name. It is also a
+ * URL, where '#', '?' and '%' would change what is fetched.
+ */
+export function objectPathProblem(path: string): string | null {
+  const segments = path.split('/').filter((s) => s !== '');
+  if (segments.length === 0) return 'has no name';
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    const last = i === segments.length - 1;
+    let problem = nameProblem(segment);
+    for (const [ch, described] of [
+      ['#', 'a hash sign'],
+      ['?', 'a question mark'],
+      ['%', 'a percent sign'],
+    ] as const) {
+      if (!problem && segment.includes(ch)) {
+        problem = `has ${described} in its name, which changes what a URL names`;
+      }
+    }
+    if (problem) return last ? problem : `is in the folder ${segment}, which ${problem}`;
+  }
+  return null;
+}
+
 /** Split what a chooser returned into what can be used and what cannot. */
-export function partitionPicked(files: PickedFile[]): {
+export function partitionPicked(
+  files: PickedFile[],
+  picker?: Picker,
+): {
   usable: PickedFile[];
   rejected: { file: PickedFile; problem: string }[];
 } {
   const usable: PickedFile[] = [];
   const rejected: { file: PickedFile; problem: string }[] = [];
+  const check = picker && isPublicPicker(picker) ? (f: PickedFile) => objectPathProblem(f.id) : (f: PickedFile) => nameProblem(f.name);
   for (const f of files) {
-    const problem = nameProblem(f.name);
+    const problem = check(f);
     if (problem) rejected.push({ file: f, problem });
     else usable.push(f);
   }
@@ -276,6 +377,28 @@ export async function chooseFiles(
   p: Picker,
   hooks?: { onOpened?: () => void },
 ): Promise<ChooseOutcome> {
+  if (isPublicPicker(p)) {
+    if (p.connector && p.source) {
+      const status = await fetchSourceConnection(p.source);
+      if (!status.connected) {
+        return {
+          kind: 'needs-connect',
+          connectUrl: status.connectUrl,
+          needsConsent: status.needsConsent,
+        };
+      }
+    }
+    // Loaded only when opened: it brings its own component library.
+    const { openPublicChooser } = await import('./publicChooser');
+    return new Promise<ChooseOutcome>((resolve, reject) => {
+      openPublicChooser(p, {
+        onPicked: (files) => resolve({ kind: 'picked', files }),
+        onCancel: () => resolve({ kind: 'cancelled' }),
+        onError: (message) => reject(new Error(message)),
+        onOpened: () => hooks?.onOpened?.(),
+      });
+    });
+  }
   const token = await fetchConnectorToken(p.connector);
   if (!token.connected) {
     return {
