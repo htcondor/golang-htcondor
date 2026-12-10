@@ -18,7 +18,8 @@ import (
 // the properties are in the DAV: namespace under lp1, a collection's
 // iscollection can repeat, and the collection itself comes first. The
 // last two entries are outside the collection, which no origin should
-// answer and a listing must not pass on.
+// answer and a listing must not pass on, and so are the ".." and the
+// twice-encoded one.
 const listing = `<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:" xmlns:ns1="http://apache.org/dav/props/" xmlns:ns0="DAV:">
 <D:response xmlns:lp1="DAV:" xmlns:lp2="http://apache.org/dav/props/">
@@ -57,6 +58,11 @@ const listing = `<?xml version="1.0" encoding="utf-8"?>
 <D:status>HTTP/1.1 200 OK</D:status></D:propstat>
 </D:response>
 <D:response xmlns:lp1="DAV:">
+<D:href>/pub/data/%252e%252e</D:href>
+<D:propstat><D:prop><lp1:getcontentlength>1</lp1:getcontentlength></D:prop>
+<D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+</D:response>
+<D:response xmlns:lp1="DAV:">
 <D:href>/pub/data/partial.bin</D:href>
 <D:propstat><D:prop><lp1:getcontentlength>9</lp1:getcontentlength></D:prop>
 <D:status>HTTP/1.1 200 OK</D:status></D:propstat>
@@ -78,6 +84,7 @@ const listing = `<?xml version="1.0" encoding="utf-8"?>
 // federation is a discovery host, a director and an origin, all TLS.
 type federation struct {
 	host      string // the discovery host, as a federation is configured
+	originURL string
 	lister    *Lister
 	discovery atomic.Int32
 	// Set before a test's List call to change how each piece answers.
@@ -94,6 +101,7 @@ func newFederation(t *testing.T) *federation {
 		f.origin(w, r)
 	}))
 	t.Cleanup(originSrv.Close)
+	f.originURL = originSrv.URL
 
 	var directorURL string
 	directorSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +336,56 @@ func TestOtherFailuresAreErrors(t *testing.T) {
 	}
 }
 
+func TestAnUncleanPathIsNotSent(t *testing.T) {
+	f := newFederation(t)
+	for _, p := range []string{"/pub/%2e%2e", "/pub/../etc", "pub", "/pub/..;x"} {
+		if _, err := f.lister.List(t.Context(), f.host, p); !errors.Is(err, ErrBadPath) {
+			t.Errorf("List(%q) = %v, want ErrBadPath", p, err)
+		}
+	}
+	if len(f.seen) != 0 {
+		t.Errorf("%d requests were sent", len(f.seen))
+	}
+}
+
+func TestARedirectToAnotherObjectIsRefused(t *testing.T) {
+	for name, location := range map[string]string{
+		"a sibling":              "/pub/other",
+		"a parent":               "/pub",
+		"a dot-dot segment":      "/pub/data/../../etc",
+		"an encoded dot-dot":     "/pub/data/%2e%2e/%2e%2e/etc",
+		"a double-encoded one":   "/pub/data/%252e%252e",
+		"a name ending the same": "/pub/xdata",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFederation(t)
+			f.director = func(w http.ResponseWriter, _ *http.Request) {
+				redirect(w, f.originURL+location)
+			}
+			_, err := f.lister.List(t.Context(), f.host, "/pub/data")
+			if err == nil || !strings.Contains(err.Error(), "names another object") {
+				t.Errorf("err = %v, want a refusal naming another object", err)
+			}
+			if len(f.seen) != 1 {
+				t.Errorf("%d requests were sent; the origin should not be asked", len(f.seen))
+			}
+		})
+	}
+}
+
+func TestARedirectMayAddAPrefix(t *testing.T) {
+	f := newFederation(t)
+	f.director = func(w http.ResponseWriter, r *http.Request) {
+		redirect(w, f.originURL+"/export"+r.URL.EscapedPath()+"/")
+	}
+	if _, err := f.lister.List(t.Context(), f.host, "/pub/data"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.seen[1].URL.Path; got != "/export/pub/data/" {
+		t.Errorf("origin saw %q", got)
+	}
+}
+
 func TestTheDirectorIsRememberedForAWhile(t *testing.T) {
 	f := newFederation(t)
 	now := time.Now()
@@ -400,6 +458,31 @@ func TestCleanPathAndWithin(t *testing.T) {
 		"/pub/../a":    false,
 		"/pub/a\nb":    false,
 		"/pub/a\x7fb":  false,
+		"/pub/a.b":     true,
+		"/pub/...":     true,
+		"/pub/a%b":     true,
+		"/pub/100%":    true,
+		"/pub/a;b":     true,
+		"/pub/a\\b":    true,
+		// Segments some server on the way could read as "." or "..".
+		"/pub/%2e%2e":             false,
+		"/pub/%2E%2e/a":           false,
+		"/pub/.%2e":               false,
+		"/pub/%2e":                false,
+		"/pub/%252e%252e":         false,
+		"/pub/%25252e%25252e":     false,
+		"/pub/a%2f..%2fb":         false,
+		"/pub/a%5c..":             false,
+		"/pub/a\\..":              false,
+		"/pub/..\\a":              false,
+		"/pub/..;x":               false,
+		"/pub/%2e%2e;x":           false,
+		"/pub/\uff0e\uff0e":       false,
+		"/pub/\u2024\u2024":       false,
+		"/pub/%c0%ae%c0%ae":       false,
+		"/pub/%00":                false,
+		"/pub/a%0ab":              false,
+		"/pub/%25%32%65%25%32%65": false,
 	} {
 		if got := CleanPath(p); got != want {
 			t.Errorf("CleanPath(%q) = %v, want %v", p, got, want)
@@ -414,6 +497,9 @@ func TestCleanPathAndWithin(t *testing.T) {
 		{"/pub", "/public", false},
 		{"/pub", "/", false},
 		{"/", "/anything", true},
+		{"/pub", "/pub/%2e%2e", false},
+		{"/pub", "/pub/../etc", false},
+		{"/pub/%2e%2e", "/pub/%2e%2e/a", false},
 	} {
 		if got := Within(tc.root, tc.p); got != tc.want {
 			t.Errorf("Within(%q, %q) = %v, want %v", tc.root, tc.p, got, tc.want)

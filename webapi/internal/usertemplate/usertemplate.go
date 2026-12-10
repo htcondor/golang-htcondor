@@ -65,7 +65,9 @@ func checkOwner(owner string) error {
 	if strings.ContainsAny(owner, "/\\") {
 		return fmt.Errorf("cannot be expanded for %q, whose name contains a path separator", owner)
 	}
-	if strings.Contains(owner, "..") {
+	// "." alone, and '%' or ';' that a server could decode or cut into
+	// a dot segment, are no user's name.
+	if strings.Contains(owner, "..") || owner == "." || strings.ContainsAny(owner, "%;") {
 		return fmt.Errorf("cannot be expanded for %q, whose name is not a usable path component", owner)
 	}
 	for _, r := range owner {

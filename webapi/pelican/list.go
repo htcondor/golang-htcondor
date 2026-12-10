@@ -57,6 +57,8 @@ var (
 	ErrNotPublic = errors.New("this collection is not public")
 	// ErrDenied is a collection the token given does not allow reading.
 	ErrDenied = errors.New("the token does not allow listing this collection")
+	// ErrBadPath is an object path CleanPath refuses.
+	ErrBadPath = errors.New("not a clean object path")
 )
 
 const (
@@ -111,6 +113,9 @@ func (l *Lister) List(ctx context.Context, federation, objectPath string) ([]Ent
 // Pelican client sends it, and never to the discovery host or the
 // director. An empty token lists anonymously.
 func (l *Lister) ListWithToken(ctx context.Context, federation, objectPath, token string) ([]Entry, error) {
+	if !CleanPath(objectPath) {
+		return nil, fmt.Errorf("%q: %w", objectPath, ErrBadPath)
+	}
 	dir, err := l.director(ctx, federation)
 	if err != nil {
 		return nil, err
@@ -197,6 +202,15 @@ func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (
 	}
 	if loc.Scheme != "https" || loc.Host == "" {
 		return nil, fmt.Errorf("the federation's director redirected %s to %s, which is not an https URL", objectPath, loc.Redacted())
+	}
+	// The origin may serve the namespace under a prefix of its own, but
+	// the object has to be the one asked for.
+	p := loc.Path
+	if len(p) > 1 {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if !CleanPath(p) || (objectPath != "/" && !strings.HasSuffix(p, objectPath)) {
+		return nil, fmt.Errorf("the federation's director redirected %s to %s, which names another object", objectPath, loc.Redacted())
 	}
 	return loc, nil
 }
@@ -319,20 +333,68 @@ func objectPath(href string) (string, bool) {
 // CleanPath reports whether p is an absolute object path written the
 // one way this package writes it: no empty, "." or ".." segments, no
 // trailing slash, and no control characters.
+//
+// It also refuses a segment that a server on the way could still read
+// as "." or "..": one that is a dot segment once percent-decoded, once
+// or more; with a backslash taken as a separator; with a ";" parameter
+// dropped; or written with a lookalike dot. Percent-decoding a segment
+// must not produce a control character either.
 func CleanPath(p string) bool {
 	if p == "" || p[0] != '/' || path.Clean(p) != p {
 		return false
 	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
+	if hasControl(p) {
+		return false
+	}
+	for _, segment := range strings.Split(p[1:], "/") {
+		if readsAsDots(segment) {
 			return false
 		}
 	}
 	return true
 }
 
-// Within reports whether p is root or inside it. Both must be clean.
+// maxDecodes is how many times readsAsDots percent-decodes a segment;
+// no server on a listing's way decodes more often than that.
+const maxDecodes = 4
+
+// readsAsDots reports a segment that some server could read as "." or
+// "..", or as a name with a control character in it.
+func readsAsDots(segment string) bool {
+	for range maxDecodes + 1 {
+		if hasControl(segment) {
+			return true
+		}
+		for _, part := range strings.FieldsFunc(segment, func(r rune) bool { return r == '/' || r == '\\' }) {
+			part, _, _ = strings.Cut(part, ";")
+			part = lookalikeDots.Replace(part)
+			if part == "." || part == ".." {
+				return true
+			}
+		}
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || decoded == segment {
+			return false
+		}
+		segment = decoded
+	}
+	return true
+}
+
+// lookalikeDots spells a dot the ways some servers fold into one: the
+// fullwidth and one-dot-leader characters, and an overlong UTF-8 dot.
+var lookalikeDots = strings.NewReplacer("\uff0e", ".", "\u2024", ".", "\xc0\xae", ".")
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+// Within reports whether p is root or inside it. Either one not clean
+// is not within anything.
 func Within(root, p string) bool {
+	if !CleanPath(root) || !CleanPath(p) {
+		return false
+	}
 	return root == "/" || p == root || strings.HasPrefix(p, root+"/")
 }
 

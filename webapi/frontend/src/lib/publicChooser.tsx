@@ -11,7 +11,7 @@ import { createRoot } from 'react-dom/client';
 import { ObjectPicker } from '@pelicanplatform/components';
 import type { ObjectList } from '@pelicanplatform/web-client';
 import { providerNames } from './connectorNames';
-import type { PickedFile, Picker } from './picker';
+import { hasDotSegment, pathWithin, type PickedFile, type Picker } from './picker';
 
 export interface PublicChooserCallbacks {
   onPicked: (files: PickedFile[]) => void;
@@ -43,9 +43,17 @@ function objectOf(e: DataEntry): ObjectList {
   };
 }
 
-/** Lists one collection through the access point's data API. */
+/**
+ * Lists one collection through the access point's data API. A path
+ * with a '.' or '..' folder is not asked for, and an entry the server
+ * returns outside the collection, or with such a folder, is not shown.
+ */
 export function publicLister(p: Picker): (path: string) => Promise<ObjectList[]> {
   return async (path: string) => {
+    if (hasDotSegment(path)) {
+      throw new Error(`${path} has a '.' or '..' folder in it`);
+    }
+    const dir = path.length > 1 ? path.replace(/\/+$/, '') : path;
     const res = await fetch(`${p.list}?path=${encodeURIComponent(path)}`, {
       credentials: 'include',
       headers: { Accept: 'application/json' },
@@ -55,7 +63,15 @@ export function publicLister(p: Picker): (path: string) => Promise<ObjectList[]>
       throw new Error(body.message || body.error || `HTTP ${res.status}`);
     }
     const body = await res.json();
-    return Array.isArray(body?.entries) ? body.entries.map(objectOf) : [];
+    const entries: DataEntry[] = Array.isArray(body?.entries) ? body.entries : [];
+    return entries
+      .filter(
+        (e) =>
+          typeof e?.path === 'string' &&
+          !hasDotSegment(e.path) &&
+          (!dir.startsWith('/') || pathWithin(dir, e.path)),
+      )
+      .map(objectOf);
   };
 }
 
