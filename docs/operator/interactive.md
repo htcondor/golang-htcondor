@@ -185,3 +185,29 @@ each is in [Configuration](config.md).
 `HTTP_API_INTERACTIVE_REQUIREMENTS` is ANDed into the requirements of
 every interactive job, to keep sessions off machines where attaching to
 them cannot work.
+
+### Where the session starts
+
+By default JupyterLab starts in the job's scratch directory, and its
+file browser cannot go above it. A site whose execute nodes mount each
+user's home directory can start sessions there instead by setting the
+job attribute `JupyterStartDir`:
+
+```
+HTTP_API_INTERACTIVE_EXTRA_SUBMIT = +JupyterStartDir = "home"
+```
+
+| Value | Starts in | File browser root |
+| --- | --- | --- |
+| absent, or `"scratch"` | the scratch directory | the scratch directory |
+| `"home"` | `$HOME` | `/` |
+
+Under `"home"`, new terminals and kernels also start in `$HOME`. The job
+fails at startup if `$HOME` is unset or not a directory inside the job;
+it does not fall back to scratch. Any other value also fails the job.
+
+The starter sets `$HOME` from the execute node's account database, and
+Docker passes it into the container. Under Apptainer, `$HOME` is the
+scratch directory, so use `HTTP_API_INTERACTIVE_REQUIREMENTS` to keep
+sessions on Docker execute nodes that mount the home directory.
+Terminal and VS Code sessions ignore the attribute.
