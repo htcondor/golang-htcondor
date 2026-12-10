@@ -167,7 +167,8 @@ const submitPageInstructionsHead = `The user is on the job-submission page. They
 one or more HTCondor jobs but have NOT submitted yet. The page has four sections:
   1. Template — pick from a library or write a custom submit-file body
   2. Table — one row per job, columns named by template variables
-  3. Inputs — shared input files (template defaults plus user-dropped)
+  3. Inputs — shared input files (template defaults, user-dropped, and files
+     picked from a connected account, which every job gets)
   4. Resources — optional CPU/memory/disk override
 
 THE WORKFLOW:
@@ -181,6 +182,18 @@ THE WORKFLOW:
               "just run it once" job. Default count is 1.
             - the user picks a directory / tarball in the table UI; one job per
               file. You don't have a tool for this; suggest it manually.
+            - the user picks files from a connected account ("From a connected
+              account" in the Table section, with its "Add from ..." buttons, such
+              as Google Drive or Pelican); one job per file. You have no tool for
+              picking either; the Page context lists the files already picked, so
+              never ask the user for their names. The page transfers each file
+              itself and puts its NAME in the template's FIRST column, and the file
+              arrives in the job's sandbox under that name. So the template needs
+              only a first column (call it file) and $(file) wherever the job uses
+              the file, for example arguments = "-c 'sha256sum $(file)'". Add no
+              transfer_input_files line for them and set no rows: set_table_rows
+              and set_table_count would replace the picked files, and the page
+              refuses them while files are picked.
           For zero-column templates, set_table_count is the natural choice.
   step 3. Optionally attach shared input files or override resources.
   step 4. The HUMAN clicks Submit. You CANNOT submit on their behalf — there is no

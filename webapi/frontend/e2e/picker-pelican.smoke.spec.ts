@@ -208,6 +208,64 @@ test.describe('a public chooser', () => {
     expect(asked).toEqual([]);
   });
 
+  // The assistant cannot see the page: it is told which files were
+  // picked, and a row tool that would throw them away is refused.
+  test('the assistant is told the picked files and cannot replace them', async ({ page }) => {
+    await installPublicChooser(page);
+    const bodies: { page_context?: string; messages?: unknown[] }[] = [];
+    await page.route('**/api/v1/chat', (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      const chunks =
+        bodies.length === 1
+          ? [
+              { type: 'start' },
+              { type: 'start-step' },
+              { type: 'tool-input-start', toolCallId: 'tu_1', toolName: 'set_table_rows' },
+              {
+                type: 'tool-input-available',
+                toolCallId: 'tu_1',
+                toolName: 'set_table_rows',
+                input: { rows: [['a.csv']] },
+              },
+              { type: 'finish-step' },
+              { type: 'finish' },
+            ]
+          : [
+              { type: 'start' },
+              { type: 'start-step' },
+              { type: 'text-start', id: 't1' },
+              { type: 'text-delta', id: 't1', delta: 'Left the table alone.' },
+              { type: 'text-end', id: 't1' },
+              { type: 'finish-step' },
+              { type: 'finish' },
+            ];
+      return route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' },
+        body: chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(''),
+      });
+    });
+    await openSubmit(page);
+
+    await page.getByRole('button', { name: 'From a connected account' }).click();
+    await page.getByRole('button', { name: 'Add from Pelican…' }).first().click();
+    await dialog(page).getByRole('checkbox', { name: `Select ${ROOT}/a.csv` }).check();
+    await dialog(page).getByRole('checkbox', { name: `Select ${ROOT}/b.csv` }).check();
+    await dialog(page).getByRole('button', { name: 'Add' }).click();
+    await expect(page.getByText('2 files picked')).toBeVisible();
+
+    await page.getByPlaceholder('Ask the assistant…').fill('checksum these');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await expect(page.getByText('Left the table alone.')).toBeVisible();
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].page_context).toContain('2 picked: a.csv, b.csv');
+    expect(JSON.stringify(bodies[1].messages)).toContain('would replace them');
+    await expect(page.getByText('2 files picked')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'From a connected account' })).toBeVisible();
+  });
+
   test('a source whose account is connected opens the chooser', async ({ page }) => {
     await installPublicChooser(page, { connector: { id: 'site:chtc', connected: true } });
     await openSubmit(page);
