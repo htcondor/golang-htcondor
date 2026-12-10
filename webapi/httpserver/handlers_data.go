@@ -49,7 +49,7 @@ func dataStatus(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, dataapi.ErrNoSource), errors.Is(err, pelican.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, dataapi.ErrNotYours), errors.Is(err, dataapi.ErrNotConnected),
+	case errors.Is(err, dataapi.ErrNotYours), errors.Is(err, dataapi.ErrNotConnected), errors.Is(err, dataapi.ErrReconnect),
 		errors.Is(err, pelican.ErrNotPublic), errors.Is(err, pelican.ErrDenied):
 		return http.StatusForbidden
 	case errors.Is(err, dataapi.ErrUnavailable):
@@ -104,9 +104,40 @@ func (s *Handler) handleDataItem(w http.ResponseWriter, r *http.Request) {
 			s.logger.Info(logging.DestinationHTTP, "a data source could not list a collection",
 				"source", name, "path", r.URL.Query().Get("path"), "error", err)
 		}
+		if errors.Is(err, dataapi.ErrReconnect) {
+			s.writeReconnect(w, status, name, err)
+			return
+		}
 		s.writeError(w, status, err.Error())
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusOK, out)
+}
+
+// dataReconnect is a listing refused because the caller's grant has to
+// be connected again: an error, with where to go to do it.
+type dataReconnect struct {
+	ErrorResponse
+	Connector    string `json:"connector,omitempty"`
+	ConnectURL   string `json:"connect_url,omitempty"`
+	NeedsConsent bool   `json:"needs_consent"`
+}
+
+// writeReconnect answers a listing of source refused with ErrReconnect.
+func (s *Handler) writeReconnect(w http.ResponseWriter, status int, source string, err error) {
+	out := dataReconnect{
+		ErrorResponse: ErrorResponse{Error: http.StatusText(status), Message: err.Error(), Code: status},
+		NeedsConsent:  true,
+	}
+	for _, d := range s.data.Usable() {
+		if d.Name != source || d.Connector == "" {
+			continue
+		}
+		if id, perr := connectors.ParseID(d.Connector); perr == nil {
+			out.Connector = id.String()
+			out.ConnectURL = connectURL(id)
+		}
+	}
+	s.writeJSON(w, status, out)
 }

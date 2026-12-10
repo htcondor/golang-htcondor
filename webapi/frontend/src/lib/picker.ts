@@ -436,6 +436,8 @@ export async function chooseFiles(
         onCancel: () => resolve({ kind: 'cancelled' }),
         onError: (message) => reject(new Error(message)),
         onOpened: () => hooks?.onOpened?.(),
+        onNeedsConnect: (connectUrl) =>
+          resolve({ kind: 'needs-connect', connectUrl, needsConsent: true }),
       });
     });
   }

@@ -18,6 +18,23 @@ export interface PublicChooserCallbacks {
   onCancel: () => void;
   onError: (message: string) => void;
   onOpened: () => void;
+  /** The account the source lists with has to be connected again. */
+  onNeedsConnect: (connectUrl: string) => void;
+}
+
+/**
+ * A listing refused because the account the source lists with has to be
+ * connected again. The chooser closes on it rather than showing an
+ * error, so that the page can offer the reconnect.
+ */
+export class NeedsConnectError extends Error {
+  constructor(
+    message: string,
+    readonly connectUrl: string,
+  ) {
+    super(message);
+    this.name = 'NeedsConnectError';
+  }
 }
 
 /** One entry of GET /api/v1/data/{source}/list. */
@@ -60,7 +77,11 @@ export function publicLister(p: Picker): (path: string) => Promise<ObjectList[]>
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.message || body.error || `HTTP ${res.status}`);
+      const message = body.message || body.error || `HTTP ${res.status}`;
+      if (res.status === 403 && body.needs_consent === true && typeof body.connect_url === 'string') {
+        throw new NeedsConnectError(message, body.connect_url);
+      }
+      throw new Error(message);
     }
     const body = await res.json();
     const entries: DataEntry[] = Array.isArray(body?.entries) ? body.entries : [];
@@ -107,11 +128,21 @@ export function openPublicChooser(p: Picker, cb: PublicChooserCallbacks): void {
   };
   document.addEventListener('keydown', onKey);
 
+  const lister = publicLister(p);
+  const list = async (path: string) => {
+    try {
+      return await lister(path);
+    } catch (e) {
+      if (e instanceof NeedsConnectError) finish(() => cb.onNeedsConnect(e.connectUrl));
+      throw e;
+    }
+  };
+
   root.render(
     <ChooserDialog
       title={`Choose from ${providerNames[p.provider] ?? p.name}`}
       root={p.root}
-      list={publicLister(p)}
+      list={list}
       onOpened={cb.onOpened}
       onPicked={(paths) =>
         finish(() => cb.onPicked(paths.map((path) => ({ id: path, name: basename(path) }))))
