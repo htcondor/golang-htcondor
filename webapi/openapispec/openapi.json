@@ -8025,7 +8025,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The collection to list, an absolute path under the source's root with no trailing slash, '.', '..' or empty segments. Defaults to the root."
+            "description": "The collection to list, under the source's root: a path in the federation, a path relative to the root, or a pelican:// URL in the source's federation (osdf:/// for the OSDF), without '.', '..' or empty segments. Defaults to the root."
           }
         ],
         "responses": {

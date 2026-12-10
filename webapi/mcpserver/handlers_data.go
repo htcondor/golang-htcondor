@@ -33,8 +33,8 @@ func listDataTool() Tool {
 				},
 				"path": map[string]interface{}{
 					"type": "string",
-					"description": "The collection to list, an absolute path under the source's root with no trailing slash, " +
-						"such as an entry's path from a previous call. Defaults to the root.",
+					"description": "The collection to list, under the source's root: a path such as an entry's path from a previous call, " +
+						"a path relative to the root, or a pelican:// or osdf:/// URL such as an entry's url. Defaults to the root.",
 				},
 			},
 		},
