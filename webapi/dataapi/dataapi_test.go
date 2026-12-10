@@ -24,6 +24,12 @@ func TestResolvePath(t *testing.T) {
 		{"other.example", "osdf://" + root, "", false},
 		{"osg-htc.org", "https://osg-htc.org" + root, "", false},
 		{"osg-htc.org", "pelican://osg-htc.org" + root + "?recursive", "", false},
+		{"osg-htc.org", "pelican://osg-htc.org" + root + "?", "", false},
+		{"osg-htc.org", "pelican://osg-htc.org" + root + "#", "", false},
+		{"osg-htc.org", "pelican://user:pw@osg-htc.org" + root, "", false},
+		{"osg-htc.org", "osdf:" + root, "", false},
+		{"osg-htc.org", "pelican:" + root, "", false},
+		{"osg-htc.org", "Stash:/" + root, "", false},
 	} {
 		got, ok := resolvePath(tc.federation, root, tc.raw)
 		if got != tc.want || ok != tc.ok {

@@ -124,9 +124,9 @@ func resolvePath(federation, root, raw string) (string, bool) {
 	switch {
 	case p == "":
 		return root, true
-	case strings.Contains(p, "://"):
+	case strings.Contains(p, "://") || urlScheme(p):
 		u, err := url.Parse(p)
-		if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || !strings.Contains(p, "://") || strings.ContainsAny(p, "?#") || u.User != nil {
 			return "", false
 		}
 		switch strings.ToLower(u.Scheme) {
@@ -149,6 +149,18 @@ func resolvePath(federation, root, raw string) (string, bool) {
 		p = strings.TrimSuffix(p, "/")
 	}
 	return p, true
+}
+
+// urlScheme reports a path that starts with a scheme resolvePath knows,
+// however it goes on: osdf:/x is a malformed URL, not a relative path.
+func urlScheme(p string) bool {
+	lower := strings.ToLower(p)
+	for _, scheme := range []string{"pelican:", "osdf:", "stash:"} {
+		if strings.HasPrefix(lower, scheme) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListPath is where a source's collections are listed over HTTP.
