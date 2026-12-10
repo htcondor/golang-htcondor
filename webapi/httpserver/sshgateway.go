@@ -563,17 +563,17 @@ var sshGatewaySessionPoll = 2 * time.Second
 // minutes because over HTTP a fresh one is minted per request, and an
 // SSH connection lasts as long as somebody leaves a terminal open. A
 // credential minted at accept time is expired by the time a later
-// channel uses it, and an expired one does not fail closed -- cedar
-// falls back to this daemon's own pool credential and the schedd
-// refuses the command with the daemon's name in the error.
+// channel uses it.
+//
+// Renewable for as long as the channel is open. A channel can outlive
+// the token too: the job file service reaches the schedd when a dropped
+// file is closed, which may be long after the channel opened. Renewal
+// grants nothing a new channel on the same connection would not.
 func (h *Handler) sshGatewayCredential(ctx context.Context, account string, scopes []string) (context.Context, error) {
 	if account == "" {
 		return nil, errors.New("no account to mint a credential for")
 	}
-	// Not renewable: the session keeps no handle on the device-flow grant
-	// (or, for a certificate, has none), so there is nothing to re-check.
-	// It is minted per channel instead.
-	cctx, err := h.withCondorCredential(ctx, account, scopes, nil)
+	cctx, err := h.withCondorCredential(ctx, account, scopes, sshChannelOpen)
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +592,16 @@ func (h *Handler) sshGatewayCredential(ctx context.Context, account string, scop
 	// to compare against otherwise. The account here is the authenticated
 	// one from the connection's Permissions, never conn.User().
 	return htcondor.WithAuthenticatedUser(cctx, account), nil
+}
+
+// sshChannelOpen is the gateway credential's renewal check. The context
+// a renewal is asked under is the work's, which descends from the
+// channel's and is cancelled when the channel closes.
+func sshChannelOpen(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("the SSH channel is closed: %w", err)
+	}
+	return nil
 }
 
 // sshGatewayResolve turns a target into a job.
