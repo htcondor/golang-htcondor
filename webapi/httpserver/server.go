@@ -1632,7 +1632,10 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 	} else {
 		// Not using user header mode - this is a real JWT token
 		// Check if token is already in cache
-		entry, exists := s.tokenCache.Get(token)
+		entry, exists, err := s.cachedBearer(r.Context(), token)
+		if err != nil {
+			return nil, fmt.Errorf("failed to validate token: %w", err)
+		}
 		if exists {
 			// Use the cached session cache
 			sessionCache = entry.SessionCache
