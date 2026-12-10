@@ -120,8 +120,8 @@ what the token allows: reading and writing by default, or what
 
 It expires with the access token, an hour by default. Run
 `token fetch --idtoken` again to renew it. Revoking the sign-in stops
-the API accepting it at once, but the HTCondor tools keep working with
-it until it expires.
+the API accepting it within a minute, but the HTCondor tools keep
+working with it until it expires.
 
 If the access point does not issue IDTOKENs, or your administrator has
 turned them off for this client, `token fetch --idtoken` saves the token
