@@ -237,7 +237,7 @@ function ConsentForm({
           {decide.isPending
             ? 'Working…'
             : configuring
-              ? 'Create workspace and sign in'
+              ? 'Approve sign-in and create workspace'
               : 'Approve sign-in'}
         </button>
         <button
@@ -282,12 +282,12 @@ function Outcome({ result }: { result: SSHConsentResult }) {
           <>
             Workspace <code className="font-mono">{result.session}</code> was
             submitted
-            {result.job_id && <> as job {result.job_id}</>}. Your terminal
-            will attach to it once it starts, which takes as long as the
-            queue does.
+            {result.job_id && <> as job {result.job_id}</>}. Go back to your
+            terminal and press Enter; it will attach to the workspace once it
+            starts, which takes as long as the queue does.
           </>
         ) : (
-          <>Return to your terminal; it should connect in a moment.</>
+          <>Go back to your terminal and press Enter to connect.</>
         )}
       </p>
       <p className="mt-2 text-sm text-gray-500">You can close this tab.</p>

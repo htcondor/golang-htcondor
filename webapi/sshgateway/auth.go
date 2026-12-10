@@ -260,12 +260,24 @@ func (a *Authenticator) authenticate(ctx context.Context, conn ssh.ConnMetadata,
 	// The cost is one keypress. That is the whole trade: correctness on
 	// the platform the users are on, against elegance on the one this
 	// was developed on.
-	if _, err := challenge("", loginInstruction(a.opts.Prompt),
-		[]string{loginPromptLine(auth)}, []bool{true}); err != nil {
-		return nil, fmt.Errorf("sshgateway: presenting the login prompt: %w", err)
+	//
+	// Each Enter checks once. A login not yet approved is said so in a
+	// fresh prompt rather than left waiting on a silent terminal: people
+	// press Enter before they have opened the link, and a prompt is the
+	// only thing every client will show them.
+	poller := newApprovalPoller(a.opts.Flow, auth)
+	instruction, prompt := loginInstruction(a.opts.Prompt), loginPromptLine(auth)
+	var grant *Grant
+	for {
+		if _, err := challenge("", instruction, []string{prompt}, []bool{true}); err != nil {
+			return nil, fmt.Errorf("sshgateway: presenting the login prompt: %w", err)
+		}
+		grant, err = poller.next(ctx)
+		if !errors.Is(err, ErrAuthorizationPending) {
+			break
+		}
+		instruction, prompt = "", notApprovedPromptLine(auth)
 	}
-
-	grant, err := Wait(ctx, a.opts.Flow, auth)
 	if err != nil {
 		a.tell(challenge, waitFailureText(err))
 		a.logf("Device authorization did not complete",
@@ -325,18 +337,49 @@ func loginInstruction(service string) string {
 // a newline leaves that prefix alone on its own line and puts the URL
 // and the code on lines of their own, where they can be
 // double-clicked and copied.
+//
+// It starts with what to do and where, names the button, and puts
+// Enter after the browser step: "Approve: <url>" above "Press Enter"
+// read as a question the keypress answered.
 func loginPromptLine(auth *DeviceAuth) string {
-	where := auth.VerificationURIComplete
-	if where == "" {
-		where = auth.VerificationURI
-	}
 	var b strings.Builder
 	b.WriteString("\r\n")
-	fmt.Fprintf(&b, "  Approve:  %s\r\n", where)
-	fmt.Fprintf(&b, "  Code:     %s   (the page should show this)\r\n", auth.UserCode)
+	b.WriteString("To sign in, open this link in your web browser:\r\n")
 	b.WriteString("\r\n")
-	b.WriteString("Press Enter once approved: ")
+	fmt.Fprintf(&b, "    %s\r\n", approvalLink(auth))
+	b.WriteString("\r\n")
+	fmt.Fprintf(&b, "Sign in if asked, then click %q.\r\n", approveButton)
+	fmt.Fprintf(&b, "The page should show the code %s.\r\n", auth.UserCode)
+	b.WriteString("\r\n")
+	b.WriteString("When you have approved it in the browser, press Enter here: ")
 	return b.String()
+}
+
+// notApprovedPromptLine is the prompt after an Enter that came before
+// the approval. The link is repeated because the first prompt may have
+// scrolled away.
+func notApprovedPromptLine(auth *DeviceAuth) string {
+	var b strings.Builder
+	b.WriteString("\r\n")
+	b.WriteString("Not approved yet.\r\n")
+	fmt.Fprintf(&b, "Open this link in your web browser and click %q:\r\n", approveButton)
+	b.WriteString("\r\n")
+	fmt.Fprintf(&b, "    %s\r\n", approvalLink(auth))
+	b.WriteString("\r\n")
+	b.WriteString("Then press Enter here: ")
+	return b.String()
+}
+
+// approveButton is the approval page's button, named so the terminal
+// can say what to click. Its label begins with these words whether or
+// not it also creates the workspace (webapi/frontend's ssh/approve).
+const approveButton = "Approve sign-in"
+
+func approvalLink(auth *DeviceAuth) string {
+	if auth.VerificationURIComplete != "" {
+		return auth.VerificationURIComplete
+	}
+	return auth.VerificationURI
 }
 
 // waitFailureText explains a failed wait in the terminal, in terms of

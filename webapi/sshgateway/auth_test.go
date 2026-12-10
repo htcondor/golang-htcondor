@@ -385,15 +385,15 @@ func askpass(t *testing.T) (env []string, shown func() string) {
 		t.Fatalf("write askpass: %v", err)
 	}
 	return []string{
-		"SSH_ASKPASS=" + script,
-		"SSH_ASKPASS_REQUIRE=force",
-		"DISPLAY=:0",
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + dir,
-	}, func() string {
-		b, _ := os.ReadFile(log) //nolint:gosec // a path this function just built under t.TempDir()
-		return string(b)
-	}
+			"SSH_ASKPASS=" + script,
+			"SSH_ASKPASS_REQUIRE=force",
+			"DISPLAY=:0",
+			"PATH=" + os.Getenv("PATH"),
+			"HOME=" + dir,
+		}, func() string {
+			b, _ := os.ReadFile(log) //nolint:gosec // a path this function just built under t.TempDir()
+			return string(b)
+		}
 }
 
 // runSSH is the one place a client is actually launched.
@@ -649,5 +649,88 @@ func TestRefusedTargetGetsNoDeviceCode(t *testing.T) {
 	flow.mu.Unlock()
 	if asked.Schedd != "ap1.example.org" {
 		t.Errorf("the authorization did not carry the job's AP: %+v", asked)
+	}
+}
+
+// Enter pressed before the login is approved gets a prompt saying so,
+// with the link again, instead of a silent wait. The next Enter, after
+// approval, signs in.
+func TestEnterBeforeApprovalPromptsAgain(t *testing.T) {
+	restore := slowDownPenalty
+	slowDownPenalty = 10 * time.Millisecond
+	t.Cleanup(func() { slowDownPenalty = restore })
+
+	auth := testAuth()
+	flow := &fakeFlow{
+		auth:    auth,
+		replies: []error{ErrAuthorizationPending, ErrSlowDown, nil},
+		grant:   &Grant{AccessToken: "at", Scopes: []string{"openid"}},
+	}
+	a := grantingAuthenticator(t, "bbockelm", Options{Prompt: "ap.example.edu", Flow: flow})
+	srv := startServer(t, a)
+
+	shown, err := dial(t, srv.addr, "12345.0")
+	if err != nil {
+		t.Fatalf("dial: %v; shown %q", err, shown)
+	}
+	if len(shown) != 3 {
+		t.Fatalf("shown %d prompts, want the first and one per unapproved Enter: %q", len(shown), shown)
+	}
+	if strings.Contains(shown[0], "Not approved yet") {
+		t.Errorf("the first prompt says the login is not approved: %q", shown[0])
+	}
+	for _, p := range shown[1:] {
+		if !strings.Contains(p, "Not approved yet") || !strings.Contains(p, auth.VerificationURIComplete) {
+			t.Errorf("a repeated prompt does not say why or where to go: %q", p)
+		}
+		if strings.HasPrefix(p, "Sign in to") {
+			t.Errorf("a repeated prompt repeats the instruction: %q", p)
+		}
+	}
+	if got := srv.awaitPermissions(t).Extensions[ExtAccount]; got != "bbockelm" {
+		t.Errorf("account = %q after approval", got)
+	}
+}
+
+// However fast Enter is pressed, the issuer is polled no faster than
+// the interval it asked for, counted from the start of the flow.
+func TestEachEnterRespectsThePollingInterval(t *testing.T) {
+	auth := testAuth()
+	auth.Interval = 50 * time.Millisecond
+	flow := &fakeFlow{auth: auth, replies: []error{ErrAuthorizationPending, ErrAuthorizationPending}}
+	p := newApprovalPoller(flow, auth)
+
+	start := time.Now()
+	for range 2 {
+		if _, err := p.next(context.Background()); !errors.Is(err, ErrAuthorizationPending) {
+			t.Fatalf("next = %v, want pending", err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed < 2*auth.Interval {
+		t.Errorf("two polls in %v, want at least %v", elapsed, 2*auth.Interval)
+	}
+	for _, gap := range flow.gaps() {
+		if gap < auth.Interval {
+			t.Errorf("polled %v after the previous poll, want at least %v", gap, auth.Interval)
+		}
+	}
+}
+
+// The prompt says what to do, in order: open the link in a browser,
+// click the button the page shows, then press Enter. "Approve: <url>"
+// over "Press Enter" read as a question Enter answered.
+func TestPromptPutsTheBrowserStepBeforeEnter(t *testing.T) {
+	prompt := loginPromptLine(testAuth())
+	browser := strings.Index(prompt, "web browser")
+	button := strings.Index(prompt, `"`+approveButton+`"`)
+	enter := strings.Index(prompt, "press Enter")
+	if browser < 0 || button < 0 || enter < 0 {
+		t.Fatalf("the prompt does not say to use a browser, which button, and when to press Enter:\n%s", prompt)
+	}
+	if browser >= enter || button >= enter {
+		t.Errorf("Enter comes before the browser step:\n%s", prompt)
+	}
+	if !strings.HasSuffix(prompt, "press Enter here: ") {
+		t.Errorf("the prompt does not end at the keypress:\n%s", prompt)
 	}
 }

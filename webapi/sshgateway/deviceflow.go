@@ -122,45 +122,77 @@ var slowDownPenalty = 5 * time.Second
 // expects the client to stay slower, and a client that speeds back up
 // gets throttled for the rest of the flow.
 func Wait(ctx context.Context, flow DeviceFlow, auth *DeviceAuth) (*Grant, error) {
+	p := newApprovalPoller(flow, auth)
+	for {
+		grant, err := p.next(ctx)
+		if errors.Is(err, ErrAuthorizationPending) {
+			continue
+		}
+		return grant, err
+	}
+}
+
+// approvalPoller polls one device authorization, never sooner than the
+// server's interval after the previous poll or after the flow began.
+type approvalPoller struct {
+	flow     DeviceFlow
+	code     string
+	interval time.Duration
+	deadline time.Time
+	last     time.Time
+}
+
+func newApprovalPoller(flow DeviceFlow, auth *DeviceAuth) *approvalPoller {
 	interval := auth.Interval
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
-
-	deadline := time.Now().Add(auth.ExpiresIn)
-	if auth.ExpiresIn <= 0 {
-		deadline = time.Now().Add(10 * time.Minute)
+	lifetime := auth.ExpiresIn
+	if lifetime <= 0 {
+		lifetime = 10 * time.Minute
 	}
+	now := time.Now()
+	return &approvalPoller{
+		flow:     flow,
+		code:     auth.DeviceCode,
+		interval: interval,
+		deadline: now.Add(lifetime),
+		last:     now,
+	}
+}
 
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-
-	for {
+// next polls once, first waiting out whatever is left of the interval.
+// A flow still waiting on the user, slow_down included, comes back as
+// ErrAuthorizationPending.
+func (p *approvalPoller) next(ctx context.Context) (*Grant, error) {
+	if wait := time.Until(p.last.Add(p.interval)); wait > 0 {
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, ctx.Err()
 		case <-timer.C:
 		}
+	}
+	if time.Now().After(p.deadline) {
+		return nil, ErrExpired
+	}
 
-		if time.Now().After(deadline) {
-			return nil, ErrExpired
-		}
-
-		grant, err := flow.Poll(ctx, auth.DeviceCode)
-		switch {
-		case err == nil:
-			return grant, nil
-		case errors.Is(err, ErrSlowDown):
-			interval += slowDownPenalty
-		case errors.Is(err, ErrAuthorizationPending):
-			// Keep the current interval.
-		default:
-			// Expired, denied, or anything unexpected. Polling past
-			// a decision the server has already made is pointless
-			// and looks like abuse.
-			return nil, err
-		}
-		timer.Reset(interval)
+	grant, err := p.flow.Poll(ctx, p.code)
+	p.last = time.Now()
+	switch {
+	case err == nil:
+		return grant, nil
+	case errors.Is(err, ErrSlowDown):
+		p.interval += slowDownPenalty
+		return nil, ErrAuthorizationPending
+	case errors.Is(err, ErrAuthorizationPending):
+		return nil, ErrAuthorizationPending
+	default:
+		// Expired, denied, or anything unexpected. Polling past a
+		// decision the server has already made is pointless and
+		// looks like abuse.
+		return nil, err
 	}
 }
 
