@@ -95,4 +95,13 @@ var paramOverrides = []struct {
 		Name:    "AUDIT_LOG_COMPRESS",
 		Default: "zstd",
 	},
+	{
+		// Events per second; 0 turns the limit off.
+		Name:    "AUDIT_RATE_LIMIT",
+		Default: "1",
+	},
+	{
+		Name:    "AUDIT_RATE_BURST",
+		Default: "10",
+	},
 }

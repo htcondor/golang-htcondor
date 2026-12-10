@@ -31,6 +31,7 @@ const (
 	AttrDirection       = "Direction"
 	AttrPeer            = "Peer"
 	AttrStage           = "Stage"
+	AttrOpening         = "Opening" // the peer's first bytes, lowercase hex
 	AttrSessionRef      = "SessionRef"
 	AttrSessionPeer     = "SessionPeer"
 	AttrCommand         = "Command"
@@ -163,6 +164,11 @@ func eventAd(e cedaraudit.Event, sessionRef string) *classad.ClassAd {
 	setString(ad, AttrDirection, string(e.Direction))
 	setString(ad, AttrPeer, e.Peer)
 	setString(ad, AttrStage, string(e.Stage))
+	if len(e.Opening) > 0 {
+		// Arbitrary bytes: hex keeps them exact, where a string would
+		// replace invalid UTF-8.
+		ad.InsertAttrString(AttrOpening, hex.EncodeToString(e.Opening))
+	}
 	setString(ad, AttrSessionRef, sessionRef)
 	setString(ad, AttrSessionPeer, e.SessionPeer)
 	if e.Command != 0 {
