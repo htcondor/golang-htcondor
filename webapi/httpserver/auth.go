@@ -313,6 +313,10 @@ type TokenCacheEntry struct {
 	// issued ("oauth:<id>"), for the requests after the first.
 	ClientLabel string
 
+	// grantCheckedAt is when the OAuth2 grant behind this bearer was last
+	// found active; zero for a bearer that is not this server's grant.
+	grantCheckedAt time.Time
+
 	Expiration   time.Time
 	SessionCache *security.SessionCache
 
@@ -328,6 +332,9 @@ type TokenCacheEntry struct {
 // bearer, so later requests for it do not have to resolve them again --
 // and, more to the point, do not proceed without them. The bearer is
 // recorded as scoped whatever scopes says, empty included.
+//
+// It is called once the OAuth2 grant behind the bearer has been found
+// active, so it also records that check (see GrantCheckDue).
 func (tc *TokenCache) SetCondorCredential(token, credential string, scopes []string) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
@@ -338,6 +345,27 @@ func (tc *TokenCache) SetCondorCredential(token, credential string, scopes []str
 	entry.CondorCredential = credential
 	entry.Scopes = append([]string(nil), scopes...)
 	entry.Scoped = true
+	entry.grantCheckedAt = tc.now()
+}
+
+// GrantCheckDue reports whether the OAuth2 grant behind a cached bearer
+// was last found active more than interval ago. It is false for a bearer
+// that is not this server's grant.
+func (tc *TokenCache) GrantCheckDue(token string, interval time.Duration) bool {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	entry, ok := tc.entries[token]
+	return ok && !entry.grantCheckedAt.IsZero() && tc.now().Sub(entry.grantCheckedAt) >= interval
+}
+
+// MarkGrantChecked records that the OAuth2 grant behind a cached bearer
+// was found active just now.
+func (tc *TokenCache) MarkGrantChecked(token string) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if entry, ok := tc.entries[token]; ok {
+		entry.grantCheckedAt = tc.now()
+	}
 }
 
 // SetClientLabel records the OAuth2 client a cached bearer belongs to.

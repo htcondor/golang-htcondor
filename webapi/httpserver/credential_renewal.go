@@ -147,6 +147,48 @@ func (s *Handler) checkOAuth2GrantIdentity(ctx context.Context, bearer string, s
 	return grantIdentity(ar), nil
 }
 
+// grantRecheckInterval is how long a cached OAuth2 bearer is served
+// before its grant is checked again, so a revoked or expired grant stops
+// working within this long on every REST route.
+const grantRecheckInterval = 30 * time.Second
+
+// cachedBearer is the token cache's entry for a bearer, if it has one
+// that may still be used: a cached grant is checked again every
+// grantRecheckInterval (see recheckCachedGrant), so revoking it ends its
+// use within that long rather than only at the credential's next re-mint.
+func (s *Handler) cachedBearer(ctx context.Context, bearer string) (*TokenCacheEntry, bool, error) {
+	entry, ok := s.tokenCache.Get(bearer)
+	if !ok {
+		return nil, false, nil
+	}
+	ok, err := s.recheckCachedGrant(ctx, bearer, entry.Scopes)
+	if !ok {
+		return nil, false, err
+	}
+	return entry, true, nil
+}
+
+// recheckCachedGrant checks the grant behind a cached OAuth2 bearer once
+// grantRecheckInterval has passed since it was last found active. It
+// reports whether the cached entry may still be used. On any failure the
+// entry is dropped; a grant whose scopes changed is not an error, and the
+// caller resolves the bearer afresh.
+func (s *Handler) recheckCachedGrant(ctx context.Context, bearer string, scopes []string) (bool, error) {
+	if !s.tokenCache.GrantCheckDue(bearer, grantRecheckInterval) {
+		return true, nil
+	}
+	err := s.checkOAuth2Grant(ctx, bearer, scopes)
+	if err == nil {
+		s.tokenCache.MarkGrantChecked(bearer)
+		return true, nil
+	}
+	s.tokenCache.Remove(bearer)
+	if errors.Is(err, errGrantChanged) {
+		return false, nil
+	}
+	return false, err
+}
+
 func sameScopes(a, b []string) bool {
 	x, y := slices.Clone(a), slices.Clone(b)
 	slices.Sort(x)
