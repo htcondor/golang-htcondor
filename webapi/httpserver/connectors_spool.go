@@ -183,7 +183,7 @@ func (s *Handler) connectorAccessToken(
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", def.ID, err)
 	}
-	tok, err := s.refreshConnectorGrant(ctx, def, user)
+	tok, err := s.connectorGrantToken(ctx, def, user)
 	unlock()
 	if errors.Is(err, errNotConnected) {
 		return "", fmt.Errorf("you have not connected %s; visit %s",

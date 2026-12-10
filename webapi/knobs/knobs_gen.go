@@ -2558,6 +2558,19 @@ func (s ConnectorSettings) TokenFormat() config.StringKnob {
 		"How the provider's token endpoint shapes its answers. oauth2 (the default) is RFC 6749. tapis is the Tapis v3 Authenticator, which wraps its tokens in a result envelope; with it, the client credentials go in a Basic Authorization header.")
 }
 
+// KeepRefreshToken is HTTP_API_CONNECTOR_<instance>_KEEP_REFRESH_TOKEN.
+//
+// Keep renewing with the refresh token from the user's original grant
+// and ignore any new one the provider returns. For a provider that
+// issues a new refresh token on each renewal and then refuses it, as
+// the OA4MP 5.3 token issuer does. Leave it false for any other
+// provider: one that rotates refresh tokens may revoke the whole grant
+// when an old token is reused.
+func (s ConnectorSettings) KeepRefreshToken() config.BoolKnob {
+	return config.DefineBool("HTTP_API_CONNECTOR_"+s.id+"_KEEP_REFRESH_TOKEN", false, config.Reconfig,
+		"Keep renewing with the refresh token from the user's original grant and ignore any new one the provider returns. For a provider that issues a new refresh token on each renewal and then refuses it, as the OA4MP 5.3 token issuer does. Leave it false for any other provider: one that rotates refresh tokens may revoke the whole grant when an old token is reused.")
+}
+
 // Enabled is HTTP_API_CONNECTOR_<instance>_ENABLED.
 //
 // Whether the connector is offered at all. Default true, so a

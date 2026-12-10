@@ -79,6 +79,10 @@ type Definition struct {
 	// answers. A value this server does not implement is kept as it was
 	// written so the admin check can name it; Flow.Begin refuses it.
 	TokenFormat TokenFormat
+
+	// KeepRefreshToken renews with the refresh token from the original
+	// grant, ignoring any new one a renewal returns.
+	KeepRefreshToken bool
 }
 
 // ApplyTokenFormat sets what a token format implies about the rest of
@@ -282,6 +286,7 @@ func (c *ConfigSource) Definition(id ID) (Definition, bool) {
 	}
 	d.Credd = set.Credd().Get(c.params)
 	d.Enabled = set.Enabled().Get(c.params)
+	d.KeepRefreshToken = set.KeepRefreshToken().Get(c.params)
 	d.ApplyTokenFormat()
 
 	return d, true

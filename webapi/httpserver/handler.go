@@ -515,6 +515,9 @@ type Handler struct {
 	connectorFlows *connectors.Flow
 	// connectorGrantLocks serializes refreshes of one user's grant.
 	connectorGrantLocks connectorLocks
+	// connectorTokens keeps each grant's last access token for
+	// connectorGrantToken.
+	connectorTokens connectorTokenCache
 	// connectorCreddKeepalive is HTTP_API_CONNECTOR_CREDD_KEEPALIVE as
 	// a time.Duration; see setCreddKeepalive.
 	connectorCreddKeepalive atomic.Int64
