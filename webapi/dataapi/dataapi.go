@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +104,64 @@ func Refuse(kind error, msg string) error { return &refusal{kind, msg} }
 // ListTimeout bounds each request a listing makes. A listing is three
 // requests to hosts this server does not run, made while somebody waits.
 const ListTimeout = 15 * time.Second
+
+// osdfFederation is the federation an osdf:// or stash:// URL names.
+const osdfFederation = "osg-htc.org"
+
+// resolvePath turns what a caller wrote into a path in federation:
+//
+//   - empty is root;
+//   - pelican://<federation>/path, and osdf:///path or stash:///path
+//     when federation is the OSDF, are the URLs a submit file uses;
+//   - a path without a leading slash is relative to root;
+//   - any other path is a path in the federation.
+//
+// Trailing slashes are dropped. It reports false for a URL that names
+// another federation or another scheme; the caller still checks that the
+// result is clean and under root.
+func resolvePath(federation, root, raw string) (string, bool) {
+	p := raw
+	switch {
+	case p == "":
+		return root, true
+	case strings.Contains(p, "://") || urlScheme(p):
+		u, err := url.Parse(p)
+		if err != nil || !strings.Contains(p, "://") || strings.ContainsAny(p, "?#") || u.User != nil {
+			return "", false
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "pelican":
+			if !strings.EqualFold(u.Host, federation) {
+				return "", false
+			}
+		case "osdf", "stash":
+			if u.Host != "" || !strings.EqualFold(federation, osdfFederation) {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+		p = u.Path
+	case !strings.HasPrefix(p, "/"):
+		p = strings.TrimSuffix(root, "/") + "/" + p
+	}
+	for len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p, true
+}
+
+// urlScheme reports a path that starts with a scheme resolvePath knows,
+// however it goes on: osdf:/x is a malformed URL, not a relative path.
+func urlScheme(p string) bool {
+	lower := strings.ToLower(p)
+	for _, scheme := range []string{"pelican:", "osdf:", "stash:"} {
+		if strings.HasPrefix(lower, scheme) {
+			return true
+		}
+	}
+	return false
+}
 
 // ListPath is where a source's collections are listed over HTTP.
 func ListPath(source string) string {
@@ -246,12 +305,12 @@ func (s *Service) List(ctx context.Context, name, objectPath string) (Listing, e
 	if err != nil {
 		return Listing{}, err
 	}
-	if objectPath == "" {
-		objectPath = root
-	}
-	if !pelican.CleanPath(objectPath) || !pelican.Within(root, objectPath) {
+	objectPath, ok := resolvePath(source.Federation, root, objectPath)
+	if !ok || !pelican.CleanPath(objectPath) || !pelican.Within(root, objectPath) {
 		return Listing{}, &refusal{ErrBadPath, fmt.Sprintf(
-			"path must be a collection under %s, written without '.', '..', empty segments or a trailing slash", root)}
+			"path must be a collection under %s: a path in the federation, one relative to %s, "+
+				"or a %s URL, written without '.', '..' or empty segments",
+			root, root, source.ReferencePrefix())}
 	}
 
 	token, err := s.token(ctx, actor, source)

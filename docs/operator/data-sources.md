@@ -74,6 +74,11 @@ turned off or is not `oauth2` makes the source answer 503.
 | `GET /api/v1/data` | The sources the caller can list, each with the caller's root |
 | `GET /api/v1/data/<name>/list?path=...` | One collection's entries, each with its `pelican://` URL; `path` defaults to the root |
 
+`path` may be a path in the federation, a path relative to the root, or
+a `pelican://` URL in the source's federation, such as an entry's `url`;
+for the OSDF, `osdf:///` and `stash:///` URLs too. It must stay under
+the root.
+
 Both take a bearer token or API key as well as a browser session. A
 grant made in a browser serves the same account's bearer and API key
 callers. An

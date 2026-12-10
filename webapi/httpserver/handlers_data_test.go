@@ -288,14 +288,46 @@ func TestABearerListsItsOwnArea(t *testing.T) {
 	}
 }
 
+// What a caller pastes -- an entry's url, a path relative to the root, a
+// directory with its trailing slash -- names the same collection as its
+// path.
+func TestAListingAcceptsTheFormsACallerPastes(t *testing.T) {
+	server, tf := newDataServer(t)
+	for _, p := range []string{
+		"/pub/data/runs",
+		"/pub/data/runs/",
+		"runs",
+		"runs/",
+		"pelican://" + tf.host + "/pub/data/runs",
+		"PELICAN://" + strings.ToUpper(tf.host) + "/pub/data/runs",
+	} {
+		status, body := serveData(t, server, http.MethodGet,
+			"/api/v1/data/osdf/list?path="+url.QueryEscape(p), "alice")
+		if status != http.StatusOK {
+			t.Errorf("%q: status %d: %s", p, status, body)
+			continue
+		}
+		if got := decodeListing(t, body); got.Path != "/pub/data/runs" || len(got.Entries) != 1 {
+			t.Errorf("%q: listing = %+v", p, got)
+		}
+	}
+}
+
 // A listing stays under the caller's root, so the endpoint is not a way
 // to browse the rest of the federation -- or another user's area.
 func TestAListingStaysUnderTheCallersRoot(t *testing.T) {
 	server, tf := newDataServer(t)
 	for _, tc := range []struct{ source, path string }{
 		{"osdf", "/pub"}, {"osdf", "/"}, {"osdf", "/pub/database"}, {"osdf", "/pub/data/../secret"},
-		{"osdf", "/pub/data/"}, {"osdf", "/pub//data"}, {"osdf", "pub/data"}, {"osdf", "/pub/data/a\x01b"},
+		{"osdf", "/pub//data"}, {"osdf", "/pub/data/a\x01b"}, {"osdf", "../secret"},
 		{"home", "/pub/home/bob"}, {"home", "/pub/home"}, {"home", "/pub/home/alice2"},
+		// URLs: another federation, a scheme that names none, the OSDF's
+		// own schemes for a source that is not the OSDF, above the root.
+		{"osdf", "pelican://elsewhere.example/pub/data"},
+		{"osdf", "https://" + tf.host + "/pub/data"},
+		{"osdf", "osdf:///pub/data"},
+		{"osdf", "pelican://" + tf.host + "/pub"},
+		{"osdf", "pelican://" + tf.host + "/pub/data?recursive=true"},
 	} {
 		status, body := serveData(t, server, http.MethodGet,
 			"/api/v1/data/"+tc.source+"/list?path="+url.QueryEscape(tc.path), "alice")
