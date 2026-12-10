@@ -82,6 +82,7 @@ import {
   type Picker,
 } from '@/lib/picker';
 import { providerNames } from '@/lib/connectorNames';
+import { rowsComeFromPickedFiles, submitChatContext } from '@/lib/submitChatContext';
 
 type TemplateMode = 'library' | 'custom';
 
@@ -958,6 +959,38 @@ export default function SubmitPage() {
   // The server-side prose tells the LLM what these tools do; if you
   // add or remove a hook here, update the matching description so
   // the model doesn't hallucinate (or miss) tools.
+  // What the assistant is told about the draft each turn: above all the
+  // files picked by hand, which it has no tool to read.
+  const pickedNames = driveFiles.map((f) => f.name);
+  const chatPageContext = submitChatContext({
+    templateName: active.name,
+    columns: active.columns.map((c) => c.name),
+    tableSource,
+    manualRows: rows.length,
+    count,
+    uploadNames: uploadFiles.map((f) => f.name),
+    pickedNames,
+    sharedPickedNames: connectorInputs.map((c) => c.name),
+  });
+  // Refused rather than obeyed: either tool switches the table away
+  // from the picked files, and the jobs would then name files nothing
+  // transfers.
+  const pickedCount = rowsComeFromPickedFiles({ tableSource, pickedNames }) ? pickedNames.length : 0;
+  const pickedFilesRefusal = useMemo(
+    () =>
+      pickedCount > 0
+        ? {
+            ok: false,
+            error:
+              `The table is filled from ${pickedCount} files picked from a connected account, ` +
+              `one job each, and this would replace them. Leave the table as it is and refer to each ` +
+              `job's file through the template's first column. If the person wants rows instead, ` +
+              `ask them to choose "Manual table" in the Table section themselves.`,
+          }
+        : null,
+    [pickedCount],
+  );
+
   const chatHooks = useMemo<Record<string, ToolHandler>>(
     () => ({
       highlight_section: (input) => {
@@ -1426,6 +1459,7 @@ export default function SubmitPage() {
         return { ok: true, columns: cleaned.length };
       },
       set_table_rows: (input) => {
+        if (pickedFilesRefusal) return pickedFilesRefusal;
         const raw = input.rows;
         if (!Array.isArray(raw)) {
           return { ok: false, error: 'rows must be an array of arrays of strings' };
@@ -1456,6 +1490,7 @@ export default function SubmitPage() {
         return { ok: true, rows: rows.length, columns: expected };
       },
       set_table_count: (input) => {
+        if (pickedFilesRefusal) return pickedFilesRefusal;
         const n = Number(input.count);
         if (!Number.isFinite(n) || n < 1) {
           return { ok: false, error: 'count must be a positive integer' };
@@ -1472,7 +1507,7 @@ export default function SubmitPage() {
         return { ok: true, count: Math.floor(n) };
       },
     }),
-    [active.columns.length, flashSection, mode, selected, templates],
+    [active.columns.length, flashSection, mode, selected, templates, pickedFilesRefusal],
   );
 
   return (
@@ -1495,6 +1530,7 @@ export default function SubmitPage() {
       <ChatPanel
         visible={chatVisible}
         page="submit"
+        pageContext={chatPageContext}
         hooks={chatHooks}
         // Submit page has no destructive server-side tools advertised;
         // hide the auto-approve checkbox row entirely.
