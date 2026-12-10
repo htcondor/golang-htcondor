@@ -482,3 +482,43 @@ func TestSSHGatewayCredentialNamesTheCaller(t *testing.T) {
 		t.Error("the channel context carries no credential")
 	}
 }
+
+// A channel's credential renews while the channel is open, for the same
+// account and scopes, and not after it closes. The job file service uses
+// the credential when a dropped file is closed, which can be after the
+// token minted at channel open has expired.
+func TestSSHGatewayCredentialRenewsWhileTheChannelIsOpen(t *testing.T) {
+	h := credSessTestHandler(t)
+	chanCtx, closeChannel := context.WithCancel(context.Background())
+	defer closeChannel()
+
+	ctx, err := h.sshGatewayCredential(chanCtx, "alice", []string{"condor:/WRITE"})
+	if err != nil {
+		t.Fatalf("sshGatewayCredential: %v", err)
+	}
+	// The work runs under a context descended from the channel's, as a
+	// file service request does.
+	work, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+
+	cred, ok := htcondor.CallerCredentialFromContext(work)
+	if !ok {
+		t.Fatal("the channel context carries no credential")
+	}
+	if !cred.Renewable() {
+		t.Fatal("the channel's credential cannot be renewed")
+	}
+	fresh, err := cred.Renew(work)
+	if err != nil {
+		t.Fatalf("renewing on an open channel: %v", err)
+	}
+	before, after := claimsOf(t, cred.Token()), claimsOf(t, fresh.Token())
+	if after.Sub != before.Sub || after.Scope != before.Scope || after.JTI == before.JTI {
+		t.Errorf("renewed %+v from %+v; want a new token for the same subject and scope", after, before)
+	}
+
+	closeChannel()
+	if _, err := cred.Renew(work); err == nil {
+		t.Error("the credential renewed after its channel closed")
+	}
+}
