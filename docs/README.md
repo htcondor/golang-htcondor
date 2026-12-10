@@ -27,9 +27,30 @@ The URL form is a placeholder on disk, on GitHub and in the installed
 copy, and is **not** a placeholder in the web console: `DocsCode`
 replaces it with the origin that served the page, so a reader can copy
 a command and run it. That is why the spelling matters. A bare
-`ap.example.edu` is left alone on purpose — it is the SSH and SFTP
-gateway's host, which a site may run somewhere else entirely, and
-naming the console's hostname there would be a confident wrong answer.
+`ap.example.edu` is left alone on purpose: the SSH and SFTP gateway may
+run somewhere else entirely, and naming the console's hostname there
+would be a confident wrong answer.
+
+## Shell examples
+
+A user-guide page that runs commands opens with the block that
+[Getting a token](user/tokens.md) explains: it sets `AP`, signs in, and
+defines `apcurl`, which is `curl` with the token attached. A page that
+reaches the SSH gateway follows it with the block from
+[Shell access over SSH](user/ssh.md) that sets `GATEWAY` and
+`GATEWAY_PORT`. Copy both verbatim, so a reader can start on any page
+and paste them again without harm. A value that belongs to the reader,
+such as a job's cluster id, goes in a variable the page's own commands
+set (`CLUSTER=$(... | jq -r .cluster_id)`).
+
+No example puts a token on a command line, where `ps` shows it to every
+user on the machine: send the header as
+`-H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")`, or use `apcurl`.
+
+`go test ./internal/docsmeta` checks both: that the first block on a
+user page to use `$AP`, `apcurl` or `$GATEWAY` is the shared block
+that defines it, and that no fenced block anywhere passes an
+`Authorization` header as an argument.
 
 ## Pictures
 

@@ -147,23 +147,27 @@ walkthrough.
 
 ## Example calls
 
+The header goes to curl through a file descriptor, which keeps the
+token out of `ps`; see
+[Keeping the token out of `ps`](../user/tokens.md#keeping-the-token-out-of-ps).
+
 ```bash
 # Submit a job (Bearer token from your HTCondor IDP or external OIDC).
 curl -X POST http://localhost:8080/api/v1/jobs \
-  -H "Authorization: Bearer $TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
   -H "Content-Type: application/json" \
   -d '{"submit_file":"executable=/bin/echo\narguments=Hello\nqueue"}'
 
 # List your jobs.
 curl 'http://localhost:8080/api/v1/jobs?constraint=Owner=="alice"' \
-  -H "Authorization: Bearer $TOKEN"
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
 
 # Get health. /readyz needs no credential; /api/v1/ping pings as you.
 curl http://localhost:8080/readyz
 curl http://localhost:8080/api/v1/ping \
-  -H "Authorization: Bearer $TOKEN"
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
 
-# Scrape metrics with an API key (mint via /admin/api-keys).
+# Scrape metrics with an API key in $KEY (mint via /admin/api-keys).
 curl http://localhost:8080/metrics \
-  -H "Authorization: Bearer htca-v1-...."
+  -H @<(printf 'Authorization: Bearer %s\n' "$KEY")
 ```

@@ -10,10 +10,45 @@ This access point runs an SSH gateway: `ssh` to it, approve the login in
 a browser, and you land in a shell inside one of your own running jobs.
 You need no account on the access point itself.
 
-Your site has to have switched it on and will tell you the address —
-what that involves is [SSH gateway](../operator/ssh-gateway.md) in the
-operator guide. Reading and writing files, and submitting work, is
+Your site has to have switched it on — what that involves is
+[SSH gateway](../operator/ssh-gateway.md) in the operator guide. Reading
+and writing files, and submitting work, is
 [Files and jobs over SFTP](files.md).
+
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
+
+```bash
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
+```
+
+The SSH gateway's address comes from the access point:
+
+```bash
+export GATEWAY=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_host // empty')
+export GATEWAY_PORT=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_port // 22')
+echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
+```
+
+If it prints `not published`, your site has not told the access point
+the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
+they give you.
+
+Then connect, and approve the login in the browser it sends you to:
+
+```bash
+ssh -p "$GATEWAY_PORT" "$GATEWAY"
+```
 
 ## What the username selects
 
@@ -54,9 +89,6 @@ waiting for and how long it has been waiting. Ctrl-C stops waiting; it does
 
 ## Certificates, for scripts and for not approving every connection
 
-These examples need a bearer token in `$TOKEN`; see
-[Getting a token](tokens.md).
-
 `BatchMode=yes` refuses keyboard-interactive outright, so a script cannot use
 the device flow at all — and nobody wants a browser prompt per connection
 either. A certificate is obtained once and then works until it expires, or
@@ -64,20 +96,25 @@ until its owner withdraws it.
 
 ```bash
 # The CA, so your client trusts the gateway's host key.
-curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/ssh/ca
+apcurl "$AP/api/v1/ssh/ca" | jq -er '.known_hosts_line // empty' >> ~/.ssh/known_hosts
 
 # A certificate for a key you already have. lifetime_seconds is
 # optional, defaults to 12 hours, and is clamped to the 7-day cap
 # rather than refused.
-curl -X POST -H "Authorization: Bearer $TOKEN" \
-     -d "{\"public_key\": \"$(cat ~/.ssh/id_ed25519.pub)\", \"lifetime_seconds\": 604800}" \
-     https://ap.example.edu/api/v1/ssh/certificate
+RESPONSE=$(apcurl -X POST \
+     -d "$(jq -n --arg key "$(cat ~/.ssh/id_ed25519.pub)" \
+            '{public_key: $key, lifetime_seconds: 604800}')" \
+     "$AP/api/v1/ssh/certificate")
+echo "$RESPONSE"
+jq -er '.certificate // empty' <<<"$RESPONSE" > ~/.ssh/id_ed25519-cert.pub.new &&
+  mv ~/.ssh/id_ed25519-cert.pub.new ~/.ssh/id_ed25519-cert.pub
 ```
 
-Save the `certificate` field as `~/.ssh/id_ed25519-cert.pub`, beside the private
-key; `ssh` finds it on its own. Add the `known_hosts_line` to `~/.ssh/known_hosts`
-and the gateway's host key verifies without pinning it by hand: the gateway
-presents a host certificate signed by the same CA, so trusting the CA is enough.
+The certificate goes beside the private key, as `~/.ssh/id_ed25519-cert.pub`;
+`ssh` finds it there on its own. With the `known_hosts_line` in
+`~/.ssh/known_hosts` the gateway's host key verifies without pinning it by
+hand: the gateway presents a host certificate signed by the same CA, so
+trusting the CA is enough.
 
 Certificates last 12 hours by default and never more than 7 days.
 

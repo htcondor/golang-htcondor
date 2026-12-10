@@ -19,7 +19,7 @@ of that submission:
 
 ```bash
 curl -H 'Idempotency-Key: nightly-2026-11-22' \
-     -H "Authorization: Bearer $TOKEN" \
+     -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
      -d @submit.json https://ap.example.edu/api/v1/jobs
 ```
 

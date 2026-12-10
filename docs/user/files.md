@@ -15,6 +15,35 @@ Reaching the gateway in the first place is
 [Shell access over SSH](ssh.md); what a site has to configure is
 [SSH gateway](../operator/ssh-gateway.md).
 
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
+
+```bash
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
+```
+
+The SSH gateway's address comes from the access point:
+
+```bash
+export GATEWAY=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_host // empty')
+export GATEWAY_PORT=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_port // 22')
+echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
+```
+
+If it prints `not published`, your site has not told the access point
+the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
+they give you.
+
 ## The file service
 
 `ssh +jobs@gateway` is not a shell — it serves your finished jobs' output over
@@ -24,11 +53,11 @@ write a job, pack it, drop it, read the receipt, fetch the output — see
 [Submitting jobs over SFTP](sftp-job-submit.md):
 
 ```sh
-sftp -P 2222 +jobs@ap.example.edu
+sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 # sftp> ls -lh outputs                       # your jobs; reads nothing
 # sftp> get outputs/12345.0/job.ad           # what the job was and did
 # sftp> get -r outputs/12345.0/data          # its output
-rsync -av -e 'ssh -p 2222' +jobs@ap.example.edu:outputs/12345.0/data/ ./results/
+rsync -av -e "ssh -p $GATEWAY_PORT" "+jobs@$GATEWAY:outputs/12345.0/data/" ./results/
 ```
 
 The tree is small:
@@ -132,7 +161,7 @@ template authored once is offered everywhere. An access point with the
 templates feature disabled has no `templates/` directory here either.
 
 ```sh
-sftp -P 2222 +jobs@ap.example.edu
+sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 # sftp> cd templates/blast
 # sftp> get README              # what the columns are
 # sftp> put runs.csv submit/    # one job per row
@@ -245,7 +274,7 @@ Put a submit description called `job.sub`, and every file it needs, in one
 archive, and drop the archive in:
 
 ```sh
-sftp -P 2222 +jobs@ap.example.edu
+sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 # sftp> get /submit/README           # the contract, in full
 # sftp> put run.tar.gz /submit/
 # sftp> get /submit/status/run.tar.gz

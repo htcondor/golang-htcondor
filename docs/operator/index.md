@@ -419,11 +419,11 @@ point of that default. `TestAReadOnlyTransactionThatWritesFails` in
 curl http://localhost:8080/readyz
 
 # Ping the schedd and collector as yourself.
-curl http://localhost:8080/api/v1/ping -H "Authorization: Bearer $TOKEN"
+curl http://localhost:8080/api/v1/ping -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
 
 # Submit a job.
 curl -X POST http://localhost:8080/api/v1/jobs \
-  -H "Authorization: Bearer $TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
   -H "Content-Type: application/json" \
   -d '{"submit_file":"executable=/bin/echo\narguments=Hello\nqueue"}'
 ```
