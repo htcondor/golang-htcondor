@@ -54,7 +54,10 @@ fetch-condor-docs: ## Clone or update reference/htcondor (only if missing)
 	fi
 
 .PHONY: stage-condor-docs
-stage-condor-docs: ## Stage curated HTCondor RST docs into $(CONDOR_DOCS_DST) for embedding
+stage-condor-docs: ## Stage curated HTCondor RST docs into $(CONDOR_DOCS_DST) for embedding (fetches them if missing)
+	@if [ ! -d "$(CONDOR_DOCS_SRC)" ] && [ "$(CONDOR_DOCS_SRC)" = "reference/htcondor/docs" ]; then \
+		$(MAKE) --no-print-directory fetch-condor-docs || exit 1; \
+	fi
 	@if [ ! -d "$(CONDOR_DOCS_SRC)" ]; then \
 		echo "ERROR: $(CONDOR_DOCS_SRC) not found. Run 'make fetch-condor-docs' or set CONDOR_DOCS_SRC."; \
 		exit 1; \
@@ -103,8 +106,16 @@ WEBUI_DIST   := webapi/httpserver/webui/dist
 frontend-install: ## Install frontend npm dependencies
 	cd $(FRONTEND_DIR) && npm install
 
+# npm writes node_modules/.package-lock.json on every install, so it is
+# newer than package-lock.json exactly when node_modules matches it.
+FRONTEND_DEPS := $(FRONTEND_DIR)/node_modules/.package-lock.json
+
+$(FRONTEND_DEPS): $(FRONTEND_DIR)/package.json $(FRONTEND_DIR)/package-lock.json
+	cd $(FRONTEND_DIR) && npm ci
+	@touch $@
+
 .PHONY: dev-frontend
-dev-frontend: ## Run Next.js dev server (proxies /api to Go on :8080)
+dev-frontend: $(FRONTEND_DEPS) ## Run Next.js dev server (proxies /api to Go on :8080)
 	cd $(FRONTEND_DIR) && npm run dev
 
 # --- JupyterLab tunnel helper ----------------------------------------------
@@ -186,7 +197,7 @@ embed-site-agent: build-site-agent ## Stage gzipped site agent builds for a serv
 	@ls -l $(SITE_AGENT_EMBED_DIR)/*.gz
 
 .PHONY: build-frontend
-build-frontend: ## Build Next.js static export into frontend/out
+build-frontend: $(FRONTEND_DEPS) ## Build Next.js static export into frontend/out (installs npm dependencies if needed)
 	cd $(FRONTEND_DIR) && NODE_ENV=production npm run build
 
 # More build tags for build-prod. rpm-prod adds package_rpm, which makes
@@ -292,7 +303,7 @@ docs-check: ## Validate docs front matter, links and nav.json
 	go test ./internal/docsmeta/
 
 .PHONY: docs-images
-docs-images: ## Redraw the pictures in docs/images from the app itself
+docs-images: $(FRONTEND_DEPS) ## Redraw the pictures in docs/images from the app itself
 	@echo "Redrawing docs/images..."
 	@echo "  the export must be built and served at :3100 first:"
 	@echo "    cd $(FRONTEND_DIR) && npm run build && npx serve out -l 3100"
