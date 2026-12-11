@@ -69,6 +69,9 @@ var (
 	// ErrNotConnected is a caller who has not connected the source's
 	// connector, or may not use it.
 	ErrNotConnected = errors.New("the data source's account is not connected")
+	// ErrReconnect is a caller whose grant of the source's connector
+	// the provider will no longer renew, so it has to be connected again.
+	ErrReconnect = errors.New("the data source's account must be connected again")
 	// ErrUnavailable is a source whose connector cannot be used: this
 	// server's configuration, not the caller.
 	ErrUnavailable = errors.New("the data source cannot be listed")
@@ -79,7 +82,8 @@ var (
 type Grants interface {
 	// Token is a current access token from actor's grant of the
 	// connector. An error unwraps to ErrNotConnected when actor has not
-	// connected it or may not use it, and to ErrUnavailable when the
+	// connected it or may not use it, to ErrReconnect when the provider
+	// will no longer renew actor's grant, and to ErrUnavailable when the
 	// connector cannot be used at all.
 	Token(ctx context.Context, actor string, connector connectors.ID) (string, error)
 	// Connected reports whether actor holds a grant of the connector.

@@ -36,6 +36,8 @@ async function installPublicChooser(
     refuse?: Record<string, { status: number; message: string }>;
     /** List with the caller's token from this connector, connected or not. */
     connector?: { id: string; connected: boolean };
+    /** Refuse every listing: the connector's grant has to be connected again. */
+    deadGrant?: boolean;
   } = {},
 ) {
   const asked: string[] = [];
@@ -85,6 +87,20 @@ async function installPublicChooser(
   await page.route('**/api/v1/data/osdf/list?**', (route) => {
     const path = new URL(route.request().url()).searchParams.get('path') ?? '';
     asked.push(path);
+    if (opts.deadGrant && opts.connector) {
+      return route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: 'Forbidden',
+          message: `your ${opts.connector.id} account has to be connected again`,
+          code: 403,
+          connector: opts.connector.id,
+          connect_url: `/api/v1/connect/${opts.connector.id}`,
+          needs_consent: true,
+        }),
+      });
+    }
     const refused = opts.refuse?.[path];
     if (refused) {
       return route.fulfill({
@@ -264,6 +280,28 @@ test.describe('a public chooser', () => {
     expect(JSON.stringify(bodies[1].messages)).toContain('would replace them');
     await expect(page.getByText('2 files picked')).toBeVisible();
     await expect(page.getByRole('button', { name: 'From a connected account' })).toBeVisible();
+  });
+
+  // Connected, but the provider will no longer renew the grant: the
+  // first listing finds out, and the chooser gives way to a reconnect.
+  test('a dead grant closes the chooser and offers to reconnect', async ({ page }) => {
+    const asked = await installPublicChooser(page, {
+      connector: { id: 'site:chtc', connected: true },
+      deadGrant: true,
+    });
+    await openSubmit(page);
+
+    await page.getByTestId('picker-open-osdf').click();
+
+    const notice = page.getByTestId('picker-needs-connect');
+    await expect(notice).toContainText('chtc authorization is no longer valid');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute(
+      'href',
+      '/api/v1/connect/site:chtc',
+    );
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByTestId('picker-error')).toHaveCount(0);
+    expect(asked).toEqual([ROOT]);
   });
 
   test('a source whose account is connected opens the chooser', async ({ page }) => {

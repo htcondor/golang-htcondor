@@ -1894,6 +1894,19 @@
           }
         }
       },
+      "DataRefusal": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Error"},
+          {
+            "type": "object",
+            "properties": {
+              "connector": {"type": "string", "description": "The connector the source lists with, when it has to be connected again"},
+              "connect_url": {"type": "string", "description": "Where to connect it again"},
+              "needs_consent": {"type": "boolean", "description": "True when the account has to be connected again"}
+            }
+          }
+        ]
+      },
       "JobSubmitRequest": {
         "type": "object",
         "required": ["submit_file"],
@@ -8067,11 +8080,11 @@
             }
           },
           "403": {
-            "description": "The collection is not public, your connected account does not allow listing it, you have not connected the source's account, or the source is per-user and you have no area in it",
+            "description": "The collection is not public, your connected account does not allow listing it, you have not connected the source's account, your connected account has to be connected again (needs_consent is true and connect_url says where), or the source is per-user and you have no area in it",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/DataRefusal"
                 }
               }
             }

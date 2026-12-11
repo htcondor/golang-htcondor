@@ -17,7 +17,7 @@ import {
   partitionPicked,
   type Picker,
 } from './picker';
-import { publicLister } from './publicChooser';
+import { NeedsConnectError, publicLister } from './publicChooser';
 
 const osdf: Picker = {
   name: 'osdf',
@@ -124,6 +124,17 @@ describe('a chooser over a connected account', () => {
 
     await expect(chooseFiles(staging)).resolves.toEqual({ kind: 'cancelled' });
     expect(openPublicChooser).toHaveBeenCalledWith(staging, expect.anything());
+  });
+
+  it('offers to reconnect when the chooser finds the grant dead', async () => {
+    vi.stubGlobal('fetch', sources(true));
+    openPublicChooser.mockImplementationOnce((_p, cb) => cb.onNeedsConnect('/api/v1/connect/site:chtc'));
+
+    await expect(chooseFiles(staging)).resolves.toEqual({
+      kind: 'needs-connect',
+      connectUrl: '/api/v1/connect/site:chtc',
+      needsConsent: true,
+    });
   });
 
   it('reports a source the access point no longer offers', async () => {
@@ -234,6 +245,25 @@ describe('publicLister', () => {
     );
     const list = await publicLister(osdf)('/pub/data/');
     expect(list.map((o) => o.href)).toEqual(['/pub/data/ok.csv']);
+  });
+
+  it('tells a dead grant apart from other refusals', async () => {
+    const refusal = (body: object) =>
+      vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({ error: 'Forbidden', code: 403, ...body }) });
+
+    vi.stubGlobal(
+      'fetch',
+      refusal({ message: 'your site:chtc account has to be connected again', connect_url: '/api/v1/connect/site:chtc', needs_consent: true }),
+    );
+    const err = await publicLister(osdf)('/pub/x').catch((e) => e);
+    expect(err).toBeInstanceOf(NeedsConnectError);
+    expect(err.connectUrl).toBe('/api/v1/connect/site:chtc');
+    expect(err.message).toBe('your site:chtc account has to be connected again');
+
+    vi.stubGlobal('fetch', refusal({ message: '/pub/x is not public' }));
+    const other = await publicLister(osdf)('/pub/x').catch((e) => e);
+    expect(other).not.toBeInstanceOf(NeedsConnectError);
+    expect(other.message).toBe('/pub/x is not public');
   });
 
   it("passes on the server's reason for a failure", async () => {

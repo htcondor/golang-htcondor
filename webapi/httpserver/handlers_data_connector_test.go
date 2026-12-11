@@ -108,6 +108,38 @@ func TestAnUnconnectedCallerIsToldWhereToConnect(t *testing.T) {
 	}
 }
 
+// A grant the provider will no longer renew is answered as one to
+// connect again, with where to do it, and not as a failure upstream.
+func TestADeadGrantIsToldToReconnect(t *testing.T) {
+	server, tf := newPrivateDataServer(t, "site:ospool")
+	grantOSPool(t, server, "alice@test.domain")
+	tf.token = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error": "invalid_grant", "error_description": "invalid refresh token"}`))
+	}
+	status, body := serveData(t, server, http.MethodGet, "/api/v1/data/private/list", "alice")
+	if status != http.StatusForbidden {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	var got struct {
+		Message      string `json:"message"`
+		Connector    string `json:"connector"`
+		ConnectURL   string `json:"connect_url"`
+		NeedsConsent bool   `json:"needs_consent"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	if !got.NeedsConsent || got.Connector != "site:ospool" || got.ConnectURL != "/api/v1/connect/site:ospool" ||
+		!strings.Contains(got.Message, "connected again") {
+		t.Errorf("answer = %+v", got)
+	}
+	if n := tf.requests.Load(); n != 0 {
+		t.Errorf("the federation was asked %d times without a token", n)
+	}
+}
+
 // Somebody else's grant, or one that only shares the local part across
 // a domain other than UID_DOMAIN, is not the caller's.
 func TestAGrantServesOnlyItsOwnAccount(t *testing.T) {
