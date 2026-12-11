@@ -47,6 +47,18 @@ describe('submitChatContext', () => {
   });
 });
 
+describe('submitChatContext output', () => {
+  it('says where the output goes, and not to set it again', () => {
+    const ctx = submitChatContext({ ...base, outputFolder: 'pelican://osg-htc.org/x/run1/<ClusterId>.<ProcId>/' });
+    expect(ctx).toContain('output files to pelican://osg-htc.org/x/run1/<ClusterId>.<ProcId>/');
+    expect(ctx).toContain('do not set output_destination');
+  });
+
+  it('says nothing about output without a folder', () => {
+    expect(submitChatContext(base)).not.toContain('Output:');
+  });
+});
+
 describe('rowsComeFromPickedFiles', () => {
   it('holds only while picked files fill the table', () => {
     expect(rowsComeFromPickedFiles(base)).toBe(true);

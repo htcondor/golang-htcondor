@@ -418,16 +418,8 @@ export async function chooseFiles(
   hooks?: { onOpened?: () => void },
 ): Promise<ChooseOutcome> {
   if (isPublicPicker(p)) {
-    if (p.connector && p.source) {
-      const status = await fetchSourceConnection(p.source);
-      if (!status.connected) {
-        return {
-          kind: 'needs-connect',
-          connectUrl: status.connectUrl,
-          needsConsent: status.needsConsent,
-        };
-      }
-    }
+    const unconnected = await sourceNeedsConnect(p);
+    if (unconnected) return unconnected;
     // Loaded only when opened: it brings its own component library.
     const { openPublicChooser } = await import('./publicChooser');
     return new Promise<ChooseOutcome>((resolve, reject) => {
@@ -466,6 +458,48 @@ export async function chooseFiles(
       onCancel: () => resolve({ kind: "cancelled" }),
       onError: (message) => reject(new Error(message)),
       onOpened: () => hooks?.onOpened?.(),
+    });
+  });
+}
+
+/** What a run of the folder chooser produced. */
+export type FolderOutcome =
+  | { kind: "picked"; path: string }
+  | { kind: "cancelled" }
+  | { kind: "needs-connect"; connectUrl: string; needsConsent: boolean };
+
+/**
+ * A public chooser's account, when the caller has not connected it.
+ * Asked before opening, since a chooser with no token lists nothing.
+ */
+async function sourceNeedsConnect(
+  p: Picker,
+): Promise<Extract<ChooseOutcome, { kind: "needs-connect" }> | null> {
+  if (!p.connector || !p.source) return null;
+  const status = await fetchSourceConnection(p.source);
+  if (status.connected) return null;
+  return { kind: "needs-connect", connectUrl: status.connectUrl, needsConsent: status.needsConsent };
+}
+
+/**
+ * Open a public chooser to pick a folder, and resolve with its path.
+ * Rejects only on something that went wrong, as chooseFiles does.
+ */
+export async function chooseFolder(
+  p: Picker,
+  hooks?: { onOpened?: () => void },
+): Promise<FolderOutcome> {
+  if (!isPublicPicker(p)) throw new Error(`${p.name} cannot choose a folder`);
+  const unconnected = await sourceNeedsConnect(p);
+  if (unconnected) return unconnected;
+  const { openFolderChooser } = await import("./folderChooser");
+  return new Promise<FolderOutcome>((resolve, reject) => {
+    openFolderChooser(p, {
+      onPicked: (path) => resolve({ kind: "picked", path }),
+      onCancel: () => resolve({ kind: "cancelled" }),
+      onError: (message) => reject(new Error(message)),
+      onOpened: () => hooks?.onOpened?.(),
+      onNeedsConnect: (connectUrl) => resolve({ kind: "needs-connect", connectUrl, needsConsent: true }),
     });
   });
 }

@@ -154,6 +154,24 @@ rather than a batch of jobs that quietly deliver nothing.
 Your site has to have results delivery switched on for this, and it is
 not available on a multi-access-point front end.
 
+### Output files into a Pelican folder
+
+Where the submit page offers a Pelican chooser, **Save output files to
+a Pelican folder** sends each job's output files to a folder you choose
+instead of back to the access point. The page sets:
+
+```
+output_destination = pelican://osg-htc.org/<folder>/$(ClusterId).$(ProcId)/
+```
+
+The machine running the job uploads the files with the job's own
+credential, so the job must be allowed to write to that folder. A new
+folder is created by the first upload. Standard output and error still
+come back to the access point.
+
+A batch can send its output files to a folder or its results to a
+spreadsheet, not both: with a folder, the results file goes there.
+
 ## When a connector is not offered to you
 
 Each account a site offers can be restricted to particular groups. If

@@ -313,3 +313,99 @@ test.describe('a public chooser', () => {
     await expect(page.getByTestId('picker-needs-connect')).toHaveCount(0);
   });
 });
+
+// Sending the jobs' output files to a folder in the federation. The
+// execute node writes them, so all the page does is name the folder in
+// output_destination.
+test.describe('an output folder', () => {
+  test.beforeEach(async ({ page }) => {
+    await installApiFixtures(page);
+    await page.route('**/api/v1/templates', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          templates: [
+            {
+              id: 'sleep',
+              name: 'Sleep',
+              columns: [],
+              contents: 'executable = /bin/sleep\ntransfer_executable = false\narguments = 5\n',
+              source: 'builtin',
+            },
+          ],
+        }),
+      }),
+    );
+  });
+
+  const folderDialog = (page: Page) => page.getByTestId('folder-chooser');
+
+  async function openFolderChooser(page: Page) {
+    await page.getByRole('button', { name: '+ Save output files to a Pelican folder' }).click();
+    await page.getByRole('button', { name: 'Choose a folder' }).click();
+  }
+
+  test('a chosen folder becomes the output destination', async ({ page }) => {
+    const asked = await installPublicChooser(page);
+    let submitted = '';
+    await page.route('**/api/v1/jobs', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      submitted = route.request().postDataJSON().submit_file ?? '';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ job_ids: ['9001.0'], cluster: 9001 }),
+      });
+    });
+    await openSubmit(page);
+
+    await openFolderChooser(page);
+    await expect(folderDialog(page)).toBeVisible();
+    // Folders only: the files beside them are not destinations.
+    await expect(folderDialog(page)).not.toContainText('a.csv');
+    await folderDialog(page).getByRole('button', { name: 'runs/' }).click();
+    await expect(folderDialog(page).getByText('No folders here.')).toBeVisible();
+    await folderDialog(page).getByLabel('New folder here (optional):').fill('out1');
+    await expect(page.getByTestId('folder-chosen')).toHaveText(`${ROOT}/runs/out1/`);
+    await folderDialog(page).getByRole('button', { name: 'Use this folder' }).click();
+
+    await expect(folderDialog(page)).toHaveCount(0);
+    await expect(page.getByTestId('output-folder')).toContainText(`${PREFIX}${ROOT}/runs/out1/<ClusterId>.<ProcId>/`);
+    expect(asked).toEqual([ROOT, `${ROOT}/runs`]);
+
+    await page.getByRole('button', { name: 'Run N copies' }).click();
+    await page.getByRole('button', { name: /^Submit batch/ }).click();
+    await expect.poll(() => submitted).toContain(
+      `output_destination = ${PREFIX}${ROOT}/runs/out1/$(ClusterId).$(ProcId)/`,
+    );
+  });
+
+  test('a folder a submit file cannot name is refused', async ({ page }) => {
+    await installPublicChooser(page);
+    await openSubmit(page);
+
+    await openFolderChooser(page);
+    await folderDialog(page).getByLabel('New folder here (optional):').fill('my run');
+    await expect(folderDialog(page)).toContainText('has a space in its name');
+    await expect(folderDialog(page).getByRole('button', { name: 'Use this folder' })).toBeDisabled();
+
+    await folderDialog(page).getByLabel('New folder here (optional):').fill('');
+    await folderDialog(page).getByRole('button', { name: 'bad dir/' }).click();
+    await folderDialog(page).getByRole('button', { name: 'Use this folder' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'The folder "bad dir"' })).toContainText('has a space');
+    await expect(page.getByTestId('output-folder')).toHaveCount(0);
+  });
+
+  test('a dead grant closes the folder chooser and offers to reconnect', async ({ page }) => {
+    await installPublicChooser(page, { connector: { id: 'site:chtc', connected: true }, deadGrant: true });
+    await openSubmit(page);
+
+    await openFolderChooser(page);
+    const notice = page.getByTestId('sheet-needs-connect');
+    await expect(notice).toContainText('authorization is no longer valid');
+    await expect(notice).toContainText('choose the folder again');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute('href', '/api/v1/connect/site:chtc');
+    await expect(folderDialog(page)).toHaveCount(0);
+  });
+});
