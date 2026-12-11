@@ -24,6 +24,27 @@ Two kinds of cluster can take an annex:
 | `agent` | any Slurm cluster, or HTCondor access point, where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
 | `tapis` | TACC's Stampede3 and Vista | `grid_resource = batch tapis`, through TACC's Tapis with your TACC account |
 
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
+
+```bash
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
+```
+
+The examples launch on `agent:anvil`, a cluster of the `agent` kind.
+Put one of yours, from [Which clusters you can use](#which-clusters-you-can-use),
+in its place.
+
 ## On the web
 
 The **Annexes** page of this access point's web interface does all of
@@ -38,7 +59,7 @@ annexes or offers site agents.
 ## Which clusters you can use
 
 ```
-curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clusters
+apcurl "$AP/api/v1/annexes/clusters"
 ```
 
 ```json
@@ -98,8 +119,8 @@ curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/clu
 ## Launch
 
 ```
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     https://ap.example.edu/api/v1/annexes \
+apcurl -X POST -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes" \
      -d '{"cluster": "agent:anvil", "queue": "shared", "nodes": 2, "hours": 6}'
 ```
 
@@ -156,8 +177,8 @@ launch that brings `customize` saves it in place of what was saved
 point at PATh, for example, requires a `ProjectName` on every job:
 
 ```
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     https://ap.example.edu/api/v1/annexes \
+apcurl -X POST -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes" \
      -d '{"cluster": "agent:anvil", "customize": {
            "job_attributes": {"ProjectName": "\"PATh-Thing\""},
            "batch_args": "--qos=high",
@@ -171,8 +192,8 @@ of yours from the listing. `PUT` to the same address with the three
 fields replaces it (all three empty clear it):
 
 ```
-curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     "https://ap.example.edu/api/v1/annexes/customize?cluster=agent:anvil&annex=anvil-alice" \
+apcurl -X PUT -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes/customize?cluster=agent:anvil&annex=anvil-alice" \
      -d '{"job_attributes": {"ProjectName": "\"PATh-Thing\""}}'
 ```
 
@@ -222,9 +243,9 @@ On TACC's clusters the access point does not know your allocations
 until it looks them up:
 
 ```
-curl -X POST -H "Content-Type: application/json" -b session.txt \
-     https://ap.example.edu/api/v1/annexes/account -d '{"cluster": "tapis:stampede3"}'
-curl -b session.txt "https://ap.example.edu/api/v1/annexes/account?cluster=tapis:stampede3"
+apcurl -X POST -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes/account" -d '{"cluster": "tapis:stampede3"}'
+apcurl "$AP/api/v1/annexes/account?cluster=tapis:stampede3"
 ```
 
 ```json
@@ -292,8 +313,8 @@ each (a100)`, or `up to 4 GPUs` where the nodes differ.
 On your own cluster, a launch asks for GPUs with `gpus`, per glidein:
 
 ```
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     https://ap.example.edu/api/v1/annexes \
+apcurl -X POST -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes" \
      -d '{"cluster": "agent:anvil", "queue": "gpu", "gpus": 2}'
 ```
 
@@ -322,7 +343,7 @@ request_gpus = 1
 ## Your glideins
 
 ```
-curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes
+apcurl "$AP/api/v1/annexes"
 ```
 
 Each glidein has its job id, annex, cluster, queue, `job_status` and a
@@ -354,9 +375,9 @@ HTCondor's logs come back as `glidein-logs.tar.gz`, through
 ## A test job
 
 ```
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     https://ap.example.edu/api/v1/annexes/test -d '{"cluster": "agent:anvil"}'
-curl -H "Authorization: Bearer $TOKEN" https://ap.example.edu/api/v1/annexes/test
+apcurl -X POST -H "Content-Type: application/json" \
+     "$AP/api/v1/annexes/test" -d '{"cluster": "agent:anvil"}'
+apcurl "$AP/api/v1/annexes/test"
 ```
 
 The test job asks for one core, and only a slot of your annex

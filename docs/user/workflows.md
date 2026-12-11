@@ -22,17 +22,29 @@ The DAG language is HTCondor's own and the
 documents it. What belongs to this access point is a single endpoint,
 `POST /api/v1/jobs/dag`, which takes the whole workflow in one request.
 
-Every command below is a step of the same worked example, and they all
-use these two variables:
+Every command below is a step of the same worked example.
+
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
 
 ```bash
-AP=https://ap.example.edu
-AUTH="Authorization: Bearer $TOKEN"
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
 ```
 
-`$AP` is this access point's base URL. `$TOKEN` is a bearer token for
-it; [Getting a token](tokens.md) is how you get one. `jq` does the
-quoting — a DAG and a submit description are multi-line files, and
+Commands about a submitted workflow use `$CLUSTER`, the cluster id of
+its DAGMan manager job. [Submit it](#submit-it) sets it; for a workflow
+you already submitted, set it yourself, as in `CLUSTER=412`. `jq` does
+the quoting — a DAG and a submit description are multi-line files, and
 writing them into JSON by hand is where the mistakes come from.
 
 ## The workflow
@@ -119,7 +131,7 @@ files=$(for f in *.sub *.sh; do
           jq -n --arg name "$f" --rawfile body "$f" '{($name): $body}'
         done | jq -s add)
 
-curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+apcurl -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile dag assembly.dag --argjson files "$files" \
         '{dry_run: true, dag_name: "assembly.dag", dag: $dag, files: $files}')" \
   "$AP/api/v1/jobs/dag"
@@ -159,12 +171,22 @@ refusal carries `findings`, each with the line of your DAG it is about.
 
 The same request without `dry_run`:
 
+Run it from the workflow's directory. The first command is the one
+from [Check it before you submit it](#check-it-before-you-submit-it),
+which builds `$files`:
+
 ```bash
-curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+files=$(for f in *.sub *.sh; do
+          jq -n --arg name "$f" --rawfile body "$f" '{($name): $body}'
+        done | jq -s add)
+
+RESPONSE=$(apcurl -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile dag assembly.dag --argjson files "$files" \
         '{dag_name: "assembly.dag", batch_name: "assembly-run7",
           dag: $dag, files: $files}')" \
-  "$AP/api/v1/jobs/dag"
+  "$AP/api/v1/jobs/dag")
+echo "$RESPONSE"
+CLUSTER=$(jq -r .cluster_id <<<"$RESPONSE")
 ```
 
 ```json
@@ -187,10 +209,11 @@ curl -s -H "$AUTH" -H 'Content-Type: application/json' \
 }
 ```
 
-`412.0` is the DAGMan manager job. It is an ordinary job and every tool
-that reads a job reads it. The node jobs are separate jobs in their own
-clusters and are **not** found by the manager's id, which is what
-`node_constraint` is for; `links` has the same thing already assembled.
+`$CLUSTER.0`, here `412.0`, is the DAGMan manager job. It is an
+ordinary job and every tool that reads a job reads it. The node jobs
+are separate jobs in their own clusters and are **not** found by the
+manager's id, which is what `node_constraint` is for; `links` has the
+same thing already assembled.
 
 ### Why it all goes in one request
 
@@ -216,7 +239,7 @@ from a URL — neither can be a JSON string. Send the workflow as
 `multipart/form-data` instead, with the same field names:
 
 ```bash
-curl -s -X POST -H "$AUTH" \
+apcurl -X POST \
   -F "dag=<assembly.dag" \
   -F "dag_name=assembly.dag" \
   -F "align.sub=@align.sub" \
@@ -255,7 +278,7 @@ DAGMan publishes its node counts onto the manager job's own ad, so the
 first answer is an ordinary job query:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0" |
+apcurl "$AP/api/v1/jobs/$CLUSTER.0" |
   jq '{JobStatus, DAG_NodesTotal, DAG_NodesDone, DAG_NodesQueued,
        DAG_NodesFailed, DAG_NodesFutile}'
 ```
@@ -270,8 +293,8 @@ The node jobs each carry `DAGManJobId` pointing at the manager, which is
 the constraint the submit response handed you:
 
 ```bash
-curl -s -H "$AUTH" --get \
-  --data-urlencode 'constraint=DAGManJobId == 412' \
+apcurl --get \
+  --data-urlencode "constraint=DAGManJobId == $CLUSTER" \
   --data-urlencode 'projection=ClusterId,ProcId,DAGNodeName,JobStatus,HoldReason' \
   "$AP/api/v1/jobs"
 ```
@@ -284,7 +307,7 @@ reading the whole graph.
 ### The graph itself
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/dag"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/dag"
 ```
 
 returns the workflow's structure and a per-node state overlay in one
@@ -315,8 +338,8 @@ endpoint says so.
 The three requests above are three separate answers. The console's
 batch page is all of them at once — the counters, every job in the
 workflow with its state, the hold reason behind any that are stuck, and
-a drawing of the same `/dag` document. It is at `/batches/412`, and the
-id is any cluster in the workflow, so a node job's id finds it too.
+a drawing of the same `/dag` document. It is at `/batches/<cluster>`, and
+the cluster is any one in the workflow, so a node job's id finds it too.
 
 The drawing answers the question the other two cannot: **where** in the
 workflow the problem is. A list of node jobs tells you four are idle. It
@@ -350,7 +373,7 @@ produced came back here.
 So the results are the manager job's output:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/output" | tar xf -
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/output" | tar xf -
 ```
 
 That is the whole directory — every node's output and stdout and
@@ -359,7 +382,7 @@ when the question is what DAGMan decided rather than what a node did.
 One file at a time, without downloading the rest:
 
 ```bash
-curl -s -H "$AUTH" -O "$AP/api/v1/jobs/412.0/files/report.html"
+apcurl -O "$AP/api/v1/jobs/$CLUSTER.0/files/report.html"
 ```
 
 There is no hurry. A workflow submitted this way stays in the queue,
@@ -373,8 +396,8 @@ finishes with `DAG_NodesFailed` above zero, and the reason is in the
 node's own job rather than in DAGMan's:
 
 ```bash
-curl -s -H "$AUTH" --get \
-  --data-urlencode 'constraint=DAGManJobId == 412' \
+apcurl --get \
+  --data-urlencode "constraint=DAGManJobId == $CLUSTER" \
   --data-urlencode 'projection=DAGNodeName,ExitCode,HoldReason' \
   "$AP/api/v1/jobs/archive"
 ```
@@ -385,24 +408,31 @@ into the workflow's directory, named after the DAG file —
 submission with the same `dag_name` and the rescue file sent along with
 everything else:
 
-```bash
-curl -s -H "$AUTH" -O "$AP/api/v1/jobs/412.0/files/assembly.dag.rescue001"
+Fix the cause first, in the workflow's directory: a rescue DAG
+resubmitted unchanged fails in the same place. Then, from that
+directory:
 
-curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+```bash
+apcurl -O "$AP/api/v1/jobs/$CLUSTER.0/files/assembly.dag.rescue001"
+
+files=$(for f in *.sub *.sh; do
+          jq -n --arg name "$f" --rawfile body "$f" '{($name): $body}'
+        done | jq -s add)
+
+RESPONSE=$(apcurl -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile dag assembly.dag \
               --rawfile rescue assembly.dag.rescue001 \
               --argjson files "$files" \
         '{dag_name: "assembly.dag", dag: $dag,
           files: ($files + {"assembly.dag.rescue001": $rescue})}')" \
-  "$AP/api/v1/jobs/dag"
+  "$AP/api/v1/jobs/dag")
+echo "$RESPONSE"
+CLUSTER=$(jq -r .cluster_id <<<"$RESPONSE")
 ```
 
-The new workflow is a new manager job with a new cluster id, and it
-skips the nodes the rescue file marks as done.
-
-Fix the cause first, and rebuild `$files` afterwards so the edit is
-actually sent — a rescue DAG resubmitted unchanged fails in the same
-place.
+`files=` is rebuilt so the fix is what gets sent. The new workflow is a
+new manager job with a new cluster id, which the last line puts in
+`$CLUSTER`, and it skips the nodes the rescue file marks as done.
 
 ## Limits
 

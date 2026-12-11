@@ -19,9 +19,24 @@ share of a machine somebody else may also be waiting for.
 That has three consequences worth knowing up front, and the rest of
 this page is mostly those three.
 
-The API examples below use `$AP` for this access point's base URL and
-`$AUTH` for an `Authorization: Bearer` header; see
-[Getting a token](tokens.md).
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
+
+```bash
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
+```
+
+`jq` reads the responses.
 
 ## It waits, and then it is still not ready
 
@@ -40,12 +55,15 @@ the two reads differ:
 ```bash
 # Lists your sessions. Does NOT check whether each is reachable --
 # that would mean opening a connection into every job.
-curl -s -H "$AUTH" "$AP/api/v1/apps"
+apcurl "$AP/api/v1/apps"
 
 # Reads one, and DOES probe. Reports "starting" until the server
 # inside is actually listening.
-curl -s -H "$AUTH" "$AP/api/v1/apps/{id}"
+apcurl "$AP/api/v1/apps/$APP"
 ```
+
+`$APP` is a session's `id`: from the list, or set by starting one as in
+[VS Code](#vs-code) below.
 
 So a session the list calls `running` may not answer yet. If you are
 polling for "can I open this", poll the single-session read, not the
@@ -88,9 +106,11 @@ locked out of your own work. Go and save it.
 ### Terminal
 
 ```bash
-curl -s -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+RESPONSE=$(apcurl -X POST -H 'Content-Type: application/json' \
   -d '{"cpus": 2, "memory_mb": 4096}' \
-  "$AP/api/v1/interactive/terminal"
+  "$AP/api/v1/interactive/terminal")
+echo "$RESPONSE"
+JOB=$(jq -r .job_id <<<"$RESPONSE")
 ```
 
 Everything in the body is optional. Alongside the resource fields you
@@ -100,10 +120,22 @@ pass extra submit commands as `submit_lines` — a `+ProjectName`, an
 itself, such as `executable` or `universe`, are rejected, and your
 site's own policy is applied after yours.
 
-Attach to it with the SSH gateway, if your site runs one:
+Attach to it with the SSH gateway, if your site runs one. Its address
+comes from the access point:
 
 ```bash
-ssh +<session-name>@ap.example.edu
+export GATEWAY=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_host // empty')
+export GATEWAY_PORT=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_port // 22')
+echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
+```
+
+If it prints `not published`, your site has not told the access point
+the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
+they give you. Read in the web console while signed in, the commands
+on this page already carry the address, when the access point has one.
+
+```bash
+ssh -p "$GATEWAY_PORT" "$JOB@$GATEWAY"
 ```
 
 Or through the API at `/api/v1/jobs/{id}/ssh`. The web console does the
@@ -112,7 +144,7 @@ latter for you and gives you a terminal in the page.
 ### JupyterLab
 
 ```bash
-curl -s -X POST -H "$AUTH" "$AP/api/v1/jupyter/instances"
+apcurl -X POST "$AP/api/v1/jupyter/instances"
 ```
 
 You reach it through the access point rather than connecting to the
@@ -128,18 +160,21 @@ ready without polling.
 ### VS Code
 
 ```bash
-curl -s -X POST -H "$AUTH" "$AP/api/v1/apps"
+RESPONSE=$(apcurl -X POST "$AP/api/v1/apps")
+echo "$RESPONSE"
+APP=$(jq -r .id <<<"$RESPONSE")
+apcurl "$AP/api/v1/apps/$APP"
 ```
 
 A container job running a VS Code server on a socket in its sandbox,
 reached through the same job proxy. `POST` returns before the job has a
-slot, so poll `GET /api/v1/apps/{id}` — the one that probes — until it
+slot, so repeat the second command — the read that probes — until it
 stops saying `starting`.
 
 ## Ending one
 
 ```bash
-curl -s -X DELETE -H "$AUTH" "$AP/api/v1/apps/{id}"
+apcurl -X DELETE "$AP/api/v1/apps/$APP"
 ```
 
 That removes the job. Do it when you are finished rather than leaving

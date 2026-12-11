@@ -63,12 +63,9 @@ equally, being sent one does not mean anything has been granted.
 
 There are **two halves**, and the access point owns only one of them.
 
-**At the access point**, disconnect — the button beside the connector,
-or:
-
-```bash
-curl -s -X DELETE -b "$COOKIEJAR" "$AP/api/v1/connect/builtin:gdrive"
-```
+**At the access point**, disconnect with the button beside the
+connector. There is no command-line form: like connecting, it needs the
+browser's sign-in and refuses a token.
 
 This forgets the access point's copy of your credential. It is
 idempotent: disconnecting something you never connected is a success,

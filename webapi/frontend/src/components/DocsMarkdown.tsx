@@ -3,17 +3,17 @@ import remarkGfm from 'remark-gfm';
 
 import { HeadingIds, rewriteHref } from '@/lib/docs';
 import { DocsCode } from './DocsCode';
+import { DocsPre } from './DocsPre';
 
 // The Markdown renderer for a documentation page.
 //
 // A server component: every documentation page is prerendered at build
 // time, so what the browser receives is HTML. That is deliberate and
 // costs nothing here, because the content is fixed when the binary is
-// built. It means the pages read with JavaScript disabled, they cost no
-// request beyond the page itself, and -- the reason that matters most --
-// they never have to fetch anything, which is what a Content-Security-
-// Policy of `default-src 'self'` with no runtime data source would make
-// awkward.
+// built. It means the pages read with JavaScript disabled and cost no
+// request beyond the page itself. The one exception is the SSH gateway's
+// address, which a page whose commands use it asks for once a reader is
+// signed in; see lib/docsGateway.
 //
 // Two things the renderer does that a plain `<ReactMarkdown>` does not:
 //
@@ -31,8 +31,12 @@ import { DocsCode } from './DocsCode';
 //
 //   - The access point's own name. `code` is DocsCode, which replaces
 //     the documentation's placeholder access point with the origin that
-//     served the page, so a command can be copied and run. It is the one
-//     client component here, for the reason its own comment gives.
+//     served the page, so a command can be copied and run.
+//
+//   - A Copy button on every code block. `pre` is DocsPre.
+//
+// DocsCode and DocsPre are the client components here; everything else
+// is prerendered HTML.
 
 /** A hast node, as react-markdown hands one to a component. */
 interface HastNode {
@@ -88,6 +92,7 @@ export function DocsMarkdown({ body, from, urls }: DocsMarkdownProps) {
 
   const components: Components = {
     code: DocsCode,
+    pre: DocsPre,
     h1: heading('h1'),
     h2: heading('h2'),
     h3: heading('h3'),

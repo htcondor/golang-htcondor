@@ -24,7 +24,7 @@ It needs an API key carrying the `metrics` scope; see
 [Metrics and usage statistics](metrics.md).
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" "$AP/metrics" \
+curl -s -H @<(printf 'Authorization: Bearer %s\n' "$KEY") "$AP/metrics" \
   | grep -E '^(process_resident_memory_bytes|go_goroutines|go_memstats_(heap_alloc|heap_inuse|heap_released|sys)_bytes) '
 ```
 

@@ -6,39 +6,50 @@ order: 11
 
 # Getting a token
 
-Every REST example in this guide begins the same way:
+Every command-line example in this guide starts from the same block.
+Paste it into a bash or zsh shell:
 
 ```bash
-AP=https://ap.example.edu
-AUTH="Authorization: Bearer $TOKEN"
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
 ```
 
-This page is about `$TOKEN`. There are three ways to be holding one,
-and which applies to you depends on what you are doing rather than on
-how the access point is configured.
+Each page repeats it, so you can start on any page. Pasting it again in
+the same shell does no harm.
+
+- `AP` is this access point's address.
+- `TOKEN_FILE` is where `htcondor-api token fetch` keeps your token: in
+  `SEC_TOKEN_DIRECTORY` if your HTCondor configuration sets one, and in
+  `~/.condor/tokens.d` otherwise, in a file named after the access
+  point. `token fetch` prints the path it used.
+- `apcurl` is `curl` with your token attached. Every example uses it
+  where it would use `curl`. It reads the token from the file on each
+  call, so it picks up a renewed token without being defined again.
+- `htcondor-api token fetch` signs you in, as described below.
+
+`apcurl` needs curl 7.55 or later.
 
 ## From the command line
 
 `htcondor-api token fetch` is the one to reach for when you are at a
-shell and want to run `curl`:
+shell:
 
 ```bash
 htcondor-api token fetch "$AP"
 ```
 
 It prints a URL and a short code, you open the URL in a browser and
-enter the code, and when you have signed in the token lands on disk. It
-is the OAuth2 device flow, so the sign-in happens in a browser that can
-do whatever your site's login needs — a password, a second factor, an
-institutional identity provider — while the terminal waits.
-
-The token is written to your HTCondor token directory, which is
-`SEC_TOKEN_DIRECTORY` if your configuration sets one and
-`~/.condor/tokens.d` otherwise, in a file named after the access point:
-
-```bash
-TOKEN=$(cat ~/.condor/tokens.d/"${AP#https://}")
-```
+enter the code, and when you have signed in the token lands in
+`$TOKEN_FILE`. It is the OAuth2 device flow, so the sign-in happens in
+a browser that can do whatever your site's login needs — a password, a
+second factor, an institutional identity provider — while the terminal
+waits.
 
 **Run the same command again whenever you need a token.** It is not a
 sign-in you have to repeat: if the token on disk is still good for at
@@ -46,6 +57,26 @@ least five more minutes it says so and stops, and if it has expired but
 the refresh token has not, it refreshes without a browser. The device
 flow only happens when neither is true. Nothing refreshes in the
 background; a token is only renewed when you run `token fetch`.
+
+### Keeping the token out of `ps`
+
+Every user on a machine can read the command line of every process on
+it with `ps`. `curl -H "Authorization: Bearer $TOKEN"` puts the token
+on curl's command line, so on a shared login host it is readable by
+everyone logged in while the request runs.
+
+`apcurl` hands curl the header through a file descriptor instead:
+`ps` shows `curl -sS -H @/dev/fd/63 ...`, and the token never appears.
+The same form works in your own scripts, from a variable or a file:
+
+```bash
+curl -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") "$AP/api/v1/ping"
+curl -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$AP/api/v1/ping"
+```
+
+`printf` is built into the shell, so it runs as no process of its own
+and `ps` never lists it. A variable is safe where an argument is not:
+another user cannot read your processes' environment.
 
 ### Where the refresh token is kept
 
@@ -77,7 +108,7 @@ encrypted store and removes the old file.
 
 ```bash
 htcondor-api token list
-htcondor-api token delete ap.example.edu
+htcondor-api token delete "${AP#*://}"
 ```
 
 `list` shows each access point you hold tokens for, when its access
@@ -146,6 +177,7 @@ It validates it against the schedd the same way `condor_q` would.
 
 This is the route that needs nothing new: the credential you already
 use for the command-line tools is the credential the API takes.
+To send it with `apcurl`, set `TOKEN_FILE` to its path.
 
 ## In a browser
 
@@ -161,7 +193,7 @@ connecting a cloud account is the one you are most likely to meet, and
 ## Checking that it works
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/ping"
+apcurl "$AP/api/v1/ping"
 ```
 
 answers as you: the identity the access point resolved you to, how you
@@ -197,9 +229,10 @@ submit jobs as you, read your output and remove your work.
 - A refresh token stored with `--protect none` renews your access for
   weeks to anyone who copies the file. Use it only where something
   unattended needs it, and narrow its `--scopes`.
-- Pass it through the environment or read it from the file at the point
-  of use. A token on a command line is in your shell history and in
-  every process listing on the machine.
+- Keep it off command lines. An argument is in your shell history and
+  in every process listing on the machine; `apcurl` and the forms in
+  [Keeping the token out of `ps`](#keeping-the-token-out-of-ps) read
+  it from a file or a variable instead.
 - Do not commit one, and do not paste one into an issue, a log or a
   chat. There is no revocation for an OAuth2 access token short of
   waiting out its hour, so treat a leaked one as live until it expires.

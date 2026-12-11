@@ -110,17 +110,90 @@ test('a shell example names the access point serving the page', async ({ page })
   await expect(block).not.toContainText('ap.example.edu');
 });
 
-// ...and the bare hostname is left alone, because the SSH and SFTP
-// gateway is a host a site may run somewhere else entirely. Naming the
-// console's hostname there would be a confident wrong answer, which is
-// worse than an obvious placeholder.
-test('an ssh example keeps the placeholder hostname', async ({ page }) => {
+// The gateway's certificate authority, as a server answers when the
+// operator has not named the gateway's address.
+const CA = {
+  public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2e e2e-ca',
+  known_hosts_line: '@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2e e2e-ca',
+  fingerprint: 'SHA256:e2e',
+};
+
+// ...and the SSH and SFTP gateway is not named after it, because a site
+// may run the gateway somewhere else entirely. Unless the server says
+// where it is, the examples reach it as $GATEWAY.
+test('an sftp example names the gateway by its variable', async ({ page }) => {
   await installApiFixtures(page);
+  await page.route('**/api/v1/ssh/ca', (route) => route.fulfill({ json: CA }));
   await page.goto('/docs/user/files');
 
-  const block = page
-    .getByTestId('docs-article')
-    .locator('pre', { hasText: 'sftp -P 2222' })
-    .first();
-  await expect(block).toContainText('+jobs@ap.example.edu');
+  const host = new URL(page.url()).host;
+  const block = page.getByTestId('docs-article').locator('pre', { hasText: 'sftp -P' }).first();
+  await expect(block).toContainText('sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"');
+  await expect(block).not.toContainText(`@${host}`);
+});
+
+// When the server does say, a signed-in reader gets the commands with
+// the address in them, and the block that would have asked for it sets
+// it outright -- so the command copies and runs on its own.
+test('an sftp example carries the gateway the server names', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.route('**/api/v1/ssh/ca', (route) =>
+    route.fulfill({ json: { ...CA, gateway_host: 'gw.test.htcondor.org', gateway_port: 2200 } }),
+  );
+  await page.goto('/docs/user/files');
+
+  const article = page.getByTestId('docs-article');
+  await expect(article.locator('pre', { hasText: 'sftp -P' }).first()).toContainText(
+    'sftp -P "2200" "+jobs@gw.test.htcondor.org"',
+  );
+  const setter = article.locator('pre', { hasText: 'export GATEWAY=' }).first();
+  await expect(setter).toContainText('export GATEWAY=gw.test.htcondor.org');
+  await expect(setter).toContainText('export GATEWAY_PORT=2200');
+});
+
+// A reader with no session gets the variables, and the page does not ask
+// the certificate endpoint something it would refuse.
+test('a reader with no session is not asked about the gateway', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.route('**/api/v1/whoami', (route) => route.fulfill({ json: { authenticated: false } }));
+  let asked = false;
+  await page.route('**/api/v1/ssh/ca', (route) => {
+    asked = true;
+    return route.fulfill({ json: { ...CA, gateway_host: 'gw.test.htcondor.org' } });
+  });
+  const whoami = page.waitForRequest('**/api/v1/whoami');
+  await page.goto('/docs/user/files');
+
+  await whoami;
+  await expect(page.getByTestId('docs-article').locator('pre', { hasText: 'sftp -P' }).first()).toContainText(
+    '"+jobs@$GATEWAY"',
+  );
+  expect(asked).toBe(false);
+});
+
+// The Copy button puts the block on the clipboard as the page shows it:
+// with this access point in it, not the Markdown's placeholder.
+test('a code block copies with the access point in it', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.assign(window, { copied });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+  });
+  await page.goto('/docs/user/tokens');
+
+  const origin = new URL(page.url()).origin;
+  const block = page.getByTestId('docs-article').locator('.docs-pre', { hasText: 'apcurl() {' }).first();
+  await expect(block.locator('pre')).toContainText(`AP=${origin}`);
+  await block.hover();
+  await block.getByRole('button', { name: 'Copy' }).click();
+  await expect(block.getByRole('button', { name: 'Copied' })).toBeVisible();
+
+  const copied = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+  expect(copied).toHaveLength(1);
+  expect(copied[0]).toContain(`export AP=${origin}\n`);
+  expect(copied[0]).not.toContain('ap.example.edu');
+  expect(copied[0].endsWith('htcondor-api token fetch "$AP"')).toBe(true);
 });

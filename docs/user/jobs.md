@@ -11,24 +11,37 @@ jobs on it. The web console and the chat assistant do these same things
 through the same endpoints, so what is written here is also what they
 are doing on your behalf.
 
-Every example uses a bearer token:
+## Before you start
+
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
 
 ```bash
-AP=https://ap.example.edu
-AUTH="Authorization: Bearer $TOKEN"
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
 ```
 
-`$AP` is this access point's base URL, and [Getting a token](tokens.md)
-is how to fill in `$TOKEN`.
+Commands about one job use `$CLUSTER`, its cluster id. The first
+submit below sets it; for a job you already have, set it yourself, as
+in `CLUSTER=412`. `jq` reads the responses.
 
 ## Submitting takes two steps
 
 You send a submit file, and then you send the files it names.
 
 ```bash
-curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+RESPONSE=$(apcurl -H 'Content-Type: application/json' \
   -d '{"submit_file": "executable = analyze.py\ntransfer_input_files = data.csv\noutput = out.txt\nerror = err.txt\nqueue"}' \
-  "$AP/api/v1/jobs"
+  "$AP/api/v1/jobs")
+echo "$RESPONSE"
+CLUSTER=$(jq -r .cluster_id <<<"$RESPONSE")
 ```
 
 ```json
@@ -39,12 +52,12 @@ The job now exists and is **held**, waiting for its files. Send them as
 a tar:
 
 ```bash
-tar cf - analyze.py data.csv | curl -s -X PUT -H "$AUTH" \
-  --data-binary @- "$AP/api/v1/jobs/412/input"
+tar cf - analyze.py data.csv | apcurl -X PUT \
+  --data-binary @- "$AP/api/v1/jobs/$CLUSTER/input"
 ```
 
 It starts on its own once the upload completes. Giving a bare cluster id
-rather than `412.0` uploads to every job in that cluster still waiting,
+rather than `$CLUSTER.0` uploads to every job in that cluster still waiting,
 which is what you want when one `queue 500` submitted five hundred of
 them.
 
@@ -86,7 +99,7 @@ uploading anything — the hold never happens.
 
 ```bash
 # Runs immediately. There is no second step.
-curl -s -H "$AUTH" -H 'Content-Type: application/json' \
+apcurl -H 'Content-Type: application/json' \
   -d '{"submit_file": "executable = /bin/sleep\narguments = 60\nqueue"}' \
   "$AP/api/v1/jobs"
 ```
@@ -102,10 +115,10 @@ that joins this pool -- needs a token proving it is you. The form-data
 upload can add one, if the access point allows it:
 
 ```bash
-curl -s -H "$AUTH" \
+apcurl \
   -F executable=@pilot.sh \
   -F 'htcondor_idtoken={"name": "idtoken", "scopes": ["READ", "ADVERTISE_STARTD", "ADVERTISE_MASTER"], "lifetime": 432000}' \
-  "$AP/api/v1/jobs/412/input/multipart"
+  "$AP/api/v1/jobs/$CLUSTER/input/multipart"
 ```
 
 The server mints an IDTOKEN for you, valid for `lifetime` seconds and
@@ -122,7 +135,7 @@ cannot ask for more than it holds. See
 Send the rows as rows rather than writing them into the submit file:
 
 ```bash
-curl -s -H "$AUTH" -H 'Content-Type: application/json' -d '{
+apcurl -H 'Content-Type: application/json' -d '{
   "submit_file": "executable = analyze.py\narguments = $(sample) $(threshold)\nqueue",
   "queue_vars": ["sample", "threshold"],
   "queue_rows": [["a.csv", "0.5"], ["b.csv", "0.9"]]
@@ -137,7 +150,7 @@ must not already carry its own `queue` line when you do this.
 ## Watching it
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0"
 ```
 
 The reply is the job's ClassAd. `JobStatus` is the number you want:
@@ -168,7 +181,7 @@ it refers to would quietly answer the wrong number.
 To watch many jobs, list with a constraint instead of polling each one:
 
 ```bash
-curl -s -H "$AUTH" --get --data-urlencode 'constraint=ClusterId == 412' \
+apcurl --get --data-urlencode "constraint=ClusterId == $CLUSTER" \
   --data-urlencode 'projection=ClusterId,ProcId,JobStatus' \
   "$AP/api/v1/jobs"
 ```
@@ -184,7 +197,7 @@ yours does not, the endpoint says so with a 503 rather than hanging.
 the machine running the job:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/peek?stream=stdout"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/peek?stream=stdout"
 ```
 
 ```json
@@ -200,8 +213,8 @@ re-reading the end. `stream` takes `stdout`, `stderr` or `both`, and
 **After it finishes**, read the files themselves:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/stdout"
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/stderr"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/stdout"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/stderr"
 ```
 
 These two come out of the returned output sandbox, so they are the
@@ -212,13 +225,13 @@ the one that works then.
 The whole output sandbox:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/output" | tar xf -
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/output" | tar xf -
 ```
 
 Or one file out of it, without downloading the rest:
 
 ```bash
-curl -s -H "$AUTH" -O "$AP/api/v1/jobs/412.0/files/results.json"
+apcurl -O "$AP/api/v1/jobs/$CLUSTER.0/files/results.json"
 ```
 
 ## When it goes wrong
@@ -227,7 +240,7 @@ A held job carries `HoldReason` and `HoldReasonCode` in its ad, and the
 reason is usually specific enough to act on:
 
 ```bash
-curl -s -H "$AUTH" --get \
+apcurl --get \
   --data-urlencode 'constraint=JobStatus == 5' \
   --data-urlencode 'projection=ClusterId,ProcId,HoldReason' \
   "$AP/api/v1/jobs"
@@ -236,7 +249,7 @@ curl -s -H "$AUTH" --get \
 Fix whatever it names, then release it:
 
 ```bash
-curl -s -X POST -H "$AUTH" "$AP/api/v1/jobs/412.0/release"
+apcurl -X POST "$AP/api/v1/jobs/$CLUSTER.0/release"
 ```
 
 Releasing a job whose cause you have not fixed just holds it again.
@@ -253,7 +266,7 @@ read. It is waiting for a slot that matches what it asked for, and the
 question is which part of the request nothing can satisfy:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/jobs/412.0/match-analysis"
+apcurl "$AP/api/v1/jobs/$CLUSTER.0/match-analysis"
 ```
 
 This takes the job's `Requirements`, splits it into parts that can be
@@ -279,7 +292,7 @@ sat idle yesterday would match today.
 When the question is not about one job:
 
 ```bash
-curl -s -H "$AUTH" "$AP/api/v1/issues"
+apcurl "$AP/api/v1/issues"
 ```
 
 groups what is currently wrong into problems rather than listing ads.
@@ -296,18 +309,18 @@ usually the whole diagnosis.
 
 ```bash
 # Stop it, queued or running
-curl -s -X DELETE -H "$AUTH" "$AP/api/v1/jobs/412.0"
+apcurl -X DELETE "$AP/api/v1/jobs/$CLUSTER.0"
 
 # Hold it without losing it
-curl -s -X POST -H "$AUTH" "$AP/api/v1/jobs/412.0/hold"
+apcurl -X POST "$AP/api/v1/jobs/$CLUSTER.0/hold"
 ```
 
 To change an attribute of a queued job:
 
 ```bash
-curl -s -X PATCH -H "$AUTH" -H 'Content-Type: application/json' \
+apcurl -X PATCH -H 'Content-Type: application/json' \
   -d '{"attributes": {"RequestMemory": 4096}}' \
-  "$AP/api/v1/jobs/412.0"
+  "$AP/api/v1/jobs/$CLUSTER.0"
 ```
 
 Numbers and booleans mean what they look like. **A bare string does

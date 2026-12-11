@@ -33,7 +33,7 @@ Slurm's copy of the script in its spool directory, not the job's.
 
 ```
 curl -s -X PUT "$API/clusters/anvil/jobs/hello-world-1?wait=60s" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H 'Content-Type: application/json' -d '{
   "wrapper": "#!/bin/sh\n./hello.sh </dev/null >_condor_stdout 2>_condor_stderr\necho $? > .htcondor_exit_status\nexit 0\n",
   "inputs": [
     {"name": "hello.sh", "size": 98, "sha256": "4c1d…", "mode": 493},
@@ -68,7 +68,7 @@ fetches `url` inputs itself.
 
 ```
 curl -s -X POST "$API/clusters/transfers/wanted" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"wait_seconds": 60}'
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H 'Content-Type: application/json' -d '{"wait_seconds": 60}'
 ```
 
 ```json
@@ -80,7 +80,7 @@ Send each one that is in the job's own manifest, naming the transfer:
 
 ```
 curl -s -X PUT "$API/clusters/anvil/jobs/hello-world-1/inputs/0?transfer=6f0c…" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/octet-stream' \
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H 'Content-Type: application/octet-stream' \
   --data-binary @hello.sh
 ```
 
@@ -92,13 +92,13 @@ asked for again in a later poll.
 ## 3. Watch it
 
 ```
-curl -s "$API/clusters/anvil/jobs/hello-world-1" -H "Authorization: Bearer $TOKEN"
+curl -s "$API/clusters/anvil/jobs/hello-world-1" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
 ```
 
 or up to 1,000 jobs at once:
 
 ```
-curl -s -X POST "$API/clusters/jobs/status" -H "Authorization: Bearer $TOKEN" \
+curl -s -X POST "$API/clusters/jobs/status" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
   -H 'Content-Type: application/json' -d '{"ids": ["site/anvil/hello-world-1"]}'
 ```
 
@@ -124,7 +124,7 @@ lists its outputs; `JobStatus` stays 2 until they are fetched:
 ## 4. Fetch the outputs
 
 ```
-curl -s "$API/clusters/anvil/jobs/hello-world-1/outputs/2" -H "Authorization: Bearer $TOKEN" -o output.txt
+curl -s "$API/clusters/anvil/jobs/hello-world-1/outputs/2" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -o output.txt
 ```
 
 The server asks the agent for the file and streams it through, with its
@@ -136,7 +136,7 @@ read through, the job is `completed` and `JobStatus` is 4.
 ## 5. Clean up, or cancel
 
 ```
-curl -s -X DELETE "$API/clusters/anvil/jobs/hello-world-1?wait=60s" -H "Authorization: Bearer $TOKEN"
+curl -s -X DELETE "$API/clusters/anvil/jobs/hello-world-1?wait=60s" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
 ```
 
 For a job that has ended this removes its directory on the cluster

@@ -12,23 +12,51 @@ The service itself, and how an administrator turns it on, is described in
 [SSH gateway](../operator/ssh-gateway.md); this page is the user's side of it,
 start to finish.
 
-You need no account on the access point, no HTCondor installed locally, and
-no tool beyond the `sftp` your machine already has.
+You need no account on the access point, no HTCondor installed locally, and,
+once you know the gateway's address, no tool beyond the `sftp` your machine
+already has.
 
 ## Before you start
 
-Three things, from whoever runs the access point:
+Paste this into a bash or zsh shell. It is the same on every page,
+so pasting it again does no harm, and [Getting a token](tokens.md)
+explains each line.
 
-| | Example |
-| --- | --- |
-| the host | `ap.example.edu` |
-| the gateway port | `2222` |
-| that `+jobs` is enabled | `sftp -P 2222 +jobs@ap.example.edu` connects |
+```bash
+export AP=https://ap.example.edu
+TOKEN_DIR=$(condor_config_val SEC_TOKEN_DIRECTORY 2>/dev/null) ||
+  TOKEN_DIR=~/.condor/tokens.d
+TOKEN_FILE=$TOKEN_DIR/$(printf %s "${AP#*://}" | tr : _)
+apcurl() {
+  curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")") "$@"
+}
+htcondor-api token fetch "$AP"
+```
+
+The SSH gateway's address comes from the access point:
+
+```bash
+export GATEWAY=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_host // empty')
+export GATEWAY_PORT=$(apcurl "$AP/api/v1/ssh/ca" | jq -r '.gateway_port // 22')
+echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
+```
+
+If it prints `not published`, your site has not told the access point
+the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
+they give you. Read in the web console while signed in, the commands
+on this page already carry the address, when the access point has one.
+
+Without `htcondor-api`, ask whoever runs the access point for the gateway's
+host and port and set them yourself:
+
+```sh
+export GATEWAY=<host> GATEWAY_PORT=<port>
+```
 
 Connect:
 
 ```sh
-sftp -P 2222 +jobs@ap.example.edu
+sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 ```
 
 The first connection asks you to approve in a browser:
@@ -149,7 +177,7 @@ The archive's name is yours to choose. It is how you will find the receipt.
 ### 4. Drop it
 
 ```sh
-$ sftp -P 2222 +jobs@ap.example.edu
+$ sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 sftp> put hello.tar.gz /submit/
 Uploading hello.tar.gz to /submit/hello.tar.gz
 hello.tar.gz                                  100%  412     8.7KB/s   00:00
@@ -264,7 +292,7 @@ For a whole directory at once, outside an interactive session, `rsync` and
 `scp` both work:
 
 ```sh
-rsync -av -e 'ssh -p 2222' +jobs@ap.example.edu:outputs/4217.0/data/ ./results/
+rsync -av -e "ssh -p $GATEWAY_PORT" "+jobs@$GATEWAY:outputs/4217.0/data/" ./results/
 ```
 
 Output stays retrievable for **10 days** after the job completes, and then the
@@ -278,9 +306,10 @@ exits non-zero if any command fails, which is what makes this scriptable:
 
 ```sh
 #!/bin/sh
-set -e
-HOST=+jobs@ap.example.edu
-PORT=2222
+# GATEWAY and GATEWAY_PORT as "Before you start" exports them.
+set -eu
+HOST=+jobs@$GATEWAY
+PORT=$GATEWAY_PORT
 
 tar czf hello.tar.gz job.sub hello.sh
 
@@ -358,7 +387,7 @@ which therefore does not go in the archive at all.
 When the site already describes the work, you supply only the data.
 
 ```sh
-$ sftp -P 2222 +jobs@ap.example.edu
+$ sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"
 sftp> ls /templates
 blast    align    hello-world
 sftp> get /templates/blast/README
