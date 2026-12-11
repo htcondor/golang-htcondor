@@ -1677,6 +1677,24 @@ var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", con
 var ServiceKeyMaxLifetime = config.DefineDuration("HTTP_API_SERVICE_KEY_MAX_LIFETIME", time.Duration(0) /* 0s */, config.Startup,
 	"The furthest out a service key carrying an entitlement may set its expires_at. A request for longer is refused rather than quietly shortened, so whoever asked finds out. See \"Service keys and entitlements\" in the operator guide.")
 
+// SessionIdleTimeout is HTTP_API_SESSION_IDLE_TIMEOUT.
+//
+// How long a web interface sign-in lasts without a request. Requests
+// extend it, at most once an hour, after re-checking the user's
+// access; a user no longer admitted is signed out.
+// HTTP_API_SESSION_MAX_LIFETIME bounds it however it is used. See
+// "Browser sessions" in the operator guide.
+var SessionIdleTimeout = config.DefineDuration("HTTP_API_SESSION_IDLE_TIMEOUT", time.Duration(0) /* 0s */, config.Startup,
+	"How long a web interface sign-in lasts without a request. Requests extend it, at most once an hour, after re-checking the user's access; a user no longer admitted is signed out. HTTP_API_SESSION_MAX_LIFETIME bounds it however it is used. See \"Browser sessions\" in the operator guide.")
+
+// SessionMaxLifetime is HTTP_API_SESSION_MAX_LIFETIME.
+//
+// How long a web interface sign-in may last from sign-in, however it
+// is used. After it the user signs in again through the identity
+// provider. See "Browser sessions" in the operator guide.
+var SessionMaxLifetime = config.DefineDuration("HTTP_API_SESSION_MAX_LIFETIME", time.Duration(0) /* 0s */, config.Startup,
+	"How long a web interface sign-in may last from sign-in, however it is used. After it the user signs in again through the identity provider. See \"Browser sessions\" in the operator guide.")
+
 // SharedPort is HTTP_API_SHARED_PORT.
 //
 // Open an inbound HTCondor port, as a port or host:port, so this
@@ -2940,6 +2958,8 @@ var All = []config.Knob{
 	SandboxMaxGB.Knob,
 	ScheddConstraint.Knob,
 	ServiceKeyMaxLifetime.Knob,
+	SessionIdleTimeout.Knob,
+	SessionMaxLifetime.Knob,
 	SharedPort.Knob,
 	SharedPortAddress.Knob,
 	SigningKey.Knob,

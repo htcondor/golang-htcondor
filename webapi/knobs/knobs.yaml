@@ -781,6 +781,33 @@ knobs:
       - text: Refresh-grant re-authorization
         url: auth.md#refresh-grant-re-authorization
 
+  - name: HTTP_API_SESSION_IDLE_TIMEOUT
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset signs a browser out after 7 days without a request.
+    doc: >
+      How long a web interface sign-in lasts without a request. Requests
+      extend it, at most once an hour, after re-checking the user's
+      access; a user no longer admitted is signed out.
+      HTTP_API_SESSION_MAX_LIFETIME bounds it however it is used.
+    see:
+      - text: Browser sessions
+        url: auth.md#browser-sessions
+
+  - name: HTTP_API_SESSION_MAX_LIFETIME
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset ends every web interface sign-in 30 days after it began.
+    doc: >
+      How long a web interface sign-in may last from sign-in, however
+      it is used. After it the user signs in again through the identity
+      provider.
+    see:
+      - text: Browser sessions
+        url: auth.md#browser-sessions
+
   - name: HTTP_API_TOKEN_RETENTION
     type: string
     default: ""

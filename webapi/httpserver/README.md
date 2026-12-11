@@ -734,8 +734,9 @@ HTTP_API_READ_TIMEOUT = 30s      # Default: 30s
 HTTP_API_WRITE_TIMEOUT = 30s     # Default: 30s
 HTTP_API_IDLE_TIMEOUT = 2m       # Default: 120s
 
-# Session configuration (optional)
-HTTP_API_SESSION_TTL = 24h       # Default: 24h (session cookie lifetime)
+# Browser session lifetime (optional)
+HTTP_API_SESSION_IDLE_TIMEOUT = 168h   # Default: 7 days without a request
+HTTP_API_SESSION_MAX_LIFETIME = 720h   # Default: 30 days from sign-in
 
 # User header for authentication (optional). Honored only from the
 # reverse proxies listed here; with the header set and no list, the

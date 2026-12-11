@@ -88,15 +88,29 @@ func (sd *SessionData) IsPlacementOnly() bool {
 	return sd != nil && sd.Scope == sessionScopePlacement
 }
 
+// DefaultSessionIdleTimeout is how long a browser session lasts without a
+// request, when HTTP_API_SESSION_IDLE_TIMEOUT is unset.
+const DefaultSessionIdleTimeout = 7 * 24 * time.Hour
+
+// DefaultSessionMaxLifetime is how long a browser session lasts from
+// sign-in however it is used, when HTTP_API_SESSION_MAX_LIFETIME is unset.
+const DefaultSessionMaxLifetime = 30 * 24 * time.Hour
+
 // SessionStore manages HTTP sessions with SQLite persistence.
+//
+// A session expires ttl after its last extension, and never later than
+// maxLifetime after it was created. Requests extend it (see extensionDue);
+// a placement-only or placementd session keeps the expiry it was created
+// with, because its bound comes from elsewhere.
 //
 // Lookups are cached in memory for up to sessionCacheTTL; see there for
 // what that does and does not delay. Every write through the store drops
 // the cached copy, so a session this server ends is gone at once.
 type SessionStore struct {
-	db    *sql.DB       // Database connection (shared with OAuth2Storage)
-	ttl   time.Duration // Session time-to-live
-	cache sessionCache
+	db          *sql.DB       // Database connection (shared with OAuth2Storage)
+	ttl         time.Duration // Idle timeout: how long a session lasts without an extension
+	maxLifetime time.Duration // Cap on a session's expiry, measured from creation
+	cache       sessionCache
 	// now is the clock, time.Now when nil. A test sets it to move time
 	// without waiting.
 	now func() time.Time
@@ -114,16 +128,20 @@ func (s *SessionStore) clock() time.Time {
 	return time.Now()
 }
 
-// NewSessionStore creates a new session store with database persistence
-// The db parameter should be the same database connection used by OAuth2Storage
+// NewSessionStore creates a new session store with database persistence.
+// The db parameter should be the same database connection used by
+// OAuth2Storage. ttl is the idle timeout, DefaultSessionIdleTimeout when
+// zero; the lifetime cap is DefaultSessionMaxLifetime until
+// SetMaxLifetime changes it.
 func NewSessionStore(db *sql.DB, ttl time.Duration) (*SessionStore, error) {
 	if ttl == 0 {
-		ttl = 24 * time.Hour // Default: 24 hours
+		ttl = DefaultSessionIdleTimeout
 	}
 
 	store := &SessionStore{
-		db:  db,
-		ttl: ttl,
+		db:          db,
+		ttl:         ttl,
+		maxLifetime: DefaultSessionMaxLifetime,
 	}
 
 	// Create sessions table if it doesn't exist
@@ -284,12 +302,12 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 		sessionID = placementSessionPrefix + sessionID
 	}
 
-	now := time.Now()
+	now := s.clock()
 	session := &SessionData{
 		Username:          data.Username,
 		Groups:            data.Groups,
 		CreatedAt:         now,
-		ExpiresAt:         now.Add(s.ttl),
+		ExpiresAt:         now.Add(min(s.ttl, s.maxLifetime)),
 		PlacementIdentity: data.PlacementIdentity,
 		DisplayName:       data.DisplayName,
 		Email:             data.Email,
@@ -405,6 +423,65 @@ func (s *SessionStore) UpdatePlacement(sessionID string, info *PlacementAccountI
 		`UPDATE http_sessions SET placement_json = ?, expires_at = ?
 		 WHERE session_id = ? AND identity_source = ?`,
 		placementJSON, expiresAt, sessionKey(sessionID), identitySourcePlacementd)
+	return err
+}
+
+// SetMaxLifetime sets the cap on a session's expiry, measured from its
+// creation. Zero leaves the current cap.
+func (s *SessionStore) SetMaxLifetime(d time.Duration) {
+	if d > 0 {
+		s.maxLifetime = d
+	}
+}
+
+// slides reports whether requests extend sd. A placement-only session is
+// a short onboarding step, and a placementd session is bounded by its
+// account mapping, which UpdatePlacement keeps; both keep the expiry they
+// were created with.
+func (s *SessionStore) slides(sd *SessionData) bool {
+	return sd != nil && sd.Scope == sessionScopeFull && sd.IdentitySource != identitySourcePlacementd
+}
+
+// cookieExpiry is when the browser should drop sd's cookie: the lifetime
+// cap for a session that slides, since the server extends the session
+// without reissuing the cookie and decides expiry itself; otherwise the
+// session's own expiry.
+func (s *SessionStore) cookieExpiry(sd *SessionData) time.Time {
+	if s.slides(sd) {
+		return sd.CreatedAt.Add(s.maxLifetime)
+	}
+	return sd.ExpiresAt
+}
+
+// extensionStep is the least an extension moves a session's expiry, so a
+// session in steady use is written at most once per step rather than on
+// every request.
+func (s *SessionStore) extensionStep() time.Duration {
+	return min(time.Hour, s.ttl/10)
+}
+
+// extensionDue reports whether sd, judged at now, is due an extension,
+// and the expiry it would be extended to: ttl from now, capped at
+// maxLifetime from creation.
+func (s *SessionStore) extensionDue(sd *SessionData, now time.Time) (time.Time, bool) {
+	if !s.slides(sd) {
+		return time.Time{}, false
+	}
+	to := now.Add(s.ttl)
+	if limit := sd.CreatedAt.Add(s.maxLifetime); limit.Before(to) {
+		to = limit
+	}
+	return to, to.Sub(sd.ExpiresAt) >= s.extensionStep()
+}
+
+// Extend moves a live session's expiry forward to `to`. It never moves an
+// expiry back, and never revives a session that has already expired.
+func (s *SessionStore) Extend(sessionID string, to time.Time) error {
+	defer s.cache.invalidate(sessionKey(sessionID))
+	_, err := s.db.ExecContext(context.Background(),
+		`UPDATE http_sessions SET expires_at = ?
+		 WHERE session_id = ? AND expires_at > ? AND expires_at < ?`,
+		to, sessionKey(sessionID), s.clock(), to)
 	return err
 }
 
@@ -533,6 +610,9 @@ func (s *Handler) getAnySessionFromRequest(r *http.Request) (*SessionData, bool)
 
 	session := s.sessionStore.Get(sessionID)
 	if session == nil {
+		return nil, false
+	}
+	if session = s.extendSessionIfDue(r.Context(), sessionID, session); session == nil {
 		return nil, false
 	}
 

@@ -346,7 +346,10 @@ type Handler struct {
 	tokenCache          *TokenCache   // Cache of validated tokens and their session caches (includes username)
 	cookieSessionCaches *TokenCache   // One private session cache per session-cookie user (see sessionCacheFor)
 	sessionStore        *SessionStore // HTTP session store for browser-based authentication
-	apiKeyStore         *apiKeyStore  // API-key store: admin-mintable bearer tokens for non-interactive callers
+	// sessionExtending holds the keys of sessions whose extension is
+	// under way, so parallel requests do not each re-check the user.
+	sessionExtending sync.Map
+	apiKeyStore      *apiKeyStore // API-key store: admin-mintable bearer tokens for non-interactive callers
 	// sessionMintLogged holds the issuer/kid pairs a session-cookie mint
 	// has been logged at Info for; see mintRequestToken.
 	sessionMintLogged sync.Map
@@ -1643,7 +1646,8 @@ type HandlerConfig struct {
 	// uses the same defaults (1h / 30d).
 	IDPAccessTokenLifespan  time.Duration
 	IDPRefreshTokenLifespan time.Duration
-	SessionTTL              time.Duration  // HTTP session TTL (default: 24h)
+	SessionTTL              time.Duration  // Browser session idle timeout (default: 7 days)
+	SessionMaxLifetime      time.Duration  // Browser session lifetime cap from sign-in (default: 30 days)
 	HTCondorConfig          *config.Config // HTCondor configuration (optional, used for LOCAL_DIR default)
 	// ClientConfig: see Config.ClientConfig.
 	ClientConfig *config.Config
@@ -1858,10 +1862,13 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		schedd = htcondor.NewSchedd(cfg.ScheddName, scheddAddr).WithConfig(cfg.ClientConfig)
 	}
 
-	// Set session TTL
 	sessionTTL := cfg.SessionTTL
 	if sessionTTL == 0 {
-		sessionTTL = 24 * time.Hour // Default: 24 hours
+		sessionTTL = DefaultSessionIdleTimeout
+	}
+	sessionMaxLifetime := cfg.SessionMaxLifetime
+	if sessionMaxLifetime == 0 {
+		sessionMaxLifetime = DefaultSessionMaxLifetime
 	}
 
 	// Set streaming defaults
@@ -2774,9 +2781,11 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session store: %w", err)
 	}
+	sessionStore.SetMaxLifetime(sessionMaxLifetime)
 	h.sessionStore = sessionStore
 	h.configurePlacementOnboarding(cfg)
-	logger.Info(logging.DestinationHTTP, "Session store enabled", "ttl", sessionTTL)
+	logger.Info(logging.DestinationHTTP, "Session store enabled",
+		"idle_timeout", sessionTTL, "max_lifetime", sessionMaxLifetime)
 
 	// API-key store. Shares the unified app DB; the schema is in
 	// migration 0004_api_keys.sql. No background cleanup needed yet
