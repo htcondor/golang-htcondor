@@ -939,6 +939,9 @@ type EndFacts struct {
 	CancelRequested bool
 	WalltimeMinutes int
 	MemoryMB        int64
+	// EndedBy names, for messages, what ends a job at its limits:
+	// "Slurm" when empty.
+	EndedBy string
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -950,6 +953,10 @@ func ptr[T any](v T) *T { return &v }
 // make it held.
 func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 	var ad siteagent.StatusAd
+	by := f.EndedBy
+	if by == "" {
+		by = "Slurm"
+	}
 	state := f.QueueState
 	if a := f.Acct; a != nil {
 		state = a.State
@@ -984,7 +991,7 @@ func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 				limit += "s"
 			}
 		}
-		return hold(fmt.Sprintf("Ran past %s; Slurm ended it (%s).", limit, state),
+		return hold(fmt.Sprintf("Ran past %s; %s ended it (%s).", limit, by, state),
 			siteagent.HoldCodeJobExecuteExceeded, 0)
 	case "OUT_OF_MEMORY":
 		given := "the memory it was given"
@@ -995,10 +1002,14 @@ func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 		if f.Acct != nil && f.Acct.MaxRSS > 0 {
 			peak = fmt.Sprintf(" (peak %d MB)", (f.Acct.MaxRSS+(1<<20)-1)>>20)
 		}
-		return hold(fmt.Sprintf("Used more than %s%s; Slurm ended it (OUT_OF_MEMORY).", given, peak),
+		return hold(fmt.Sprintf("Used more than %s%s; %s ended it (OUT_OF_MEMORY).", given, peak, by),
 			siteagent.HoldCodeJobOutOfResources, siteagent.HoldSubCodeMemory)
 	case "PREEMPTED", "NODE_FAIL", "BOOT_FAIL":
-		return hold(fmt.Sprintf("Slurm ended the job before it finished (%s). Releasing the job submits it again.", state), 0, 0)
+		return hold(fmt.Sprintf("%s ended the job before it finished (%s). Releasing the job submits it again.",
+			upperFirst(by), state), 0, 0)
+	case localLost:
+		return hold("The job's process is gone, and the job wrapper recorded no exit status: the host restarted, "+
+			"or something other than HTCondor ended it. Releasing the job submits it again.", 0, 0)
 	case "CANCELLED", "REVOKED":
 		if f.CancelRequested {
 			ad.JobStatus = siteagent.StatusRemoved
@@ -1032,6 +1043,15 @@ func classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 		return hold(fmt.Sprintf("The batch job ended (%s) without the job wrapper recording an exit status, "+
 			"so the job may not have started. Releasing the job submits it again.", state), 0, 0)
 	}
-	return hold("The batch job left the queue, and Slurm has no accounting record of it and the job wrapper recorded no exit status. "+
+	return hold("The batch job left the queue, and "+by+" has no accounting record of it and the job wrapper recorded no exit status. "+
 		"Releasing the job submits it again.", 0, 0)
+}
+
+// upperFirst capitalizes s's first letter, for a name that starts a
+// sentence ("the site agent").
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

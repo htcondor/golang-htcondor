@@ -100,7 +100,7 @@ type Platform struct {
 }
 
 // BatchSystems the agent can name in Platform.BatchSystem.
-var BatchSystems = []string{"slurm", "pbs", "lsf", "sge", "htcondor"}
+var BatchSystems = []string{"slurm", "pbs", "lsf", "sge", "htcondor", "local"}
 
 // EnrollmentReport is sent with the device authorization request, and
 // shown to the person approving it.

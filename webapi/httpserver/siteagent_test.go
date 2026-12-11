@@ -763,6 +763,18 @@ func TestSiteAgentInstallScript(t *testing.T) {
 		t.Fatalf("temporary files left behind: %v", left)
 	}
 
+	// sh -s -- passes the rest to enroll.
+	cmd = exec.CommandContext(t.Context(), sh, "-s", "--", "--batch-system", "local") //nolint:gosec // G204: the system's sh, found on PATH
+	cmd.Stdin = bytes.NewReader(script)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install with options: %v\n%s", err, out)
+	}
+	ran, _ = os.ReadFile(filepath.Join(home, "ran-with")) //nolint:gosec // G304: a file in this test's own directory
+	if string(ran) != "enroll\n--server\n"+f.ts.URL+"\n--batch-system\nlocal\n" {
+		t.Fatalf("the build ran with %q", ran)
+	}
+
 	// A build that does not match the manifest is not installed.
 	f.server.siteAgentDigests.mu.Lock()
 	for k, d := range f.server.siteAgentDigests.digests {

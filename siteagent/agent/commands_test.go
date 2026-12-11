@@ -49,7 +49,7 @@ func TestEnrollAndRemoveWithAgentRunning(t *testing.T) {
 	cfg.pollInterval = 10 * time.Millisecond
 	var out syncBuffer
 	cfg.Out = &out
-	if err := enrollCommand(t.Context(), d, cfg, false, &out); err != nil {
+	if err := enrollCommand(t.Context(), d, cfg, false, "", &out); err != nil {
 		t.Fatalf("enroll: %v\n%s\nlog:\n%s", err, out.String(), f.logs.String())
 	}
 	if s := out.String(); !strings.Contains(s, "serves it too") || !strings.Contains(s, `It serves cluster "anvil" for alice at `+b) {
@@ -205,7 +205,7 @@ func TestEnrollIgnoresStatesFromBeforeTheSave(t *testing.T) {
 	cfg.Server, cfg.HTTPClient, cfg.pollInterval = b, fb.srv.Client(), 10*time.Millisecond
 	var out syncBuffer
 	cfg.Out = &out
-	if err := enrollCommand(t.Context(), d, cfg, false, &out); err != nil {
+	if err := enrollCommand(t.Context(), d, cfg, false, "", &out); err != nil {
 		t.Fatalf("enroll: %v\n%s\nlog:\n%s", err, out.String(), f.logs.String())
 	}
 	if !strings.Contains(out.String(), `It serves cluster "anvil" for alice at `+b) {
@@ -239,7 +239,7 @@ func TestEnrollWithAgentStartedDuringApproval(t *testing.T) {
 	cfg.Server, cfg.HTTPClient, cfg.pollInterval = b, fb.srv.Client(), 10*time.Millisecond
 	var out syncBuffer
 	cfg.Out = &out
-	if err := enrollCommand(t.Context(), d, cfg, false, &out); err != nil {
+	if err := enrollCommand(t.Context(), d, cfg, false, "", &out); err != nil {
 		t.Fatalf("enroll: %v\n%s\nlog:\n%s", err, out.String(), f.logs.String())
 	}
 	if s := out.String(); !strings.Contains(s, "serves it too") || !strings.Contains(s, `It serves cluster "anvil" for alice at `+b) {

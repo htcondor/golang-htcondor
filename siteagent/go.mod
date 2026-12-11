@@ -7,6 +7,7 @@ require (
 	github.com/bbockelm/golang-gahp v0.2.0
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 	github.com/klauspost/compress v1.20.1
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -23,7 +24,6 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 )
 

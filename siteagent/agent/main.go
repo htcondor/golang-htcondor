@@ -77,7 +77,10 @@ input cache, ~/.cache/htcondor-site-agent, smaller than 2 GiB, and
 --slurm-bin-dir DIR to run sbatch and the other Slurm commands from DIR
 instead of from PATH. keepalive takes both, for the agent it starts.
 They also take --batch-system slurm or htcondor, to send jobs there
-when the login node has both.
+when the login node has both, or local, to run jobs on this host
+directly where it has no batch system. enroll keeps the choice for the
+agents it and keepalive start (--batch-system auto: forget it), and asks
+whether to run jobs directly when it finds no batch system.
 `
 
 // commandName is how messages name the agent's command: the program
@@ -197,6 +200,12 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	prober := NewProber()
 	prober.Runner = ExecRunner{SlurmBinDir: fl.slurmBinDir}
 	prober.BatchSystem = fl.batchSystem
+	if prober.BatchSystem == "" {
+		prober.BatchSystem = loadBatchChoice(stateDir)
+	}
+	if prober.BatchSystem == batchAuto {
+		prober.BatchSystem = ""
+	}
 	cfg := Config{
 		Server:      srv,
 		Store:       store,
@@ -218,7 +227,8 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "enroll":
 		d.Args = runArgs("")
-		return fail(stderr, enrollCommand(ctx, d, cfg, fl.noStart, stdout))
+		cfg.Ask = terminalAsk()
+		return fail(stderr, enrollCommand(ctx, d, cfg, fl.noStart, fl.batchSystem, stdout))
 	case "remove":
 		d.Args = runArgs("")
 		return fail(stderr, removeCommand(ctx, d, store, srv, stdout))
@@ -303,7 +313,8 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	cacheFlag := func() {
 		fs.StringVar(&fl.cacheLimit, "cache-limit", "", "the input cache's limit on disk, as 2G or 500M (default 2G)")
 		fs.StringVar(&fl.slurmBinDir, "slurm-bin-dir", "", "the directory to run sbatch and the other Slurm commands from (default: PATH)")
-		fs.StringVar(&fl.batchSystem, "batch-system", "", "the batch system to send jobs to: slurm or htcondor (default: the one found, Slurm first)")
+		fs.StringVar(&fl.batchSystem, "batch-system", "", "the batch system to send jobs to: slurm, htcondor, or local to run "+
+			"jobs on this host directly (default: the one chosen at enrollment, else the one found, Slurm first; auto: the one found)")
 	}
 	switch cmd {
 	case "enroll":
@@ -349,8 +360,8 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 		_, _ = fmt.Fprintf(stderr, "%s %s: --slurm-bin-dir must be an absolute path, not %q\n", commandName, cmd, fl.slurmBinDir)
 		return fl, exitUsage, true
 	}
-	if fl.batchSystem != "" && fl.batchSystem != siteagent.BatchSystemSlurm && fl.batchSystem != siteagent.BatchSystemHTCondor {
-		_, _ = fmt.Fprintf(stderr, "%s %s: --batch-system is slurm or htcondor, not %q\n", commandName, cmd, fl.batchSystem)
+	if fl.batchSystem != "" && !slices.Contains(batchChoices, fl.batchSystem) {
+		_, _ = fmt.Fprintf(stderr, "%s %s: --batch-system is slurm, htcondor, local or auto, not %q\n", commandName, cmd, fl.batchSystem)
 		return fl, exitUsage, true
 	}
 	if fl.use != "" && fl.use != tableCrontab && fl.use != tableScrontab {

@@ -303,6 +303,8 @@ const siteAgentInstallScript = `#!/bin/sh
 # An agent already running on this host keeps running, and serves
 # @SERVER@ as well as the servers it served.
 # Usage: curl -fsSL @SERVER@/agent/install.sh | sh
+#    or: curl -fsSL @SERVER@/agent/install.sh | sh -s -- [enroll options]
+#        (--batch-system local runs jobs on this host directly)
 # Installs into $HTCONDOR_SITE_AGENT_DIR, or ~/.local/bin.
 set -eu
 
@@ -370,5 +372,5 @@ rm -f "$tmp.manifest"
 trap - EXIT INT TERM
 
 # shellcheck disable=SC2086 # $args is the manifest's words, split on purpose
-exec "$dir/$name" $args enroll --server "$server"
+exec "$dir/$name" $args enroll --server "$server" "$@"
 `

@@ -327,6 +327,10 @@ func newSupervisor(cfg Config, opts ServeOptions) (*supervisor, error) {
 	if s.cfg.squeue == nil {
 		s.cfg.squeue = newQueueShare()
 	}
+	if s.cfg.local == nil && s.cfg.Prober != nil && s.cfg.Prober.BatchSystem == siteagent.BatchSystemLocal {
+		host, _ := s.cfg.Prober.Hostname()
+		s.cfg.local = s.cfg.newLocalHost(context.Background(), host, s.log)
+	}
 	if err := s.readEntries(); err != nil {
 		return nil, err
 	}

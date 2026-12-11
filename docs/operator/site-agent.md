@@ -139,6 +139,40 @@ OS, cores, memory, disk, GPUs and GPU model, grouped into shapes, the
 most common first. The server offers one queue per architecture of the
 Linux slots.
 
+## Hosts with no batch system
+
+With `--batch-system local`, the agent runs jobs on its own host. When
+`enroll` finds no batch system and is run from a terminal, it explains
+this and asks, before it shows the code; without a terminal it says how
+to choose. The answer, or `enroll --batch-system`, is kept in the state
+directory (`batch-system`), so the agent `enroll` starts, `keepalive`'s
+and an updated build all use it; `--batch-system` on `run` or `start`
+overrides it, and `enroll --batch-system auto` forgets it. A changed
+choice restarts a running agent.
+
+The agent keeps a queue of the jobs in the state directory
+(`local-batch-<host>.json`) and starts them in the order submitted, each
+when the host's free cores, memory and GPUs cover it; the job at the
+head waits for room, and those behind it wait for it. A job asking for
+more than the host has, or for more than one node, is refused at submit.
+Each job runs in its directory as its own process group, under `sh`
+and not as a child of the agent, so an agent that restarts or updates
+leaves it running, and finds it again by its process ID and start time.
+`CUDA_VISIBLE_DEVICES` names the GPUs it was given; `SLURM_*` and the
+GPU variables of the agent's own environment are left out.
+
+A job past its walltime gets `SIGTERM`, and `SIGKILL` two minutes later;
+a job with no walltime runs until it ends or is cancelled. A process
+group is signalled only while the job's process, told by its start time
+(`/proc`, or the kernel's process table on macOS), is still there. Memory
+is not enforced. Records that are not valid JSON are set aside
+(`.unreadable-<time>`) and a new registry started; records that cannot
+be read stop the local batch system, and are not written over, until
+they can. A cancel stops the process group the same way; hold and
+release are refused. A job whose process is gone with no exit status
+recorded (the host restarted) ends as `LOST` and is held; releasing it
+submits it again.
+
 ## Inputs: the agent's cache and URLs
 
 The agent keeps the inputs it receives in a cache in the user's home
