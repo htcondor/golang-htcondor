@@ -220,11 +220,11 @@ func restOutcome(status int) string {
 // MCP endpoints are either not it or counted elsewhere -- MCP has its
 // own store, and letting its traffic appear in both would double-count
 // the same calls on one page.
-func restUsageName(method, path string) string {
-	if !strings.HasPrefix(path, "/api/v1/") {
+func (h *Handler) restUsageName(r *http.Request) string {
+	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		return ""
 	}
-	return normalizeMethod(method) + " " + classifyRoute(path)
+	return normalizeMethod(r.Method) + " " + h.apiRoute(r)
 }
 
 // recordRESTCall counts one finished request.

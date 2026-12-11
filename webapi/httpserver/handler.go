@@ -3149,7 +3149,7 @@ func (h *Handler) ensureOAuth2ClientRegistered(clientID, _ /* clientSecret */, _
 // embeddable widget) but the secure defaults are present until
 // explicitly changed.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	name := restUsageName(r.Method, r.URL.Path)
+	name := h.restUsageName(r)
 	auditing := name != "" && h.auditRec.get() != nil
 	if name == "" || (h.restStats == nil && !auditing) {
 		h.serveHTTP(w, r)

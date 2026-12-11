@@ -625,7 +625,14 @@ func (s *Handler) getAnySessionFromRequest(r *http.Request) (*SessionData, bool)
 	// The session cookie is this server's own sign-in, and the
 	// single-page app is the only thing that holds one, so it also
 	// settles what the client is.
-	noteRESTActor(r.Context(), session.Username)
+	//
+	// A placement-only session has no local username; it is counted
+	// under its placement identity, as its audit events are.
+	actor := session.Username
+	if actor == "" {
+		actor = session.PlacementIdentity
+	}
+	noteRESTActor(r.Context(), actor)
 	noteRESTClient(r.Context(), restClientWebUI)
 
 	return session, true

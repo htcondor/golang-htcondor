@@ -59,7 +59,7 @@ const maxAuditSubject = 128
 // auditRESTRequest records one finished /api/v1 request.
 func (h *Handler) auditRESTRequest(r *http.Request, call *restCall, status int, d time.Duration) {
 	actor, client := call.read()
-	route := h.auditRoute(r)
+	route := h.apiRoute(r)
 	method := normalizeMethod(r.Method)
 	via := h.requestAuthVia(r, client)
 	if actor == "" {
@@ -137,10 +137,12 @@ func (h *Handler) requestAuthVia(r *http.Request, client string) string {
 	return authViaNone
 }
 
-// auditRoute is the route template a request is recorded under: the
-// metrics template where one is defined, else the pattern it was routed
-// by. Both are bounded sets; the raw path is not.
-func (h *Handler) auditRoute(r *http.Request) string {
+// apiRoute is the route template an /api/v1 request is counted and
+// audited under: the metrics template where one is defined, else the
+// /api/v1 pattern it was routed by. Both are bounded sets; the raw path
+// is not. A path no /api/v1 pattern serves falls to the SPA's "/", and
+// is named by its "<other>" template rather than by that.
+func (h *Handler) apiRoute(r *http.Request) string {
 	route := classifyRoute(r.URL.Path)
 	if !strings.HasSuffix(route, "<other>") {
 		return route
@@ -149,7 +151,7 @@ func (h *Handler) auditRoute(r *http.Request) string {
 		return "/api/v1/jobs/{id}/proxy/*"
 	}
 	if h.mux != nil {
-		if _, pattern := h.mux.Handler(r); pattern != "" {
+		if _, pattern := h.mux.Handler(r); strings.HasPrefix(pattern, "/api/v1/") {
 			return pattern
 		}
 	}

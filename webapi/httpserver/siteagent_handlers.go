@@ -812,11 +812,17 @@ func (h *Handler) siteAgentCaller(w http.ResponseWriter, r *http.Request) (*site
 		h.writeError(w, http.StatusInternalServerError, "Could not find this agent's cluster")
 		return nil, false
 	}
-	if c == nil || c.Owner != ownerFromActor(h.extractUsernameFromToken(ar)) {
+	actor := h.extractUsernameFromToken(ar)
+	if c == nil || c.Owner != ownerFromActor(actor) {
 		h.writeError(w, http.StatusForbidden,
 			"This agent no longer serves a cluster: it was removed, or replaced by another enrollment. Enroll it again.")
 		return nil, false
 	}
+	// The agent acts for the cluster's owner. Agent requests never
+	// reach createAuthenticatedContext, so usage counting and the
+	// request audit learn the caller here or not at all.
+	noteRESTActor(r.Context(), actor)
+	noteRESTClient(r.Context(), oauthClientLabel(ar))
 	if !h.siteAgentLimiter().Allow("cluster:" + strconv.FormatInt(c.ID, 10)) {
 		w.Header().Set("Retry-After", "1")
 		h.writeError(w, http.StatusTooManyRequests, "Too many requests from this cluster's agent")
