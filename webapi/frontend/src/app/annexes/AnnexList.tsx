@@ -4,6 +4,7 @@
 // server's words, whether a running one has joined, and, for a failed
 // one, why. Remove asks first.
 
+import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, displayJobStatus, type AnnexGlidein } from '@/lib/api';
 import { glideinFinished } from '@/lib/annexes';
@@ -66,7 +67,11 @@ export function AnnexList({
                 const finished = glideinFinished(g);
                 return (
                   <tr key={g.job_id} data-testid={`annex-${g.job_id}`}>
-                    <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-gray-700">{g.job_id}</td>
+                    <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                      <Link href={`/jobs/${encodeURIComponent(g.job_id)}`} className="text-brand-700 hover:underline">
+                        {g.job_id}
+                      </Link>
+                    </td>
                     <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-gray-900">{g.annex_name}</td>
                     <td className="px-3 py-2 text-gray-700">
                       {g.title}

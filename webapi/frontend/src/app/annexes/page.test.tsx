@@ -800,6 +800,29 @@ describe('your annexes', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Run test job' }));
     await waitFor(() => expect(m.startTest).toHaveBeenCalledWith({ cluster: 'agent:anvil', annex_name: 'anvil-e2e' }));
     expect(await screen.findByText('Ran on a345.anvil')).toBeInTheDocument();
+    const status = within(screen.getByTestId('annex-test')).getByRole('status');
+    expect(status).toHaveTextContent('Test job 1240.0 ran on your annex:');
+    expect(within(status).getByRole('link', { name: '1240.0' })).toHaveAttribute('href', '/jobs/1240.0');
+  });
+
+  it('links a test job whose message does not name it', async () => {
+    m.startTest.mockResolvedValue({
+      job_id: '1241.0',
+      annex_name: 'anvil-e2e',
+      cluster: 'agent:anvil',
+      job_status: 1,
+      message: 'Waiting for a glidein',
+    });
+    await renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Run test job' }));
+    const status = await within(await screen.findByTestId('annex-test')).findByRole('status');
+    expect(within(status).getByRole('link', { name: '1241.0' })).toHaveAttribute('href', '/jobs/1241.0');
+  });
+
+  it('links each glidein to its job page', async () => {
+    await renderPage();
+    const row = await screen.findByTestId('annex-1234.0');
+    expect(within(row).getByRole('link', { name: '1234.0' })).toHaveAttribute('href', '/jobs/1234.0');
   });
 });
 
