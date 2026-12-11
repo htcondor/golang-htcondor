@@ -23,6 +23,9 @@ type OAuth2Provider struct {
 	storage  *OAuth2Storage
 	config   *fosite.Config
 	strategy *compose.CommonStrategy
+	// idTokens is strategy's CoreStrategy; the Handler installs its
+	// mint and verify functions (see idTokenAccessStrategy).
+	idTokens *idTokenAccessStrategy
 	// tokenPath is the token endpoint's path, kept so UpdateIssuer can
 	// rebuild config.TokenURL under a new issuer.
 	tokenPath string
@@ -164,8 +167,9 @@ func NewOAuth2Provider(opts OAuth2ProviderOptions) (*OAuth2Provider, error) {
 	}
 
 	// Create strategy with proper key
+	idTokens := newIDTokenAccessStrategy(compose.NewOAuth2HMACStrategy(config))
 	strategy := &compose.CommonStrategy{
-		CoreStrategy:               compose.NewOAuth2HMACStrategy(config),
+		CoreStrategy:               idTokens,
 		OpenIDConnectTokenStrategy: compose.NewOpenIDConnectStrategy(keyGetter, config),
 	}
 
@@ -201,6 +205,7 @@ func NewOAuth2Provider(opts OAuth2ProviderOptions) (*OAuth2Provider, error) {
 		storage:   storage,
 		config:    config,
 		strategy:  strategy,
+		idTokens:  idTokens,
 		tokenPath: tokenPath,
 	}, nil
 }

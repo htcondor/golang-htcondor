@@ -2545,7 +2545,9 @@
           "response_types": {"type": "array", "items": {"type": "string"}},
           "scopes": {"type": "array", "items": {"type": "string"}},
           "public": {"type": "boolean"},
-          "created_at": {"type": "string", "format": "date-time"}
+          "created_at": {"type": "string", "format": "date-time"},
+          "service_subject": {"type": "string", "description": "The identity a client_credentials token from this client asserts. Absent unless an admin set it."},
+          "idtoken_allowed": {"type": "boolean", "description": "Whether the client may hold the htcondor:idtoken scope. True unless an admin turned it off."}
         }
       },
       "Webhook": {
@@ -6454,16 +6456,21 @@
     },
     "/admin/oauth2/clients/{id}": {
       "patch": {
-        "summary": "Annotate an OAuth2 client",
-        "description": "Set the operator's note for a client. The note is the ONLY editable field: everything else is either the client's own assertion at registration or something this server derived, and letting an admin rewrite those would turn the provenance columns into a record of a belief rather than a fact. Requires membership in the web UI admin group.",
+        "summary": "Update an OAuth2 client",
+        "description": "Set the operator's policy for a client: its note, its permitted grant types, the identity a client_credentials token from it asserts, and whether it may hold the htcondor:idtoken scope. Only the fields sent change. The client's own registration (redirect URIs, scopes, public) and the provenance columns are not editable. Requires membership in the web UI admin group.",
         "operationId": "updateAdminClient",
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
         ],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"notes": {"type": "string", "maxLength": 4096}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "notes": {"type": "string", "maxLength": 4096},
+          "grant_types": {"type": "array", "items": {"type": "string"}, "description": "Replaces the permitted grant types. client_credentials needs a service_subject and a confidential client."},
+          "service_subject": {"type": "string", "maxLength": 256, "description": "The identity a client_credentials token from this client asserts."},
+          "idtoken_allowed": {"type": "boolean", "description": "Whether the client may hold the htcondor:idtoken scope, which makes a grant's access token an HTCondor IDTOKEN. Turned off, the client's grants that hold the scope fail their next refresh; an access token already issued stays valid until it expires."}
+        }}}}},
         "responses": {
-          "200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object", "properties": {"notes": {"type": "string"}}}}}},
-          "400": {"description": "Malformed body or notes over the length limit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}}},
+          "400": {"description": "Malformed body, notes over the length limit, or a grant set the client cannot hold", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "403": {"description": "Not an administrator", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such client", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }

@@ -96,6 +96,25 @@ func setClientNotes(ctx context.Context, db *sql.DB, clientID, notes string) (bo
 	return n > 0, nil
 }
 
+// setClientIDTokenAllowed records whether clientID may hold idTokenScope.
+// It reports false when there is no such client.
+func setClientIDTokenAllowed(ctx context.Context, db *sql.DB, clientID string, allowed bool) (bool, error) {
+	v := 0
+	if allowed {
+		v = 1
+	}
+	res, err := db.ExecContext(ctx,
+		`UPDATE oauth2_clients SET allow_idtoken = ? WHERE id = ?`, v, clientID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return true, nil //nolint:nilerr // as setClientNotes
+	}
+	return n > 0, nil
+}
+
 // scanProvenance reads the provenance columns off a client row. It
 // tolerates a missing or malformed recent_users blob: a client row that
 // will not render is worse than one rendering without its user sample.

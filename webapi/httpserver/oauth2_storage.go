@@ -189,12 +189,13 @@ func (s *OAuth2Storage) GetClient(ctx context.Context, clientID string) (fosite.
 		responseTypes string
 		scopes        string
 		public        int
+		allowIDToken  int
 	)
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT client_secret, redirect_uris, grant_types, response_types, scopes, public
+		SELECT client_secret, redirect_uris, grant_types, response_types, scopes, public, allow_idtoken
 		FROM oauth2_clients WHERE id = ?
-	`, clientID).Scan(&secret, &redirectURIs, &grantTypes, &responseTypes, &scopes, &public)
+	`, clientID).Scan(&secret, &redirectURIs, &grantTypes, &responseTypes, &scopes, &public, &allowIDToken)
 
 	if err == sql.ErrNoRows {
 		return nil, fosite.ErrNotFound
@@ -221,8 +222,26 @@ func (s *OAuth2Storage) GetClient(ctx context.Context, clientID string) (fosite.
 	if err := json.Unmarshal([]byte(scopes), &client.Scopes); err != nil {
 		return nil, err
 	}
+	client.Scopes = withIDTokenScope(client.Scopes, allowIDToken != 0)
 
 	return client, nil
+}
+
+// withIDTokenScope is a client's registered scopes with idTokenScope
+// present exactly when allowed says so. Every client in the table may
+// hold it unless an admin turned it off, whatever it registered: it is
+// unadvertised, so a client asks for it only when it means to.
+func withIDTokenScope(scopes []string, allowed bool) []string {
+	out := make([]string, 0, len(scopes)+1)
+	for _, scope := range scopes {
+		if scope != idTokenScope {
+			out = append(out, scope)
+		}
+	}
+	if allowed {
+		out = append(out, idTokenScope)
+	}
+	return out
 }
 
 // CreateAccessTokenSession stores an access token session

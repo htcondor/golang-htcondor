@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ type TokenFetchConfig struct {
 	Scopes       []string
 	ClientID     string
 	ClientSecret string
+	// IDToken asks for the access token as an HTCondor IDTOKEN.
+	IDToken bool
 }
 
 // printTokenFetchHelp prints comprehensive help for the token fetch command
@@ -77,10 +80,17 @@ OPTIONS:
 
                     Default scopes:
                       - openid (OpenID Connect identity)
+                      - offline_access (refresh without signing in again)
                       - mcp:read (MCP read access)
                       - mcp:write (MCP write access)
                       - condor:/READ (HTCondor read access)
                       - condor:/WRITE (HTCondor write access)
+
+    --idtoken       Ask for the access token as an HTCondor IDTOKEN, which
+                    condor_q, condor_submit and the other HTCondor tools
+                    can use. It expires with the access token; run this
+                    command again to refresh it. Adds htcondor:idtoken and
+                    offline_access to the requested scopes.
 
     --protect MODE
                     How to protect the token store: keychain (macOS only),
@@ -101,6 +111,9 @@ EXAMPLES:
 
     # Request specific scopes (automatically prefixed with condor:/)
     htcondor-api token fetch https://localhost:8080 --scopes openid,READ,WRITE
+
+    # Get a token HTCondor's own tools can use
+    htcondor-api token fetch https://localhost:8080 --idtoken
 
     # Keep the refresh token unencrypted, for a script run from cron
     htcondor-api token fetch https://localhost:8080 --protect none
@@ -131,7 +144,9 @@ SEE ALSO:
 	fmt.Print(helpText)
 }
 
-var defaultFetchScopes = []string{"openid", "mcp:read", "mcp:write", "condor:/READ", "condor:/WRITE"}
+// defaultFetchScopes includes offline_access because the server issues a
+// refresh token only for a grant that holds it.
+var defaultFetchScopes = []string{"openid", "offline_access", "mcp:read", "mcp:write", "condor:/READ", "condor:/WRITE"}
 
 // parseTokenFetchArgs parses the arguments of "token fetch". It returns a
 // nil config when help was asked for.
@@ -140,6 +155,7 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 	trustDomain := fs.String("trust-domain", "", "")
 	scopes := fs.String("scopes", "", "")
 	protect := fs.String("protect", "", "")
+	idToken := fs.Bool("idtoken", false, "")
 	help := fs.Bool("help", false, "")
 	fs.BoolVar(help, "h", false, "")
 	positional, err := parseCommandFlags(fs, args)
@@ -150,7 +166,7 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 		return nil, "", nil
 	}
 	if len(positional) != 1 {
-		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--protect MODE]")
+		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--idtoken] [--protect MODE]")
 	}
 
 	cfg := &TokenFetchConfig{IssuerURL: positional[0], TrustDomain: *trustDomain, Scopes: defaultFetchScopes}
@@ -160,6 +176,16 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 		cfg.Scopes = transformScopes(strings.Split(*scopes, ","))
 		if len(cfg.Scopes) == 0 {
 			return nil, "", errors.New("--scopes names no scopes")
+		}
+	}
+	if *idToken {
+		cfg.IDToken = true
+		// offline_access too: the token lasts as long as an access token,
+		// so without a refresh token every renewal is a new sign-in.
+		for _, scope := range []string{"offline_access", idTokenScope} {
+			if !slices.Contains(cfg.Scopes, scope) {
+				cfg.Scopes = append(slices.Clone(cfg.Scopes), scope)
+			}
 		}
 	}
 	if set["trust-domain"] && cfg.TrustDomain == "" {
@@ -210,6 +236,12 @@ func runTokenFetch(args []string) error {
 	// store's key, so this answer never asks for a passphrase.
 	existingToken, err := checkExistingToken(trustDomain)
 	hasValidToken := err == nil && existingToken != ""
+	if config.IDToken {
+		// Only an IDTOKEN will do. The one this command wrote is checked
+		// on its own: its issuer is the pool's trust domain, which need
+		// not be the issuer URL's host that checkExistingToken compares.
+		hasValidToken = validAccessIDTokenAt(trustDomain)
+	}
 	if hasValidToken && !store.needsRewrite() {
 		tokenPath, err := getAccessTokenPath(trustDomain)
 		if err != nil {
@@ -243,13 +275,20 @@ func runTokenFetch(args []string) error {
 
 	// Check if we have a valid token for this trust domain
 	tokenInfo, exists := store.tokens[trustDomain]
-	if exists && tokenInfo.RefreshToken != "" {
+	// A grant made without the scope refreshes to another opaque token,
+	// so asking for an IDTOKEN means signing in again -- through a new
+	// registration, since a client registered by an older version of
+	// this command lacks offline_access and would get no refresh token.
+	if exists && config.IDToken && !slices.Contains(tokenInfo.Scopes, idTokenScope) {
+		fmt.Println("The stored sign-in was made without --idtoken; signing in again")
+		exists = false
+	} else if exists && tokenInfo.RefreshToken != "" {
 		// Try to refresh the token
 		fmt.Println("Found existing refresh token, attempting to refresh...")
 		newTokenInfo, err := refreshToken(tokenInfo)
 		if err == nil {
 			fmt.Println("Successfully refreshed access token!")
-			return storeFetchedToken(store, newTokenInfo)
+			return storeFetchedIDToken(store, newTokenInfo, config.IDToken)
 		}
 		fmt.Printf("Refresh failed: %v, falling back to device code flow\n", err)
 	}
@@ -278,7 +317,20 @@ func runTokenFetch(args []string) error {
 		return fmt.Errorf("device code flow failed: %w", err)
 	}
 	fmt.Println("Successfully obtained tokens!")
-	return storeFetchedToken(store, newTokenInfo)
+	return storeFetchedIDToken(store, newTokenInfo, config.IDToken)
+}
+
+// storeFetchedIDToken is storeFetchedToken, which then fails if an
+// IDTOKEN was asked for and the server issued an opaque token instead.
+func storeFetchedIDToken(store *tokenStore, info *TokenInfo, wantIDToken bool) error {
+	if err := storeFetchedToken(store, info); err != nil {
+		return err
+	}
+	if wantIDToken && !isAccessIDToken(info.AccessToken) {
+		return errors.New("the server did not issue an IDTOKEN: it does not issue them, or not to this client. " +
+			"The access token was saved, but HTCondor tools cannot use it")
+	}
+	return nil
 }
 
 // storeFetchedToken writes a new access token to the token directory and
@@ -695,6 +747,47 @@ func checkExistingToken(trustDomain string) (string, error) {
 	}
 
 	return "", fmt.Errorf("no valid token found in tokens.d for trust domain %s", trustDomain)
+}
+
+// idTokenScope asks the server for the access token as an HTCondor
+// IDTOKEN.
+const idTokenScope = "htcondor:idtoken"
+
+// isAccessIDToken reports whether token is an IDTOKEN-form access token:
+// a JWT whose scope claim lists idTokenScope.
+func isAccessIDToken(token string) bool {
+	var claims struct {
+		Scope string `json:"scope"`
+		jwt.RegisteredClaims
+	}
+	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
+	if _, _, err := parser.ParseUnverified(token, &claims); err != nil {
+		return false
+	}
+	return slices.Contains(strings.Fields(claims.Scope), idTokenScope)
+}
+
+// validAccessIDTokenAt reports whether the token this command saved for
+// trustDomain is an IDTOKEN-form access token good for five more minutes.
+func validAccessIDTokenAt(trustDomain string) bool {
+	path, err := getAccessTokenPath(trustDomain)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // G304: our own file in the user's token directory
+	if err != nil {
+		return false
+	}
+	token := strings.TrimSpace(string(data))
+	if !isAccessIDToken(token) {
+		return false
+	}
+	var claims jwt.RegisteredClaims
+	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
+	if _, _, err := parser.ParseUnverified(token, &claims); err != nil || claims.ExpiresAt == nil {
+		return false
+	}
+	return claims.ExpiresAt.After(time.Now().Add(5 * time.Minute))
 }
 
 // isValidTokenForDomain checks if a token is valid JWT for the specific trust domain and won't expire for at least 5 minutes

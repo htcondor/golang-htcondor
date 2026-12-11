@@ -1605,13 +1605,14 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 			s.logger.Debug(logging.DestinationSecurity, "Using private session cache for user header mode", "security_tag", shortTag(sessionTag))
 		} else {
 			// Real bearer token provided even though user header is configured
-			// Use per-token cache
+			// Use per-token cache. Never consults the authorization server,
+			// so this server's own access tokens are refused here.
 			entry, exists := s.tokenCache.Get(token)
 			if exists {
 				sessionCache = entry.SessionCache
 				s.logger.Debug(logging.DestinationSecurity, "Using cached session cache for bearer token", "validated", entry.Validated)
 			} else {
-				entry, err := s.tokenCache.Add(token)
+				entry, err := s.cacheForwardedToken(token)
 				if err != nil {
 					return nil, fmt.Errorf("failed to cache token: %w", err)
 				}
@@ -1662,8 +1663,10 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 			s.logger.Debug(logging.DestinationSecurity, "Using cached session cache for token")
 		} else {
 			// First time seeing this token - attempt authentication
-			// Add to cache which will validate expiration and create session cache
-			entry, err := s.tokenCache.Add(token)
+			// Add to cache which will validate expiration and create session
+			// cache. One of this server's access tokens is refused, and
+			// goes to the authorization server below.
+			entry, err := s.cacheForwardedToken(token)
 			if err != nil {
 				// If failed to parse as JWT, check if it's an opaque token and we have OAuth2 provider
 				if s.oauth2Provider != nil {
