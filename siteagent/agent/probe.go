@@ -733,7 +733,11 @@ func (p *Prober) DetectBatch(ctx context.Context) *BatchDetection {
 	}
 	if p.BatchSystem != "" && p.BatchSystem != d.Detected {
 		d.Detected = p.BatchSystem
-		d.Note = strings.TrimPrefix(d.Note+"; ", "; ") + "the batch system was chosen with --batch-system"
+		why := "the batch system was chosen with --batch-system"
+		if p.BatchSystem == siteagent.BatchSystemLocal {
+			why = "jobs run on this host directly (--batch-system local)"
+		}
+		d.Note = strings.TrimPrefix(d.Note+"; ", "; ") + why
 	}
 	return d
 }

@@ -115,6 +115,12 @@ apcurl "$AP/api/v1/annexes/clusters"
   typical slot's when smaller: a shared pool rarely has a whole machine
   free. The pool sets no time limit, so `max_hours` is the annex's own,
   and there are no `accounts`.
+- On a host whose agent runs jobs directly (`agent.batch_system` is
+  `local`), there is one queue, `local`: the host, with its cores,
+  memory and GPUs, one glidein at a time, no `accounts`, and
+  `indefinite: true`.
+- A cluster whose agent found no batch system, and was not told to run
+  jobs on its host, is `ready: false`, and says so.
 
 ## Launch
 
@@ -142,6 +148,7 @@ apcurl -X POST -H "Content-Type: application/json" \
 | `require_target` | false | Run only jobs that name this annex (below). |
 | `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
 | `gpus` | none | GPUs each glidein asks for on its node, at most the queue's `max_gpus` ([GPUs](#gpus)). |
+| `indefinite` | false | Keep the glideins running until you remove them, or their token expires, on a queue with `indefinite: true`. Leave out `hours`; with no `idle_minutes` they stay up idle too. |
 | `tarball_url` | the current HTCondor release for the node's OS | The HTCondor tarball the glidein runs. |
 | `connector` | the TACC connector | Which Tapis connector, where there are several. |
 | `scratch` | found by Tapis | TACC only: your `$SCRATCH` directory, to make your Tapis system on the cluster with. Needed only when Tapis cannot find it. |
@@ -150,7 +157,9 @@ apcurl -X POST -H "Content-Type: application/json" \
 
 Each glidein is a grid job in your queue, with the glidein script and
 an HTCondor token for you, valid for its hours plus up to three days of
-waiting in the cluster's queue, in its sandbox. An `Idempotency-Key`
+waiting in the cluster's queue, in its sandbox. A glidein that runs
+until removed gets the longest token the access point allows (a week
+unless it says otherwise); when it expires, launch again. An `Idempotency-Key`
 header works as it does for `POST /api/v1/jobs`: the same key again
 answers 409 rather than launching a second annex.
 

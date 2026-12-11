@@ -30,6 +30,10 @@ import (
 const (
 	BatchSystemSlurm    = "slurm"
 	BatchSystemHTCondor = "htcondor"
+	// BatchSystemLocal is no batch system: the agent runs each job on
+	// its own host, as a process of its own. Only ever chosen, never
+	// found (--batch-system local).
+	BatchSystemLocal = "local"
 )
 
 // MaxSubmitLine bounds one extra submit line.

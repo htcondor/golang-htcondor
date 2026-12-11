@@ -32,6 +32,21 @@ point's address, under **Clusters**. The approval shows the login host,
 account and platform the agent reported, so you can tell it is yours.
 [Site agents](../operator/site-agent.md) has the details.
 
+On a machine with no batch system that is yours to use, the agent can
+run jobs on the machine itself. `enroll` asks, before it shows the code,
+when it finds none of `sbatch`, `condor_submit`, `qsub` or `bsub`;
+answer `y`. To choose without being asked:
+
+```
+curl -fsSL https://ap.example.edu/agent/install.sh | sh -s -- --batch-system local
+```
+
+Each job then runs on that machine as you, in the order submitted, when
+the machine has the cores, memory and GPUs it asks for. If the cluster
+does have a batch system that the agent did not find, answer no, make
+its commands available (`module load slurm`, or `--slurm-bin-dir`), and
+enroll again.
+
 The same agent serves several access points. Run another access point's
 install line on the login node, and the agent already running there
 serves that one too. On the login node:

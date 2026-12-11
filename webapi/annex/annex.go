@@ -232,6 +232,9 @@ type Queue struct {
 	// Arch is the HTCondor Arch of the queue's nodes, when they share
 	// one and it is known.
 	Arch string `json:"arch,omitempty"`
+	// Indefinite is a queue with no time limit, where a launch may keep
+	// its glideins running until they are removed (Launch.Indefinite).
+	Indefinite bool `json:"indefinite,omitempty"`
 }
 
 // NodeSize is one kind of node in a queue.
@@ -388,6 +391,11 @@ type Launch struct {
 	Hours       int
 	// IdleMinutes is how long a glidein stays up with no claim.
 	IdleMinutes int
+	// Indefinite glideins run until they are removed: no lifetime, no
+	// time limit in the batch system, and no idle limit when IdleMinutes
+	// is zero. Only an agent cluster that runs jobs on its own host
+	// (siteagent.BatchSystemLocal) has none to impose.
+	Indefinite bool
 	// Cores is what each glidein asks the batch system for.
 	Cores int
 	// GPUs is what each glidein asks the batch system for, on one node.
@@ -444,8 +452,11 @@ func (l *Launch) Validate() error {
 		{queuePattern.MatchString(l.Queue), "queue " + strconv.Quote(l.Queue)},
 		{projectPattern.MatchString(l.Project), "allocation " + strconv.Quote(l.Project)},
 		{l.Nodes >= 1 && l.Nodes <= MaxNodes, fmt.Sprintf("nodes %d", l.Nodes)},
-		{l.Hours >= 1 && l.Hours <= MaxHours, fmt.Sprintf("hours %d", l.Hours)},
-		{l.IdleMinutes >= 1 && l.IdleMinutes <= MaxIdleMinutes, fmt.Sprintf("idle minutes %d", l.IdleMinutes)},
+		{(l.Indefinite && l.Hours == 0) || (!l.Indefinite && l.Hours >= 1 && l.Hours <= MaxHours), fmt.Sprintf("hours %d", l.Hours)},
+		{(l.Indefinite && l.IdleMinutes == 0) || (l.IdleMinutes >= 1 && l.IdleMinutes <= MaxIdleMinutes),
+			fmt.Sprintf("idle minutes %d", l.IdleMinutes)},
+		{!l.Indefinite || (l.Kind == KindAgent && l.BatchSystem == siteagent.BatchSystemLocal),
+			"indefinite run on a batch system with time limits"},
 		{l.Cores >= 1 && l.Cores <= MaxCores, fmt.Sprintf("cores %d", l.Cores)},
 		{l.GPUs >= 0 && l.GPUs <= MaxGPUs, fmt.Sprintf("GPUs %d", l.GPUs)},
 		{l.MemoryMB >= 0 && l.GlideinMemoryMB >= 0 && l.GlideinCPUs >= 0, "memory or cores"},
@@ -521,7 +532,9 @@ func (l *Launch) Arguments() []string {
 		// pool names the glidein job it came from (NodeRequestID).
 		"--request-id", arg(l.RequestID + ".$(Process)"),
 		"--idle", strconv.Itoa(l.IdleMinutes * 60),
-		"--lifetime", strconv.Itoa(l.Hours * 3600),
+	}
+	if !l.Indefinite {
+		args = append(args, "--lifetime", strconv.Itoa(l.Hours*3600))
 	}
 	if ccb != "" {
 		args = append(args, "--ccb", arg(ccb))
@@ -579,8 +592,10 @@ func (l *Launch) SubmitFile() (string, error) {
 		"log = glidein.log",
 		"batch_name = "+l.AnnexName,
 		"batch_queue = "+l.Queue,
-		"batch_runtime = "+strconv.Itoa(l.Hours*3600),
 	)
+	if !l.Indefinite {
+		lines = append(lines, "batch_runtime = "+strconv.Itoa(l.Hours*3600))
+	}
 	if l.Project != "" {
 		lines = append(lines, "batch_project = "+l.Project)
 	}

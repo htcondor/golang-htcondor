@@ -49,6 +49,9 @@ type Config struct {
 	HTTPClient *http.Client
 	// Prober runs the probes.
 	Prober *Prober
+	// Ask asks the person enrolling a yes-or-no question; nil where
+	// there is no one to ask.
+	Ask func(question string) (bool, error)
 	// Limiter holds the agent's limits on the site. One is made when
 	// nil.
 	Limiter *Limiter
@@ -102,6 +105,8 @@ type Config struct {
 	probes  *probeShare
 	cache   *Cache
 	squeue  *queueShare
+	// local is the local batch system, one per process.
+	local *localHost
 	// drain, closed, has the runner stop claiming, finish the job
 	// tasks under way (up to drainWait) and return: the process is
 	// about to restart.

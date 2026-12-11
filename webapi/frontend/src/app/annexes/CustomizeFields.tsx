@@ -74,7 +74,7 @@ export function CustomizeFields({
           {err('batchArgs')}
         </label>
       )}
-      {kind !== 'tapis' && batchSystem !== 'htcondor' && (
+      {kind !== 'tapis' && batchSystem !== 'htcondor' && batchSystem !== 'local' && (
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Extra sbatch options</span>
           <input

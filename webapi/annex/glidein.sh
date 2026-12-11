@@ -45,7 +45,7 @@ Usage: glidein.sh --schedd NAME --pool HOST[:PORT] --owner USER [options]
   --request-id ID      hpc_annex_request_id of the slots (default: the Slurm job id)
   --require-target     run only jobs whose TargetAnnexName is this annex's
                        (default: also jobs that name no annex)
-  --idle SECONDS       shut down after this long with no claim (default 300)
+  --idle SECONDS       shut down after this long with no claim (default 300; 0 never)
   --lifetime SECONDS   run at most this long, when the batch job's end is unknown
   --cpus N             cores to offer (default: all of the node's)
   --memory MB          memory to offer (default: the node's, less 10%)

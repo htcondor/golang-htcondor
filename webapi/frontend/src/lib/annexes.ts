@@ -111,10 +111,11 @@ export function clusterState(c: AnnexCluster): ClusterState {
     return { kind: 'tacc-not-connected', connectURL: c.tapis.connect_url };
   }
   if (c.kind === 'agent' && c.agent) {
-    const { online, last_seen: lastSeen, host, batch_system: batch } = c.agent;
+    const { online, last_seen: lastSeen, host, batch_system: batch, probed_at: probedAt } = c.agent;
     // A cluster that is neither Slurm nor HTCondor has no partitions to
-    // wait for: the server's reason says so.
-    if (!c.ready && c.queues.length === 0 && (!batch || batch === 'slurm' || batch === 'htcondor')) {
+    // wait for, nor one probed and found to have no batch system: the
+    // server's reason says so.
+    if (!c.ready && c.queues.length === 0 && ((!batch && !probedAt) || batch === 'slurm' || batch === 'htcondor')) {
       return { kind: 'no-partitions', online, lastSeen, host };
     }
     if (c.ready && !online) return { kind: 'agent-away', lastSeen, host };
@@ -133,6 +134,8 @@ export function batchSystemName(batch?: string): string | undefined {
       return 'Slurm';
     case 'htcondor':
       return 'HTCondor';
+    case 'local':
+      return 'Jobs run on the host';
   }
   return batch;
 }
@@ -217,12 +220,15 @@ export interface LaunchForm {
   // release's.
   tarballURL: string;
   requireTarget: boolean;
+  // Run until removed, where the queue allows it: no hours, and no idle
+  // limit unless one is typed.
+  untilRemoved: boolean;
   // TACC only: the $SCRATCH directory and the Tapis system to copy.
   scratch: string;
   tapisSystem: string;
 }
 
-export type LaunchField = Exclude<keyof LaunchForm, 'requireTarget'>;
+export type LaunchField = Exclude<keyof LaunchForm, 'requireTarget' | 'untilRemoved'>;
 export type FieldErrors = Partial<Record<LaunchField, string>>;
 
 // defaultQueue is the queue a launch gets when it names none.
@@ -279,6 +285,7 @@ export function formFor(c: AnnexCluster, limits?: AnnexLimits): LaunchForm {
     annexName: c.default_annex_name,
     tarballURL: '',
     requireTarget: false,
+    untilRemoved: false,
     scratch: '',
     tapisSystem: '',
   };
@@ -297,6 +304,7 @@ export function withQueue(form: LaunchForm, c: AnnexCluster, name: string, limit
     hours: Number.isInteger(hours) && hours > max ? String(max) : form.hours,
     cores: '',
     gpus: '',
+    untilRemoved: form.untilRemoved && !!q.indefinite,
   };
 }
 
@@ -313,6 +321,17 @@ function rangeError(what: string, n: number | undefined, max: number, where?: st
     return `${what}${where ? ` on ${where}` : ''}: a whole number from 1 to ${max}.`;
   }
   return undefined;
+}
+
+// withUntilRemoved turns running until removed on or off. On, an idle
+// limit left at the default goes, so the glideins stay up idle too; off,
+// a blank one comes back as the default.
+export function withUntilRemoved(form: LaunchForm, on: boolean): LaunchForm {
+  const idle = form.idleMinutes.trim();
+  if (on) {
+    return { ...form, untilRemoved: true, idleMinutes: idle === String(DEFAULT_IDLE_MINUTES) ? '' : form.idleMinutes };
+  }
+  return { ...form, untilRemoved: false, idleMinutes: idle === '' || idle === '0' ? String(DEFAULT_IDLE_MINUTES) : form.idleMinutes };
 }
 
 // validateLaunch checks the form against the cluster's queue and the
@@ -345,8 +364,10 @@ export function validateLaunch(
   const nodesErr = rangeError('Glideins', nodes, nodeLimit(q, limits), q.name);
   if (nodesErr) errors.nodes = nodesErr;
 
+  const untilRemoved = form.untilRemoved && !!q.indefinite;
   const hours = wholeNumber(form.hours) ?? Math.min(DEFAULT_HOURS, hourLimit(q, limits));
-  const hoursErr = q.max_hours >= 1 ? rangeError('Hours', hours, hourLimit(q, limits), q.name) : undefined;
+  const hoursErr =
+    q.max_hours >= 1 && !untilRemoved ? rangeError('Hours', hours, hourLimit(q, limits), q.name) : undefined;
   if (hoursErr) errors.hours = hoursErr;
 
   const cores = wholeNumber(form.cores);
@@ -375,8 +396,10 @@ export function validateLaunch(
     }
   }
 
-  const idle = wholeNumber(form.idleMinutes) ?? DEFAULT_IDLE_MINUTES;
-  const idleErr = rangeError('Idle minutes', idle, limits?.max_idle_minutes || 1440);
+  // Until removed, a blank idle limit (or 0) is none.
+  const idle = wholeNumber(form.idleMinutes) ?? (untilRemoved ? 0 : DEFAULT_IDLE_MINUTES);
+  const idleErr =
+    untilRemoved && idle === 0 ? undefined : rangeError('Idle minutes', idle, limits?.max_idle_minutes || 1440);
   if (idleErr) errors.idleMinutes = idleErr;
 
   const annexName = form.annexName.trim() || c.default_annex_name;
@@ -416,14 +439,10 @@ export function validateLaunch(
   }
 
   if (Object.keys(errors).length > 0) return { errors };
-  const request: AnnexLaunchRequest = {
-    cluster: c.id,
-    queue: q.name,
-    nodes,
-    hours,
-    idle_minutes: idle,
-    annex_name: annexName,
-  };
+  const request: AnnexLaunchRequest = untilRemoved
+    ? { cluster: c.id, queue: q.name, nodes, indefinite: true, annex_name: annexName }
+    : { cluster: c.id, queue: q.name, nodes, hours, idle_minutes: idle, annex_name: annexName };
+  if (untilRemoved && idle > 0) request.idle_minutes = idle;
   if (c.tapis?.connector) request.connector = c.tapis.connector;
   if (cores !== undefined) request.cores = cores;
   if (gpus) request.gpus = gpus;

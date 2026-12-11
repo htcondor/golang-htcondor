@@ -77,6 +77,8 @@ type submission struct {
 	// submit that may or may not have gone through (HTCondor).
 	key, token string
 	generation int
+	// local is the job, for the local batch system.
+	local *localJob
 }
 
 // slurmBackend is Slurm.
@@ -133,10 +135,16 @@ func (b slurmBackend) classifyEnd(f EndFacts) (string, siteagent.StatusAd) {
 func (b slurmBackend) takeEnded(string) (Accounting, bool) { return Accounting{}, false }
 
 // useBatchSystem makes the job manager submit to the batch system the
-// agent found (Platform.BatchSystem): HTCondor, or Slurm for any other.
+// agent found (Platform.BatchSystem): HTCondor, the agent itself on a
+// host with none (local), or Slurm for any other.
 func (m *jobManager) useBatchSystem(name string) {
-	if name == siteagent.BatchSystemHTCondor {
+	switch {
+	case name == siteagent.BatchSystemHTCondor:
 		m.batch = &HTCondor{Limiter: m.limiter, log: m.log}
+		return
+	case name == siteagent.BatchSystemLocal && m.local != nil:
+		m.local.run()
+		m.batch = localBackend{h: m.local}
 		return
 	}
 	m.batch = slurmBackend{s: m.slurm, memoryUnrecorded: m.memoryUnrecorded}

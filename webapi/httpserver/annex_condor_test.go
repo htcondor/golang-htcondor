@@ -119,7 +119,7 @@ func TestAnnexClusterOnAnHTCondorPoolNotReady(t *testing.T) {
 	if _, err := f.s.db.ExecContext(t.Context(), `UPDATE site_clusters SET batch_system = 'pbs' WHERE name = 'empty'`); err != nil {
 		t.Fatal(err)
 	}
-	if c := condorClusterOf(t, f, "agent:empty"); c.Ready || c.NotReady != "Annexes need Slurm or HTCondor, and cluster empty runs pbs." {
+	if c := condorClusterOf(t, f, "agent:empty"); c.Ready || c.NotReady != "Annexes need Slurm or HTCondor, or a host that runs jobs directly, and cluster empty runs pbs." {
 		t.Errorf("pbs: %+v", c)
 	}
 }

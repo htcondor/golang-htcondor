@@ -221,6 +221,10 @@ type AnnexLaunchRequest struct {
 	// GPUs come with it, and more than it has is refused.
 	GPUs       int    `json:"gpus,omitempty"`
 	TarballURL string `json:"tarball_url,omitempty"`
+	// Indefinite keeps the glideins running until they are removed: no
+	// hours, and no idle limit unless idle_minutes sets one. Only a
+	// queue marked indefinite (a host that runs jobs directly) has it.
+	Indefinite bool `json:"indefinite,omitempty"`
 	// Scratch and TapisSystem are for TACC's clusters only: the $SCRATCH
 	// directory to make the caller's Tapis system with, when Tapis cannot
 	// find it, and the public Tapis system to copy in place of the
@@ -242,7 +246,9 @@ type AnnexLaunchResponse struct {
 	Queue     string   `json:"queue"`
 	Nodes     int      `json:"nodes"`
 	Hours     int      `json:"hours"`
-	Cores     int      `json:"cores"`
+	// Indefinite glideins run until they are removed; Hours is zero.
+	Indefinite bool `json:"indefinite,omitempty"`
+	Cores      int  `json:"cores"`
 	// GPUs is what each glidein has on its node.
 	GPUs int `json:"gpus,omitempty"`
 	// TokenExpiresAt is when the glideins' IDTOKENs expire; TokenScopes
@@ -558,18 +564,37 @@ func agentTarget(row *siteClusterRow, owner string, now time.Time) *annexTarget 
 	v.Arch = annex.HTCondorArch(arch)
 
 	condor := row.BatchSystem == siteagent.BatchSystemHTCondor
+	local := row.BatchSystem == siteagent.BatchSystemLocal
+	host := row.AgentHost
+	if host == "" && haveReport {
+		host = report.Platform.Host
+	}
 	condorNotReady := ""
+	if haveReport && local {
+		applyLocalProbes(t, &v, report, host)
+	}
 	if haveReport && condor {
 		// A login node with Slurm too reports its partitions and accounts;
 		// jobs go to the HTCondor pool, so they are not offered.
 		condorNotReady = applyCondorProbe(t, &v, report)
 	}
-	if haveReport && !condor {
+	if haveReport && !condor && !local {
 		applySlurmProbes(t, &v, report)
 	}
+	if host == "" {
+		host = "its host"
+	}
 	switch {
-	case row.BatchSystem != "" && row.BatchSystem != siteagent.BatchSystemSlurm && row.BatchSystem != siteagent.BatchSystemHTCondor:
-		v.NotReady = fmt.Sprintf("Annexes need Slurm or HTCondor, and cluster %s runs %s.", row.Name, row.BatchSystem)
+	case row.BatchSystem != "" && row.BatchSystem != siteagent.BatchSystemSlurm && row.BatchSystem != siteagent.BatchSystemHTCondor && !local:
+		v.NotReady = fmt.Sprintf("Annexes need Slurm or HTCondor, or a host that runs jobs directly, and cluster %s runs %s.",
+			row.Name, row.BatchSystem)
+	case haveReport && row.BatchSystem == "" && report.Platform.BatchSystem == "":
+		v.NotReady = fmt.Sprintf("The agent of cluster %s found no batch system on %s. If the cluster has one, make its "+
+			"commands available to the agent and enroll it again; if %s is yours to run jobs on directly, enroll the "+
+			"agent again with --batch-system local.", row.Name, host, host)
+	case len(v.Queues) == 0 && local:
+		v.NotReady = fmt.Sprintf("The agent has not reported the cores of %s; probe it "+
+			"(POST /api/v1/clusters/%s/probe) once its agent is running.", host, row.Name)
 	case condorNotReady != "":
 		v.NotReady = fmt.Sprintf("The agent on cluster %s cannot use its HTCondor: %s", row.Name, condorNotReady)
 	case len(v.Queues) == 0 && row.BatchSystem == siteagent.BatchSystemHTCondor:
@@ -908,11 +933,8 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	if l.Nodes == 0 {
 		l.Nodes = annex.DefaultNodes
 	}
-	if l.Hours == 0 {
-		l.Hours = min(annex.DefaultHours, q.MaxHours)
-	}
-	if l.IdleMinutes == 0 {
-		l.IdleMinutes = annex.DefaultIdleMinutes
+	if refusal := launchDuration(l, q, req); refusal != nil {
+		return nil, refusal
 	}
 	if l.AnnexName == "" {
 		l.AnnexName = v.DefaultAnnexName
@@ -975,12 +997,42 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 	return l, nil
 }
 
+// launchDuration sets how long the launch's glideins run: hours, or
+// until removed where the queue allows it, idle too unless the request
+// sets an idle limit.
+func launchDuration(l *annex.Launch, q *annex.Queue, req AnnexLaunchRequest) *annexError {
+	switch {
+	case req.Indefinite && !q.Indefinite:
+		return annexRefusal(http.StatusBadRequest, "Glideins on %s cannot run until removed: its batch system "+
+			"limits their time. Give hours instead.", q.Name)
+	case req.Indefinite && req.Hours != 0:
+		return annexRefusal(http.StatusBadRequest, "A launch that runs until removed takes no hours")
+	case req.Indefinite:
+		l.Indefinite = true
+		return nil
+	}
+	if l.Hours == 0 {
+		l.Hours = min(annex.DefaultHours, q.MaxHours)
+	}
+	if l.IdleMinutes == 0 {
+		l.IdleMinutes = annex.DefaultIdleMinutes
+	}
+	return nil
+}
+
 // launchAllocation sets the launch's batch system and allocation: the
 // agent's default when it names none, one the batch system lists for the
 // caller, and none on an HTCondor pool.
 func launchAllocation(v AnnexCluster, l *annex.Launch) *annexError {
 	if v.Agent != nil {
 		l.BatchSystem = v.Agent.BatchSystem
+	}
+	if l.BatchSystem == siteagent.BatchSystemLocal {
+		if l.Project != "" {
+			return annexRefusal(http.StatusBadRequest, "%s runs jobs on its own host, which has no allocations: "+
+				"leave out the allocation", v.Title)
+		}
+		return nil
 	}
 	if l.BatchSystem == siteagent.BatchSystemHTCondor {
 		if l.Project != "" {
@@ -1084,9 +1136,9 @@ func checkLaunchLimits(l *annex.Launch, q *annex.Queue) *annexError {
 	switch {
 	case l.Nodes < 1 || l.Nodes > q.MaxNodes:
 		return annexRefusal(http.StatusBadRequest, "Glideins on %s must be a whole number from 1 to %d", q.Name, q.MaxNodes)
-	case l.Hours < 1 || l.Hours > q.MaxHours:
+	case !l.Indefinite && (l.Hours < 1 || l.Hours > q.MaxHours):
 		return annexRefusal(http.StatusBadRequest, "Hours on %s must be a whole number from 1 to %d", q.Name, q.MaxHours)
-	case l.IdleMinutes < 1 || l.IdleMinutes > annex.MaxIdleMinutes:
+	case (l.IdleMinutes < 1 && !l.Indefinite) || l.IdleMinutes < 0 || l.IdleMinutes > annex.MaxIdleMinutes:
 		return annexRefusal(http.StatusBadRequest, "Idle minutes must be a whole number from 1 to %d", annex.MaxIdleMinutes)
 	case !annex.ValidAnnexName(l.AnnexName):
 		return annexRefusal(http.StatusBadRequest,
@@ -1120,13 +1172,17 @@ func (h *Handler) annexLifetimeRefusal(hours int) *annexError {
 }
 
 // annexTokenPlan is the glideins' IDTOKEN, refused as the job IDTOKEN
-// feature refuses it, with the setting that refused it named.
-func (h *Handler) annexTokenPlan(c *annexCaller, r *http.Request, hours int) (*jobIDTokenPlan, *annexError) {
+// feature refuses it, with the setting that refused it named. A glidein
+// that runs until removed gets the longest the limit allows.
+func (h *Handler) annexTokenPlan(c *annexCaller, r *http.Request, hours int, indefinite bool) (*jobIDTokenPlan, *annexError) {
 	maxLifetime := int64(h.jobIDTokenMaxLifetimeOrDefault() / time.Second)
 	if maxLifetime < int64(hours*3600+3600) {
 		return nil, h.annexLifetimeRefusal(hours)
 	}
 	lifetime := min(int64(hours*3600+annex.QueueWaitSeconds), maxLifetime)
+	if indefinite {
+		lifetime = maxLifetime
+	}
 	refusal := h.jobIDTokenPolicy(c.ctx, r)
 	var plan *jobIDTokenPlan
 	if refusal == nil {
@@ -1222,7 +1278,7 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 	}
 	// The queues' hours are capped by the token lifetime limit; a launch
 	// over that cap is refused naming the setting, not the queue.
-	if hours := max(req.Hours, 1); hours > h.annexMaxHours() {
+	if hours := max(req.Hours, 1); hours > h.annexMaxHours() && !req.Indefinite {
 		refusal := h.annexLifetimeRefusal(hours)
 		h.writeError(w, refusal.status, refusal.msg)
 		return
@@ -1247,7 +1303,7 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		return
 	}
 	launch.Customize = custom
-	plan, refusal := h.annexTokenPlan(c, r, launch.Hours)
+	plan, refusal := h.annexTokenPlan(c, r, launch.Hours, launch.Indefinite)
 	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)
 		return
@@ -1318,7 +1374,8 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		"job_cluster", clusterID, "customized", !launch.Customize.Empty())
 	resp := AnnexLaunchResponse{
 		ClusterID: clusterID, JobIDs: jobIDs, Cluster: launch.ClusterID, AnnexName: launch.AnnexName,
-		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Cores: launch.Cores, GPUs: launchGPUs(target, launch),
+		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Indefinite: launch.Indefinite, Cores: launch.Cores,
+		GPUs:           launchGPUs(target, launch),
 		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes,
 	}
 	if !launch.Customize.Empty() {

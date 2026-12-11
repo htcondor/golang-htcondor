@@ -155,6 +155,10 @@
                 }
               }
             }
+          },
+          "indefinite": {
+            "type": "boolean",
+            "description": "No time limit: a launch may keep its glideins running until they are removed (a host whose agent runs jobs directly)"
           }
         }
       },
@@ -405,6 +409,10 @@
           "customize": {
             "$ref": "#/components/schemas/AnnexCustomize",
             "description": "The annex's customization: checked, saved for the annex in place of what was, and used. Without it the launch uses what is saved for the annex"
+          },
+          "indefinite": {
+            "type": "boolean",
+            "description": "Keep the glideins running until they are removed, on a queue marked indefinite: no hours, and no idle limit unless idle_minutes sets one"
           }
         }
       },
@@ -461,6 +469,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "indefinite": {
+            "type": "boolean",
+            "description": "The glideins run until removed; hours is 0"
           }
         }
       },

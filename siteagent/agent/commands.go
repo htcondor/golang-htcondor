@@ -69,7 +69,7 @@ func pause(ctx context.Context, d time.Duration) error {
 // serves the new server without a restart; one that cannot (an older
 // build, or one run with --server for another server) is restarted to
 // serve them all; with none running, one is started.
-func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out io.Writer) error {
+func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, batchSystem string, out io.Writer) error {
 	// Before the save makes this server the current one.
 	legacyJobsServer(cfg.StateDir, cfg.Store, "")
 	srv := cfg.Server
@@ -84,6 +84,20 @@ func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out
 	if err != nil {
 		return err
 	}
+	// The batch system named on the command line, or chosen when none
+	// was found, is kept for the agents started from now on. An agent
+	// already running sends its jobs where it did, so it is restarted.
+	choiceChanged := false
+	if res.BatchSystem != "" {
+		batchSystem = res.BatchSystem
+	}
+	if batchSystem != "" {
+		before := loadBatchChoice(cfg.StateDir)
+		if err := saveBatchChoice(cfg.StateDir, batchSystem); err != nil {
+			return fmt.Errorf("enrolled, but keeping the batch system %s failed: %w", batchSystem, err)
+		}
+		choiceChanged = before != loadBatchChoice(cfg.StateDir)
+	}
 	// States the agent reported before the save are from before these
 	// credentials.
 	enrolled := res.Saved
@@ -95,21 +109,31 @@ func enrollCommand(ctx context.Context, d *Daemon, cfg Config, noStart bool, out
 		st = runningStatus(ctx, d, pid)
 	}
 	switch {
-	case running && st != nil && (st.Only == "" || st.Only == srv):
+	case running && st != nil && (st.Only == "" || st.Only == srv) && !choiceChanged:
 		_, _ = fmt.Fprintf(out, "\nEnrolled with %s. The agent running on this host (pid %d) serves it too.\n", srv, pid)
 		return waitServing(ctx, d, cfg.Store, srv, enrolled, out)
 	case running:
 		what := "is an older version, which serves one server"
-		if st != nil {
+		switch {
+		case choiceChanged:
+			what = "sends jobs to the batch system it started with"
+		case st != nil:
 			what = "serves only " + st.Only
+		}
+		why := "to serve every enrolled server"
+		if choiceChanged {
+			why = "to look for the batch system again"
+			if c := loadBatchChoice(cfg.StateDir); c != "" {
+				why = "to send jobs to " + c
+			}
 		}
 		if noStart {
 			_, _ = fmt.Fprintf(out, "\nEnrolled with %s. The agent running on this host (pid %d) %s; "+
-				"to serve every enrolled server, restart it:\n\n    %s stop && %s start\n", srv, pid, what, commandName, commandName)
+				"%s, restart it:\n\n    %s stop && %s start\n", srv, pid, what, why, commandName, commandName)
 			return nil
 		}
 		_, _ = fmt.Fprintf(out, "\nEnrolled with %s. The agent running on this host (pid %d) %s; "+
-			"restarting it to serve every enrolled server.\n", srv, pid, what)
+			"restarting it %s.\n", srv, pid, what, why)
 		if err := d.Stop(out); err != nil {
 			return err
 		}

@@ -21,6 +21,7 @@ import {
   unavailableText,
   validateLaunch,
   withQueue,
+  withUntilRemoved,
 } from './annexes';
 import { annexClustersFixture, annexGlideinsFixture } from './annexes.fixture';
 
@@ -171,6 +172,59 @@ describe('the launch form checks the queue limits before sending', () => {
     expect(validateLaunch({ ...form, tapisSystem: 'a b' }, vista, limits).errors.tapisSystem).toBeDefined();
     const agent = validateLaunch({ ...formFor(anvil, limits), scratch: '/scratch/x' }, anvil, limits).request;
     expect(agent?.scratch).toBeUndefined();
+  });
+});
+
+describe('a host that runs jobs directly', () => {
+  const host: AnnexCluster = {
+    ...anvil,
+    id: 'agent:bench',
+    name: 'bench',
+    title: 'bench',
+    accounts: [],
+    default_account: undefined,
+    default_queue: 'local',
+    default_annex_name: 'bench-alice',
+    agent: { ...anvil.agent!, batch_system: 'local' },
+    queues: [{ name: 'local', max_hours: 167, max_nodes: 1, cores: 32, max_cores: 32, indefinite: true, default: true }],
+  };
+
+  it('can keep its glideins running, idle too, until they are removed', () => {
+    const form = withUntilRemoved(formFor(host, limits), true);
+    expect(form.idleMinutes).toBe('');
+    const { errors, request } = validateLaunch(form, host, limits);
+    expect(errors).toEqual({});
+    expect(request).toEqual({ cluster: 'agent:bench', queue: 'local', nodes: 1, indefinite: true, annex_name: 'bench-alice' });
+  });
+
+  it('keeps an idle limit when one is typed, and ignores the hours', () => {
+    const form = { ...withUntilRemoved(formFor(host, limits), true), idleMinutes: '30', hours: '9999' };
+    const { errors, request } = validateLaunch(form, host, limits);
+    expect(errors).toEqual({});
+    expect(request).toMatchObject({ indefinite: true, idle_minutes: 30 });
+    expect(request?.hours).toBeUndefined();
+  });
+
+  it('turns back into a timed launch with the default idle limit', () => {
+    const form = withUntilRemoved(withUntilRemoved(formFor(host, limits), true), false);
+    expect(form.idleMinutes).toBe('10');
+    expect(validateLaunch(form, host, limits).request).toMatchObject({ hours: 4, idle_minutes: 10 });
+  });
+
+  it('is not offered on a queue with a time limit', () => {
+    const form = { ...formFor(anvil, limits), untilRemoved: true };
+    const { request } = validateLaunch(form, anvil, limits);
+    expect(request?.indefinite).toBeUndefined();
+    expect(request?.hours).toBe(4);
+    expect(withQueue({ ...formFor(host, limits), untilRemoved: true }, anvil, 'shared', limits).untilRemoved).toBe(false);
+  });
+
+  it("is named, and one found with no batch system waits on the server's reason", () => {
+    expect(batchSystemName('local')).toBe('Jobs run on the host');
+    const reason = 'The agent of cluster box found no batch system on box.example.edu.';
+    const none = { ...host, ready: false, not_ready: reason, queues: [], agent: { ...host.agent!, batch_system: undefined, probed_at: '2026-12-10T00:00:00Z' } };
+    expect(clusterState(none)).toEqual({ kind: 'not-ready', reason });
+    expect(clusterState({ ...none, agent: { ...none.agent, probed_at: undefined } }).kind).toBe('no-partitions');
   });
 });
 

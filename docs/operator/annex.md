@@ -85,6 +85,16 @@ for 8 cores by default, the slot's share of memory, the GPUs asked, and
 the launch's hours as `allowed_execute_duration`; no allocation. The
 customization's batch options are extra submit lines for that job.
 
+A cluster whose agent runs jobs on its own host (`--batch-system
+local`) offers one queue, `local`, from the agent's `cpu`, `memory` and
+`gpu.nvidia` probes: the host, one glidein per launch. Nothing there
+limits a glidein's time, so a launch may run until removed
+(`indefinite`): the glidein gets no `--lifetime`, no `batch_runtime`,
+and `--idle 0` unless the launch sets an idle limit. It has no
+allocation and no batch options. Its IDTOKEN lasts
+`HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` and is not renewed: once it expires,
+the glidein's slots no longer reach the access point.
+
 ## TACC's clusters
 
 Needs `tapis_gahp` on the access point (`TAPIS_GAHP`), the credd, and a
@@ -135,7 +145,7 @@ transfer_input_files  = idtoken
 transfer_output_files = glidein-logs.tar.gz
 batch_queue           = shared
 batch_project         = abc123
-batch_runtime         = 21600
+batch_runtime         = 21600                 # absent when run until removed
 +remote_RequestCpus   = 128
 +remote_RequestMemory = 256000
 +remote_RequestGPUs   = 2                     # when the launch asks for GPUs

@@ -3818,6 +3818,9 @@ export interface AnnexQueue {
   // HTCondor's Arch of the queue's nodes, when they share one.
   arch?: string;
   nodes?: AnnexNodeKind[];
+  // No time limit: a launch may keep its glideins running until they
+  // are removed (a host whose agent runs jobs directly).
+  indefinite?: boolean;
 }
 
 export interface AnnexCluster {
@@ -3965,6 +3968,8 @@ export interface AnnexLaunchRequest {
   tapis_system?: string;
   gpus?: number;
   tarball_url?: string;
+  // Run until removed, on a queue marked indefinite; no hours.
+  indefinite?: boolean;
   // Saved for the annex and used; without it, the saved one is used.
   customize?: AnnexCustomize;
 }
@@ -3977,6 +3982,8 @@ export interface AnnexLaunchResponse {
   queue: string;
   nodes: number;
   hours: number;
+  // The glideins run until removed; hours is 0.
+  indefinite?: boolean;
   cores: number;
   gpus?: number;
   token_expires_at?: string;

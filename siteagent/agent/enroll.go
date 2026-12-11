@@ -34,6 +34,9 @@ type EnrollResult struct {
 	SessionID string
 	// Saved is when the credentials were saved.
 	Saved time.Time
+	// BatchSystem is the batch system the person chose when none was
+	// found, to be kept; "" when they chose none, or were not asked.
+	BatchSystem string
 }
 
 // Enroll signs the agent in: it runs the probes, starts the server's
@@ -50,6 +53,31 @@ func Enroll(ctx context.Context, cfg Config) (*EnrollResult, error) {
 	report := cfg.Prober.Run(ctx, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// The one time the person is sure to be here: before the code, and
+	// before the agent goes into the background.
+	chosen := ""
+	if report.Platform.BatchSystem == "" && cfg.Prober.BatchSystem == "" {
+		if cfg.Ask == nil {
+			_, _ = fmt.Fprint(cfg.Out, noBatchSystemNote)
+		} else {
+			_, _ = fmt.Fprint(cfg.Out, noBatchSystemText)
+			yes, err := cfg.Ask("Run jobs directly on this host? [y/N] ")
+			if err != nil {
+				return nil, fmt.Errorf("reading the answer: %w", err)
+			}
+			if yes {
+				chosen = siteagent.BatchSystemLocal
+				cfg.Prober.BatchSystem = chosen
+				report = cfg.Prober.Run(ctx, nil)
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				_, _ = fmt.Fprintln(cfg.Out, "\nJobs will run on this host directly.")
+			} else {
+				_, _ = fmt.Fprintln(cfg.Out, "\nEnrolling without a batch system; the agent cannot run jobs here until it has one.")
+			}
+		}
 	}
 	er := siteagent.EnrollmentReport{
 		Platform:         report.Platform,
@@ -78,7 +106,7 @@ func Enroll(ctx context.Context, cfg Config) (*EnrollResult, error) {
 	if tok.RefreshToken == "" {
 		return nil, errors.New("the server signed the agent in but gave it no refresh token, so it could not stay signed in; ask the server's administrator")
 	}
-	res := &EnrollResult{SessionID: NewSessionID()}
+	res := &EnrollResult{SessionID: NewSessionID(), BatchSystem: chosen}
 	if err := cfg.Store.Save(cfg.Server, CredEntry{RefreshToken: tok.RefreshToken}); err != nil {
 		return nil, fmt.Errorf("the sign-in was approved, but saving it failed: %w", err)
 	}

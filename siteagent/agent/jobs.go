@@ -136,6 +136,10 @@ type jobManager struct {
 	// nodes recorded with 1 MB of memory.
 	memoryUnrecorded func(queue string) bool
 
+	// local is the local batch system, shared by the process's runners;
+	// nil where none was made.
+	local *localHost
+
 	// noAccounting is set once sacct says the site keeps no
 	// accounting, so it is not asked again.
 	noAccounting atomic.Bool
