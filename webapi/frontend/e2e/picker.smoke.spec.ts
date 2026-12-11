@@ -251,6 +251,38 @@ test.describe('without an authorization', () => {
       'no longer valid',
     );
   });
+
+  // Both spreadsheet choosers -- the job table and the results -- used
+  // to drop this answer, so the button did nothing at all.
+  test('a spreadsheet for results offers to authorize', async ({ page }) => {
+    await installPickerFixtures(page, { notConnected: true, needsConsent: true });
+    await openSubmit(page);
+
+    await page.getByRole('button', { name: /Collect these jobs.* results in a spreadsheet/ }).click();
+    await page.getByRole('button', { name: 'Choose a spreadsheet' }).click();
+
+    const notice = page.getByTestId('sheet-needs-connect');
+    await expect(notice).toContainText('Google Drive authorization is no longer valid');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute(
+      'href',
+      '/api/v1/connect/builtin:gdrive',
+    );
+  });
+
+  test('a spreadsheet for the job table offers to authorize', async ({ page }) => {
+    await installPickerFixtures(page, { notConnected: true });
+    await openSubmit(page);
+
+    await page.getByRole('button', { name: 'From a spreadsheet' }).click();
+    await page.getByRole('button', { name: 'Choose a spreadsheet' }).click();
+
+    const notice = page.getByTestId('sheet-needs-connect');
+    await expect(notice).toContainText('no Google Drive authorization from you yet');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute(
+      'href',
+      '/api/v1/connect/builtin:gdrive',
+    );
+  });
 });
 
 test.describe('when something is wrong', () => {
