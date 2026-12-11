@@ -73,7 +73,16 @@ import {
   type SheetSelection,
 } from '@/lib/sheets';
 import {
+  applyOutputPrefix,
+  prefixPathProblem,
+  outputConflict,
+  outputDestinationShown,
+  templateOutputDestination,
+  type OutputPrefix,
+} from '@/lib/outputPrefix';
+import {
   chooseFiles,
+  choosePrefix,
   connectAccountLabel,
   fetchPickers,
   fileReference,
@@ -442,6 +451,10 @@ export default function SubmitPage() {
   // the ordinary case, and the submit request simply omits it.
   const [outputSheet, setOutputSheet] = useState<OutputSheet | null>(null);
 
+  // outputPrefix is where the jobs' output files go, if not back here.
+  // The execute node writes them there (output_destination).
+  const [outputPrefix, setOutputPrefix] = useState<OutputPrefix | null>(null);
+
   // sheetTable is the queue that spreadsheet would make. Separating
   // the header from the body is the only interpretation step, and it
   // can fail the same ways the table ever could, so the error travels
@@ -668,6 +681,13 @@ export default function SubmitPage() {
       // is not something to edit by hand and a user who cleared it from
       // the textarea would have the list below contradict the body.
       effectiveContents = applyConnectorInputs(effectiveContents, connectorInputs);
+
+      // A chosen output prefix becomes output_destination, replacing the
+      // template's own. Not with a results spreadsheet: that reads a file
+      // the job returns here, and with a destination it goes there.
+      const conflict = outputConflict(outputPrefix, outputSheet !== null);
+      if (conflict) throw new Error(conflict);
+      effectiveContents = applyOutputPrefix(effectiveContents, outputPrefix);
 
       // The auto-wiring of executable= / transfer_executable= and of
       // transfer_input_files for upload mode now happens *live* on
@@ -971,6 +991,7 @@ export default function SubmitPage() {
     uploadNames: uploadFiles.map((f) => f.name),
     pickedNames,
     sharedPickedNames: connectorInputs.map((c) => c.name),
+    outputPrefix: outputPrefix ? outputDestinationShown(outputPrefix) : undefined,
   });
   // Refused rather than obeyed: either tool switches the table away
   // from the picked files, and the jobs would then name files nothing
@@ -1637,6 +1658,14 @@ export default function SubmitPage() {
       <ResultsSection
         sheet={outputSheet}
         setSheet={setOutputSheet}
+        disabled={submit.isPending}
+      />
+
+      <OutputPrefixSection
+        prefix={outputPrefix}
+        setPrefix={setOutputPrefix}
+        conflict={outputConflict(outputPrefix, outputSheet !== null)}
+        templateDestination={templateOutputDestination(active.contents)}
         disabled={submit.isPending}
       />
 
@@ -3453,7 +3482,15 @@ function DriveSource({
 // Without it the button does nothing at all.
 type SheetConnect = { url: string; needsConsent: boolean };
 
-function SheetConnectNotice({ picker, connect }: { picker: Picker; connect: SheetConnect }) {
+function SheetConnectNotice({
+  picker,
+  connect,
+  again = 'choose the spreadsheet again',
+}: {
+  picker: Picker;
+  connect: SheetConnect;
+  again?: string;
+}) {
   const label = connectAccountLabel(picker);
   return (
     <p className="text-sm text-amber-800" data-testid="sheet-needs-connect">
@@ -3465,7 +3502,7 @@ function SheetConnectNotice({ picker, connect }: { picker: Picker; connect: Shee
       </a>{' '}
       — this opens a new tab, so the batch you are describing here is not
       lost. Close that tab when it reports the account connected, then
-      choose the spreadsheet again.
+      {` ${again}.`}
     </p>
   );
 }
@@ -4166,6 +4203,150 @@ function ResultsSection({
           setOpen(false);
         }}
       />
+    </SectionCard>
+  );
+}
+
+// OutputPrefixSection writes the jobs' output files under a prefix in a
+// Pelican federation instead of back to the access point. Offered when
+// a chooser lists one this page can write a destination for.
+//
+// The execute node uploads them with the job's own credential, so the
+// prefix is only a name here: whether the job may write there is
+// settled when it does.
+function OutputPrefixSection({
+  prefix,
+  setPrefix,
+  conflict,
+  templateDestination,
+  disabled,
+}: {
+  prefix: OutputPrefix | null;
+  setPrefix: (f: OutputPrefix | null) => void;
+  conflict: string | null;
+  templateDestination: string | undefined;
+  disabled: boolean;
+}) {
+  const [pickers, setPickers] = useState<Picker[] | null>(null);
+  const [open, setOpen] = useState(prefix !== null);
+  const [busy, setBusy] = useState<null | 'opening' | 'choosing'>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [connect, setConnect] = useState<SheetConnect | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetchPickers()
+      .then((ps) => live && setPickers(ps))
+      .catch(() => live && setPickers([]));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // A destination is a pelican:// URL, so only a chooser whose
+  // references are one can name it.
+  const picker =
+    pickers?.find((p) => isPublicPicker(p) && (p.reference_prefix ?? '').startsWith('pelican://')) ?? null;
+  if (!picker) return null;
+
+  async function choose(p: Picker) {
+    setProblem(null);
+    setConnect(null);
+    setBusy('opening');
+    try {
+      const out = await choosePrefix(p, { onOpened: () => setBusy('choosing') });
+      if (out.kind === 'cancelled') return;
+      if (out.kind === 'needs-connect') {
+        setConnect({ url: out.connectUrl, needsConsent: out.needsConsent });
+        return;
+      }
+      const issue = prefixPathProblem(out.path);
+      if (issue) {
+        setProblem(issue);
+        return;
+      }
+      setPrefix({ federation: p.reference_prefix ?? '', path: out.path });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (!open) {
+    return (
+      <section className="rounded-lg border border-dashed border-gray-300 bg-white px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          disabled={disabled}
+          className="text-sm text-brand-700 hover:underline disabled:opacity-50"
+        >
+          + Save output files under a {providerNames[picker.provider] ?? picker.name} prefix
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <SectionCard
+      title="Output prefix"
+      subtitle="Each job's output files are written under a prefix of its own; standard output and error still come back here"
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => choose(picker)}
+            disabled={disabled || busy !== null}
+            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+          >
+            {busy === 'opening'
+              ? 'Opening…'
+              : busy === 'choosing'
+                ? 'Choosing…'
+                : prefix
+                  ? 'Choose a different prefix'
+                  : 'Choose a prefix'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPrefix(null);
+              setProblem(null);
+              setConnect(null);
+              setOpen(false);
+            }}
+            disabled={disabled}
+            className="text-sm text-gray-500 hover:underline disabled:opacity-50"
+          >
+            Bring output files back here
+          </button>
+        </div>
+
+        {prefix && (
+          <p className="text-sm text-gray-700" data-testid="output-prefix">
+            Each job&rsquo;s output files go to{' '}
+            <code className="break-all font-mono text-xs">{outputDestinationShown(prefix)}</code>
+          </p>
+        )}
+        {prefix && templateDestination && (
+          <p className="text-sm text-amber-700">
+            This replaces the template&rsquo;s own output_destination ({templateDestination}).
+          </p>
+        )}
+        {conflict && (
+          <p className="text-sm text-amber-700" data-testid="output-prefix-conflict">
+            {conflict}
+          </p>
+        )}
+        {connect && <SheetConnectNotice picker={picker} connect={connect} again="choose the prefix again" />}
+        {problem && (
+          <p role="alert" className="text-sm text-red-700">
+            {problem}
+          </p>
+        )}
+      </div>
     </SectionCard>
   );
 }

@@ -154,6 +154,25 @@ rather than a batch of jobs that quietly deliver nothing.
 Your site has to have results delivery switched on for this, and it is
 not available on a multi-access-point front end.
 
+### Output files under a Pelican prefix
+
+Where the submit page offers a Pelican chooser, **Save output files
+under a Pelican prefix** writes each job's output files under a prefix
+you choose instead of returning them to the access point. The page sets:
+
+```
+output_destination = pelican://osg-htc.org/<prefix>/$(ClusterId).$(ProcId)/
+```
+
+The machine running the job uploads the files with the job's own
+credential, so the job must be allowed to write under that prefix.
+Nothing has to exist under it beforehand. Standard output and error
+still come back to the access point.
+
+A batch can write its output files under a prefix or send its results
+to a spreadsheet, not both: with a prefix, the results file is written
+there.
+
 ## When a connector is not offered to you
 
 Each account a site offers can be restricted to particular groups. If

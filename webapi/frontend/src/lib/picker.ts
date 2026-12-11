@@ -299,7 +299,7 @@ export function pathWithin(dir: string, p: string): boolean {
  * What stops an object path being usable in a public chooser's
  * reference, or null.
  *
- * The whole path lands in transfer_input_files, so every folder on the
+ * The whole path lands in transfer_input_files, so every segment on the
  * way has to pass the same rule as the file's own name. It is also a
  * URL, where '#', '?' and '%' would change what is fetched.
  */
@@ -319,7 +319,7 @@ export function objectPathProblem(path: string): string | null {
         problem = `has ${described} in its name, which changes what a URL names`;
       }
     }
-    if (problem) return last ? problem : `is in the folder ${segment}, which ${problem}`;
+    if (problem) return last ? problem : `is under ${segment}/, which ${problem}`;
   }
   return null;
 }
@@ -418,16 +418,8 @@ export async function chooseFiles(
   hooks?: { onOpened?: () => void },
 ): Promise<ChooseOutcome> {
   if (isPublicPicker(p)) {
-    if (p.connector && p.source) {
-      const status = await fetchSourceConnection(p.source);
-      if (!status.connected) {
-        return {
-          kind: 'needs-connect',
-          connectUrl: status.connectUrl,
-          needsConsent: status.needsConsent,
-        };
-      }
-    }
+    const unconnected = await sourceNeedsConnect(p);
+    if (unconnected) return unconnected;
     // Loaded only when opened: it brings its own component library.
     const { openPublicChooser } = await import('./publicChooser');
     return new Promise<ChooseOutcome>((resolve, reject) => {
@@ -466,6 +458,48 @@ export async function chooseFiles(
       onCancel: () => resolve({ kind: "cancelled" }),
       onError: (message) => reject(new Error(message)),
       onOpened: () => hooks?.onOpened?.(),
+    });
+  });
+}
+
+/** What a run of the prefix chooser produced. */
+export type PrefixOutcome =
+  | { kind: "picked"; path: string }
+  | { kind: "cancelled" }
+  | { kind: "needs-connect"; connectUrl: string; needsConsent: boolean };
+
+/**
+ * A public chooser's account, when the caller has not connected it.
+ * Asked before opening, since a chooser with no token lists nothing.
+ */
+async function sourceNeedsConnect(
+  p: Picker,
+): Promise<Extract<ChooseOutcome, { kind: "needs-connect" }> | null> {
+  if (!p.connector || !p.source) return null;
+  const status = await fetchSourceConnection(p.source);
+  if (status.connected) return null;
+  return { kind: "needs-connect", connectUrl: status.connectUrl, needsConsent: status.needsConsent };
+}
+
+/**
+ * Open a public chooser to pick a prefix, and resolve with its path.
+ * Rejects only on something that went wrong, as chooseFiles does.
+ */
+export async function choosePrefix(
+  p: Picker,
+  hooks?: { onOpened?: () => void },
+): Promise<PrefixOutcome> {
+  if (!isPublicPicker(p)) throw new Error(`${p.name} cannot choose a prefix`);
+  const unconnected = await sourceNeedsConnect(p);
+  if (unconnected) return unconnected;
+  const { openPrefixChooser } = await import("./prefixChooser");
+  return new Promise<PrefixOutcome>((resolve, reject) => {
+    openPrefixChooser(p, {
+      onPicked: (path) => resolve({ kind: "picked", path }),
+      onCancel: () => resolve({ kind: "cancelled" }),
+      onError: (message) => reject(new Error(message)),
+      onOpened: () => hooks?.onOpened?.(),
+      onNeedsConnect: (connectUrl) => resolve({ kind: "needs-connect", connectUrl, needsConsent: true }),
     });
   });
 }

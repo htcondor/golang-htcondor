@@ -189,7 +189,7 @@ test.describe('a public chooser', () => {
     expect(asked.filter((p) => p === `${ROOT}/runs`)).toHaveLength(2);
   });
 
-  test('an object in a folder the submit file cannot name is refused by path', async ({ page }) => {
+  test('an object under a prefix the submit file cannot name is refused by path', async ({ page }) => {
     await installPublicChooser(page);
     await openSubmit(page);
 
@@ -200,7 +200,7 @@ test.describe('a public chooser', () => {
     await dialog(page).getByRole('button', { name: 'Add' }).click();
 
     await expect(page.getByTestId('picker-refused')).toContainText(
-      `${ROOT}/bad dir/c.csv is in the folder bad dir, which has a space`,
+      `${ROOT}/bad dir/c.csv is under bad dir/, which has a space`,
     );
     await expect(page.getByTestId('picker-chosen')).toContainText(`${PREFIX}${ROOT}/a.csv`);
     await expect(page.getByTestId('picker-chosen')).not.toContainText('c.csv');
@@ -311,5 +311,101 @@ test.describe('a public chooser', () => {
     await page.getByTestId('picker-open-osdf').click();
     await expect(dialog(page).getByRole('checkbox', { name: `Select ${ROOT}/a.csv` })).toBeVisible();
     await expect(page.getByTestId('picker-needs-connect')).toHaveCount(0);
+  });
+});
+
+// Writing the jobs' output files under a prefix in the federation. The
+// execute node writes them, so all the page does is name the prefix in
+// output_destination.
+test.describe('an output prefix', () => {
+  test.beforeEach(async ({ page }) => {
+    await installApiFixtures(page);
+    await page.route('**/api/v1/templates', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          templates: [
+            {
+              id: 'sleep',
+              name: 'Sleep',
+              columns: [],
+              contents: 'executable = /bin/sleep\ntransfer_executable = false\narguments = 5\n',
+              source: 'builtin',
+            },
+          ],
+        }),
+      }),
+    );
+  });
+
+  const prefixDialog = (page: Page) => page.getByTestId('prefix-chooser');
+
+  async function openPrefixChooser(page: Page) {
+    await page.getByRole('button', { name: '+ Save output files under a Pelican prefix' }).click();
+    await page.getByRole('button', { name: 'Choose a prefix' }).click();
+  }
+
+  test('a chosen prefix becomes the output destination', async ({ page }) => {
+    const asked = await installPublicChooser(page);
+    let submitted = '';
+    await page.route('**/api/v1/jobs', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      submitted = route.request().postDataJSON().submit_file ?? '';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ job_ids: ['9001.0'], cluster: 9001 }),
+      });
+    });
+    await openSubmit(page);
+
+    await openPrefixChooser(page);
+    await expect(prefixDialog(page)).toBeVisible();
+    // Prefixes only: the objects beside them are not destinations.
+    await expect(prefixDialog(page)).not.toContainText('a.csv');
+    await prefixDialog(page).getByRole('button', { name: 'runs/' }).click();
+    await expect(prefixDialog(page).getByText('Nothing below this prefix.')).toBeVisible();
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('out1');
+    await expect(page.getByTestId('prefix-chosen')).toHaveText(`${ROOT}/runs/out1/`);
+    await prefixDialog(page).getByRole('button', { name: 'Use this prefix' }).click();
+
+    await expect(prefixDialog(page)).toHaveCount(0);
+    await expect(page.getByTestId('output-prefix')).toContainText(`${PREFIX}${ROOT}/runs/out1/<ClusterId>.<ProcId>/`);
+    expect(asked).toEqual([ROOT, `${ROOT}/runs`]);
+
+    await page.getByRole('button', { name: 'Run N copies' }).click();
+    await page.getByRole('button', { name: /^Submit batch/ }).click();
+    await expect.poll(() => submitted).toContain(
+      `output_destination = ${PREFIX}${ROOT}/runs/out1/$(ClusterId).$(ProcId)/`,
+    );
+  });
+
+  test('a prefix a submit file cannot name is refused', async ({ page }) => {
+    await installPublicChooser(page);
+    await openSubmit(page);
+
+    await openPrefixChooser(page);
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('my run');
+    await expect(prefixDialog(page)).toContainText('has a space in its name');
+    await expect(prefixDialog(page).getByRole('button', { name: 'Use this prefix' })).toBeDisabled();
+
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('');
+    await prefixDialog(page).getByRole('button', { name: 'bad dir/' }).click();
+    await prefixDialog(page).getByRole('button', { name: 'Use this prefix' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: `${ROOT}/bad dir has a space` })).toBeVisible();
+    await expect(page.getByTestId('output-prefix')).toHaveCount(0);
+  });
+
+  test('a dead grant closes the prefix chooser and offers to reconnect', async ({ page }) => {
+    await installPublicChooser(page, { connector: { id: 'site:chtc', connected: true }, deadGrant: true });
+    await openSubmit(page);
+
+    await openPrefixChooser(page);
+    const notice = page.getByTestId('sheet-needs-connect');
+    await expect(notice).toContainText('authorization is no longer valid');
+    await expect(notice).toContainText('choose the prefix again');
+    await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute('href', '/api/v1/connect/site:chtc');
+    await expect(prefixDialog(page)).toHaveCount(0);
   });
 });
