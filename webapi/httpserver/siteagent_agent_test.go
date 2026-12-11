@@ -175,3 +175,28 @@ func TestSiteAgentRealAgent(t *testing.T) {
 		t.Fatal("the agent logged something token-shaped")
 	}
 }
+
+// An agent authenticates with its own token, never through
+// createAuthenticatedContext, and was counted as nobody. It acts for
+// the owner of the cluster it serves.
+func TestASiteAgentRequestIsCountedUnderItsOwner(t *testing.T) {
+	f := newSiteAgentFixtureWith(t, nil, func(c *Config) { c.RESTStatsEnabled = true }, nil)
+	t.Cleanup(f.server.StopUsageStats)
+	f.enrollAs(t, "alice", "c1", "usage-count-session")
+
+	snap := f.server.restStats.Snapshot()
+	want := "POST " + siteagent.PathAgentSession
+	for k := range snap {
+		if k.Name != want {
+			continue
+		}
+		if ownerFromActor(k.User) != "alice" {
+			t.Errorf("user = %q, want alice's identity", k.User)
+		}
+		if k.Client != restClientOAuthPrefix+siteagent.ClientID {
+			t.Errorf("client = %q, want %q", k.Client, restClientOAuthPrefix+siteagent.ClientID)
+		}
+		return
+	}
+	t.Fatalf("no %q series; store holds %+v", want, snap)
+}

@@ -74,6 +74,10 @@ func TestRESTOutcomesAreAllInTheSpec(t *testing.T) {
 }
 
 func TestRESTUsageNameCountsTheAPIAndNothingElse(t *testing.T) {
+	h := restStatsHandler(t)
+	name := func(method, path string) string {
+		return h.restUsageName(httptest.NewRequestWithContext(t.Context(), method, path, nil))
+	}
 	cases := []struct {
 		method, path, want string
 	}{
@@ -82,6 +86,13 @@ func TestRESTUsageNameCountsTheAPIAndNothingElse(t *testing.T) {
 		{"GET", "/api/v1/jobs/42.0", "GET /api/v1/jobs/{id}"},
 		{"DELETE", "/api/v1/jobs/42.0", "DELETE /api/v1/jobs/{id}"},
 		{"GET", "/api/v1/jobs", "GET /api/v1/jobs"},
+		// A route with no metrics template is named by the pattern
+		// the mux routes it by, not lumped into "<other>".
+		{"POST", "/api/v1/agent/tasks/claim", "POST /api/v1/agent/tasks/claim"},
+		{"GET", "/api/v1/placement/me", "GET /api/v1/placement/"},
+		// A path no /api/v1 pattern serves reaches the SPA's "/",
+		// which would name it as something it is not.
+		{"GET", "/api/v1/no-such-route", "GET /api/v1/<other>"},
 		// Not the REST API: health probes, the SPA's own assets, the
 		// sign-in redirects, and MCP (counted in its own store, so
 		// counting it here too would double it on one page).
@@ -92,7 +103,7 @@ func TestRESTUsageNameCountsTheAPIAndNothingElse(t *testing.T) {
 		{"GET", "/login", ""},
 	}
 	for _, c := range cases {
-		if got := restUsageName(c.method, c.path); got != c.want {
+		if got := name(c.method, c.path); got != c.want {
 			t.Errorf("restUsageName(%q, %q) = %q, want %q", c.method, c.path, got, c.want)
 		}
 	}
@@ -100,7 +111,7 @@ func TestRESTUsageNameCountsTheAPIAndNothingElse(t *testing.T) {
 	// literal, so this follows the paths if they ever move -- and so
 	// it is plainly not a file that posts to MCP.
 	for _, path := range []string{mcpPath, mcpMessagePath} {
-		if got := restUsageName(http.MethodPost, path); got != "" {
+		if got := name(http.MethodPost, path); got != "" {
 			t.Errorf("restUsageName(POST, %q) = %q; MCP has its own store, and "+
 				"counting it here too would double it on one page", path, got)
 		}
@@ -111,11 +122,39 @@ func TestRESTUsageNameCountsTheAPIAndNothingElse(t *testing.T) {
 // series per job is exactly the unbounded growth the store is built
 // to avoid.
 func TestRESTUsageNameTemplatesTheJobID(t *testing.T) {
-	first := restUsageName("GET", "/api/v1/jobs/1.0")
-	second := restUsageName("GET", "/api/v1/jobs/99999.17")
+	h := restStatsHandler(t)
+	first := h.restUsageName(httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/jobs/1.0", nil))
+	second := h.restUsageName(httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/jobs/99999.17", nil))
 	if first != second {
 		t.Errorf("two job ids gave two names: %q and %q", first, second)
 	}
+}
+
+// A placement-only session has no local username. It is counted under
+// its placement identity rather than as nobody.
+func TestAPlacementOnlySessionIsCountedUnderItsIdentity(t *testing.T) {
+	h := restStatsHandler(t)
+	const identity = "alice@idp.example.edu"
+	sid, _, err := h.sessionStore.CreateSession(SessionData{
+		PlacementIdentity: identity, Scope: sessionScopePlacement,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/me", nil)
+	r.AddCookie(testSessionCookie(sid))
+	h.ServeHTTP(httptest.NewRecorder(), r)
+
+	snap := h.restStats.Snapshot()
+	for k := range snap {
+		if k.Name == "GET /api/v1/auth/me" {
+			if k.User != identity || k.Client != restClientWebUI {
+				t.Errorf("counted as user %q client %q, want %q and %q", k.User, k.Client, identity, restClientWebUI)
+			}
+			return
+		}
+	}
+	t.Fatalf("the request was not counted; store holds %+v", snap)
 }
 
 func TestRESTClientFromUserAgentDropsTheVersion(t *testing.T) {

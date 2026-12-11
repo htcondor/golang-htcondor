@@ -193,6 +193,8 @@ func (h *Handler) placementBearerIdentity(r *http.Request) (*SessionData, bool, 
 	if !ok || sess.PlacementIdentity == "" {
 		return nil, true, errNotPlacementBearer
 	}
+	noteRESTActor(r.Context(), sess.PlacementIdentity)
+	noteRESTClient(r.Context(), oauthClientLabel(ar))
 	return &SessionData{PlacementIdentity: sess.PlacementIdentity, Scope: sessionScopePlacement}, true, nil
 }
 
