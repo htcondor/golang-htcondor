@@ -18,6 +18,14 @@ const DefaultFlushInterval = time.Second
 // maxFlushInterval bounds AUDIT_FLUSH_INTERVAL.
 const maxFlushInterval = time.Hour
 
+// Bounds of AUDIT_RATE_LIMIT (other than 0, which turns limiting off) and
+// AUDIT_RATE_BURST.
+const (
+	minRateLimit = 0.001
+	maxRateLimit = 1e6
+	maxRateBurst = 1_000_000
+)
+
 // OptionsFromConfig returns the journal options for the daemon subsys
 // (SCHEDD, HTTP_API, ...) from HTCondor configuration:
 //
@@ -34,6 +42,13 @@ const maxFlushInterval = time.Hour
 //     are recorded. Default WRITE, ADMINISTRATOR, CONFIG.
 //   - AUDIT_LOG_COMPRESS: how rotated files are compressed: zstd, gzip, or
 //     a false value for none. Default zstd; a true value means zstd too.
+//   - AUDIT_RATE_LIMIT: failure and denial events recorded per second from
+//     one unauthenticated peer host for one Reason, from 0.001 to 1000000.
+//     Default 1 (DefaultRateLimit); 0 records every one (Options.RateLimit
+//     -1).
+//   - AUDIT_RATE_BURST: how many of those are recorded at once before
+//     AUDIT_RATE_LIMIT applies, from 1 to 1000000. Default 10
+//     (DefaultRateBurst).
 //
 // Sizes and counts are read as for every other HTCondor log (see
 // logging.MaxLogSizeFromConfig). Host is FULL_HOSTNAME. The caller sets
@@ -48,6 +63,8 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		Subsys:        subsys,
 		FlushInterval: DefaultFlushInterval,
 		CommandLevels: DefaultCommandLevels,
+		RateLimit:     DefaultRateLimit,
+		RateBurst:     DefaultRateBurst,
 	}
 	if p, ok := cfg.Get(name + "_LOG"); ok {
 		if strings.TrimSpace(p) == "" {
@@ -86,8 +103,36 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		}
 		opts.Compression = c
 	}
+	if err := rateFromConfig(cfg, &opts); err != nil {
+		return Options{}, err
+	}
 	if h, ok := cfg.Get("FULL_HOSTNAME"); ok {
 		opts.Host = h
 	}
 	return opts, nil
+}
+
+// rateFromConfig sets opts.RateLimit and RateBurst from AUDIT_RATE_LIMIT and
+// AUDIT_RATE_BURST, leaving them alone when unset or blank.
+func rateFromConfig(cfg *config.Config, opts *Options) error {
+	if s, ok := cfg.Get("AUDIT_RATE_LIMIT"); ok && strings.TrimSpace(s) != "" {
+		rate, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		switch {
+		case err == nil && rate == 0:
+			opts.RateLimit = -1
+		case err != nil || math.IsNaN(rate) || rate < minRateLimit || rate > maxRateLimit:
+			return fmt.Errorf("audit: AUDIT_RATE_LIMIT %q is not 0 (no limit) or a number of events per second from %s to %s",
+				s, strconv.FormatFloat(minRateLimit, 'f', -1, 64), strconv.FormatFloat(maxRateLimit, 'f', -1, 64))
+		default:
+			opts.RateLimit = rate
+		}
+	}
+	if s, ok := cfg.Get("AUDIT_RATE_BURST"); ok && strings.TrimSpace(s) != "" {
+		burst, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil || burst < 1 || burst > maxRateBurst {
+			return fmt.Errorf("audit: AUDIT_RATE_BURST %q is not a whole number of events from 1 to %d", s, maxRateBurst)
+		}
+		opts.RateBurst = burst
+	}
+	return nil
 }

@@ -349,3 +349,42 @@ func TestRecordAppTypeAndDetails(t *testing.T) {
 		t.Errorf("Details written as %s, want the values at RecordApp", d)
 	}
 }
+
+// Opening is written as lowercase hex, so bytes that are not UTF-8 (a TLS
+// record header, NUL) come back exactly, and is left out when empty.
+func TestEventOpening(t *testing.T) {
+	opening := []byte{0x16, 0x03, 0x01, 0x00, 0xff, 0xfe, 0x80, 'G'}
+	opts := testOptions(t)
+	j := mustOpen(t, opts)
+	fail := func(b []byte) cedaraudit.Event {
+		return cedaraudit.Event{
+			Type: cedaraudit.HandshakeFailed, Outcome: cedaraudit.Failure,
+			Reason: cedaraudit.ReasonProtocol, Stage: cedaraudit.StageCommand,
+			Peer: "192.0.2.9:40000", Opening: b,
+		}
+	}
+	j.Record(context.Background(), fail(opening))
+	j.Record(context.Background(), fail([]byte("GET / HT")))
+	j.Record(context.Background(), fail(nil))
+	j.Record(context.Background(), fail([]byte{}))
+	mustClose(t, j)
+
+	ads := ofType(readLines(t, opts.Path, 0), string(cedaraudit.HandshakeFailed))
+	if len(ads) != 4 {
+		t.Fatalf("%d handshake.failed records, want 4", len(ads))
+	}
+	for i, want := range []string{"16030100fffe8047", "474554202f204854"} {
+		got, ok := ads[i].EvaluateAttrString(AttrOpening)
+		if !ok || got != want {
+			t.Errorf("record %d: Opening = %q, %v; want %q", i, got, ok, want)
+		}
+	}
+	if got, _ := hex.DecodeString(adString(ads[0], AttrOpening)); !bytes.Equal(got, opening) {
+		t.Errorf("Opening decodes to %x, want %x", got, opening)
+	}
+	for i, ad := range ads[2:] {
+		if _, ok := ad.Lookup(AttrOpening); ok {
+			t.Errorf("record %d: Opening written for an empty opening", i+2)
+		}
+	}
+}

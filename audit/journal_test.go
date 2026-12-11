@@ -13,6 +13,8 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	cedaraudit "github.com/htcondor/cedar/audit"
+
+	"github.com/htcondor/golang-htcondor/config"
 )
 
 // rotatingJournal writes n high-priority events to a journal that rotates
@@ -786,4 +788,81 @@ func TestVerifyReadsCompressedSinceListed(t *testing.T) {
 			requireOK(t, Verify(listed...))
 		})
 	}
+}
+
+// rateOptions returns test options with the rate settings cfg text gives.
+func rateOptions(t *testing.T, settings string) (Options, *clock) {
+	t.Helper()
+	cfg, err := config.NewFromReader(strings.NewReader("LOG = " + t.TempDir() + "\n" + settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromCfg, err := OptionsFromConfig(cfg, "TEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := testOptions(t)
+	opts.RateLimit, opts.RateBurst = fromCfg.RateLimit, fromCfg.RateBurst
+	clk := newClock()
+	opts.Now = clk.Now
+	return opts, clk
+}
+
+// unauthFailures records n unauthenticated failures from one host for one
+// reason and returns how many the journal wrote.
+func unauthFailures(t *testing.T, j *Journal, n int) int64 {
+	t.Helper()
+	before := j.Stats().RateLimited
+	for i := 0; i < n; i++ {
+		j.Record(context.Background(), cedaraudit.Event{
+			Type: cedaraudit.HandshakeFailed, Outcome: cedaraudit.Failure,
+			Reason: cedaraudit.ReasonNoData, Stage: cedaraudit.StageCommand,
+			Peer: fmt.Sprintf("198.51.100.4:%d", 30000+i),
+		})
+	}
+	return int64(n) - clampInt64(j.Stats().RateLimited-before)
+}
+
+// AUDIT_RATE_LIMIT and AUDIT_RATE_BURST set the bucket.
+func TestRateLimitFromConfig(t *testing.T) {
+	opts, clk := rateOptions(t, "AUDIT_RATE_LIMIT = 2\nAUDIT_RATE_BURST = 4\n")
+	j := mustOpen(t, opts)
+	if got := unauthFailures(t, j, 10); got != 4 {
+		t.Errorf("burst: %d recorded, want 4", got)
+	}
+	clk.Advance(time.Second)
+	if got := unauthFailures(t, j, 10); got != 2 {
+		t.Errorf("after 1s at 2/s: %d recorded, want 2", got)
+	}
+	mustClose(t, j)
+	if n := len(ofType(readLines(t, opts.Path, 0), string(cedaraudit.HandshakeFailed))); n != 6 {
+		t.Errorf("%d handshake.failed records, want 6", n)
+	}
+}
+
+// AUDIT_RATE_LIMIT = 0 records every failure.
+func TestRateLimitOff(t *testing.T) {
+	opts, _ := rateOptions(t, "AUDIT_RATE_LIMIT = 0\nAUDIT_RATE_BURST = 1\n")
+	j := mustOpen(t, opts)
+	if got := unauthFailures(t, j, 500); got != 500 {
+		t.Errorf("%d of 500 recorded with the limit off", got)
+	}
+	mustClose(t, j)
+	lines := readLines(t, opts.Path, 0)
+	if n := len(ofType(lines, string(cedaraudit.HandshakeFailed))); n != 500 {
+		t.Errorf("%d handshake.failed records, want 500", n)
+	}
+	if drops := droppedRecords(lines, "rate_limited"); len(drops) != 0 {
+		t.Errorf("%d rate_limited records with the limit off", len(drops))
+	}
+}
+
+// The zero Options still limit, at the defaults.
+func TestRateLimitZeroOptionsIsDefault(t *testing.T) {
+	opts := testOptions(t)
+	j := mustOpen(t, opts)
+	if got := unauthFailures(t, j, DefaultRateBurst+5); got != DefaultRateBurst {
+		t.Errorf("%d recorded, want the default burst %d", got, DefaultRateBurst)
+	}
+	mustClose(t, j)
 }

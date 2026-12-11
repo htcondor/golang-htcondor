@@ -8,12 +8,17 @@
 // Every record carries StreamId, Seq (1, 2, 3, ... within the stream),
 // PrevHash, Time (Unix nanoseconds) and Type, and the daemon's Host, Subsys
 // and DaemonName. The rest follow the event: Outcome, Reason, Error,
-// Direction, Peer, Stage, SessionRef, SessionPeer, Command, CommandName,
-// Levels, Limits, AuthMethod, CryptoMethod, Authenticated, Encrypted,
-// AuthenticatedAs, User, a nested Credential ad, Expires and Credential
-// Expires (Unix seconds), Lease (seconds) and ValidCommands. Application
-// events carry Actor, OnBehalfOf, Target, Subject and a nested Details ad.
-// An attribute that would be zero or empty is left out.
+// Direction, Peer, Stage, Opening, SessionRef, SessionPeer, Command,
+// CommandName, Levels, Limits, AuthMethod, CryptoMethod, Authenticated,
+// Encrypted, AuthenticatedAs, User, a nested Credential ad, Expires and
+// Credential Expires (Unix seconds), Lease (seconds) and ValidCommands.
+// Application events carry Actor, OnBehalfOf, Target, Subject and a nested
+// Details ad. An attribute that would be zero or empty is left out.
+//
+// Opening is on a handshake.failed at Stage "command" when the peer sent
+// anything: the first bytes it sent, at most eight, as lowercase hex
+// ("474554202f204854" for "GET / HT"). Hex keeps arbitrary bytes exact,
+// where a string would not.
 //
 // A session id is never written. SessionRef is a keyed hash of it (see
 // cedar's audit.SessionRef), so the events of one session join without the
@@ -90,7 +95,8 @@
 // notification is never itself dropped.
 //
 // Failure and denial events from unauthenticated peers are rate-limited per
-// (peer host, Reason) with a token bucket; the excess becomes counts in an
+// (peer host, Reason) with a token bucket (Options.RateLimit and RateBurst;
+// AUDIT_RATE_LIMIT and AUDIT_RATE_BURST); the excess becomes counts in an
 // audit.dropped record naming the peer. When there are too many peers to
 // track, new ones share a bucket per Reason. Events from authenticated sessions
 // are never rate-limited. authz.allowed events are recorded only for the

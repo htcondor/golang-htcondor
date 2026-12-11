@@ -79,7 +79,7 @@ type Options struct {
 	// RateLimit and RateBurst bound failure events from unauthenticated
 	// peers, per (peer host, reason): RateBurst at once, refilled at
 	// RateLimit per second. Zero means the default; a negative RateLimit
-	// turns limiting off.
+	// turns limiting off (what AUDIT_RATE_LIMIT = 0 sets).
 	RateLimit float64
 	RateBurst int
 

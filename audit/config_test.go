@@ -149,3 +149,65 @@ func TestOptionsFromConfigFlushInterval(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionsFromConfigRateLimit(t *testing.T) {
+	cfg := config.NewEmpty()
+	cfg.Set("LOG", t.TempDir())
+	opts, err := OptionsFromConfig(cfg, "FOO")
+	if err != nil || opts.RateLimit != DefaultRateLimit || opts.RateBurst != DefaultRateBurst {
+		t.Errorf("defaults: RateLimit %v, RateBurst %v, %v; want %v and %v",
+			opts.RateLimit, opts.RateBurst, err, DefaultRateLimit, DefaultRateBurst)
+	}
+
+	for _, c := range []struct {
+		in   string
+		want float64
+	}{
+		{"0", -1}, // off
+		{"0.0", -1},
+		{" 0 ", -1},
+		{"2.5", 2.5},
+		{"0.001", 0.001},
+		{"1000000", 1e6},
+		{"", DefaultRateLimit}, // blank: the default
+	} {
+		cfg.Set("AUDIT_RATE_LIMIT", c.in)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err != nil || opts.RateLimit != c.want {
+			t.Errorf("AUDIT_RATE_LIMIT = %q: %v, %v; want %v", c.in, opts.RateLimit, err, c.want)
+		}
+	}
+	for _, bad := range []string{"-1", "-0.5", "NaN", "Inf", "-Inf", "0.0009", "1000001", "1e300", "fast"} {
+		cfg.Set("AUDIT_RATE_LIMIT", bad)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err == nil {
+			t.Errorf("AUDIT_RATE_LIMIT = %q accepted as %v", bad, opts.RateLimit)
+		} else if !strings.Contains(err.Error(), "AUDIT_RATE_LIMIT") {
+			t.Errorf("AUDIT_RATE_LIMIT = %q: error %q does not name the setting", bad, err)
+		}
+	}
+	cfg.Set("AUDIT_RATE_LIMIT", "1")
+
+	for _, c := range []struct {
+		in   string
+		want int
+	}{{"1", 1}, {" 25 ", 25}, {"1000000", 1_000_000}, {"", DefaultRateBurst}} {
+		cfg.Set("AUDIT_RATE_BURST", c.in)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err != nil || opts.RateBurst != c.want {
+			t.Errorf("AUDIT_RATE_BURST = %q: %v, %v; want %v", c.in, opts.RateBurst, err, c.want)
+		}
+	}
+	for _, bad := range []string{"0", "-3", "2.5", "1000001", "NaN", "many"} {
+		cfg.Set("AUDIT_RATE_BURST", bad)
+		if opts, err := OptionsFromConfig(cfg, "FOO"); err == nil {
+			t.Errorf("AUDIT_RATE_BURST = %q accepted as %v", bad, opts.RateBurst)
+		} else if !strings.Contains(err.Error(), "AUDIT_RATE_BURST") {
+			t.Errorf("AUDIT_RATE_BURST = %q: error %q does not name the setting", bad, err)
+		}
+	}
+
+	// Without param defaults, unset means the defaults too.
+	bare := config.NewEmptyWithOptions(config.ConfigOptions{SkipDefaults: true})
+	bare.Set("LOG", t.TempDir())
+	if opts, err := OptionsFromConfig(bare, "FOO"); err != nil || opts.RateLimit != DefaultRateLimit || opts.RateBurst != DefaultRateBurst {
+		t.Errorf("unset: RateLimit %v, RateBurst %v, %v; want the defaults", opts.RateLimit, opts.RateBurst, err)
+	}
+}

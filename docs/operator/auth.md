@@ -1218,6 +1218,14 @@ read every form. A record never holds a token, an API key's
 secret, a cookie, a password, a user code or the text of a command run in a
 job: an exec is recorded by the command's SHA-256 and length.
 
+Failures and denials from peers that have not authenticated are recorded
+at most `AUDIT_RATE_BURST` (default 10) at once and `AUDIT_RATE_LIMIT`
+(default 1) per second for each peer host and reason; the rest are counted
+in `audit.dropped` records. `AUDIT_RATE_LIMIT = 0` records every one. A
+connection that fails before sending a command is recorded with `Opening`,
+the first bytes the peer sent (at most eight), in hex. The `AUDIT_*`
+settings are read when the daemon starts; changing them needs a restart.
+
 With [`HTTP_API_COMMAND_LISTEN_ADDR`](config.md#http_api_command_listen_addr)
 set, the journal is read remotely with `AUDIT_READ` on that address, by an
 identity holding `DAEMON` (`ALLOW_DAEMON`, or `ALLOW_DAEMON_HTTP_API` for this
