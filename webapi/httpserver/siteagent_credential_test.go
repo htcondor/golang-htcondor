@@ -15,6 +15,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -199,6 +200,14 @@ func TestSiteJobCredentialFollowsTheGAHP(t *testing.T) {
 		!strings.Contains(answerText(body), "has not asked after this job") {
 		t.Fatalf("lapsed: %d %v", status, body)
 	}
+	// Reading the job, as a page or a script does, is not the GAHP
+	// asking.
+	if status, body := f.asUser(t, "alice", http.MethodGet, siteagent.JobPath("anvil", "job-key-001"), nil); status != http.StatusOK {
+		t.Fatalf("get: %d %s", status, body)
+	}
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest {
+		t.Fatalf("after a read: %d %v", status, body)
+	}
 	// The GAHP's bulk status query is how it asks.
 	if status, body := f.asUser(t, "alice", http.MethodPost, siteagent.PathClusterJobsStatus,
 		siteagent.JobsStatusRequest{IDs: []string{siteagent.JobID("anvil", "job-key-001")}}); status != http.StatusOK {
@@ -273,5 +282,67 @@ func TestSiteJobCredentialRefusedAtCreation(t *testing.T) {
 				t.Errorf("the job was created: %d", status)
 			}
 		})
+	}
+}
+
+// The owner's groups are read again at each exchange where this
+// machine can read them: an owner who has left them gets no more.
+func TestSiteJobCredentialFollowsTheGroups(t *testing.T) {
+	f := credentialFixture(t, "users", "READ")
+	groups := &fakeGroups{groups: map[string][]string{"alice": {"users"}}}
+	f.server.localIdentity = &localIdentity{groups: groups}
+	a := queuedCredentialJob(t, f, "READ")
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusOK {
+		t.Fatalf("a member: %d %v", status, body)
+	}
+	groups.groups["alice"] = []string{"other"}
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest ||
+		!strings.Contains(answerText(body), "no longer among") {
+		t.Errorf("after leaving: %d %v", status, body)
+	}
+}
+
+// An optional credential that is refused leaves the job without one:
+// it is created, its agent is not told of a credential, and none is
+// issued. Asked again, the job is the one created.
+func TestSiteJobOptionalCredentialRefused(t *testing.T) {
+	f := credentialFixture(t, "*", "READ")
+	a := f.enrollAs(t, "alice", "anvil", sessionA)
+	desc := credentialJob("READ", "ADVERTISE_STARTD")
+	desc.Credential.Optional = true
+	path := siteagent.JobPath("anvil", "job-key-001")
+	if status, body := f.asUser(t, "alice", http.MethodPut, path, desc); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	if status, body := f.asUser(t, "alice", http.MethodPut, path, desc); status != http.StatusOK {
+		t.Fatalf("asked again: %d %s", status, body)
+	}
+	task := a.claimOne(t, siteagent.TaskJobSubmit)
+	var p siteagent.JobSubmitTask
+	if err := json.Unmarshal(task.Payload, &p); err != nil || p.Description.Credential != nil {
+		t.Errorf("the agent's submit: %+v %v", p.Description.Credential, err)
+	}
+	if status, raw := f.asAgent(t, a.access, http.MethodGet, siteagent.PathAgentJobs, nil); status != http.StatusOK ||
+		strings.Contains(string(raw), `"credential"`) {
+		t.Errorf("agent jobs: %d %s", status, raw)
+	}
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest ||
+		!strings.Contains(answerText(body), "granted no credential") {
+		t.Errorf("exchange: %d %v", status, body)
+	}
+}
+
+// A job asked for again, its first answer lost, is not decided again:
+// a setting changed since does not turn the GAHP away from it.
+func TestSiteJobCredentialAskedAgain(t *testing.T) {
+	f := credentialFixture(t, "*", "READ")
+	f.enrollAs(t, "alice", "anvil", sessionA)
+	path := siteagent.JobPath("anvil", "job-key-001")
+	if status, body := f.asUser(t, "alice", http.MethodPut, path, credentialJob("READ")); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	f.server.jobIDTokenScopes = nil
+	if status, body := f.asUser(t, "alice", http.MethodPut, path, credentialJob("READ")); status != http.StatusOK {
+		t.Errorf("asked again: %d %s", status, body)
 	}
 }

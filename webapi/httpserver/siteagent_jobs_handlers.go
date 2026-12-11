@@ -200,7 +200,6 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 	switch r.Method {
 	case http.MethodGet:
 		if j, ok := h.siteJobOf(ctx, w, owner, p); ok {
-			h.noteGAHPSaw(ctx, j)
 			h.writeJSON(w, http.StatusOK, j.view())
 		}
 		return
@@ -241,7 +240,7 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		h.writeError(w, http.StatusTooManyRequests, "You are creating remote jobs faster than this server allows; slow down")
 		return
 	}
-	desc, grant, ok := h.readSiteJobCreate(ctx, w, r, c)
+	desc, grant, ok := h.readSiteJobCreate(ctx, w, r, c, owner, p.key)
 	if !ok {
 		return
 	}
@@ -284,8 +283,10 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 
 // readSiteJobCreate reads the description a job is created with, and
 // decides its credential, answering the request when either is refused.
+// A job that exists already keeps the grant it was created with: the
+// GAHP asking again, its first answer lost, is not decided again.
 func (h *Handler) readSiteJobCreate(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	c *siteClusterRow) (*siteagent.JobDescription, *siteJobGrant, bool) {
+	c *siteClusterRow, owner, key string) (*siteagent.JobDescription, *siteJobGrant, bool) {
 	setBodyLimit(w, r, siteagent.MaxJobDescriptionBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -306,7 +307,18 @@ func (h *Handler) readSiteJobCreate(ctx context.Context, w http.ResponseWriter, 
 			return nil, nil, false
 		}
 	}
+	if desc.Credential == nil {
+		return desc, nil, true
+	}
+	if j, err := h.siteAgents().getJob(ctx, owner, c.Name, key); err == nil && j != nil {
+		return desc, nil, true
+	}
 	grant, refusal := h.siteJobCredentialGrant(ctx, r, c, desc.Credential)
+	if refusal != nil && desc.Credential.Optional {
+		h.logger.Info(logging.DestinationSecurity, "Remote job created without its optional credential",
+			"owner", owner, "cluster", c.Name, "job", key, "reason", refusal.msg)
+		return desc, nil, true
+	}
 	if refusal != nil {
 		h.writeError(w, refusal.status, "The job's credential is refused: "+refusal.msg)
 		return nil, nil, false

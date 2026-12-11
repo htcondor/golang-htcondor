@@ -161,9 +161,11 @@ waiting in the cluster's queue, in its sandbox. A glidein that runs
 until removed gets the longest token the access point allows (a week
 unless it says otherwise). On your own cluster, unless it is an HTCondor
 pool, the agent renews the token of a glidein that may outlast it,
-while the glidein is queued or running (`token_renewed` in the answer);
-a glidein whose renewed token has expired stops. A token not renewed
-expires; launch again then. An `Idempotency-Key`
+while the glidein is queued or running (`token_renewed` in the answer),
+where the access point allows it when the glidein is submitted to the
+cluster; where it does not, the glidein keeps the token it was launched
+with. A glidein whose renewed token has expired stops. A token not
+renewed expires; launch again then. An `Idempotency-Key`
 header works as it does for `POST /api/v1/jobs`: the same key again
 answers 409 rather than launching a second annex.
 

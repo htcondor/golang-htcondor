@@ -66,6 +66,9 @@ type CredentialRequest struct {
 	// Levels are HTCondor authorization levels, as READ or
 	// ADVERTISE_STARTD.
 	Levels []string `json:"levels"`
+	// Optional creates the job without a credential when the server
+	// refuses one; the job keeps whatever its inputs gave it.
+	Optional bool `json:"optional,omitempty"`
 }
 
 var levelPattern = regexp.MustCompile(`^[A-Z][A-Z_]{0,63}$`)

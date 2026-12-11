@@ -461,16 +461,22 @@ func TestParseSiteCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := s.Description.Credential; c == nil || c.Name != "ap.token" || !slices.Equal(c.Levels, []string{"READ", "ADVERTISE_STARTD"}) {
+	if c := s.Description.Credential; c == nil || c.Name != "ap.token" || !slices.Equal(c.Levels, []string{"READ", "ADVERTISE_STARTD"}) ||
+		c.Optional {
 		t.Fatalf("credential %+v", c)
 	}
+	s, err = Parse(gridmanagerAd(t, t.TempDir(), `; SiteCredential = "ap.token"; SiteCredentialLevels = "READ"; SiteCredentialOptional = true`))
+	if err != nil || s.Description.Credential == nil || !s.Description.Credential.Optional {
+		t.Fatalf("optional: %+v %v", s.Description.Credential, err)
+	}
 	for extra, want := range map[string]string{ //nolint:gosec // G101: job attributes and error text
-		`; SiteCredential = "ap.token"`:                                      "needs SiteCredentialLevels",
-		`; SiteCredentialLevels = "READ"`:                                    "not a file name",
-		`; SiteCredential = 3; SiteCredentialLevels = "READ"`:                "not a file name",
-		`; SiteCredential = "a/b"; SiteCredentialLevels = "READ"`:            "top of the job's directory",
-		`; SiteCredential = "_condor_stdout"; SiteCredentialLevels = "READ"`: "also an output",
-		`; SiteCredential = "ap.token"; SiteCredentialLevels = "READ!"`:      "not an HTCondor authorization level",
+		`; SiteCredential = "ap.token"`:                                                                "needs SiteCredentialLevels",
+		`; SiteCredentialLevels = "READ"`:                                                              "not a file name",
+		`; SiteCredential = 3; SiteCredentialLevels = "READ"`:                                          "not a file name",
+		`; SiteCredential = "a/b"; SiteCredentialLevels = "READ"`:                                      "top of the job's directory",
+		`; SiteCredential = "_condor_stdout"; SiteCredentialLevels = "READ"`:                           "also an output",
+		`; SiteCredential = "ap.token"; SiteCredentialLevels = "READ!"`:                                "not an HTCondor authorization level",
+		`; SiteCredential = "ap.token"; SiteCredentialLevels = "READ"; SiteCredentialOptional = "yes"`: "not true or false",
 	} {
 		_, err := Parse(gridmanagerAd(t, t.TempDir(), extra))
 		var be *blah.Error

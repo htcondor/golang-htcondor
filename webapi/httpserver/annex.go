@@ -255,9 +255,10 @@ type AnnexLaunchResponse struct {
 	// what they carry. The tokens themselves are only in the sandboxes.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
 	TokenScopes    []string  `json:"token_scopes"`
-	// TokenRenewed says the cluster's agent keeps the tokens current
-	// while the glideins are queued or running: TokenExpiresAt is the
-	// first one's.
+	// TokenRenewed says the glideins ask the cluster's agent to keep
+	// their tokens current while they are queued or running, which the
+	// server decides when the GAHP creates each one: TokenExpiresAt is
+	// the token they are launched with.
 	TokenRenewed bool `json:"token_renewed,omitempty"`
 	// Customize is the customization the glideins were launched with:
 	// the request's, or the one saved for the annex. Absent when none.

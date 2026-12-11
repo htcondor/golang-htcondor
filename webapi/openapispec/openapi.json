@@ -462,7 +462,7 @@
           },
           "token_renewed": {
             "type": "boolean",
-            "description": "The cluster's agent renews the tokens while the glideins are queued or running; token_expires_at is the first one's"
+            "description": "The glideins ask the cluster's agent to renew their tokens while they are queued or running, as the server allows when each is submitted to the cluster; token_expires_at is the token they are launched with"
           },
           "customize": {
             "$ref": "#/components/schemas/AnnexCustomize",

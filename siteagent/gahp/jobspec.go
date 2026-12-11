@@ -302,7 +302,9 @@ func Parse(ad *classad.ClassAd) (*Spec, error) { //nolint:gocyclo // one attribu
 // (+remote_SiteCredential, +remote_SiteCredentialLevels): the file in
 // the job's directory to keep an IDTOKEN for the access point in, and
 // the authorization levels it holds, separated by spaces or commas.
-// Both are public; the server decides whether the job gets one.
+// Both are public; the server decides whether the job gets one. With
+// SiteCredentialOptional true, a refusal leaves the job without one
+// rather than unsubmitted.
 func (s *Spec) credential(ad *classad.ClassAd) error {
 	_, named := blah.JobAttr(ad, "SiteCredential")
 	_, leveled := blah.JobAttr(ad, "SiteCredentialLevels")
@@ -327,6 +329,13 @@ func (s *Spec) credential(ad *classad.ClassAd) error {
 		}
 	}
 	c := &siteagent.CredentialRequest{Name: name, Levels: uniq}
+	if v, set := blah.JobAttr(ad, "SiteCredentialOptional"); set {
+		optional, err := v.BoolValue()
+		if err != nil {
+			return submitError("SiteCredentialOptional is not true or false")
+		}
+		c.Optional = optional
+	}
 	o := s.Description.Outputs
 	if err := c.Check(append([]string{o.Stdout, o.Stderr}, o.Files...)); err != nil {
 		return submitError("%v", err)

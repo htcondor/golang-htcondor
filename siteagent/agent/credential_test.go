@@ -286,3 +286,33 @@ func TestFinishRemovesTheCredential(t *testing.T) {
 		t.Errorf("outputs %v", names)
 	}
 }
+
+// A renewal that comes after the job's end removed its credential, as
+// one already under way when the job ended does, writes nothing back:
+// the end is not recorded yet, so only the removal can say so.
+func TestNoRenewalAfterTheCredentialIsRemoved(t *testing.T) {
+	s := newExchangeServer(t)
+	now := time.Now()
+	s.token = fakeJWT(now, now.Add(4*time.Hour))
+	m := testManager(s.client(), &scriptRunner{}, t.TempDir())
+	path := trackWithCredential(t, m, "job-key-old", fakeJWT(now.Add(-3*time.Hour), now.Add(time.Hour)))
+	m.mu.Lock()
+	tr := m.jobs["job-key-old"]
+	m.mu.Unlock()
+	root, err := m.dirs.open("job-key-old", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.removeCredential(root, tr)
+	_ = root.Close()
+
+	if err := m.renewCredential(t.Context(), "job-key-old", "idtoken", 2, now); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.requests()); n != 0 {
+		t.Errorf("asked the server %d times", n)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the credential was written back: %v", err)
+	}
+}

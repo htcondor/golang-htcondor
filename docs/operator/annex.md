@@ -47,7 +47,10 @@ HTTP_API_JOB_IDTOKEN_GROUPS = *
   ([Job credentials](site-agent.md#job-credentials)). The GAHP's request
   carries no browser session, so that needs `HTTP_API_JOB_IDTOKEN_GROUPS
   = *`, or the user's groups readable from this machine's accounts.
-  Otherwise the launch gets one token, as elsewhere.
+  Otherwise the launch gets one token, as elsewhere. The glideins ask
+  for renewal as optional: where the GAHP's own token holds fewer
+  levels (`SITE_GAHP_TOKEN_AUTHZ`), the request is refused and they keep
+  the token they were launched with.
 - Not available in multi-AP mode.
 
 | Level | Where | For |

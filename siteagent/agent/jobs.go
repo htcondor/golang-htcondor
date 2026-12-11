@@ -62,9 +62,11 @@ type tracked struct {
 	cancelRequested bool
 	// credential is the file the job's credential is kept in; empty
 	// when it has none. credentialAfter is when it may next be asked
-	// for after a refusal.
+	// for after a refusal. credentialGone is set once the job's end
+	// has removed it, under the job's lock: no renewal writes it back.
 	credential      string
 	credentialAfter time.Time
+	credentialGone  bool
 
 	// The batch job's state as squeue last showed it.
 	state      string
@@ -932,11 +934,7 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 		defer func() { _ = root.Close() }()
 		f.ExitStatus = readExitStatus(root)
 		if t.credential != "" {
-			// The job's credential goes when the job ends, and never
-			// comes back as an output.
-			if rerr := root.Remove(t.credential); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-				m.log.Warn("removing an ended job's credential failed", "job", t.key, "error", rerr)
-			}
+			m.removeCredential(root, t)
 		}
 	}
 	state, ad := m.batch.classifyEnd(f)
@@ -972,6 +970,20 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 		u.Outputs = outs
 	}
 	return u
+}
+
+// removeCredential removes an ended job's credential, which never comes
+// back as an output. It takes the job's lock alone, so a renewal under
+// way writes first and none writes after.
+func (m *jobManager) removeCredential(root *os.Root, t *tracked) {
+	_, unlock := m.lockKey(t.key, false)
+	defer unlock()
+	m.mu.Lock()
+	t.credentialGone = true
+	m.mu.Unlock()
+	if err := root.Remove(t.credential); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.log.Warn("removing an ended job's credential failed", "job", t.key, "error", err)
+	}
 }
 
 // report sends every update the server does not have, in calls of up

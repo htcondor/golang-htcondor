@@ -618,13 +618,16 @@ func TestGlideinExtraConfig(t *testing.T) {
 	}
 }
 
-// A glidein whose token is renewed and has expired, with no new one,
-// stops: it can no longer reach the access point.
+// A glidein whose token has been renewed and has expired, with no new
+// one, stops: it can no longer reach the access point.
 func TestGlideinStopsWhenItsTokenExpires(t *testing.T) {
-	// The master stops gracefully, on TERM.
-	master := "#!/bin/sh\ntrap 'exit 99' TERM\nn=0\nwhile [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done\nexit 3\n"
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`))
-	out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
+	expired := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`)) + ".c2ln"
+	// The master renews the token, already expired, as the agent
+	// would; it stops gracefully, on TERM.
+	master := "#!/bin/sh\ntrap 'exit 99' TERM\n" +
+		"printf '" + expired + "\\n' > \"$JOB/idtoken.tmp\" && mv \"$JOB/idtoken.tmp\" \"$JOB/idtoken\"\n" +
+		"n=0\nwhile [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done\nexit 3\n"
+	out, _, _ := runGlidein(t, master, "first.payload.signature\n",
 		[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, "--idle", "0", "--renewed-token")
 	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
 		t.Fatalf("output:\n%s", out)
@@ -632,17 +635,20 @@ func TestGlideinStopsWhenItsTokenExpires(t *testing.T) {
 }
 
 // A glidein whose token is not renewed runs on past its expiry: its
-// claims need no IDTOKEN. Settings that are not numbers are the
-// defaults'.
+// claims need no IDTOKEN. So does one asked to stop that has never had
+// a new token, as where the access point refused to renew it. Settings
+// that are not numbers are the defaults'.
 func TestGlideinWithATokenNotRenewedRunsOn(t *testing.T) {
 	master := "#!/bin/sh\ntrap 'exit 99' TERM\nn=0\nwhile [ $n -lt 25 ]; do n=$((n+1)); sleep 0.1; done\nexit 0\n"
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`))
-	out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
-		[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, "--idle", "0")
-	if !strings.Contains(string(out), "HTCondor exited with status 0") || strings.Contains(string(out), "expired") {
-		t.Fatalf("output:\n%s", out)
+	for _, args := range [][]string{{"--idle", "0"}, {"--idle", "0", "--renewed-token"}} {
+		out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
+			[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, args...)
+		if !strings.Contains(string(out), "HTCondor exited with status 0") || strings.Contains(string(out), "expired") {
+			t.Fatalf("%v: output:\n%s", args, out)
+		}
 	}
-	out, _, _ = runGlidein(t, master, "e30."+payload+".c2ln\n",
+	out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
 		[]string{"TAPIS_ANNEX_TOKEN_CHECK=soon", "TAPIS_ANNEX_TOKEN_GRACE=x"}, "--idle", "0", "--renewed-token")
 	if !strings.Contains(string(out), "HTCondor exited with status 0") {
 		t.Fatalf("output:\n%s", out)

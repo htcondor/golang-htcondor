@@ -434,7 +434,9 @@ Annex glideins use it where one token may not last
   the signing key. The GAHP's request has no browser session, so the
   owner's groups are read from this machine's accounts, unless the
   groups are `*`. Refused, the job is not created, and is held with the
-  reason.
+  reason. A request marked optional (`+remote_SiteCredentialOptional`)
+  creates the job without a credential instead. The GAHP asking again
+  for a job it created is not checked again.
 - Not on a cluster whose agent sends jobs to an HTCondor pool.
 - The agent gets each token by OAuth2 token exchange (RFC 8693) at the
   token endpoint: its access token is the `actor_token`, and the
@@ -442,9 +444,9 @@ Annex glideins use it where one token may not last
   `urn:htcondor:params:oauth:token-type:site-job`. The agent must hold
   the cluster's lease. No refresh token is issued.
 - A token is issued while the job is submitting, queued or running, for
-  its current generation, and while the GAHP has asked after the job in
-  the last 15 minutes. A job that ends, or whose GAHP stops asking, gets
-  no more.
+  its current generation, and while the GAHP has asked for the job's
+  status (`POST /api/v1/clusters/jobs/status`) in the last 15 minutes. A
+  job that ends, or whose GAHP stops asking, gets no more.
 - Each lasts four hours, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`; the
   agent gets the next when half is gone. One job gets at most three at
   once, then one per five minutes.

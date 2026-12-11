@@ -401,8 +401,10 @@ type Launch struct {
 	// RenewedLevels, when set, has the cluster's agent keep the
 	// glidein's token (TokenFile) current with these levels while it is
 	// queued or running (the job's SiteCredential), and the glidein stop
-	// once it has expired with no new one. Agent clusters only, and not
-	// those that send jobs to an HTCondor pool.
+	// once a renewed token has expired with no new one. Asked as
+	// optional: where the server refuses it when the GAHP creates the
+	// job, the glidein keeps the token it was launched with. Agent
+	// clusters only, and not those that send jobs to an HTCondor pool.
 	RenewedLevels []string
 	// Cores is what each glidein asks the batch system for.
 	Cores int
@@ -594,7 +596,8 @@ func (l *Launch) SubmitFile() (string, error) {
 		lines = append(lines, "+remote_SiteCluster = "+adString(l.Cluster))
 		if len(l.RenewedLevels) > 0 {
 			lines = append(lines, "+remote_SiteCredential = "+adString(TokenFile),
-				"+remote_SiteCredentialLevels = "+adString(strings.Join(l.RenewedLevels, " ")))
+				"+remote_SiteCredentialLevels = "+adString(strings.Join(l.RenewedLevels, " ")),
+				"+remote_SiteCredentialOptional = true")
 		}
 	}
 	inputs := TokenFile

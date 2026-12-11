@@ -45,7 +45,8 @@ Usage: glidein.sh --schedd NAME --pool HOST[:PORT] --owner USER [options]
   --request-id ID      hpc_annex_request_id of the slots (default: the Slurm job id)
   --require-target     run only jobs whose TargetAnnexName is this annex's
                        (default: also jobs that name no annex)
-  --renewed-token      the token is renewed in place: stop once it has expired
+  --renewed-token      the token is renewed in place: once it has been, stop
+                       when it has expired
   --idle SECONDS       shut down after this long with no claim (default 300; 0 never)
   --lifetime SECONDS   run at most this long, when the batch job's end is unknown
   --cpus N             cores to offer (default: all of the node's)
@@ -439,10 +440,10 @@ fi
 
 # The site agent renews a long-running glidein's IDTOKEN in place, in
 # the job's sandbox; HTCondor reads tokens.d at each authentication, so
-# a new one is copied there. A glidein whose token is renewed, and has
-# expired with no new one, can no longer reach the access point and
-# stops, letting its jobs vacate. One whose token is not renewed runs
-# its claims on. Like the watchdog, this holds none of the glidein's
+# a new one is copied there. A glidein whose token has been renewed,
+# and has expired with no new one, can no longer reach the access point
+# and stops, letting its jobs vacate. One whose token was never renewed
+# (the access point refused to, or it was not asked) runs its claims on. Like the watchdog, this holds none of the glidein's
 # output, and an error in it ends neither it nor the glidein.
 (
     set +e
@@ -462,15 +463,17 @@ fi
         esac
         printf '%s' "$p" | base64 -d 2>/dev/null | sed -n 's/.*"exp" *: *\([0-9][0-9]*\).*/\1/p'
     }
+    renewed=false
     while :; do
         sleep "$check" &
         nap=$!
         wait "$nap"
         nap=
         if [ -s "$TOKEN" ] && [ "$(cat "$TOKEN")" != "$(cat "$installed" 2>/dev/null)" ]; then
-            cp "$TOKEN" "$installed.new" && chmod 0600 "$installed.new" && mv -f "$installed.new" "$installed"
+            cp "$TOKEN" "$installed.new" && chmod 0600 "$installed.new" && mv -f "$installed.new" "$installed" &&
+                renewed=true
         fi
-        [ "$RENEWED_TOKEN" = true ] || continue
+        [ "$RENEWED_TOKEN" = true ] && [ "$renewed" = true ] || continue
         exp=$(token_exp "$installed")
         if [ -n "$exp" ] && [ "$(date +%s)" -gt $((exp + grace)) ]; then
             : > "$BASE/token-expired"

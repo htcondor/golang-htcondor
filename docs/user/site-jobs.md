@@ -161,11 +161,12 @@ running. It goes when the job ends, and never comes back as an output.
 
 - The access point decides when you submit: it must mint job IDTOKENs
   for you with those levels. If it does not, the job is held with the
-  reason.
+  reason; with `+remote_SiteCredentialOptional = true`, it runs without
+  one instead.
 - Not on a cluster that sends jobs to an HTCondor pool.
 - The name may be one of your inputs; the token replaces it.
 - No new token comes once the job ends, or once the access point has not
-  asked after the job for 15 minutes.
+  asked for the job's status for 15 minutes.
 
 ### Files
 

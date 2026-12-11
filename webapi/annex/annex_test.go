@@ -518,7 +518,7 @@ func TestLaunchRenewedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`+remote_SiteCredential = "` + TokenFile + `"`, `+remote_SiteCredentialLevels = "READ ADVERTISE_STARTD"`,
-		"--renewed-token"} {
+		"+remote_SiteCredentialOptional = true", "--renewed-token"} {
 		if !strings.Contains(submit, want) {
 			t.Errorf("submit file lacks %s:\n%s", want, submit)
 		}

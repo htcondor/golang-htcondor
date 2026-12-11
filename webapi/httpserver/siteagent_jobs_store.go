@@ -322,6 +322,14 @@ func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key s
 	if active >= maxActive {
 		return nil, false, errSiteJobLimit
 	}
+	if grant == nil && desc.Credential != nil {
+		// An optional credential refused: the job is kept, and given to
+		// the agent, without it. Its digest stays the description's, so
+		// the GAHP asking again finds it.
+		d := *desc
+		d.Credential = nil
+		desc = &d
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO site_jobs (cluster_id, owner, job_key, state, generation, description, description_digest, ad,
 		                        created_at, updated_at)

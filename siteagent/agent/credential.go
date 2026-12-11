@@ -157,7 +157,7 @@ func (m *jobManager) renewCredential(ctx context.Context, key, file string, gene
 	}
 	m.mu.Lock()
 	t := m.jobs[key]
-	ended := t == nil || t.final != nil || t.generation != generation
+	ended := t == nil || t.final != nil || t.credentialGone || t.generation != generation
 	m.mu.Unlock()
 	if ended {
 		return nil
