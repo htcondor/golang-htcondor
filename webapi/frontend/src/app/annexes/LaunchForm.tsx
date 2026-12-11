@@ -44,6 +44,7 @@ import {
   queueOf,
   validateLaunch,
   withQueue,
+  withUntilRemoved,
   type CustomizeErrors,
   type CustomizeField,
   type CustomizeForm,
@@ -166,6 +167,8 @@ export function LaunchForm({
     return <p className="text-sm text-gray-500">Add a cluster to launch an annex.</p>;
   }
 
+  const untilRemoved = form.untilRemoved && !!queue?.indefinite;
+
   const set = (field: keyof Form, value: string | boolean) => {
     setForm({ ...form, [field]: value });
     if (field in errors) setErrors({ ...errors, [field]: undefined });
@@ -272,7 +275,8 @@ export function LaunchForm({
           </select>
           {queue && (
             <span className="mt-1 block text-xs text-gray-500">
-              At most {nodeLimit(queue, limits)} glideins and {hourLimit(queue, limits)} hours.
+              At most {nodeLimit(queue, limits)} glideins and {hourLimit(queue, limits)} hours
+              {queue.indefinite ? ', or until removed' : ''}.
               {queue.cores ? ` ${queue.cores} cores per node.` : ''}
               {queue.memory_mb && !queue.memory_unrecorded
                 ? ` ${Math.round(queue.memory_mb / 1024)} GB memory per node.`
@@ -304,22 +308,41 @@ export function LaunchForm({
           {err('nodes')}
         </label>
 
-        <label className="block text-sm">
-          <span className="font-medium text-gray-800">Hours</span>
-          <input
-            aria-label="Hours"
-            className={INPUT}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={queue ? hourLimit(queue, limits) : undefined}
-            value={form.hours}
-            onChange={(e) => set('hours', e.target.value)}
-            aria-invalid={!!errors.hours}
-          />
-          <span className="mt-1 block text-xs text-gray-500">How long each glidein runs, at most.</span>
+        <div className="block text-sm">
+          <label className="block">
+            <span className="font-medium text-gray-800">Hours</span>
+            <input
+              aria-label="Hours"
+              className={INPUT}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={queue ? hourLimit(queue, limits) : undefined}
+              value={untilRemoved ? '' : form.hours}
+              placeholder={untilRemoved ? 'Until removed' : undefined}
+              disabled={untilRemoved}
+              onChange={(e) => set('hours', e.target.value)}
+              aria-invalid={!!errors.hours}
+            />
+          </label>
+          {queue?.indefinite && (
+            <label className="mt-1 flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={form.untilRemoved}
+                onChange={(e) => setForm(withUntilRemoved(form, e.target.checked))}
+              />
+              <span className="text-gray-800">Keep running until removed</span>
+            </label>
+          )}
+          <span className="mt-1 block text-xs text-gray-500">
+            {untilRemoved
+              ? 'The glideins stay up, idle or not, until you remove them or their token for this access point expires.'
+              : 'How long each glidein runs, at most.'}
+          </span>
           {err('hours')}
-        </label>
+        </div>
 
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Cores per glidein</span>
@@ -455,8 +478,9 @@ export function LaunchForm({
               className={INPUT}
               type="number"
               inputMode="numeric"
-              min={1}
+              min={untilRemoved ? 0 : 1}
               max={limits?.max_idle_minutes}
+              placeholder={untilRemoved ? 'Never' : undefined}
               value={form.idleMinutes}
               onChange={(e) => set('idleMinutes', e.target.value)}
               aria-invalid={!!errors.idleMinutes}
@@ -576,7 +600,11 @@ export function LaunchForm({
           {launch.isPending ? 'Launching…' : 'Launch'}
         </button>
         <span className="text-xs text-gray-500">
-          Each glidein leaves when it has been idle for {form.idleMinutes || '10'} minutes or its hours are up.
+          {untilRemoved
+            ? form.idleMinutes.trim() && form.idleMinutes.trim() !== '0'
+              ? `Each glidein leaves when it has been idle for ${form.idleMinutes} minutes, or when you remove it.`
+              : 'Each glidein runs until you remove it.'
+            : `Each glidein leaves when it has been idle for ${form.idleMinutes || '10'} minutes or its hours are up.`}
         </span>
       </div>
 
@@ -609,8 +637,9 @@ function Launched({ r }: { r: AnnexLaunchResponse }) {
       <p>
         Launched {r.nodes} {r.nodes === 1 ? 'glidein' : 'glideins'}
         {r.gpus ? ` with ${gpuText(r.gpus)} each` : ''} of annex{' '}
-        <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue}, for up to {r.hours}{' '}
-        {r.hours === 1 ? 'hour' : 'hours'} (jobs {r.job_ids.join(', ')}).
+        <code className="font-mono">{r.annex_name}</code> on {name}, queue {r.queue},{' '}
+        {r.indefinite ? 'until removed' : `for up to ${r.hours} ${r.hours === 1 ? 'hour' : 'hours'}`} (jobs{' '}
+        {r.job_ids.join(', ')}).
       </p>
       {r.customize && <p className="mt-1">With this annex&apos;s customization: {customizeSummary(r.customize)}.</p>}
       {(r.warnings ?? []).map((w) => (

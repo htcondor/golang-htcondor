@@ -164,9 +164,14 @@ func (c *Customization) CheckFor(kind, batchSystem string) (Customization, error
 		return out, err
 	}
 	out.JobAttributes = attrs
-	if kind == KindAgent && batchSystem == siteagent.BatchSystemHTCondor {
+	switch {
+	case kind == KindAgent && batchSystem == siteagent.BatchSystemLocal:
+		if strings.TrimSpace(c.BatchArgs) != "" {
+			err = refuse(FieldBatchArgs, "The cluster runs jobs on its own host, with no batch system to pass options to")
+		}
+	case kind == KindAgent && batchSystem == siteagent.BatchSystemHTCondor:
 		out.BatchArgs, err = checkSubmitLines(c.BatchArgs)
-	} else {
+	default:
 		out.BatchArgs, err = checkBatchArgs(c.BatchArgs, kind)
 	}
 	if err != nil {
