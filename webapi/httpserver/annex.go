@@ -255,6 +255,10 @@ type AnnexLaunchResponse struct {
 	// what they carry. The tokens themselves are only in the sandboxes.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
 	TokenScopes    []string  `json:"token_scopes"`
+	// TokenRenewed says the cluster's agent keeps the tokens current
+	// while the glideins are queued or running: TokenExpiresAt is the
+	// first one's.
+	TokenRenewed bool `json:"token_renewed,omitempty"`
 	// Customize is the customization the glideins were launched with:
 	// the request's, or the one saved for the annex. Absent when none.
 	Customize *annex.Customization `json:"customize,omitempty"`
@@ -1171,6 +1175,18 @@ func (h *Handler) annexLifetimeRefusal(hours int) *annexError {
 			"is %d seconds (%s); ask for fewer hours", hours, hours*3600+3600, maxLifetime, knobs.JobIDTokenMaxLifetime.Name())
 }
 
+// annexRenews reports whether the cluster's agent is to keep a
+// launch's token current: one that may outlive a token (it runs until
+// removed, or its hours and a queue wait are past the IDTOKEN limit), on
+// an agent cluster that is not an HTCondor pool, whose grant the GAHP
+// can be given when it creates the jobs.
+func (h *Handler) annexRenews(c *annexCaller, l *annex.Launch) bool {
+	maxLifetime := int64(h.jobIDTokenMaxLifetimeOrDefault() / time.Second)
+	return l.Kind == annex.KindAgent && l.BatchSystem != siteagent.BatchSystemHTCondor &&
+		(l.Indefinite || maxLifetime < int64(l.Hours*3600+annex.QueueWaitSeconds)) &&
+		h.siteJobGrantReadable(c.ctx, c.owner)
+}
+
 // annexTokenPlan is the glideins' IDTOKEN, refused as the job IDTOKEN
 // feature refuses it, with the setting that refused it named. A glidein
 // that runs until removed gets the longest the limit allows.
@@ -1303,10 +1319,14 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		return
 	}
 	launch.Customize = custom
+	renews := h.annexRenews(c, launch)
 	plan, refusal := h.annexTokenPlan(c, r, launch.Hours, launch.Indefinite)
 	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)
 		return
+	}
+	if renews {
+		launch.RenewedLevels = plan.Scopes
 	}
 	launch.Schedd, launch.CollectorHost, refusal = h.annexSchedd(c.ctx)
 	if refusal != nil {
@@ -1376,7 +1396,7 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		ClusterID: clusterID, JobIDs: jobIDs, Cluster: launch.ClusterID, AnnexName: launch.AnnexName,
 		Queue: launch.Queue, Nodes: launch.Nodes, Hours: launch.Hours, Indefinite: launch.Indefinite, Cores: launch.Cores,
 		GPUs:           launchGPUs(target, launch),
-		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes,
+		TokenExpiresAt: expires.UTC(), TokenScopes: plan.Scopes, TokenRenewed: renews,
 	}
 	if !launch.Customize.Empty() {
 		resp.Customize = &launch.Customize

@@ -190,6 +190,9 @@ func (j *siteJobRow) agentView() siteagent.AgentJob {
 		out.Outputs = d.Outputs
 		out.WalltimeMinutes = d.Batch.WalltimeMinutes
 		out.MemoryMB = d.Batch.MemoryMB
+		if d.Credential != nil {
+			out.Credential = d.Credential.Name
+		}
 	}
 	return out
 }
@@ -284,11 +287,12 @@ func saveJobTx(ctx context.Context, tx *sql.Tx, j *siteJobRow) error {
 	return err
 }
 
-// createJob creates job key on cluster c and queues its submit, or
-// returns the job already there when its description is the same
-// (created false). A different description is errSiteJobConflict.
+// createJob creates job key on cluster c, with grant its credential
+// when not nil, and queues its submit, or returns the job already there
+// when its description is the same (created false). A different
+// description is errSiteJobConflict.
 func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key string, desc *siteagent.JobDescription,
-	maxActive, maxPending int, now time.Time) (*siteJobRow, bool, error) {
+	grant *siteJobGrant, maxActive, maxPending int, now time.Time) (*siteJobRow, bool, error) {
 	if err := s.ok(); err != nil {
 		return nil, false, err
 	}
@@ -329,6 +333,11 @@ func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key s
 	id, err := res.LastInsertId()
 	if err != nil {
 		return nil, false, err
+	}
+	if grant != nil {
+		if err := insertJobGrantTx(ctx, tx, id, grant, now); err != nil {
+			return nil, false, err
+		}
 	}
 	j := &siteJobRow{ID: id, ClusterID: c.ID, Cluster: c.Name, Owner: c.Owner, Key: key, State: siteagent.JobCreated,
 		Generation: 1, Description: marshalString(desc), Digest: digest, CreatedAt: dbTime(now), UpdatedAt: dbTime(now)}

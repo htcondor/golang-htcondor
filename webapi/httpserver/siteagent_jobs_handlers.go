@@ -200,6 +200,7 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 	switch r.Method {
 	case http.MethodGet:
 		if j, ok := h.siteJobOf(ctx, w, owner, p); ok {
+			h.noteGAHPSaw(ctx, j)
 			h.writeJSON(w, http.StatusOK, j.view())
 		}
 		return
@@ -240,27 +241,11 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		h.writeError(w, http.StatusTooManyRequests, "You are creating remote jobs faster than this server allows; slow down")
 		return
 	}
-	setBodyLimit(w, r, siteagent.MaxJobDescriptionBytes)
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		h.writeError(w, http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("Could not read the job description; it may be over %d bytes", siteagent.MaxJobDescriptionBytes))
+	desc, grant, ok := h.readSiteJobCreate(ctx, w, r, c)
+	if !ok {
 		return
 	}
-	desc, err := parseSiteJobDescription(raw, c.BatchSystem)
-	if err != nil {
-		h.writeError(w, http.StatusBadRequest, "The job description is not valid: "+err.Error())
-		return
-	}
-	for _, in := range desc.Inputs {
-		if in.URL == "" && in.Size > h.siteAgent.MaxInputBytes {
-			h.writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf(
-				"Input %q is %d bytes; this server relays at most %d bytes per file (%s)",
-				in.Name, in.Size, h.siteAgent.MaxInputBytes, knobs.SiteAgentMaxInputBytes.Name()))
-			return
-		}
-	}
-	j, created, err := store.createJob(ctx, c, p.key, desc, h.siteAgent.MaxActiveJobs, h.siteAgent.MaxPendingTasks, time.Now())
+	j, created, err := store.createJob(ctx, c, p.key, desc, grant, h.siteAgent.MaxActiveJobs, h.siteAgent.MaxPendingTasks, time.Now())
 	switch {
 	case errors.Is(err, errSiteJobConflict):
 		h.writeError(w, http.StatusConflict, "Job "+strconv.Quote(p.key)+
@@ -286,12 +271,47 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		h.auditSiteJob(r.Context(), r, owner, owner, c.Name, p.key, "submit", "", map[string]any{
 			"Inputs": len(desc.Inputs), "Queue": desc.Batch.Queue, "Project": desc.Batch.Project,
 		})
+	} else {
+		// The GAHP asking again is the GAHP asking after the job.
+		h.noteGAHPSaw(ctx, j)
 	}
 	j, err = h.waitForSiteJob(ctx, w, j.ID, wait, notSubmitting)
 	if err != nil || j == nil {
 		return
 	}
 	h.writeJSON(w, status, j.view())
+}
+
+// readSiteJobCreate reads the description a job is created with, and
+// decides its credential, answering the request when either is refused.
+func (h *Handler) readSiteJobCreate(ctx context.Context, w http.ResponseWriter, r *http.Request,
+	c *siteClusterRow) (*siteagent.JobDescription, *siteJobGrant, bool) {
+	setBodyLimit(w, r, siteagent.MaxJobDescriptionBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		h.writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("Could not read the job description; it may be over %d bytes", siteagent.MaxJobDescriptionBytes))
+		return nil, nil, false
+	}
+	desc, err := parseSiteJobDescription(raw, c.BatchSystem)
+	if err != nil {
+		h.writeError(w, http.StatusBadRequest, "The job description is not valid: "+err.Error())
+		return nil, nil, false
+	}
+	for _, in := range desc.Inputs {
+		if in.URL == "" && in.Size > h.siteAgent.MaxInputBytes {
+			h.writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf(
+				"Input %q is %d bytes; this server relays at most %d bytes per file (%s)",
+				in.Name, in.Size, h.siteAgent.MaxInputBytes, knobs.SiteAgentMaxInputBytes.Name()))
+			return nil, nil, false
+		}
+	}
+	grant, refusal := h.siteJobCredentialGrant(ctx, r, c, desc.Credential)
+	if refusal != nil {
+		h.writeError(w, refusal.status, "The job's credential is refused: "+refusal.msg)
+		return nil, nil, false
+	}
+	return desc, grant, true
 }
 
 // parseSiteJobDescription reads a job description for a cluster whose
@@ -404,6 +424,7 @@ func (h *Handler) handleSiteJobsStatus(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusInternalServerError, "Could not read the jobs")
 		return
 	}
+	h.noteGAHPSaw(ctx, rows...)
 	found := map[jobRef]bool{}
 	for _, j := range rows {
 		found[jobRef{j.Cluster, j.Key}] = true

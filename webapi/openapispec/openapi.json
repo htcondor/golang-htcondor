@@ -460,6 +460,10 @@
               "type": "string"
             }
           },
+          "token_renewed": {
+            "type": "boolean",
+            "description": "The cluster's agent renews the tokens while the glideins are queued or running; token_expires_at is the first one's"
+          },
           "customize": {
             "$ref": "#/components/schemas/AnnexCustomize",
             "description": "The customization the glideins were launched with; absent when none"

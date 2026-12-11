@@ -41,6 +41,13 @@ HTTP_API_JOB_IDTOKEN_GROUPS = *
   queue wait, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` (default seven
   days). A launch whose hours plus one hour the limit cannot cover is
   refused.
+- On an agent cluster that is not an HTCondor pool, the agent renews
+  the token of a launch it may not cover: one that runs until removed,
+  or whose hours plus three days are past the limit
+  ([Job credentials](site-agent.md#job-credentials)). The GAHP's request
+  carries no browser session, so that needs `HTTP_API_JOB_IDTOKEN_GROUPS
+  = *`, or the user's groups readable from this machine's accounts.
+  Otherwise the launch gets one token, as elsewhere.
 - Not available in multi-AP mode.
 
 | Level | Where | For |
@@ -92,8 +99,8 @@ limits a glidein's time, so a launch may run until removed
 (`indefinite`): the glidein gets no `--lifetime`, no `batch_runtime`,
 and `--idle 0` unless the launch sets an idle limit. It has no
 allocation and no batch options. Its IDTOKEN lasts
-`HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` and is not renewed: once it expires,
-the glidein's slots no longer reach the access point.
+`HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`, renewed as above; one not renewed
+expires, and the glidein's slots then no longer reach the access point.
 
 ## TACC's clusters
 

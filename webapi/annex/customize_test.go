@@ -121,6 +121,7 @@ func TestReservedCoversTheSubmitFile(t *testing.T) {
 	full := []Launch{agentLaunch(), tapisLaunch()}
 	full[0].GPUs = 2
 	full[0].RequireTarget = true
+	full[0].RenewedLevels = []string{"READ", "ADVERTISE_STARTD"}
 	full[1].TapisSetupRoot = "/scratch/alice"
 	full[0].Customize = Customization{BatchArgs: "--qos=high", ExecuteConfig: "X = 1\n"}
 	for _, l := range full {

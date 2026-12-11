@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -136,6 +137,7 @@ var (
 	clusterPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	siteServerPattern  = regexp.MustCompile(`^(https?://[A-Za-z0-9._\[\]:-]{1,300}(/[A-Za-z0-9._~%/-]*)?)?$`)
 	batchSystemPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
+	levelPattern       = regexp.MustCompile(`^[A-Z][A-Z_]{0,63}$`)
 )
 
 // ValidAnnexName reports whether name can name an annex.
@@ -396,6 +398,12 @@ type Launch struct {
 	// is zero. Only an agent cluster that runs jobs on its own host
 	// (siteagent.BatchSystemLocal) has none to impose.
 	Indefinite bool
+	// RenewedLevels, when set, has the cluster's agent keep the
+	// glidein's token (TokenFile) current with these levels while it is
+	// queued or running (the job's SiteCredential), and the glidein stop
+	// once it has expired with no new one. Agent clusters only, and not
+	// those that send jobs to an HTCondor pool.
+	RenewedLevels []string
 	// Cores is what each glidein asks the batch system for.
 	Cores int
 	// GPUs is what each glidein asks the batch system for, on one node.
@@ -457,6 +465,10 @@ func (l *Launch) Validate() error {
 			fmt.Sprintf("idle minutes %d", l.IdleMinutes)},
 		{!l.Indefinite || (l.Kind == KindAgent && l.BatchSystem == siteagent.BatchSystemLocal),
 			"indefinite run on a batch system with time limits"},
+		{len(l.RenewedLevels) == 0 || (l.Kind == KindAgent && l.BatchSystem != siteagent.BatchSystemHTCondor),
+			"renewed token on a cluster whose agent cannot renew it"},
+		{!slices.ContainsFunc(l.RenewedLevels, func(s string) bool { return !levelPattern.MatchString(s) }),
+			"renewed token levels " + strings.Join(l.RenewedLevels, " ")},
 		{l.Cores >= 1 && l.Cores <= MaxCores, fmt.Sprintf("cores %d", l.Cores)},
 		{l.GPUs >= 0 && l.GPUs <= MaxGPUs, fmt.Sprintf("GPUs %d", l.GPUs)},
 		{l.MemoryMB >= 0 && l.GlideinMemoryMB >= 0 && l.GlideinCPUs >= 0, "memory or cores"},
@@ -556,6 +568,9 @@ func (l *Launch) Arguments() []string {
 	if l.RequireTarget {
 		args = append(args, "--require-target")
 	}
+	if len(l.RenewedLevels) > 0 {
+		args = append(args, "--renewed-token")
+	}
 	if l.Customize.ExecuteConfig != "" {
 		args = append(args, "--config", ConfigFile)
 	}
@@ -577,6 +592,10 @@ func (l *Launch) SubmitFile() (string, error) {
 			lines = append(lines, "+remote_SiteServer = "+adString(l.SiteServer))
 		}
 		lines = append(lines, "+remote_SiteCluster = "+adString(l.Cluster))
+		if len(l.RenewedLevels) > 0 {
+			lines = append(lines, "+remote_SiteCredential = "+adString(TokenFile),
+				"+remote_SiteCredentialLevels = "+adString(strings.Join(l.RenewedLevels, " ")))
+		}
 	}
 	inputs := TokenFile
 	if l.Customize.ExecuteConfig != "" {

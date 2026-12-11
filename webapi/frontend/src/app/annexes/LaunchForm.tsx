@@ -338,7 +338,7 @@ export function LaunchForm({
           )}
           <span className="mt-1 block text-xs text-gray-500">
             {untilRemoved
-              ? 'The glideins stay up, idle or not, until you remove them or their token for this access point expires.'
+              ? "The glideins stay up, idle or not, until you remove them. The cluster's agent renews their token for this access point where the access point allows it; without that, they lose touch with it when it expires."
               : 'How long each glidein runs, at most.'}
           </span>
           {err('hours')}

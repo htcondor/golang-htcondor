@@ -148,7 +148,7 @@ apcurl -X POST -H "Content-Type: application/json" \
 | `require_target` | false | Run only jobs that name this annex (below). |
 | `cores` | a whole node | Cores each glidein asks for, at most the queue's `max_cores`. On your own cluster the glidein also asks for that share of the node's memory, and offers what it gets. |
 | `gpus` | none | GPUs each glidein asks for on its node, at most the queue's `max_gpus` ([GPUs](#gpus)). |
-| `indefinite` | false | Keep the glideins running until you remove them, or their token expires, on a queue with `indefinite: true`. Leave out `hours`; with no `idle_minutes` they stay up idle too. |
+| `indefinite` | false | Keep the glideins running until you remove them, on a queue with `indefinite: true`. Leave out `hours`; with no `idle_minutes` they stay up idle too. |
 | `tarball_url` | the current HTCondor release for the node's OS | The HTCondor tarball the glidein runs. |
 | `connector` | the TACC connector | Which Tapis connector, where there are several. |
 | `scratch` | found by Tapis | TACC only: your `$SCRATCH` directory, to make your Tapis system on the cluster with. Needed only when Tapis cannot find it. |
@@ -159,7 +159,11 @@ Each glidein is a grid job in your queue, with the glidein script and
 an HTCondor token for you, valid for its hours plus up to three days of
 waiting in the cluster's queue, in its sandbox. A glidein that runs
 until removed gets the longest token the access point allows (a week
-unless it says otherwise); when it expires, launch again. An `Idempotency-Key`
+unless it says otherwise). On your own cluster, unless it is an HTCondor
+pool, the agent renews the token of a glidein that may outlast it,
+while the glidein is queued or running (`token_renewed` in the answer);
+a glidein whose renewed token has expired stops. A token not renewed
+expires; launch again then. An `Idempotency-Key`
 header works as it does for `POST /api/v1/jobs`: the same key again
 answers 409 rather than launching a second annex.
 

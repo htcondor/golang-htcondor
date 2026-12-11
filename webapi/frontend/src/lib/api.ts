@@ -3987,6 +3987,9 @@ export interface AnnexLaunchResponse {
   cores: number;
   gpus?: number;
   token_expires_at?: string;
+  // The cluster's agent renews the tokens while the glideins are queued
+  // or running; token_expires_at is the first one's.
+  token_renewed?: boolean;
   // What the nodes were launched with, when anything.
   customize?: AnnexCustomize;
   warnings?: string[];

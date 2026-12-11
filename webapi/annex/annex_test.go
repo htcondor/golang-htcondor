@@ -506,3 +506,41 @@ func TestAgentGlideinGPUsReachSbatch(t *testing.T) {
 		t.Errorf("sbatch args name nodes for a one-node glidein: %q", args)
 	}
 }
+
+// A renewed launch asks for its token file as the job's credential, and
+// tells the glidein; only an agent cluster that is not an HTCondor pool
+// can renew it.
+func TestLaunchRenewedToken(t *testing.T) {
+	l := agentLaunch()
+	l.RenewedLevels = []string{"READ", "ADVERTISE_STARTD"}
+	submit, err := l.SubmitFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`+remote_SiteCredential = "` + TokenFile + `"`, `+remote_SiteCredentialLevels = "READ ADVERTISE_STARTD"`,
+		"--renewed-token"} {
+		if !strings.Contains(submit, want) {
+			t.Errorf("submit file lacks %s:\n%s", want, submit)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		edit func(*Launch)
+	}{
+		{"an HTCondor pool", func(l *Launch) { l.BatchSystem = "htcondor" }},
+		{"Tapis", func(l *Launch) { *l = tapisLaunch(); l.RenewedLevels = []string{"READ"} }},
+		{"not a level", func(l *Launch) { l.RenewedLevels = []string{"READ\n+X = 1"} }},
+	} {
+		bad := agentLaunch()
+		bad.RenewedLevels = []string{"READ"}
+		c.edit(&bad)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: a renewed token passed", c.name)
+		}
+	}
+	pl := agentLaunch()
+	plain, err := pl.SubmitFile()
+	if err != nil || strings.Contains(plain, "SiteCredential") || strings.Contains(plain, "--renewed-token") {
+		t.Errorf("a launch not renewed: %v\n%s", err, plain)
+	}
+}

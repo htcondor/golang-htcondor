@@ -11,6 +11,7 @@ import (
 	"github.com/ory/fosite"
 
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/siteagent"
 )
 
 // RFC 8693 OAuth 2.0 Token Exchange.
@@ -35,6 +36,13 @@ const (
 // grant), mirroring the device-code branch.
 func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+
+	// A remote job's credential: the site agent is a public client, and
+	// authenticates by its access token as the actor.
+	if r.PostForm.Get("subject_token_type") == siteagent.SiteJobTokenType {
+		h.handleSiteJobTokenExchange(w, r)
+		return
+	}
 
 	// Authenticate the exchanging (actor) client. Token exchange is
 	// confidential-only, and the client must have opted into the grant.
