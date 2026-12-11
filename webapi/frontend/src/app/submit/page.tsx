@@ -3448,6 +3448,28 @@ function DriveSource({
   );
 }
 
+// SheetConnectNotice is what a spreadsheet chooser shows in place of the
+// chooser when the account that holds the spreadsheet is not connected.
+// Without it the button does nothing at all.
+type SheetConnect = { url: string; needsConsent: boolean };
+
+function SheetConnectNotice({ picker, connect }: { picker: Picker; connect: SheetConnect }) {
+  const label = connectAccountLabel(picker);
+  return (
+    <p className="text-sm text-amber-800" data-testid="sheet-needs-connect">
+      {connect.needsConsent
+        ? `Your ${label} authorization is no longer valid.`
+        : `This access point has no ${label} authorization from you yet.`}{' '}
+      <a className="underline" href={connect.url} target="_blank" rel="noopener noreferrer">
+        Authorize it
+      </a>{' '}
+      — this opens a new tab, so the batch you are describing here is not
+      lost. Close that tab when it reports the account connected, then
+      choose the spreadsheet again.
+    </p>
+  );
+}
+
 // CountSource is the "Run N copies" alternative to the per-job table.
 // Renders a single integer input bound to `count`. The parent
 // synthesizes `queue N` at submit time. Useful when each job needs
@@ -3479,6 +3501,7 @@ function SheetSource({
   const [pickers, setPickers] = useState<Picker[] | null>(null);
   const [busy, setBusy] = useState<null | 'opening' | 'choosing' | 'loading'>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [connect, setConnect] = useState<SheetConnect | null>(null);
   const [file, setFile] = useState<SheetFile | null>(null);
 
   useEffect(() => {
@@ -3498,9 +3521,14 @@ function SheetSource({
   async function pick() {
     if (!picker) return;
     setProblem(null);
+    setConnect(null);
     setBusy('opening');
     try {
       const chosen = await chooseFiles(picker, { onOpened: () => setBusy('choosing') });
+      if (chosen.kind === 'needs-connect') {
+        setConnect({ url: chosen.connectUrl, needsConsent: chosen.needsConsent });
+        return;
+      }
       if (chosen.kind !== 'picked' || chosen.files.length === 0) return;
       // One spreadsheet: the table has one header, so a second file
       // would be a second table rather than more rows.
@@ -3573,6 +3601,8 @@ function SheetSource({
           </span>
         )}
       </div>
+
+      {connect && picker && <SheetConnectNotice picker={picker} connect={connect} />}
 
       {file && file.tabs.length > 1 && (
         <label className="block text-sm">
@@ -4161,6 +4191,7 @@ function OutputSheetPicker({
   const [pickers, setPickers] = useState<Picker[] | null>(null);
   const [busy, setBusy] = useState<null | 'opening' | 'choosing' | 'loading'>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [connect, setConnect] = useState<SheetConnect | null>(null);
   const [file, setFile] = useState<SheetFile | null>(null);
   const [jobFile, setJobFile] = useState(sheet?.jobFile ?? 'results.json');
 
@@ -4200,9 +4231,14 @@ function OutputSheetPicker({
   async function pick() {
     if (!picker) return;
     setProblem(null);
+    setConnect(null);
     setBusy('opening');
     try {
       const chosen = await chooseFiles(picker, { onOpened: () => setBusy('choosing') });
+      if (chosen.kind === 'needs-connect') {
+        setConnect({ url: chosen.connectUrl, needsConsent: chosen.needsConsent });
+        return;
+      }
       if (chosen.kind !== 'picked' || chosen.files.length === 0) return;
       // One spreadsheet: results go to one place, and a second file
       // would be a second destination rather than more room.
@@ -4317,6 +4353,8 @@ function OutputSheetPicker({
         <span className="ml-2 text-xs text-gray-500">JSON or CSV</span>
       </label>
       {nameProblem && <p className="text-sm text-amber-700">{nameProblem}</p>}
+
+      {connect && picker && <SheetConnectNotice picker={picker} connect={connect} />}
 
       {problem && (
         <p role="alert" className="text-sm text-red-700">
