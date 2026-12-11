@@ -11,6 +11,7 @@ vi.mock('./publicChooser', async (importOriginal) => ({
 import {
   chooseFiles,
   fileReference,
+  hasDotSegment,
   isPublicPicker,
   objectPathProblem,
   partitionPicked,
@@ -203,6 +204,38 @@ describe('publicLister', () => {
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
   });
 
+  it('does not ask for a path with a dot segment', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    for (const path of ['/pub/../etc', '/pub/%2e%2e', '/pub/%252e%252e/x', '/pub/..;x', '/pub/a\\..']) {
+      await expect(publicLister(osdf)(path)).rejects.toThrow("has a '.' or '..' folder");
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not show an entry outside the collection or with a dot segment', async () => {
+    const entry = (path: string) => ({ name: path.slice(path.lastIndexOf('/') + 1), path, url: '', collection: false, size: 1 });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          entries: [
+            entry('/pub/data/ok.csv'),
+            entry('/pub/data/%252e%252e'),
+            entry('/pub/data/../etc'),
+            entry('/pub/database'),
+            entry('/elsewhere/x'),
+            { name: 'no path' },
+          ],
+        }),
+      }),
+    );
+    const list = await publicLister(osdf)('/pub/data/');
+    expect(list.map((o) => o.href)).toEqual(['/pub/data/ok.csv']);
+  });
+
   it("passes on the server's reason for a failure", async () => {
     vi.stubGlobal(
       'fetch',
@@ -213,5 +246,24 @@ describe('publicLister', () => {
       }),
     );
     await expect(publicLister(osdf)('/pub/x')).rejects.toThrow('/pub/x is not public');
+  });
+});
+
+describe('hasDotSegment', () => {
+  it('passes names that only look like dots', () => {
+    for (const p of ['/', '/pub', '/pub/a.b', '/pub/...', '/pub/100%', '/pub/a%b', '/pub/a;b', '/pub/.hidden']) {
+      expect(hasDotSegment(p), p).toBe(false);
+    }
+  });
+
+  it('finds a dot segment however it is written', () => {
+    for (const p of [
+      '/pub/..', '/pub/.', '/pub/%2e%2e', '/pub/%2E%2e/a', '/pub/.%2e', '/pub/%252e%252e',
+      '/pub/%25252e%25252e', '/pub/a%2f..%2fb', '/pub/a%5c..', '/pub/a\\..', '/pub/..;x',
+      '/pub/%2e%2e;x', '/pub/\uff0e\uff0e', '/pub/\u2024\u2024', '/pub/%25%32%65%25%32%65',
+      '/pub/%2525252525252e',
+    ]) {
+      expect(hasDotSegment(p), p).toBe(true);
+    }
   });
 });

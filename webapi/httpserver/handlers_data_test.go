@@ -334,6 +334,16 @@ func TestAListingStaysUnderTheCallersRoot(t *testing.T) {
 		{"osdf", "osdf:///pub/data"},
 		{"osdf", "pelican://" + tf.host + "/pub"},
 		{"osdf", "pelican://" + tf.host + "/pub/data?recursive=true"},
+		// Dot segments a server on the way could still decode.
+		{"osdf", "/pub/data/%2e%2e/secret"},
+		{"osdf", "/pub/data/%252e%252e/secret"},
+		{"osdf", "%2e%2e/secret"},
+		{"osdf", "/pub/data/..;x/secret"},
+		{"osdf", `/pub/data/..\secret`},
+		{"osdf", "/pub/data/%00"},
+		{"osdf", "pelican://" + tf.host + "/pub/data/%2e%2e/secret"},
+		{"osdf", "pelican://" + tf.host + "/pub/data/%252e%252e/secret"},
+		{"home", "/pub/home/alice/%2e%2e/bob"},
 	} {
 		status, body := serveData(t, server, http.MethodGet,
 			"/api/v1/data/"+tc.source+"/list?path="+url.QueryEscape(tc.path), "alice")

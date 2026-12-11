@@ -22,6 +22,9 @@ func TestExpand(t *testing.T) {
 		{name: "separator in the name", tmpl: "/data/{user}", owner: "a/../../etc", wantErr: true},
 		{name: "backslash in the name", tmpl: "/data/{user}", owner: `a\b`, wantErr: true},
 		{name: "dot-dot name", tmpl: "/data/{user}", owner: "..", wantErr: true},
+		{name: "dot name", tmpl: "/data/{user}", owner: ".", wantErr: true},
+		{name: "percent-encoded dot-dot name", tmpl: "/data/{user}", owner: "%2e%2e", wantErr: true},
+		{name: "dot-dot with a parameter", tmpl: "/data/{user}", owner: ".;x", wantErr: true},
 		{name: "a name that is itself a placeholder", tmpl: "/data/{user}", owner: "{initial}", wantErr: true},
 		{name: "control character in the name", tmpl: "/data/{user}", owner: "a\nb", wantErr: true},
 	} {

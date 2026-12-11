@@ -255,6 +255,46 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+/** How many times hasDotSegment percent-decodes a segment. */
+const maxDecodes = 4;
+
+/**
+ * Whether some server could read a segment of path as "." or "..":
+ * percent-decoded once or more, with a backslash taken as a separator,
+ * with a ";" parameter dropped, or written with a lookalike dot.
+ *
+ * This mirrors CleanPath in webapi/pelican, which remains the
+ * authority; the page checks too so that it never asks for such a path
+ * or shows one it was given.
+ */
+export function hasDotSegment(path: string): boolean {
+  for (const raw of path.split('/')) {
+    let segment = raw;
+    for (let i = 0; ; i++) {
+      for (const part of segment.split(/[\\/]/)) {
+        const bare = part.split(';')[0].replace(/[\uff0e\u2024]/g, '.');
+        if (bare === '.' || bare === '..') return true;
+      }
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(segment);
+      } catch {
+        break;
+      }
+      if (decoded === segment) break;
+      // Still decoding after as many rounds as the server allows.
+      if (i === maxDecodes) return true;
+      segment = decoded;
+    }
+  }
+  return false;
+}
+
+/** Whether p is dir or inside it; both absolute, without trailing slashes. */
+export function pathWithin(dir: string, p: string): boolean {
+  return dir === '/' || p === dir || p.startsWith(`${dir}/`);
+}
+
 /**
  * What stops an object path being usable in a public chooser's
  * reference, or null.
