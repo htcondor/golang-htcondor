@@ -1930,6 +1930,26 @@ shortened, so whoever asked finds out.
 See [Service keys and
 entitlements](auth.md#service-keys-and-entitlements).
 
+### `HTTP_API_SESSION_IDLE_TIMEOUT`
+
+**Duration.** Unset signs a browser out after 7 days without a request. Changing it needs a restart.
+
+How long a web interface sign-in lasts without a request. Requests
+extend it, at most once an hour, after re-checking the user's access;
+a user no longer admitted is signed out.
+`HTTP_API_SESSION_MAX_LIFETIME` bounds it however it is used.
+
+See [Browser sessions](auth.md#browser-sessions).
+
+### `HTTP_API_SESSION_MAX_LIFETIME`
+
+**Duration.** Unset ends every web interface sign-in 30 days after it began. Changing it needs a restart.
+
+How long a web interface sign-in may last from sign-in, however it is
+used. After it the user signs in again through the identity provider.
+
+See [Browser sessions](auth.md#browser-sessions).
+
 ### `HTTP_API_SHARED_PORT`
 
 **String.** Unset by default. Changing it needs a restart.

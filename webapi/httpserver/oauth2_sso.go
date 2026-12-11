@@ -597,7 +597,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusInternalServerError, "Failed to create session")
 			return
 		}
-		s.setSessionCookie(w, sessionID, sessionData.ExpiresAt)
+		s.setSessionCookie(w, sessionID, s.sessionStore.cookieExpiry(sessionData))
 		signedIn := li.signIn()
 		signedIn.session = signInSessionFull
 		s.auditSignIn(r, signedIn, subject, audit.OutcomeSuccess, "")
@@ -823,7 +823,7 @@ func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
-	s.setSessionCookie(w, sessionID, sessionData.ExpiresAt)
+	s.setSessionCookie(w, sessionID, s.sessionStore.cookieExpiry(sessionData))
 	signedIn := li.signIn()
 	signedIn.session = signInSessionPlacement
 	s.auditSignIn(r, signedIn, "", audit.OutcomeSuccess, "")

@@ -75,6 +75,16 @@ const systemGroupOracleName = "system-groups"
 // that hard-denies whenever NSS hiccups is an outage amplifier, and the
 // absolute grant lifetime cap is what bounds exposure meanwhile.
 func (o *systemGroupOracle) Check(ctx context.Context, username string, scopes []string) (ReauthDecision, error) {
+	return o.check(ctx, username, scopes, o.validate)
+}
+
+// CheckGate is Check judging the live membership against gate instead of
+// the MCP access gate, with no scopes to narrow.
+func (o *systemGroupOracle) CheckGate(ctx context.Context, username string, gate func(actor string, groups []string) error) (ReauthDecision, error) {
+	return o.check(ctx, username, nil, gate)
+}
+
+func (o *systemGroupOracle) check(ctx context.Context, username string, scopes []string, validate func(actor string, groups []string) error) (ReauthDecision, error) {
 	groups, err := o.identity.groups.LookupGroups(ctx, username)
 
 	// A degraded read is the dangerous case for THIS caller. The list is
@@ -122,7 +132,7 @@ func (o *systemGroupOracle) Check(ctx context.Context, username string, scopes [
 	}
 
 	// Lost access to the service altogether.
-	if err := o.validate(username, groups); err != nil {
+	if err := validate(username, groups); err != nil {
 		return ReauthDecision{
 			Status: UserStatusRevoked,
 			Reason: fmt.Sprintf("group membership no longer grants access: %v", err),

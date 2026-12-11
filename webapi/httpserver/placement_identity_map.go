@@ -270,7 +270,7 @@ func (h *Handler) startPlacementdSession(w http.ResponseWriter, r *http.Request,
 		h.writeError(w, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
-	h.setSessionCookie(w, sessionID, sessionData.ExpiresAt)
+	h.setSessionCookie(w, sessionID, h.sessionStore.cookieExpiry(sessionData))
 	h.logger.Info(logging.DestinationSecurity, "Signed in through the placementd mapping",
 		"oidc_subject", oidcSubject, "identity", li.placementID, "account", m.placement.Account,
 		"levels", m.placement.Levels(), "project", m.placement.Project, "session_key", sessionLogID(sessionID))

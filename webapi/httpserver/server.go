@@ -532,7 +532,8 @@ type Config struct {
 	// IDPAccessTokenLifespan / IDPRefreshTokenLifespan: see OAuth2*Lifespan above.
 	IDPAccessTokenLifespan  time.Duration
 	IDPRefreshTokenLifespan time.Duration
-	SessionTTL              time.Duration  // HTTP session TTL (default: 24h)
+	SessionTTL              time.Duration  // Browser session idle timeout (default: 7 days)
+	SessionMaxLifetime      time.Duration  // Browser session lifetime cap from sign-in (default: 30 days)
 	HTCondorConfig          *config.Config // HTCondor configuration (optional, used for LOCAL_DIR default)
 	// ClientConfig is the HTCondor configuration this server's own
 	// connections to HTCondor daemons are built from: the schedd, credd
@@ -790,6 +791,7 @@ func NewServer(cfg Config) (*Server, error) {
 		IDPAccessTokenLifespan:      cfg.IDPAccessTokenLifespan,
 		IDPRefreshTokenLifespan:     cfg.IDPRefreshTokenLifespan,
 		SessionTTL:                  cfg.SessionTTL,
+		SessionMaxLifetime:          cfg.SessionMaxLifetime,
 		HTCondorConfig:              cfg.HTCondorConfig,
 		ClientConfig:                cfg.ClientConfig,
 		PingInterval:                cfg.PingInterval,

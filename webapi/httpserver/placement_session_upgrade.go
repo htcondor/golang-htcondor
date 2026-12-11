@@ -117,7 +117,7 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 			"identity", sd.PlacementIdentity, "session_key", sessionLogID(sessionID), "error", err)
 		return nil, r
 	}
-	h.setSessionCookie(w, newID, newSD.ExpiresAt)
+	h.setSessionCookie(w, newID, h.sessionStore.cookieExpiry(newSD))
 	h.logger.Info(logging.DestinationSecurity, "Replaced a placement-only session with a full one after onboarding",
 		"oidc_subject", sd.IDPSubject, "identity", sd.PlacementIdentity, "account", newSD.Username,
 		"placementd", newSD.IsPlacementd(),

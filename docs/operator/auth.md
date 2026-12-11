@@ -788,6 +788,25 @@ anything; it does not stop the server. Both settings are re-read on
 `condor_reconfig`, but like `HTTP_API_SUPERUSER_GROUP` they cannot switch
 superuser mode on in a daemon that started with it off.
 
+## Browser sessions
+
+A web interface sign-in lasts until it goes unused for
+[`HTTP_API_SESSION_IDLE_TIMEOUT`](config.md#http_api_session_idle_timeout)
+(7 days), and never longer than
+[`HTTP_API_SESSION_MAX_LIFETIME`](config.md#http_api_session_max_lifetime)
+(30 days) from sign-in. Either ends it, and the next visit signs in through
+the identity provider again.
+
+Requests extend a session at most once an hour. Each extension first
+re-runs the sign-in's access check, `HTTP_API_WEBUI_ACCESS_GROUPS` against
+the groups the sign-in brought, then the revocation oracles described
+below; a user either refuses is signed out. Oracles that read live
+membership judge it against the web interface's access groups, not the
+MCP ones. An oracle that cannot answer leaves the session as it is.
+
+A placement-only session, and one mapped through condor_placementd, keeps
+the expiry it was created with.
+
 ## Refresh-grant re-authorization
 
 A refresh grant re-runs the authorization decision rather than

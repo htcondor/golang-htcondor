@@ -535,6 +535,11 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.OAuth2RefreshTokenLifespan.Knob),
 	fromKnob(knobs.OAuth2MaxGrantLifetime.Knob),
 
+	// Browser session lifetimes, handed to the session store when it is
+	// built.
+	fromKnob(knobs.SessionIdleTimeout.Knob),
+	fromKnob(knobs.SessionMaxLifetime.Knob),
+
 	// The retention sweep's window, read when the sweeper is started.
 	fromKnob(knobs.TokenRetention.Knob),
 

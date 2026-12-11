@@ -2902,6 +2902,10 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	tokenRetention := loadTokenRetention(cfg, logger)
 	apiKeyEntitlementTTL := loadPositiveDuration(cfg, knobs.APIKeyEntitlementTTL.Name(), logger)
 	serviceKeyMaxLifetime := loadPositiveDuration(cfg, knobs.ServiceKeyMaxLifetime.Name(), logger)
+	// Read strictly, as the token lifespans are: a typo refuses to start
+	// rather than signing everyone in for a lifetime nobody chose.
+	sessionIdleTimeout := loadTokenLifespan(cfg, knobs.SessionIdleTimeout, logger)
+	sessionMaxLifetime := loadTokenLifespan(cfg, knobs.SessionMaxLifetime, logger)
 	mcpUseSDKTransport := loadMCPUseSDKTransport(cfg, logger)
 	requiredCredentials := loadRequiredCredentials(cfg, logger)
 	jobQueueLogPath := resolveJobQueueLog(cfg, logger)
@@ -2994,6 +2998,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		OAuth2AccessTokenLifespan:  mcpCfg.oauth2AccessTokenLifespan,
 		OAuth2RefreshTokenLifespan: mcpCfg.oauth2RefreshTokenLifespan,
 		OAuth2MaxGrantLifetime:     mcpCfg.oauth2MaxGrantLifetime,
+		SessionTTL:                 sessionIdleTimeout,
+		SessionMaxLifetime:         sessionMaxLifetime,
 		OAuth2RevocationOracles:    mcpCfg.oauth2RevocationOracles,
 		MCPAccessGroups:            mcpCfg.mcpAccessGroups,
 		MCPAccessUsers:             mcpCfg.mcpAccessUsers,

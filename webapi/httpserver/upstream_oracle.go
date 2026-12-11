@@ -79,6 +79,16 @@ func (o *upstreamUserInfoOracle) Name() string { return "upstream-userinfo" }
 
 // Check asks the provider about one user.
 func (o *upstreamUserInfoOracle) Check(ctx context.Context, username string, scopes []string) (ReauthDecision, error) {
+	return o.check(ctx, username, scopes, o.validate)
+}
+
+// CheckGate is Check judging the provider's answer against gate instead of
+// the MCP access gate, with no scopes to narrow.
+func (o *upstreamUserInfoOracle) CheckGate(ctx context.Context, username string, gate func(actor string, groups []string) error) (ReauthDecision, error) {
+	return o.check(ctx, username, nil, gate)
+}
+
+func (o *upstreamUserInfoOracle) check(ctx context.Context, username string, scopes []string, validate func(actor string, groups []string) error) (ReauthDecision, error) {
 	issuer := o.issuer()
 	if issuer == "" {
 		return ReauthDecision{}, nil
@@ -183,7 +193,7 @@ func (o *upstreamUserInfoOracle) Check(ctx context.Context, username string, sco
 	}
 
 	groups := extractGroups(info.Groups)
-	if err := o.validate(username, groups); err != nil {
+	if err := validate(username, groups); err != nil {
 		return ReauthDecision{
 			Status: UserStatusRevoked,
 			Reason: fmt.Sprintf("group membership at the identity provider no longer grants access: %v", err),
