@@ -292,7 +292,47 @@ func Parse(ad *classad.ClassAd) (*Spec, error) { //nolint:gocyclo // one attribu
 	if err := s.batch(ad); err != nil {
 		return nil, err
 	}
+	if err := s.credential(ad); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+// credential reads SiteCredential and SiteCredentialLevels
+// (+remote_SiteCredential, +remote_SiteCredentialLevels): the file in
+// the job's directory to keep an IDTOKEN for the access point in, and
+// the authorization levels it holds, separated by spaces or commas.
+// Both are public; the server decides whether the job gets one.
+func (s *Spec) credential(ad *classad.ClassAd) error {
+	_, named := blah.JobAttr(ad, "SiteCredential")
+	_, leveled := blah.JobAttr(ad, "SiteCredentialLevels")
+	if !named && !leveled {
+		return nil
+	}
+	name, ok := blah.JobString(ad, "SiteCredential")
+	name = strings.TrimSpace(name)
+	if !ok || name == "" {
+		return submitError("SiteCredential is not a file name: write +remote_SiteCredential = \"<file>\", or leave it out")
+	}
+	raw, ok := blah.JobString(ad, "SiteCredentialLevels")
+	levels := strings.FieldsFunc(strings.ToUpper(raw), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+	if !ok || len(levels) == 0 {
+		return submitError("SiteCredential needs SiteCredentialLevels: write +remote_SiteCredentialLevels = \"READ ADVERTISE_STARTD\", " +
+			"say, with the levels it should hold")
+	}
+	var uniq []string
+	for _, l := range levels {
+		if !slices.Contains(uniq, l) {
+			uniq = append(uniq, l)
+		}
+	}
+	c := &siteagent.CredentialRequest{Name: name, Levels: uniq}
+	o := s.Description.Outputs
+	if err := c.Check(append([]string{o.Stdout, o.Stderr}, o.Files...)); err != nil {
+		return submitError("%v", err)
+	}
+	s.Description.Credential = c
+	return nil
 }
 
 // addInput adds a local file as the input name.

@@ -60,6 +60,11 @@ type tracked struct {
 	walltime        int
 	memoryMB        int64
 	cancelRequested bool
+	// credential is the file the job's credential is kept in; empty
+	// when it has none. credentialAfter is when it may next be asked
+	// for after a refusal.
+	credential      string
+	credentialAfter time.Time
 
 	// The batch job's state as squeue last showed it.
 	state      string
@@ -316,7 +321,7 @@ func (m *jobManager) adopt(j siteagent.AgentJob) bool {
 	t := &tracked{
 		key: j.Key, batchID: j.BatchJobID, generation: j.Generation,
 		inputs: j.Inputs, outputs: j.Outputs, walltime: j.WalltimeMinutes, memoryMB: j.MemoryMB,
-		cancelRequested: j.CancelRequested,
+		cancelRequested: j.CancelRequested, credential: j.Credential,
 	}
 	if t.batchID == "" {
 		// The last agent may have submitted it and stopped before it
@@ -424,6 +429,9 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		key: p.Key, generation: p.Generation, inputs: inputs, outputs: d.Outputs,
 		walltime: d.Batch.WalltimeMinutes, memoryMB: d.Batch.MemoryMB,
 	}
+	if d.Credential != nil {
+		tr.credential = d.Credential.Name
+	}
 	if mk, ok := readMarker(root); ok && mk.Generation >= p.Generation {
 		tr.batchID, tr.generation = mk.BatchJobID, mk.Generation
 		m.track(tr)
@@ -448,6 +456,11 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 	}
 	if err := writeRootFile(root, siteagent.WrapperName, []byte(d.Wrapper), 0o700); err != nil {
 		return failed("writing the job's wrapper: %v", err)
+	}
+	if d.Credential != nil {
+		if err := m.fetchCredential(ctx, root, p.Key, d.Credential.Name, p.Generation); err != nil {
+			return failed("obtaining the job's credential from the server: %v", err)
+		}
 	}
 	if err := m.limiter.WaitUnpaused(ctx); err != nil {
 		return failed("%s was paused, and the submit's time ran out waiting: %v", m.batch.name(), err)
@@ -918,6 +931,13 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 	if err == nil {
 		defer func() { _ = root.Close() }()
 		f.ExitStatus = readExitStatus(root)
+		if t.credential != "" {
+			// The job's credential goes when the job ends, and never
+			// comes back as an output.
+			if rerr := root.Remove(t.credential); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				m.log.Warn("removing an ended job's credential failed", "job", t.key, "error", rerr)
+			}
+		}
 	}
 	state, ad := m.batch.classifyEnd(f)
 	ad.BatchJobID = t.batchID
@@ -932,7 +952,11 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 		u.Ad.HoldReasonCode = siteagent.HoldCodeTransferOutputError
 		return u
 	}
-	outs, missing, lerr := listOutputs(root, t.outputs, t.inputs)
+	skip := t.inputs
+	if t.credential != "" {
+		skip = append(skip[:len(skip):len(skip)], t.credential)
+	}
+	outs, missing, lerr := listOutputs(root, t.outputs, skip)
 	switch {
 	case lerr != nil:
 		u.State = siteagent.BatchStopped

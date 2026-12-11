@@ -45,6 +45,7 @@ Usage: glidein.sh --schedd NAME --pool HOST[:PORT] --owner USER [options]
   --request-id ID      hpc_annex_request_id of the slots (default: the Slurm job id)
   --require-target     run only jobs whose TargetAnnexName is this annex's
                        (default: also jobs that name no annex)
+  --renewed-token      the token is renewed in place: stop once it has expired
   --idle SECONDS       shut down after this long with no claim (default 300; 0 never)
   --lifetime SECONDS   run at most this long, when the batch job's end is unknown
   --cpus N             cores to offer (default: all of the node's)
@@ -78,6 +79,7 @@ TOKEN=idtoken
 ANNEX_NAME=
 REQUEST_ID=${SLURM_JOB_ID:-}
 REQUIRE_TARGET=false
+RENEWED_TOKEN=false
 IDLE=300
 LIFETIME=
 CPUS=
@@ -92,6 +94,7 @@ while [ $# -gt 0 ]; do
     case "$opt" in
         --help|-h) usage; exit 0 ;;
         --require-target) REQUIRE_TARGET=true; shift; continue ;;
+        --renewed-token) RENEWED_TOKEN=true; shift; continue ;;
     esac
     [ $# -ge 2 ] || die "$opt needs a value"
     case "$opt" in
@@ -434,6 +437,50 @@ if [ -n "$SHUTDOWN_AT" ]; then
     WATCHDOG=$!
 fi
 
+# The site agent renews a long-running glidein's IDTOKEN in place, in
+# the job's sandbox; HTCondor reads tokens.d at each authentication, so
+# a new one is copied there. A glidein whose token is renewed, and has
+# expired with no new one, can no longer reach the access point and
+# stops, letting its jobs vacate. One whose token is not renewed runs
+# its claims on. Like the watchdog, this holds none of the glidein's
+# output, and an error in it ends neither it nor the glidein.
+(
+    set +e
+    nap=
+    check=${TAPIS_ANNEX_TOKEN_CHECK:-300}
+    case $check in ''|*[!0-9]*|0) check=300 ;; esac
+    grace=${TAPIS_ANNEX_TOKEN_GRACE:-600}
+    case $grace in ''|*[!0-9]*) grace=600 ;; esac
+    trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; exit 0' TERM
+    installed=$CONDOR_DIR/local/tokens.d/ap.idtoken
+    # token_exp FILE: the JWT's exp, or nothing when it cannot be read.
+    token_exp() {
+        p=$(cut -d. -f2 < "$1" | tr '_-' '/+')
+        case $((${#p} % 4)) in
+            2) p="$p==" ;;
+            3) p="$p=" ;;
+        esac
+        printf '%s' "$p" | base64 -d 2>/dev/null | sed -n 's/.*"exp" *: *\([0-9][0-9]*\).*/\1/p'
+    }
+    while :; do
+        sleep "$check" &
+        nap=$!
+        wait "$nap"
+        nap=
+        if [ -s "$TOKEN" ] && [ "$(cat "$TOKEN")" != "$(cat "$installed" 2>/dev/null)" ]; then
+            cp "$TOKEN" "$installed.new" && chmod 0600 "$installed.new" && mv -f "$installed.new" "$installed"
+        fi
+        [ "$RENEWED_TOKEN" = true ] || continue
+        exp=$(token_exp "$installed")
+        if [ -n "$exp" ] && [ "$(date +%s)" -gt $((exp + grace)) ]; then
+            : > "$BASE/token-expired"
+            kill -TERM "$MASTER" 2>/dev/null
+            exit 0
+        fi
+    done
+) < /dev/null > /dev/null 2>&1 &
+REFRESHER=$!
+
 rc=0
 while :; do
     wait "$MASTER" && rc=0 || rc=$?
@@ -441,6 +488,8 @@ while :; do
     kill -0 "$MASTER" 2>/dev/null || break
 done
 [ -z "${WATCHDOG:-}" ] || kill "$WATCHDOG" 2>/dev/null || true
+kill "$REFRESHER" 2>/dev/null || true
+[ ! -f "$BASE/token-expired" ] || log "stopped HTCondor: its IDTOKEN for the access point expired, and no new one came"
 log "HTCondor exited with status $rc"
 # 99 (DAEMON_NO_RESTART) is the master stopping as told: DAEMON_SHUTDOWN_FAST.
 [ "$rc" -ne 99 ] || rc=0

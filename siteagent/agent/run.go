@@ -217,7 +217,7 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	wctx, stopWorker := context.WithCancel(ctx)
 	r.workCtx = wctx
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		r.probeWorker(wctx)
@@ -225,6 +225,10 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	go func() {
 		defer wg.Done()
 		r.jobs.statusLoop(wctx)
+	}()
+	go func() {
+		defer wg.Done()
+		r.jobs.credentialLoop(wctx)
 	}()
 	defer r.jobs.workers.Wait()
 	defer wg.Wait()

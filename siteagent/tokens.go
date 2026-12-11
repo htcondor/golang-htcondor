@@ -102,6 +102,21 @@ func (s *TokenSource) validLocked() bool {
 	return s.tok.Expiry.IsZero() || s.now().Add(refreshLeeway).Before(s.tok.Expiry)
 }
 
+// metadata returns the server's metadata, discovering it the first
+// time.
+func (s *TokenSource) metadata(ctx context.Context) (*Metadata, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.md == nil {
+		md, err := s.client.Discover(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.md = md
+	}
+	return s.md, nil
+}
+
 // refreshTimeout bounds one refresh exchange, which the caller's context
 // does not cancel.
 const refreshTimeout = time.Minute

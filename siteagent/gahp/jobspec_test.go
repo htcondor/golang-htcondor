@@ -449,3 +449,33 @@ func TestParseSiteServer(t *testing.T) {
 		}
 	}
 }
+
+// SiteCredential and SiteCredentialLevels ask for the job's credential:
+// both, or neither.
+func TestParseSiteCredential(t *testing.T) {
+	s, err := Parse(gridmanagerAd(t, t.TempDir(), ""))
+	if err != nil || s.Description.Credential != nil {
+		t.Fatalf("none asked: %+v %v", s.Description.Credential, err)
+	}
+	s, err = Parse(gridmanagerAd(t, t.TempDir(), `; SiteCredential = " ap.token "; SiteCredentialLevels = "read, ADVERTISE_STARTD READ"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s.Description.Credential; c == nil || c.Name != "ap.token" || !slices.Equal(c.Levels, []string{"READ", "ADVERTISE_STARTD"}) {
+		t.Fatalf("credential %+v", c)
+	}
+	for extra, want := range map[string]string{ //nolint:gosec // G101: job attributes and error text
+		`; SiteCredential = "ap.token"`:                                      "needs SiteCredentialLevels",
+		`; SiteCredentialLevels = "READ"`:                                    "not a file name",
+		`; SiteCredential = 3; SiteCredentialLevels = "READ"`:                "not a file name",
+		`; SiteCredential = "a/b"; SiteCredentialLevels = "READ"`:            "top of the job's directory",
+		`; SiteCredential = "_condor_stdout"; SiteCredentialLevels = "READ"`: "also an output",
+		`; SiteCredential = "ap.token"; SiteCredentialLevels = "READ!"`:      "not an HTCondor authorization level",
+	} {
+		_, err := Parse(gridmanagerAd(t, t.TempDir(), extra))
+		var be *blah.Error
+		if err == nil || !errors.As(err, &be) || be.Code != 1 || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", extra, err, want)
+		}
+	}
+}
