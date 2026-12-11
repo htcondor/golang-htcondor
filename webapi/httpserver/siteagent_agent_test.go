@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -180,7 +181,7 @@ func TestSiteAgentRealAgent(t *testing.T) {
 // createAuthenticatedContext, and was counted as nobody. It acts for
 // the owner of the cluster it serves.
 func TestASiteAgentRequestIsCountedUnderItsOwner(t *testing.T) {
-	f := newSiteAgentFixtureWith(t, nil, func(c *Config) { c.RESTStatsEnabled = true }, nil)
+	f := newSiteAgentFixtureWith(t, nil, func(c *Config) { c.RESTStatsEnabled = true }, httptest.NewUnstartedServer(nil))
 	t.Cleanup(f.server.StopUsageStats)
 	f.enrollAs(t, "alice", "c1", "usage-count-session")
 
