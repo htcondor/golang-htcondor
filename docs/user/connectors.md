@@ -154,23 +154,24 @@ rather than a batch of jobs that quietly deliver nothing.
 Your site has to have results delivery switched on for this, and it is
 not available on a multi-access-point front end.
 
-### Output files into a Pelican folder
+### Output files under a Pelican prefix
 
-Where the submit page offers a Pelican chooser, **Save output files to
-a Pelican folder** sends each job's output files to a folder you choose
-instead of back to the access point. The page sets:
+Where the submit page offers a Pelican chooser, **Save output files
+under a Pelican prefix** writes each job's output files under a prefix
+you choose instead of returning them to the access point. The page sets:
 
 ```
-output_destination = pelican://osg-htc.org/<folder>/$(ClusterId).$(ProcId)/
+output_destination = pelican://osg-htc.org/<prefix>/$(ClusterId).$(ProcId)/
 ```
 
 The machine running the job uploads the files with the job's own
-credential, so the job must be allowed to write to that folder. A new
-folder is created by the first upload. Standard output and error still
-come back to the access point.
+credential, so the job must be allowed to write under that prefix.
+Nothing has to exist under it beforehand. Standard output and error
+still come back to the access point.
 
-A batch can send its output files to a folder or its results to a
-spreadsheet, not both: with a folder, the results file goes there.
+A batch can write its output files under a prefix or send its results
+to a spreadsheet, not both: with a prefix, the results file is written
+there.
 
 ## When a connector is not offered to you
 

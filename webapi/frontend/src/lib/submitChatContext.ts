@@ -21,8 +21,8 @@ export interface SubmitChatState {
   pickedNames: string[];
   /** Files from a connected account every job gets. */
   sharedPickedNames: string[];
-  /** Where each job's output files go, as the page shows it, when the person chose a folder. */
-  outputFolder?: string;
+  /** Where each job's output files go, as the page shows it, when the person chose a prefix. */
+  outputPrefix?: string;
 }
 
 /** How many names are listed before the rest are only counted. */
@@ -95,9 +95,9 @@ export function submitChatContext(s: SubmitChatState): string {
       `Every job also gets these files from a connected account, transferred by the page: ${names(s.sharedPickedNames)}.`,
     );
   }
-  if (s.outputFolder) {
+  if (s.outputPrefix) {
     lines.push(
-      `Output: the page sends each job's output files to ${s.outputFolder} by setting output_destination itself; ` +
+      `Output: the page writes each job's output files under ${s.outputPrefix} by setting output_destination itself; ` +
         'do not set output_destination or transfer_output_remaps. Standard output and error still come back to the access point.',
     );
   }

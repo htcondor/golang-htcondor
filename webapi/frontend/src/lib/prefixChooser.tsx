@@ -1,23 +1,23 @@
 'use client';
 
-// Choosing a folder in a public data source, for a batch's output.
+// Choosing a prefix in a public data source, for a batch's output.
 //
-// Pelican's ObjectPicker picks objects, and never says which folder it
+// Pelican's ObjectPicker picks objects, and never says which prefix it
 // is showing, so it cannot choose one. This lists through the same data
-// API and shows folders only, with a name for a new one: the job's
-// upload creates it.
+// API and shows the prefixes below the current one, and takes a segment
+// to extend it: nothing need exist under a prefix before a job writes.
 //
-// Imported only when opened (see chooseFolder).
+// Imported only when opened (see choosePrefix).
 
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ObjectList } from '@pelicanplatform/web-client';
 import { providerNames } from './connectorNames';
-import { childPath, newFolderProblem } from './outputFolder';
+import { childPath, newSegmentProblem } from './outputPrefix';
 import type { Picker } from './picker';
 import { NeedsConnectError, publicLister } from './publicList';
 
-export interface FolderChooserCallbacks {
+export interface PrefixChooserCallbacks {
   onPicked: (path: string) => void;
   onCancel: () => void;
   onError: (message: string) => void;
@@ -26,8 +26,8 @@ export interface FolderChooserCallbacks {
   onNeedsConnect: (connectUrl: string) => void;
 }
 
-/** Open the folder chooser for p. Exactly one callback other than onOpened fires. */
-export function openFolderChooser(p: Picker, cb: FolderChooserCallbacks): void {
+/** Open the prefix chooser for p. Exactly one callback other than onOpened fires. */
+export function openPrefixChooser(p: Picker, cb: PrefixChooserCallbacks): void {
   if (!p.list || !p.root) {
     cb.onError('the access point described this chooser without a listing or a root');
     return;
@@ -65,8 +65,8 @@ export function openFolderChooser(p: Picker, cb: FolderChooserCallbacks): void {
   };
 
   root.render(
-    <FolderDialog
-      title={`Choose a folder in ${providerNames[p.provider] ?? p.name}`}
+    <PrefixDialog
+      title={`Choose a prefix in ${providerNames[p.provider] ?? p.name}`}
       root={p.root.length > 1 ? p.root.replace(/\/+$/, '') : p.root}
       list={list}
       onOpened={cb.onOpened}
@@ -76,7 +76,7 @@ export function openFolderChooser(p: Picker, cb: FolderChooserCallbacks): void {
   );
 }
 
-/** The folders from root down to path, each with the path it opens. */
+/** The segments from root down to path, each with the path it opens. */
 function crumbs(root: string, path: string): { label: string; path: string }[] {
   const out = [{ label: root, path: root }];
   let at = root;
@@ -87,7 +87,7 @@ function crumbs(root: string, path: string): { label: string; path: string }[] {
   return out;
 }
 
-function FolderDialog({
+function PrefixDialog({
   title,
   root,
   list,
@@ -108,9 +108,9 @@ function FolderDialog({
   // The listing for one path and attempt; loading until it is the
   // current one's.
   const key = `${attempt}:${path}`;
-  const [result, setResult] = useState<{ key: string; folders: string[]; error: string | null } | null>(null);
+  const [result, setResult] = useState<{ key: string; children: string[]; error: string | null } | null>(null);
   const loading = result?.key !== key;
-  const folders = loading ? [] : result.folders;
+  const children = loading ? [] : result.children;
   const error = loading ? null : result.error;
   // How long the current listing has taken, so a slow one reads as
   // under way rather than as a blank box.
@@ -132,7 +132,7 @@ function FolderDialog({
         setResult({
           key,
           error: null,
-          folders: entries
+          children: entries
             .filter((e) => e.iscollection && e.href !== path)
             .map((e) => e.href.slice(e.href.lastIndexOf('/') + 1))
             .filter(Boolean)
@@ -141,7 +141,7 @@ function FolderDialog({
       },
       (e) => {
         if (!live) return;
-        setResult({ key, folders: [], error: e instanceof Error ? e.message : String(e) });
+        setResult({ key, children: [], error: e instanceof Error ? e.message : String(e) });
       },
     );
     return () => {
@@ -153,7 +153,7 @@ function FolderDialog({
   }, [key]);
 
   const trimmed = name.trim();
-  const nameIssue = trimmed === '' ? null : newFolderProblem(trimmed);
+  const nameIssue = trimmed === '' ? null : newSegmentProblem(trimmed);
   const chosen = trimmed === '' ? path : childPath(path, trimmed);
 
   const open = (next: string) => {
@@ -167,7 +167,7 @@ function FolderDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      data-testid="folder-chooser"
+      data-testid="prefix-chooser"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
@@ -176,7 +176,7 @@ function FolderDialog({
       <div className="w-full max-w-2xl space-y-3 rounded-md bg-white p-4 shadow-xl">
         <h2 className="text-base font-semibold text-gray-900">{title}</h2>
 
-        <nav aria-label="Folder" className="flex flex-wrap items-center gap-1 font-mono text-sm">
+        <nav aria-label="Prefix" className="flex flex-wrap items-center gap-1 font-mono text-sm">
           {crumbs(root, path).map((c, i, all) => (
             <span key={c.path} className="flex items-center gap-1">
               {i > 0 && <span className="text-gray-400">/</span>}
@@ -193,7 +193,7 @@ function FolderDialog({
 
         <div className="h-64 overflow-y-auto rounded border border-gray-200">
           {loading ? (
-            <p className="p-3 text-sm text-gray-500" data-testid="folder-loading">
+            <p className="p-3 text-sm text-gray-500" data-testid="prefix-loading">
               Listing {path}
               {waited > 0 ? ` (${waited} s)` : ''}&hellip;
             </p>
@@ -221,7 +221,7 @@ function FolderDialog({
                   </button>
                 </li>
               )}
-              {folders.map((f) => (
+              {children.map((f) => (
                 <li key={f}>
                   <button
                     type="button"
@@ -232,15 +232,15 @@ function FolderDialog({
                   </button>
                 </li>
               ))}
-              {folders.length === 0 && (
-                <li className="px-3 py-1.5 text-gray-500">No folders here.</li>
+              {children.length === 0 && (
+                <li className="px-3 py-1.5 text-gray-500">Nothing below this prefix.</li>
               )}
             </ul>
           )}
         </div>
 
         <label className="block text-sm">
-          <span className="mr-2 text-gray-600">New folder here (optional):</span>
+          <span className="mr-2 text-gray-600">Extend the prefix (optional):</span>
           <input
             type="text"
             value={name}
@@ -252,7 +252,7 @@ function FolderDialog({
         {nameIssue && <p className="text-sm text-amber-700">{nameIssue}</p>}
 
         <div className="flex items-center justify-between gap-2">
-          <p className="truncate font-mono text-sm text-gray-600" data-testid="folder-chosen">
+          <p className="truncate font-mono text-sm text-gray-600" data-testid="prefix-chosen">
             {chosen}/
           </p>
           <div className="flex gap-2">
@@ -265,7 +265,7 @@ function FolderDialog({
               className="rounded-md bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
               onClick={() => onPicked(chosen)}
             >
-              Use this folder
+              Use this prefix
             </button>
           </div>
         </div>

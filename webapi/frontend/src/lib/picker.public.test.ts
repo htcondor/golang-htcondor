@@ -156,7 +156,7 @@ describe('objectPathProblem', () => {
 
   it('names the folder when a folder is the problem', () => {
     expect(objectPathProblem('/pub/my data/a.csv')).toMatch(
-      /^is in the folder my data, which has a space/,
+      /^is under my data\/, which has a space/,
     );
   });
 

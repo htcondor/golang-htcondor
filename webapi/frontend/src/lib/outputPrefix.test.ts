@@ -1,57 +1,57 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyOutputFolder,
+  applyOutputPrefix,
   childPath,
-  folderPathProblem,
-  newFolderProblem,
+  prefixPathProblem,
+  newSegmentProblem,
   outputConflict,
   outputDestination,
   outputDestinationShown,
   templateOutputDestination,
-} from './outputFolder';
+} from './outputPrefix';
 
-const folder = { prefix: 'pelican://osg-htc.org', path: '/chtc/staging/b/bbockelm/run1' };
+const prefix = { federation: 'pelican://osg-htc.org', path: '/chtc/staging/b/bbockelm/run1' };
 
 describe('outputDestination', () => {
-  it('gives each job a folder of its own under the chosen one', () => {
-    expect(outputDestination(folder)).toBe(
+  it('gives each job a prefix of its own below the chosen one', () => {
+    expect(outputDestination(prefix)).toBe(
       'pelican://osg-htc.org/chtc/staging/b/bbockelm/run1/$(ClusterId).$(ProcId)/',
     );
-    expect(outputDestinationShown(folder)).toBe(
+    expect(outputDestinationShown(prefix)).toBe(
       'pelican://osg-htc.org/chtc/staging/b/bbockelm/run1/<ClusterId>.<ProcId>/',
     );
   });
 });
 
-describe('applyOutputFolder', () => {
+describe('applyOutputPrefix', () => {
   const body = 'executable = /bin/true\noutput = out.txt\n';
 
   it('adds output_destination', () => {
-    expect(applyOutputFolder(body, folder)).toBe(
-      `${body}output_destination = ${outputDestination(folder)}\n`,
+    expect(applyOutputPrefix(body, prefix)).toBe(
+      `${body}output_destination = ${outputDestination(prefix)}\n`,
     );
   });
 
   it("replaces the template's own", () => {
     const own = `${body}Output_Destination = pelican://elsewhere/x/\n`;
-    const out = applyOutputFolder(own, folder);
+    const out = applyOutputPrefix(own, prefix);
     expect(out).not.toContain('elsewhere');
-    expect(templateOutputDestination(out)).toBe(outputDestination(folder));
+    expect(templateOutputDestination(out)).toBe(outputDestination(prefix));
   });
 
-  it('leaves the body alone without a folder', () => {
-    expect(applyOutputFolder(body, null)).toBe(body);
+  it('leaves the body alone without a prefix', () => {
+    expect(applyOutputPrefix(body, null)).toBe(body);
   });
 
   it('refuses a path a submit file cannot carry', () => {
-    expect(() => applyOutputFolder(body, { ...folder, path: '/chtc/my runs' })).toThrow('a space');
+    expect(() => applyOutputPrefix(body, { ...prefix, path: '/chtc/my runs' })).toThrow('a space');
   });
 });
 
-describe('folderPathProblem', () => {
+describe('prefixPathProblem', () => {
   it.each(['/chtc/staging/b/bbockelm', '/a/b-c_d.e', '/x'])('accepts %s', (p) => {
-    expect(folderPathProblem(p)).toBeNull();
+    expect(prefixPathProblem(p)).toBeNull();
   });
 
   it.each([
@@ -62,18 +62,21 @@ describe('folderPathProblem', () => {
     ['a comma', '/chtc/a,b'],
     ['a quote', '/chtc/a"b'],
     ['a macro', '/chtc/$(x)'],
+    ['a hash sign', '/chtc/a#b'],
+    ['a question mark', '/chtc/a?b'],
+    ['a percent sign', '/chtc/a%41'],
   ])('refuses a path with %s', (_why, p) => {
-    expect(folderPathProblem(p)).not.toBeNull();
+    expect(prefixPathProblem(p)).not.toBeNull();
   });
 });
 
-describe('newFolderProblem', () => {
+describe('newSegmentProblem', () => {
   it('accepts a plain name', () => {
-    expect(newFolderProblem('run-2026.12')).toBeNull();
+    expect(newSegmentProblem('run-2026.12')).toBeNull();
   });
 
-  it.each(['..', '.', 'a/b', 'a b', '%2e%2e', 'a;b'])('refuses %s', (n) => {
-    expect(newFolderProblem(n)).not.toBeNull();
+  it.each(['..', '.', 'a/b', 'a b', '%2e%2e', 'a;b', 'a#b', 'a?b'])('refuses %s', (n) => {
+    expect(newSegmentProblem(n)).not.toBeNull();
   });
 });
 
@@ -85,9 +88,9 @@ describe('childPath', () => {
 });
 
 describe('outputConflict', () => {
-  it('refuses a folder together with a results spreadsheet', () => {
-    expect(outputConflict(folder, true)).toMatch(/not both/);
-    expect(outputConflict(folder, false)).toBeNull();
+  it('refuses a prefix together with a results spreadsheet', () => {
+    expect(outputConflict(prefix, true)).toMatch(/not both/);
+    expect(outputConflict(prefix, false)).toBeNull();
     expect(outputConflict(null, true)).toBeNull();
   });
 });

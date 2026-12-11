@@ -189,7 +189,7 @@ test.describe('a public chooser', () => {
     expect(asked.filter((p) => p === `${ROOT}/runs`)).toHaveLength(2);
   });
 
-  test('an object in a folder the submit file cannot name is refused by path', async ({ page }) => {
+  test('an object under a prefix the submit file cannot name is refused by path', async ({ page }) => {
     await installPublicChooser(page);
     await openSubmit(page);
 
@@ -200,7 +200,7 @@ test.describe('a public chooser', () => {
     await dialog(page).getByRole('button', { name: 'Add' }).click();
 
     await expect(page.getByTestId('picker-refused')).toContainText(
-      `${ROOT}/bad dir/c.csv is in the folder bad dir, which has a space`,
+      `${ROOT}/bad dir/c.csv is under bad dir/, which has a space`,
     );
     await expect(page.getByTestId('picker-chosen')).toContainText(`${PREFIX}${ROOT}/a.csv`);
     await expect(page.getByTestId('picker-chosen')).not.toContainText('c.csv');
@@ -314,10 +314,10 @@ test.describe('a public chooser', () => {
   });
 });
 
-// Sending the jobs' output files to a folder in the federation. The
-// execute node writes them, so all the page does is name the folder in
+// Writing the jobs' output files under a prefix in the federation. The
+// execute node writes them, so all the page does is name the prefix in
 // output_destination.
-test.describe('an output folder', () => {
+test.describe('an output prefix', () => {
   test.beforeEach(async ({ page }) => {
     await installApiFixtures(page);
     await page.route('**/api/v1/templates', (route) =>
@@ -339,14 +339,14 @@ test.describe('an output folder', () => {
     );
   });
 
-  const folderDialog = (page: Page) => page.getByTestId('folder-chooser');
+  const prefixDialog = (page: Page) => page.getByTestId('prefix-chooser');
 
-  async function openFolderChooser(page: Page) {
-    await page.getByRole('button', { name: '+ Save output files to a Pelican folder' }).click();
-    await page.getByRole('button', { name: 'Choose a folder' }).click();
+  async function openPrefixChooser(page: Page) {
+    await page.getByRole('button', { name: '+ Save output files under a Pelican prefix' }).click();
+    await page.getByRole('button', { name: 'Choose a prefix' }).click();
   }
 
-  test('a chosen folder becomes the output destination', async ({ page }) => {
+  test('a chosen prefix becomes the output destination', async ({ page }) => {
     const asked = await installPublicChooser(page);
     let submitted = '';
     await page.route('**/api/v1/jobs', async (route) => {
@@ -360,18 +360,18 @@ test.describe('an output folder', () => {
     });
     await openSubmit(page);
 
-    await openFolderChooser(page);
-    await expect(folderDialog(page)).toBeVisible();
-    // Folders only: the files beside them are not destinations.
-    await expect(folderDialog(page)).not.toContainText('a.csv');
-    await folderDialog(page).getByRole('button', { name: 'runs/' }).click();
-    await expect(folderDialog(page).getByText('No folders here.')).toBeVisible();
-    await folderDialog(page).getByLabel('New folder here (optional):').fill('out1');
-    await expect(page.getByTestId('folder-chosen')).toHaveText(`${ROOT}/runs/out1/`);
-    await folderDialog(page).getByRole('button', { name: 'Use this folder' }).click();
+    await openPrefixChooser(page);
+    await expect(prefixDialog(page)).toBeVisible();
+    // Prefixes only: the objects beside them are not destinations.
+    await expect(prefixDialog(page)).not.toContainText('a.csv');
+    await prefixDialog(page).getByRole('button', { name: 'runs/' }).click();
+    await expect(prefixDialog(page).getByText('Nothing below this prefix.')).toBeVisible();
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('out1');
+    await expect(page.getByTestId('prefix-chosen')).toHaveText(`${ROOT}/runs/out1/`);
+    await prefixDialog(page).getByRole('button', { name: 'Use this prefix' }).click();
 
-    await expect(folderDialog(page)).toHaveCount(0);
-    await expect(page.getByTestId('output-folder')).toContainText(`${PREFIX}${ROOT}/runs/out1/<ClusterId>.<ProcId>/`);
+    await expect(prefixDialog(page)).toHaveCount(0);
+    await expect(page.getByTestId('output-prefix')).toContainText(`${PREFIX}${ROOT}/runs/out1/<ClusterId>.<ProcId>/`);
     expect(asked).toEqual([ROOT, `${ROOT}/runs`]);
 
     await page.getByRole('button', { name: 'Run N copies' }).click();
@@ -381,31 +381,31 @@ test.describe('an output folder', () => {
     );
   });
 
-  test('a folder a submit file cannot name is refused', async ({ page }) => {
+  test('a prefix a submit file cannot name is refused', async ({ page }) => {
     await installPublicChooser(page);
     await openSubmit(page);
 
-    await openFolderChooser(page);
-    await folderDialog(page).getByLabel('New folder here (optional):').fill('my run');
-    await expect(folderDialog(page)).toContainText('has a space in its name');
-    await expect(folderDialog(page).getByRole('button', { name: 'Use this folder' })).toBeDisabled();
+    await openPrefixChooser(page);
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('my run');
+    await expect(prefixDialog(page)).toContainText('has a space in its name');
+    await expect(prefixDialog(page).getByRole('button', { name: 'Use this prefix' })).toBeDisabled();
 
-    await folderDialog(page).getByLabel('New folder here (optional):').fill('');
-    await folderDialog(page).getByRole('button', { name: 'bad dir/' }).click();
-    await folderDialog(page).getByRole('button', { name: 'Use this folder' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'The folder "bad dir"' })).toContainText('has a space');
-    await expect(page.getByTestId('output-folder')).toHaveCount(0);
+    await prefixDialog(page).getByLabel('Extend the prefix (optional):').fill('');
+    await prefixDialog(page).getByRole('button', { name: 'bad dir/' }).click();
+    await prefixDialog(page).getByRole('button', { name: 'Use this prefix' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: `${ROOT}/bad dir has a space` })).toBeVisible();
+    await expect(page.getByTestId('output-prefix')).toHaveCount(0);
   });
 
-  test('a dead grant closes the folder chooser and offers to reconnect', async ({ page }) => {
+  test('a dead grant closes the prefix chooser and offers to reconnect', async ({ page }) => {
     await installPublicChooser(page, { connector: { id: 'site:chtc', connected: true }, deadGrant: true });
     await openSubmit(page);
 
-    await openFolderChooser(page);
+    await openPrefixChooser(page);
     const notice = page.getByTestId('sheet-needs-connect');
     await expect(notice).toContainText('authorization is no longer valid');
-    await expect(notice).toContainText('choose the folder again');
+    await expect(notice).toContainText('choose the prefix again');
     await expect(notice.getByRole('link', { name: 'Authorize it' })).toHaveAttribute('href', '/api/v1/connect/site:chtc');
-    await expect(folderDialog(page)).toHaveCount(0);
+    await expect(prefixDialog(page)).toHaveCount(0);
   });
 });
