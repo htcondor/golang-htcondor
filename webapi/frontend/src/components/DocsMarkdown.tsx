@@ -10,11 +10,10 @@ import { DocsPre } from './DocsPre';
 // A server component: every documentation page is prerendered at build
 // time, so what the browser receives is HTML. That is deliberate and
 // costs nothing here, because the content is fixed when the binary is
-// built. It means the pages read with JavaScript disabled, they cost no
-// request beyond the page itself, and -- the reason that matters most --
-// they never have to fetch anything, which is what a Content-Security-
-// Policy of `default-src 'self'` with no runtime data source would make
-// awkward.
+// built. It means the pages read with JavaScript disabled and cost no
+// request beyond the page itself. The one exception is the SSH gateway's
+// address, which a page whose commands use it asks for once a reader is
+// signed in; see lib/docsGateway.
 //
 // Two things the renderer does that a plain `<ReactMarkdown>` does not:
 //

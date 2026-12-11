@@ -31,6 +31,13 @@ a command and run it. That is why the spelling matters. A bare
 run somewhere else entirely, and naming the console's hostname there
 would be a confident wrong answer.
 
+The gateway's address is `$GATEWAY` and `$GATEWAY_PORT` in a command.
+For a reader signed in to the console, `DocsCode` asks the access point
+for the address and, when the operator has configured one, writes it in
+place of both variables inside code blocks. That is the only runtime
+request a documentation page makes, and only a page whose commands use
+the gateway makes it.
+
 ## Shell examples
 
 A user-guide page that runs commands opens with the block that

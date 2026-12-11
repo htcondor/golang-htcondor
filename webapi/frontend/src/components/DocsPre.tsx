@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 
+import { InCodeBlock } from './DocsCode';
+
 // A code block in a documentation page, with a Copy button.
 //
 // What is copied is the block's text as the page shows it, so the
@@ -64,7 +66,9 @@ export function DocsPre({ children }: DocsPreProps) {
 
   return (
     <div className="docs-pre">
-      <pre ref={pre}>{children}</pre>
+      <pre ref={pre}>
+        <InCodeBlock.Provider value>{children}</InCodeBlock.Provider>
+      </pre>
       <button type="button" className="docs-copy" onClick={copy}>
         {state === 'copied' ? 'Copied' : state === 'selected' ? 'Selected: copy it now' : 'Copy'}
       </button>

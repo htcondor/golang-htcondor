@@ -43,7 +43,8 @@ echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
 
 If it prints `not published`, your site has not told the access point
 the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
-they give you.
+they give you. Read in the web console while signed in, the commands
+on this page already carry the address, when the access point has one.
 
 Without `htcondor-api`, ask whoever runs the access point for the gateway's
 host and port and set them yourself:
@@ -305,11 +306,10 @@ exits non-zero if any command fails, which is what makes this scriptable:
 
 ```sh
 #!/bin/sh
-# Run with GATEWAY and GATEWAY_PORT exported, as in "Before you start".
-set -e
-: "${GATEWAY:?set GATEWAY to the SSH gateway's host}"
+# GATEWAY and GATEWAY_PORT as "Before you start" exports them.
+set -eu
 HOST=+jobs@$GATEWAY
-PORT=${GATEWAY_PORT:-22}
+PORT=$GATEWAY_PORT
 
 tar czf hello.tar.gz job.sub hello.sh
 

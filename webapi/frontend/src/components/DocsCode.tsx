@@ -1,6 +1,8 @@
 'use client';
 
-import { Children, useSyncExternalStore } from 'react';
+import { Children, createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+
+import { type Gateway, loadGateway, substituteGateway, usesGateway } from '@/lib/docsGateway';
 
 // The <code> in a documentation page, with the placeholder access point
 // replaced by the one serving the page.
@@ -17,15 +19,19 @@ import { Children, useSyncExternalStore } from 'react';
 // configured public base URL: it is by construction the address that
 // reached this server, so a site behind more than one name gives each
 // reader the one that works for them. It also keeps the documentation
-// pages fetch-free, which is the property their Content-Security-Policy
-// is built around.
+// pages free of any fetch for it.
 //
 // ONLY THE URL FORM IS REPLACED. A bare `ap.example.edu` in these pages
 // is the SSH and SFTP gateway's host, which a site may run somewhere
 // else entirely -- substituting the console's hostname there would print
 // a confident wrong answer, which is worse than an obvious placeholder.
 // Pages that need the host on its own derive it from $AP in the shell
-// instead (`"${AP#https://}"`).
+// instead (`"${AP#*://}"`).
+//
+// The gateway's own address is filled in too, but only inside a code
+// block and only for a reader signed in: see lib/docsGateway. It is the
+// one thing on these pages fetched at runtime, and only on a page whose
+// commands use it.
 const PLACEHOLDER = 'https://ap.example.edu';
 
 /** The origin never changes while the page is open, so nothing to watch. */
@@ -58,6 +64,25 @@ function useServingOrigin(): string | null {
   return useSyncExternalStore(subscribe, originHere, noOrigin);
 }
 
+/** True inside a fenced code block, where commands are; false in prose. */
+export const InCodeBlock = createContext(false);
+
+/** The SSH gateway's address, once asked for, when enabled. */
+function useGateway(enabled: boolean): Gateway | null {
+  const [gateway, setGateway] = useState<Gateway | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void loadGateway().then((gw) => {
+      if (live) setGateway(gw);
+    });
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
+  return gateway;
+}
+
 export interface DocsCodeProps {
   className?: string;
   children?: React.ReactNode;
@@ -70,16 +95,22 @@ export function substituteAccessPoint(text: string, origin: string): string {
 
 export function DocsCode({ className, children }: DocsCodeProps) {
   const origin = useServingOrigin();
+  const inBlock = useContext(InCodeBlock);
+  const gateway = useGateway(
+    inBlock && Children.toArray(children).some((n) => typeof n === 'string' && usesGateway(n)),
+  );
   // Children.map rather than a bare array map: a code block's children
   // are a string, but inline code can hold elements, and those need the
   // keys Children.map gives them.
   return (
     <code className={className}>
-      {Children.map(children, (node) =>
-        origin !== null && typeof node === 'string'
-          ? substituteAccessPoint(node, origin)
-          : node,
-      )}
+      {Children.map(children, (node) => {
+        if (typeof node !== 'string') return node;
+        let text = node;
+        if (origin !== null) text = substituteAccessPoint(text, origin);
+        if (gateway !== null) text = substituteGateway(text, gateway);
+        return text;
+      })}
     </code>
   );
 }

@@ -42,7 +42,8 @@ echo "SSH gateway: ${GATEWAY:-not published, ask your site} port $GATEWAY_PORT"
 
 If it prints `not published`, your site has not told the access point
 the gateway's address; set `GATEWAY` and `GATEWAY_PORT` to the address
-they give you.
+they give you. Read in the web console while signed in, the commands
+on this page already carry the address, when the access point has one.
 
 Then connect, and approve the login in the browser it sends you to:
 

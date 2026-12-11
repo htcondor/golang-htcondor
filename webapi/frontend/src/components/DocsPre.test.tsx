@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resetGatewayForTests } from '@/lib/docsGateway';
+
 import { DocsCode } from './DocsCode';
 import { DocsPre, copyText } from './DocsPre';
 
@@ -58,5 +60,51 @@ describe('DocsPre', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(await screen.findByRole('button', { name: 'Selected: copy it now' })).toBeInTheDocument();
     expect(window.getSelection()?.anchorNode).toBe(container.querySelector('pre'));
+  });
+});
+
+describe('the gateway in a code block', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetGatewayForTests();
+  });
+
+  const signedIn = () =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/v1/whoami'
+          ? Response.json({ authenticated: true })
+          : Response.json({ gateway_host: 'gw.example.org', gateway_port: 2200 }),
+      ),
+    );
+
+  it('is filled in for a signed-in reader', async () => {
+    signedIn();
+    render(
+      <DocsPre>
+        <DocsCode className="language-sh">{'sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"'}</DocsCode>
+      </DocsPre>,
+    );
+    expect(await screen.findByText('sftp -P "2200" "+jobs@gw.example.org"')).toBeInTheDocument();
+  });
+
+  it('is left alone in prose', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(<DocsCode>{'$GATEWAY'}</DocsCode>);
+    expect(await screen.findByText('$GATEWAY')).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('is not asked for by a block that does not use it', () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(
+      <DocsPre>
+        <DocsCode>{'apcurl "$AP/api/v1/ping"'}</DocsCode>
+      </DocsPre>,
+    );
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

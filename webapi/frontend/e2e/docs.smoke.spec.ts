@@ -110,17 +110,65 @@ test('a shell example names the access point serving the page', async ({ page })
   await expect(block).not.toContainText('ap.example.edu');
 });
 
+// The gateway's certificate authority, as a server answers when the
+// operator has not named the gateway's address.
+const CA = {
+  public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2e e2e-ca',
+  known_hosts_line: '@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2e e2e-ca',
+  fingerprint: 'SHA256:e2e',
+};
+
 // ...and the SSH and SFTP gateway is not named after it, because a site
-// may run the gateway somewhere else entirely. The examples reach it as
-// $GATEWAY, which the page asks the access point for.
+// may run the gateway somewhere else entirely. Unless the server says
+// where it is, the examples reach it as $GATEWAY.
 test('an sftp example names the gateway by its variable', async ({ page }) => {
   await installApiFixtures(page);
+  await page.route('**/api/v1/ssh/ca', (route) => route.fulfill({ json: CA }));
   await page.goto('/docs/user/files');
 
   const host = new URL(page.url()).host;
   const block = page.getByTestId('docs-article').locator('pre', { hasText: 'sftp -P' }).first();
   await expect(block).toContainText('sftp -P "$GATEWAY_PORT" "+jobs@$GATEWAY"');
   await expect(block).not.toContainText(`@${host}`);
+});
+
+// When the server does say, a signed-in reader gets the commands with
+// the address in them, and the block that would have asked for it sets
+// it outright -- so the command copies and runs on its own.
+test('an sftp example carries the gateway the server names', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.route('**/api/v1/ssh/ca', (route) =>
+    route.fulfill({ json: { ...CA, gateway_host: 'gw.test.htcondor.org', gateway_port: 2200 } }),
+  );
+  await page.goto('/docs/user/files');
+
+  const article = page.getByTestId('docs-article');
+  await expect(article.locator('pre', { hasText: 'sftp -P' }).first()).toContainText(
+    'sftp -P "2200" "+jobs@gw.test.htcondor.org"',
+  );
+  const setter = article.locator('pre', { hasText: 'export GATEWAY=' }).first();
+  await expect(setter).toContainText('export GATEWAY=gw.test.htcondor.org');
+  await expect(setter).toContainText('export GATEWAY_PORT=2200');
+});
+
+// A reader with no session gets the variables, and the page does not ask
+// the certificate endpoint something it would refuse.
+test('a reader with no session is not asked about the gateway', async ({ page }) => {
+  await installApiFixtures(page);
+  await page.route('**/api/v1/whoami', (route) => route.fulfill({ json: { authenticated: false } }));
+  let asked = false;
+  await page.route('**/api/v1/ssh/ca', (route) => {
+    asked = true;
+    return route.fulfill({ json: { ...CA, gateway_host: 'gw.test.htcondor.org' } });
+  });
+  const whoami = page.waitForRequest('**/api/v1/whoami');
+  await page.goto('/docs/user/files');
+
+  await whoami;
+  await expect(page.getByTestId('docs-article').locator('pre', { hasText: 'sftp -P' }).first()).toContainText(
+    '"+jobs@$GATEWAY"',
+  );
+  expect(asked).toBe(false);
 });
 
 // The Copy button puts the block on the clipboard as the page shows it:
