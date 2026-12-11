@@ -5,6 +5,7 @@
 // is done.
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AnnexGlidein, type AnnexTestJob } from '@/lib/api';
 import { annexNames } from '@/lib/annexes';
@@ -96,7 +97,7 @@ export function TestSection({ glideins }: { glideins: AnnexGlidein[] }) {
         <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-4 text-sm" data-testid="annex-test">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-gray-800" role="status">
-              {t.message}
+              <MessageWithJobLink message={t.message} jobID={t.job_id} />
               {running ? '…' : t.output !== undefined && t.output !== '' ? ':' : '.'}
             </p>
             {running && (
@@ -119,5 +120,34 @@ export function TestSection({ glideins }: { glideins: AnnexGlidein[] }) {
         </div>
       )}
     </SubPanel>
+  );
+}
+
+// MessageWithJobLink shows the server's message with the job ID in it as
+// a link to the job's page, which opens the archived record once the job
+// has left the queue. A message that does not name the job gets the link
+// after it.
+function MessageWithJobLink({ message, jobID }: { message: string; jobID: string }) {
+  const link = (
+    <Link href={`/jobs/${encodeURIComponent(jobID)}`} className="font-mono text-brand-700 hover:underline">
+      {jobID}
+    </Link>
+  );
+  const at = jobID ? message.indexOf(jobID) : -1;
+  if (at < 0) {
+    return jobID ? (
+      <>
+        {message} (job {link})
+      </>
+    ) : (
+      <>{message}</>
+    );
+  }
+  return (
+    <>
+      {message.slice(0, at)}
+      {link}
+      {message.slice(at + jobID.length)}
+    </>
   );
 }
