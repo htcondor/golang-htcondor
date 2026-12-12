@@ -120,7 +120,7 @@ func TestAnnexLaunchUntilRemoved(t *testing.T) {
 	if want := time.Now().Add(f.s.jobIDTokenMaxLifetimeOrDefault()); resp.TokenExpiresAt.Sub(want).Abs() > time.Minute {
 		t.Errorf("token expires %v, want about %v", resp.TokenExpiresAt, want)
 	}
-	if !resp.TokenRenewed || annexAdStr(ad, "remote_SiteCredential") != annex.TokenFile ||
+	if !resp.TokenRenewed || annexAdStr(ad, "remote_SiteCredential") != annex.RenewedTokenFile ||
 		annexAdStr(ad, "remote_SiteCredentialLevels") != strings.Join(resp.TokenScopes, " ") {
 		t.Errorf("renewed %v, credential %q levels %q", resp.TokenRenewed, annexAdStr(ad, "remote_SiteCredential"),
 			annexAdStr(ad, "remote_SiteCredentialLevels"))

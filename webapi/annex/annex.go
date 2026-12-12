@@ -53,6 +53,10 @@ const (
 	ExecutableName = "glidein.sh"
 	// TokenFile is the IDTOKEN minted into the sandbox.
 	TokenFile = "idtoken"
+	// RenewedTokenFile is where the cluster's agent keeps a renewed
+	// IDTOKEN, apart from TokenFile: its presence says renewal was
+	// granted.
+	RenewedTokenFile = "renewed.idtoken"
 	// LogFile is HTCondor's logs, brought back when the glidein ends.
 	LogFile = "glidein-logs.tar.gz"
 	// StdoutFile and StderrFile are the glidein's output and error.
@@ -399,11 +403,11 @@ type Launch struct {
 	// (siteagent.BatchSystemLocal) has none to impose.
 	Indefinite bool
 	// RenewedLevels, when set, has the cluster's agent keep the
-	// glidein's token (TokenFile) current with these levels while it is
-	// queued or running (the job's SiteCredential), and the glidein stop
-	// once a renewed token has expired with no new one. Asked as
+	// glidein's token current with these levels, in RenewedTokenFile,
+	// while it is queued or running (the job's SiteCredential), and the
+	// glidein stop once that has expired with no new one. Asked as
 	// optional: where the server refuses it when the GAHP creates the
-	// job, the glidein keeps the token it was launched with. Agent
+	// job, there is no such file and the glidein keeps TokenFile. Agent
 	// clusters only, and not those that send jobs to an HTCondor pool.
 	RenewedLevels []string
 	// Cores is what each glidein asks the batch system for.
@@ -571,7 +575,7 @@ func (l *Launch) Arguments() []string {
 		args = append(args, "--require-target")
 	}
 	if len(l.RenewedLevels) > 0 {
-		args = append(args, "--renewed-token")
+		args = append(args, "--renewed-token", RenewedTokenFile)
 	}
 	if l.Customize.ExecuteConfig != "" {
 		args = append(args, "--config", ConfigFile)
@@ -595,7 +599,7 @@ func (l *Launch) SubmitFile() (string, error) {
 		}
 		lines = append(lines, "+remote_SiteCluster = "+adString(l.Cluster))
 		if len(l.RenewedLevels) > 0 {
-			lines = append(lines, "+remote_SiteCredential = "+adString(TokenFile),
+			lines = append(lines, "+remote_SiteCredential = "+adString(RenewedTokenFile),
 				"+remote_SiteCredentialLevels = "+adString(strings.Join(l.RenewedLevels, " ")),
 				"+remote_SiteCredentialOptional = true")
 		}

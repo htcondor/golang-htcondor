@@ -78,7 +78,10 @@ var siteJobAwayStates = []string{siteagent.JobCreated, siteagent.JobSubmitting, 
 var (
 	errSiteJobConflict = errors.New("a job with this key exists with another description")
 	errSiteJobLimit    = errors.New("too many active remote jobs")
-	errSiteJobState    = errors.New("the job is not in a state that allows this")
+	// errSiteJobGone is a job found when its credential was decided and
+	// gone when it was to be created: asked again, it is decided anew.
+	errSiteJobGone  = errors.New("the job was removed while it was being created again")
+	errSiteJobState = errors.New("the job is not in a state that allows this")
 )
 
 // siteJobRow is one remote job as stored.
@@ -287,15 +290,25 @@ func saveJobTx(ctx context.Context, tx *sql.Tx, j *siteJobRow) error {
 	return err
 }
 
-// createJob creates job key on cluster c, with grant its credential
+// siteJobCreate is a job to create: its description, its credential's
+// grant (nil for none), and whether the job was found to exist when the
+// credential would have been decided, so was not.
+type siteJobCreate struct {
+	desc     *siteagent.JobDescription
+	grant    *siteJobGrant
+	existing bool
+}
+
+// createJob creates job key on cluster c, with in.grant its credential
 // when not nil, and queues its submit, or returns the job already there
 // when its description is the same (created false). A different
 // description is errSiteJobConflict.
-func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key string, desc *siteagent.JobDescription,
-	grant *siteJobGrant, maxActive, maxPending int, now time.Time) (*siteJobRow, bool, error) {
+func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key string, in *siteJobCreate,
+	maxActive, maxPending int, now time.Time) (*siteJobRow, bool, error) {
 	if err := s.ok(); err != nil {
 		return nil, false, err
 	}
+	desc, grant := in.desc, in.grant
 	digest := desc.Digest()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -312,6 +325,8 @@ func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key s
 		return existing, false, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, false, err
+	case in.existing:
+		return nil, false, errSiteJobGone
 	}
 	var active int
 	if err := tx.QueryRowContext(ctx,
@@ -323,6 +338,9 @@ func (s *siteAgentStore) createJob(ctx context.Context, c *siteClusterRow, key s
 		return nil, false, errSiteJobLimit
 	}
 	if grant == nil && desc.Credential != nil {
+		if !desc.Credential.Optional {
+			return nil, false, errors.New("a job's credential was neither granted nor optional")
+		}
 		// An optional credential refused: the job is kept, and given to
 		// the agent, without it. Its digest stays the description's, so
 		// the GAHP asking again finds it.

@@ -16,6 +16,7 @@ package httpserver
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -344,5 +345,30 @@ func TestSiteJobCredentialAskedAgain(t *testing.T) {
 	f.server.jobIDTokenScopes = nil
 	if status, body := f.asUser(t, "alice", http.MethodPut, path, credentialJob("READ")); status != http.StatusOK {
 		t.Errorf("asked again: %d %s", status, body)
+	}
+}
+
+// A job found when its credential was to be decided, and gone by the
+// time it is created, is not created without that decision: the GAHP
+// is asked to try again.
+func TestSiteJobGoneWhileCreatedAgain(t *testing.T) {
+	f := credentialFixture(t, "*", "READ")
+	f.enrollAs(t, "alice", "anvil", sessionA)
+	store := f.server.siteAgents()
+	c, err := store.get(t.Context(), "alice", "anvil")
+	if err != nil || c == nil {
+		t.Fatalf("cluster: %v %v", c, err)
+	}
+	desc := credentialJob("READ")
+	_, _, err = store.createJob(t.Context(), c, "job-key-001", &siteJobCreate{desc: &desc, existing: true}, 10, 10, time.Now())
+	if !errors.Is(err, errSiteJobGone) {
+		t.Errorf("existing, gone: %v", err)
+	}
+	_, _, err = store.createJob(t.Context(), c, "job-key-001", &siteJobCreate{desc: &desc}, 10, 10, time.Now())
+	if err == nil || errors.Is(err, errSiteJobGone) {
+		t.Errorf("neither granted nor optional: %v", err)
+	}
+	if j, _ := store.clusterJob(t.Context(), c.ID, "job-key-001"); j != nil {
+		t.Errorf("created: %+v", j)
 	}
 }

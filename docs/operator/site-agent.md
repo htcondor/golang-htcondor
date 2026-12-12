@@ -445,8 +445,9 @@ Annex glideins use it where one token may not last
   the cluster's lease. No refresh token is issued.
 - A token is issued while the job is submitting, queued or running, for
   its current generation, and while the GAHP has asked for the job's
-  status (`POST /api/v1/clusters/jobs/status`) in the last 15 minutes. A
-  job that ends, or whose GAHP stops asking, gets no more.
+  status (`POST /api/v1/clusters/jobs/status`), or created it again, in
+  the last 15 minutes. A job that ends, or whose GAHP stops asking, gets
+  no more.
 - Each lasts four hours, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`; the
   agent gets the next when half is gone. One job gets at most three at
   once, then one per five minutes.

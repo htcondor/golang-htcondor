@@ -240,12 +240,18 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 		h.writeError(w, http.StatusTooManyRequests, "You are creating remote jobs faster than this server allows; slow down")
 		return
 	}
-	desc, grant, ok := h.readSiteJobCreate(ctx, w, r, c, owner, p.key)
+	in, ok := h.readSiteJobCreate(ctx, w, r, c, owner, p.key)
 	if !ok {
 		return
 	}
-	j, created, err := store.createJob(ctx, c, p.key, desc, grant, h.siteAgent.MaxActiveJobs, h.siteAgent.MaxPendingTasks, time.Now())
+	desc := in.desc
+	j, created, err := store.createJob(ctx, c, p.key, in, h.siteAgent.MaxActiveJobs, h.siteAgent.MaxPendingTasks, time.Now())
 	switch {
+	case errors.Is(err, errSiteJobGone):
+		w.Header().Set("Retry-After", "1")
+		h.writeError(w, http.StatusServiceUnavailable, "Job "+strconv.Quote(p.key)+
+			" was removed while it was being created again; try again")
+		return
 	case errors.Is(err, errSiteJobConflict):
 		h.writeError(w, http.StatusConflict, "Job "+strconv.Quote(p.key)+
 			" exists on this cluster with a different description; use another key")
@@ -286,44 +292,44 @@ func (h *Handler) handleSiteJob(w http.ResponseWriter, r *http.Request, p siteJo
 // A job that exists already keeps the grant it was created with: the
 // GAHP asking again, its first answer lost, is not decided again.
 func (h *Handler) readSiteJobCreate(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	c *siteClusterRow, owner, key string) (*siteagent.JobDescription, *siteJobGrant, bool) {
+	c *siteClusterRow, owner, key string) (*siteJobCreate, bool) {
 	setBodyLimit(w, r, siteagent.MaxJobDescriptionBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		h.writeError(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("Could not read the job description; it may be over %d bytes", siteagent.MaxJobDescriptionBytes))
-		return nil, nil, false
+		return nil, false
 	}
 	desc, err := parseSiteJobDescription(raw, c.BatchSystem)
 	if err != nil {
 		h.writeError(w, http.StatusBadRequest, "The job description is not valid: "+err.Error())
-		return nil, nil, false
+		return nil, false
 	}
 	for _, in := range desc.Inputs {
 		if in.URL == "" && in.Size > h.siteAgent.MaxInputBytes {
 			h.writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf(
 				"Input %q is %d bytes; this server relays at most %d bytes per file (%s)",
 				in.Name, in.Size, h.siteAgent.MaxInputBytes, knobs.SiteAgentMaxInputBytes.Name()))
-			return nil, nil, false
+			return nil, false
 		}
 	}
 	if desc.Credential == nil {
-		return desc, nil, true
+		return &siteJobCreate{desc: desc}, true
 	}
 	if j, err := h.siteAgents().getJob(ctx, owner, c.Name, key); err == nil && j != nil {
-		return desc, nil, true
+		return &siteJobCreate{desc: desc, existing: true}, true
 	}
 	grant, refusal := h.siteJobCredentialGrant(ctx, r, c, desc.Credential)
 	if refusal != nil && desc.Credential.Optional {
 		h.logger.Info(logging.DestinationSecurity, "Remote job created without its optional credential",
 			"owner", owner, "cluster", c.Name, "job", key, "reason", refusal.msg)
-		return desc, nil, true
+		return &siteJobCreate{desc: desc}, true
 	}
 	if refusal != nil {
 		h.writeError(w, refusal.status, "The job's credential is refused: "+refusal.msg)
-		return nil, nil, false
+		return nil, false
 	}
-	return desc, grant, true
+	return &siteJobCreate{desc: desc, grant: grant}, true
 }
 
 // parseSiteJobDescription reads a job description for a cluster whose

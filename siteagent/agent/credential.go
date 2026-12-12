@@ -45,6 +45,8 @@ const (
 	// credentialAhead renews a credential with this little left,
 	// whatever its life, so a short one is not left to the last check.
 	credentialAhead = 3 * credentialCheck
+	// credentialExchangeTimeout bounds one exchange.
+	credentialExchangeTimeout = time.Minute
 )
 
 // tokenTimes reads a JWT's iat and exp, without checking its signature:
@@ -165,9 +167,13 @@ func (m *jobManager) renewCredential(ctx context.Context, key, file string, gene
 	return m.fetchCredential(ctx, root, key, file, generation)
 }
 
-// fetchCredential exchanges for a job's credential and writes it.
+// fetchCredential exchanges for a job's credential and writes it. The
+// exchange is bounded: the job's lock is held through it, and the job's
+// end waits on that lock.
 func (m *jobManager) fetchCredential(ctx context.Context, root *os.Root, key, file string, generation int) error {
-	cred, err := m.cl.ExchangeJobCredential(ctx, m.sessionID, key, generation)
+	ectx, cancel := context.WithTimeout(ctx, credentialExchangeTimeout)
+	defer cancel()
+	cred, err := m.cl.ExchangeJobCredential(ectx, m.sessionID, key, generation)
 	if err != nil {
 		return err
 	}

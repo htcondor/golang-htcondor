@@ -618,30 +618,56 @@ func TestGlideinExtraConfig(t *testing.T) {
 	}
 }
 
-// A glidein whose token has been renewed and has expired, with no new
-// one, stops: it can no longer reach the access point.
+// A glidein with a renewed token that has expired, with no new one,
+// stops: it can no longer reach the access point. So does one whose
+// renewed token was there when it started and is never replaced, as
+// where the access point stops asking after the job early.
 func TestGlideinStopsWhenItsTokenExpires(t *testing.T) {
 	expired := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`)) + ".c2ln"
-	// The master renews the token, already expired, as the agent
-	// would; it stops gracefully, on TERM.
+	env := []string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}
+	// The master stops gracefully, on TERM.
+	wait := "n=0\nwhile [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done\nexit 3\n"
+
+	// Renewed after the glidein starts, as the agent would.
 	master := "#!/bin/sh\ntrap 'exit 99' TERM\n" +
-		"printf '" + expired + "\\n' > \"$JOB/idtoken.tmp\" && mv \"$JOB/idtoken.tmp\" \"$JOB/idtoken\"\n" +
-		"n=0\nwhile [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done\nexit 3\n"
-	out, _, _ := runGlidein(t, master, "first.payload.signature\n",
-		[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, "--idle", "0", "--renewed-token")
+		"printf '" + expired + "\\n' > \"$JOB/renewed.tmp\" && mv \"$JOB/renewed.tmp\" \"$JOB/renewed.idtoken\"\n" + wait
+	out, _, _ := runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", "renewed.idtoken")
 	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
-		t.Fatalf("output:\n%s", out)
+		t.Fatalf("renewed later: output:\n%s", out)
+	}
+
+	// There from the start.
+	renewed := filepath.Join(t.TempDir(), "renewed.idtoken")
+	if err := os.WriteFile(renewed, []byte(expired+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	master = "#!/bin/sh\ntrap 'exit 99' TERM\n" +
+		"[ \"$(cat local/tokens.d/ap.idtoken)\" = '" + expired + "' ] || exit 4\n" + wait
+	out, _, _ = runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", renewed)
+	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
+		t.Fatalf("renewed from the start: output:\n%s", out)
+	}
+
+	// There from the start, then gone: the launch token does not come
+	// back.
+	if err := os.WriteFile(renewed, []byte(expired+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	master = "#!/bin/sh\ntrap 'exit 99' TERM\nrm -f '" + renewed + "'\n" + wait
+	out, _, _ = runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", renewed)
+	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
+		t.Fatalf("renewed, then gone: output:\n%s", out)
 	}
 }
 
 // A glidein whose token is not renewed runs on past its expiry: its
-// claims need no IDTOKEN. So does one asked to stop that has never had
-// a new token, as where the access point refused to renew it. Settings
-// that are not numbers are the defaults'.
+// claims need no IDTOKEN. So does one told where a renewed token would
+// be that never gets one, as where the access point refused to renew
+// it. Settings that are not numbers are the defaults'.
 func TestGlideinWithATokenNotRenewedRunsOn(t *testing.T) {
 	master := "#!/bin/sh\ntrap 'exit 99' TERM\nn=0\nwhile [ $n -lt 25 ]; do n=$((n+1)); sleep 0.1; done\nexit 0\n"
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`))
-	for _, args := range [][]string{{"--idle", "0"}, {"--idle", "0", "--renewed-token"}} {
+	for _, args := range [][]string{{"--idle", "0"}, {"--idle", "0", "--renewed-token", "renewed.idtoken"}} {
 		out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
 			[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, args...)
 		if !strings.Contains(string(out), "HTCondor exited with status 0") || strings.Contains(string(out), "expired") {
@@ -649,7 +675,7 @@ func TestGlideinWithATokenNotRenewedRunsOn(t *testing.T) {
 		}
 	}
 	out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
-		[]string{"TAPIS_ANNEX_TOKEN_CHECK=soon", "TAPIS_ANNEX_TOKEN_GRACE=x"}, "--idle", "0", "--renewed-token")
+		[]string{"TAPIS_ANNEX_TOKEN_CHECK=soon", "TAPIS_ANNEX_TOKEN_GRACE=x"}, "--idle", "0", "--renewed-token", "renewed.idtoken")
 	if !strings.Contains(string(out), "HTCondor exited with status 0") {
 		t.Fatalf("output:\n%s", out)
 	}
