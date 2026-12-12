@@ -94,6 +94,11 @@ var validScopes = map[string]string{
 	// service key. See apikey_entitlements.go.
 	scopeAnyUserRead:  "Read any user's jobs on this access point, not just the creator's.",
 	scopeAnyUserWrite: "Act on any user's jobs on this access point: remove, hold, release, edit. Does not grant anyuser:read; select both to see them as well.",
+
+	// SCIM: the /scim/v2/ directory endpoint. Honoured only while the
+	// key's creator is an administrator (scim_scopes.go).
+	scopeSCIMRead:  "Read the access point's user and project directory over SCIM (/scim/v2/).",
+	scopeSCIMWrite: "Change the access point's user and project directory over SCIM: create, suspend and delete users and projects.",
 }
 
 // handleAdminListAPIKeys handles GET /api/v1/admin/api-keys.
