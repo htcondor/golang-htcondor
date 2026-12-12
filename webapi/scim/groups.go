@@ -147,6 +147,9 @@ func groupExtFromBody(body map[string]any, w *GroupWrite) *Error {
 		return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaGroupExtension)
 	}
 	for k, ev := range ext {
+		if strings.EqualFold(k, "schemas") {
+			continue
+		}
 		if err := applyGroupExtAttr(w, k, ev, true); err != nil {
 			return err
 		}
@@ -205,7 +208,11 @@ func groupWriteFromBody(body map[string]any, id string) (GroupWrite, *Error) {
 		w.ID = name
 	} else {
 		w.ID = id
-		if v, ok := lookupKey(body, "displayName"); ok && v != id {
+		v, ok := lookupKey(body, "displayName")
+		if !ok || v == nil {
+			return w, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "displayName is required")
+		}
+		if v != id {
 			return w, errorf(http.StatusBadRequest, ScimTypeMutability, "displayName is immutable here")
 		}
 		if v, ok := lookupKey(body, "id"); ok && v != id {
@@ -399,6 +406,9 @@ func applyGroupAttr(gw *GroupWrite, op, path string, v any, set bool) *Error {
 				return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaGroupExtension)
 			}
 			for k, ev := range m {
+				if strings.EqualFold(k, "schemas") {
+					continue
+				}
 				if err := applyGroupExtAttr(gw, k, ev, true); err != nil {
 					return err
 				}

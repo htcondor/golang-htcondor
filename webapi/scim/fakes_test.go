@@ -311,7 +311,12 @@ func (m *fakeMirror) QueryTable(_ context.Context, table, constraint string, _ i
 		var out []string
 		for _, ad := range m.rows {
 			if b, err := expr.Eval(ad).BoolValue(); err == nil && b {
-				out = append(out, ad.MarshalOld())
+				// htcondordb's form; the old form is parsed too.
+				if len(out)%2 == 0 {
+					out = append(out, ad.String())
+				} else {
+					out = append(out, ad.MarshalOld())
+				}
 			}
 		}
 		return out, nil

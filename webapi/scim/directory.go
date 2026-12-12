@@ -53,6 +53,8 @@ type UserWrite struct {
 	// DisableReason applies when Active is false. Empty keeps a disabled
 	// user's current reason, or gives a newly disabled one the default.
 	DisableReason string
+	// ClearReason removes a disabled user's reason (a PATCH remove).
+	ClearReason bool
 }
 
 // GroupWrite is the state a group write asks for.

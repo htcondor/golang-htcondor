@@ -94,6 +94,10 @@ contain a backslash or a control character.
 | extension `description` | placementd `Description` |
 | extension `enabled`, `disableReason` | schedd project record |
 
+The schedd keeps project records, and so a Group's `enabled` and
+`disableReason`, only with `PERSISTENT_PROJECT_RECORDS = true` in its
+configuration; without it, disabling a Group answers `500`.
+
 `PATCH` takes `add`, `remove` and `replace` on `members` (including
 `members[value eq "alice"]`), and `replace` on the extension's
 attributes. A member must be a User. An account the placementd's mapfile
@@ -208,6 +212,26 @@ others keep the write, and a retry converges. A `PUT` or `PATCH` creates
 the record on a member that lacks it. Filters are evaluated on the
 combined representation. Each member is read from its schedd. Groups are
 not served in multi-AP mode.
+
+## Conformance
+
+`webapi/scim/conformance_test.go` runs
+[scim2-tester](https://github.com/python-scim/scim2-tester), which drives a
+server from its discovery documents, against the SCIM handler:
+
+```
+python3 -m venv /tmp/scim2 && /tmp/scim2/bin/pip install scim2-tester httpx2
+SCIM_CONFORMANCE_PYTHON=/tmp/scim2/bin/python3 go test -run SCIM2Tester -v ./webapi/scim/
+```
+
+The checks this server fails, by design of the subset:
+
+- `attributes` and `excludedAttributes` are ignored, so a response holds
+  every attribute.
+- Members must be existing Users; the tester adds made-up ids.
+- A Group's `externalId` is accepted and not stored, and a
+  `disableReason` is stored only while the User or Group is disabled.
+- `active` is always present; removing it sets it to `true`.
 
 ## Settings
 

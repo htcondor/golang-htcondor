@@ -127,7 +127,11 @@ func userWriteFromBody(body map[string]any, id string) (UserWrite, *Error) {
 		w.ID = name
 	} else {
 		w.ID = id
-		if v, ok := lookupKey(body, "userName"); ok && v != id {
+		v, ok := lookupKey(body, "userName")
+		if !ok || v == nil {
+			return w, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "userName is required")
+		}
+		if v != id {
 			return w, errorf(http.StatusBadRequest, ScimTypeMutability, "userName is immutable here")
 		}
 		if v, ok := lookupKey(body, "id"); ok && v != id {
@@ -153,7 +157,7 @@ func userWriteFromBody(body map[string]any, id string) (UserWrite, *Error) {
 		if !ok {
 			return w, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaUserExtension)
 		}
-		if rv, ok := lookupKey(ext, "disableReason"); ok {
+		if rv, ok := lookupKey(ext, "disableReason"); ok && rv != nil {
 			s, err := asString(rv, "disableReason")
 			if err != nil {
 				return w, err
@@ -373,12 +377,16 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 			m, ok := v.(map[string]any)
 			if !set {
 				uw.DisableReason = ""
+				uw.ClearReason = true
 				return nil
 			}
 			if !ok {
 				return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaUserExtension)
 			}
 			for k, ev := range m {
+				if strings.EqualFold(k, "schemas") {
+					continue
+				}
 				if err := applyUserAttr(uw, SchemaUserExtension+":"+k, ev, true); err != nil {
 					return err
 				}
@@ -387,6 +395,7 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 		case "disablereason":
 			if !set {
 				uw.DisableReason = ""
+				uw.ClearReason = true
 				return nil
 			}
 			s, err := asString(v, "disableReason")
@@ -403,7 +412,9 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 	switch lower {
 	case "active":
 		if !set {
-			return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "active cannot be removed")
+			// Unassigned is the record's default: enabled.
+			uw.Active = true
+			return nil
 		}
 		b, err := asBool(v, "active")
 		if err != nil {

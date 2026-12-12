@@ -269,12 +269,13 @@ func TestUserPutAndMutability(t *testing.T) {
 		t.Errorf("a disabled user got no default reason: %v", ext(r))
 	}
 	for body, typ := range map[string]string{
-		`{"userName":"bob"}`:    ScimTypeMutability,
-		`{"id":"bob"}`:          ScimTypeMutability,
-		`{"active":"maybe"}`:    ScimTypeInvalidValue,
-		`{"externalId":3}`:      ScimTypeInvalidValue,
-		`{"externalId":"a\\b"}`: ScimTypeInvalidValue,
-		`not json`:              ScimTypeInvalidSyntax,
+		`{"userName":"bob"}`:              ScimTypeMutability,
+		`{"userName":"alice","id":"bob"}`: ScimTypeMutability,
+		`{"active":true}`:                 ScimTypeInvalidValue,
+		`{"active":"maybe"}`:              ScimTypeInvalidValue,
+		`{"externalId":3}`:                ScimTypeInvalidValue,
+		`{"externalId":"a\\b"}`:           ScimTypeInvalidValue,
+		`not json`:                        ScimTypeInvalidSyntax,
 	} {
 		got := e.must(e.do("PUT", "/Users/alice", body), 400).body
 		if got["scimType"] != typ {
@@ -285,7 +286,6 @@ func TestUserPutAndMutability(t *testing.T) {
 		`{"Operations":[{"op":"replace","path":"userName","value":"bob"}]}`:     ScimTypeMutability,
 		`{"Operations":[{"op":"add","path":"groups","value":[{"value":"g"}]}]}`: ScimTypeMutability,
 		`{"Operations":[{"op":"replace","path":"nonsense","value":1}]}`:         ScimTypeInvalidPath,
-		`{"Operations":[{"op":"remove","path":"active"}]}`:                      ScimTypeInvalidValue,
 		`{"Operations":[{"op":"remove"}]}`:                                      ScimTypeNoTarget,
 		`{"Operations":[{"op":"move","path":"active"}]}`:                        ScimTypeInvalidSyntax,
 		`{"Operations":[]}`: ScimTypeInvalidSyntax,
@@ -295,6 +295,16 @@ func TestUserPutAndMutability(t *testing.T) {
 		if got["scimType"] != typ {
 			t.Errorf("PATCH %s: scimType %v, want %s", body, got["scimType"], typ)
 		}
+	}
+	// Removing active leaves it unassigned, which is enabled; removing a
+	// disabled user's reason clears it.
+	e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"`+SchemaUserExtension+`:disableReason","value":"r"}]}`), 200)
+	r2 := e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"remove","path":"`+SchemaUserExtension+`:disableReason"}]}`), 200).body
+	if r2["active"] != false || ext(r2) != nil {
+		t.Errorf("after removing the reason: %v", r2)
+	}
+	if r2 := e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"remove","path":"active"}]}`), 200).body; r2["active"] != true {
+		t.Errorf("after removing active: %v", r2)
 	}
 	// Attributes the subset does not keep are accepted and dropped.
 	e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"name.givenName","value":"A"},{"op":"add","path":"emails","value":[{"value":"a@b"}]}]}`), 200)

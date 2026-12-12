@@ -275,7 +275,12 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 		v := w.Active
 		enabled = &v
 	}
-	if !w.Active {
+	switch {
+	case !w.Active && w.ClearReason && enabled == nil && cur.DisableReason != "":
+		// Only an already-disabled record can lose its reason: disabling
+		// through the update command always writes one.
+		attrs["DisableReason"] = nil
+	case !w.Active && !w.ClearReason:
 		reason := disableReason(w.DisableReason, cur.Active, cur.DisableReason)
 		// Disabling through the update command always writes a reason,
 		// so a transition sends it; an already-disabled record is
@@ -283,6 +288,8 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 		if enabled != nil || reason != cur.DisableReason {
 			attrs["DisableReason"] = reason
 		}
+	case !w.Active && enabled != nil:
+		attrs["DisableReason"] = disableReason("", cur.Active, "")
 	}
 	if enabled == nil && len(attrs) == 0 {
 		return WriteResult{}, nil
@@ -551,8 +558,11 @@ func (d *APDirectory) writeProjectRecord(ctx context.Context, cur *Group, w Grou
 		if w.Enabled {
 			return nil
 		}
-		_, err := d.records().CreateProjectRecord(ctx, w.ID, false, attrs)
-		return err
+		res, err := d.records().CreateProjectRecord(ctx, w.ID, false, attrs)
+		if err != nil {
+			return err
+		}
+		return projectRecordChanged(res, w.ID)
 	}
 	var enabled *bool
 	if w.Enabled != cur.Enabled {
@@ -562,8 +572,23 @@ func (d *APDirectory) writeProjectRecord(ctx context.Context, cur *Group, w Grou
 	if enabled == nil && len(attrs) == 0 {
 		return nil
 	}
-	_, err := d.records().UpdateUserRecord(ctx, htcondor.UserRecordProject, w.ID, enabled, attrs)
-	return err
+	res, err := d.records().UpdateUserRecord(ctx, htcondor.UserRecordProject, w.ID, enabled, attrs)
+	if err != nil {
+		return err
+	}
+	return projectRecordChanged(res, w.ID)
+}
+
+// projectRecordChanged checks that a project-record command touched the
+// record. The schedd answers a project it does not keep with success and
+// NumAds 0 rather than an error; it keeps project records only with
+// PERSISTENT_PROJECT_RECORDS = true.
+func projectRecordChanged(res *htcondor.UserRecordActionResult, name string) error {
+	if res != nil && res.NumAds == 0 {
+		return errorf(http.StatusInternalServerError, "",
+			"the schedd did not keep project record %q; it keeps project records only with PERSISTENT_PROJECT_RECORDS = true", name)
+	}
+	return nil
 }
 
 func (d *APDirectory) records() Records { return d.b.records }

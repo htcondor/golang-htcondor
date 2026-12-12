@@ -3,6 +3,7 @@ package scim
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -123,16 +124,26 @@ func readSyncStatus(ctx context.Context, s MirrorSession) (*classad.ClassAd, err
 	if len(rows) == 0 {
 		return nil, errNoHeartbeat
 	}
-	return classad.ParseOld(rows[0])
+	return parseRow(rows[0])
+}
+
+// parseRow parses one mirror row. htcondordb returns new-ClassAd text
+// ("[a = 1; ...]"); old-ClassAd text (one attribute per line) is accepted
+// too.
+func parseRow(row string) (*classad.ClassAd, error) {
+	if t := strings.TrimSpace(row); strings.HasPrefix(t, "[") {
+		return classad.Parse(t)
+	}
+	return classad.ParseOld(row)
 }
 
 var errNoHeartbeat = errorf(503, "", "the mirror has no syncstatus heartbeat")
 
-// parseRows parses the mirror's old-ClassAd rows.
+// parseRows parses the mirror's rows.
 func parseRows(rows []string) ([]*classad.ClassAd, error) {
 	out := make([]*classad.ClassAd, 0, len(rows))
 	for _, r := range rows {
-		ad, err := classad.ParseOld(r)
+		ad, err := parseRow(r)
 		if err != nil {
 			return nil, err
 		}
