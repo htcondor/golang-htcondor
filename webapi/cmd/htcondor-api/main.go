@@ -5041,6 +5041,9 @@ func loadSCIMConfig(cfg *config.Config, logger *logging.Logger) httpserver.SCIMC
 		Groups:       strings.ToLower(strings.TrimSpace(knobs.ScimGroups.Get(cfg))),
 		Mirror:       strings.ToLower(strings.TrimSpace(knobs.ScimMirror.Get(cfg))),
 		MaxStaleness: knobs.ScimMirrorMaxStaleness.Get(cfg),
+
+		APIKeyMaxLifetime: knobs.ScimAPIKeyMaxLifetime.Get(cfg),
+		ProtectedUsers:    knobs.ScimProtectedUsers.Get(cfg),
 	}
 	for name, v := range map[string]string{knobs.ScimGroups.Name(): out.Groups, knobs.ScimMirror.Name(): out.Mirror} {
 		if v != "auto" && v != "false" {
@@ -5052,6 +5055,16 @@ func loadSCIMConfig(cfg *config.Config, logger *logging.Logger) httpserver.SCIMC
 	}
 	if out.MaxStaleness <= 0 {
 		log.Fatalf("invalid %s: must be a positive duration", knobs.ScimMirrorMaxStaleness.Name())
+	}
+	if out.APIKeyMaxLifetime <= 0 {
+		log.Fatalf("invalid %s: must be a positive duration", knobs.ScimAPIKeyMaxLifetime.Name())
+	}
+	if out.Enable {
+		uid, _ := cfg.Get("UID_DOMAIN")
+		if strings.TrimSpace(out.UIDDomain) == "" && strings.TrimSpace(uid) == "" {
+			log.Fatalf("%s is set, but neither %s nor UID_DOMAIN names the domain SCIM user names are in",
+				knobs.ScimEnable.Name(), knobs.ScimUidDomain.Name())
+		}
 	}
 	if out.Enable && logger != nil {
 		logger.Info(logging.DestinationHTTP, "SCIM enabled at /scim/v2/",

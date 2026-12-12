@@ -772,6 +772,8 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.ScimGroups.Knob),
 	fromKnob(knobs.ScimMirror.Knob),
 	fromKnob(knobs.ScimMirrorMaxStaleness.Knob),
+	fromKnob(knobs.ScimAPIKeyMaxLifetime.Knob),
+	fromKnob(knobs.ScimProtectedUsers.Knob),
 
 	// Mirror routing, resolved into a discovery locator at startup.
 	fromKnob(knobs.DBMirrorName.Knob),

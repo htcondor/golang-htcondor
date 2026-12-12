@@ -1919,6 +1919,14 @@ either direction.
 
 See [Multi-AP mode](multi-ap.md).
 
+### `HTTP_API_SCIM_API_KEY_MAX_LIFETIME`
+
+**Duration.** Default `2160h`. Changing it needs a restart.
+
+The longest an API key carrying scim:read or scim:write may live. A
+key with one of those scopes must have an expiry, at most this far
+after it is minted.
+
 ### `HTTP_API_SCIM_ENABLE`
 
 **Boolean.** Default `false`. Changing it needs a restart.
@@ -1959,6 +1967,14 @@ always reads the schedd, and the constraint extension then answers
 How far behind the htcondordb mirror may be and still serve a SCIM
 read: its job queue lag, plus how long its heartbeat has stood still,
 plus one heartbeat interval.
+
+### `HTTP_API_SCIM_PROTECTED_USERS`
+
+**List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
+
+Accounts SCIM refuses to create, enable, disable or delete, as shell
+patterns over the account name or the name with its domain, beyond
+root, condor, QUEUE_SUPER_USERS and this server's service subjects.
 
 ### `HTTP_API_SCIM_UID_DOMAIN`
 

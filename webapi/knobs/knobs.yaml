@@ -830,6 +830,24 @@ knobs:
       always reads the schedd, and the constraint extension then answers
       503.
 
+  - name: HTTP_API_SCIM_API_KEY_MAX_LIFETIME
+    type: duration
+    default: 2160h
+    scope: startup
+    doc: >
+      The longest an API key carrying scim:read or scim:write may live. A
+      key with one of those scopes must have an expiry, at most this far
+      after it is minted.
+
+  - name: HTTP_API_SCIM_PROTECTED_USERS
+    type: list
+    default: ""
+    scope: startup
+    doc: >
+      Accounts SCIM refuses to create, enable, disable or delete, as shell
+      patterns over the account name or the name with its domain, beyond
+      root, condor, QUEUE_SUPER_USERS and this server's service subjects.
+
   - name: HTTP_API_SCIM_MIRROR_MAX_STALENESS
     type: duration
     default: 30s

@@ -1668,6 +1668,14 @@ var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup
 var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
 	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
 
+// ScimAPIKeyMaxLifetime is HTTP_API_SCIM_API_KEY_MAX_LIFETIME.
+//
+// The longest an API key carrying scim:read or scim:write may live. A
+// key with one of those scopes must have an expiry, at most this far
+// after it is minted.
+var ScimAPIKeyMaxLifetime = config.DefineDuration("HTTP_API_SCIM_API_KEY_MAX_LIFETIME", time.Duration(7776000000000000) /* 2160h */, config.Startup,
+	"The longest an API key carrying scim:read or scim:write may live. A key with one of those scopes must have an expiry, at most this far after it is minted.")
+
 // ScimEnable is HTTP_API_SCIM_ENABLE.
 //
 // Serve SCIM 2.0 at /scim/v2/: Users are the schedd's owner records,
@@ -1707,6 +1715,14 @@ var ScimMirror = config.DefineString("HTTP_API_SCIM_MIRROR", "auto", config.Star
 // still, plus one heartbeat interval.
 var ScimMirrorMaxStaleness = config.DefineDuration("HTTP_API_SCIM_MIRROR_MAX_STALENESS", time.Duration(30000000000) /* 30s */, config.Startup,
 	"How far behind the htcondordb mirror may be and still serve a SCIM read: its job queue lag, plus how long its heartbeat has stood still, plus one heartbeat interval.")
+
+// ScimProtectedUsers is HTTP_API_SCIM_PROTECTED_USERS.
+//
+// Accounts SCIM refuses to create, enable, disable or delete, as shell
+// patterns over the account name or the name with its domain, beyond
+// root, condor, QUEUE_SUPER_USERS and this server's service subjects.
+var ScimProtectedUsers = config.DefineList("HTTP_API_SCIM_PROTECTED_USERS", nil, config.Startup,
+	"Accounts SCIM refuses to create, enable, disable or delete, as shell patterns over the account name or the name with its domain, beyond root, condor, QUEUE_SUPER_USERS and this server's service subjects.")
 
 // ScimUidDomain is HTTP_API_SCIM_UID_DOMAIN.
 //
@@ -3004,11 +3020,13 @@ var All = []config.Knob{
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
 	ScheddConstraint.Knob,
+	ScimAPIKeyMaxLifetime.Knob,
 	ScimEnable.Knob,
 	ScimGroups.Knob,
 	ScimMaxResults.Knob,
 	ScimMirror.Knob,
 	ScimMirrorMaxStaleness.Knob,
+	ScimProtectedUsers.Knob,
 	ScimUidDomain.Knob,
 	ServiceKeyMaxLifetime.Knob,
 	SessionIdleTimeout.Knob,

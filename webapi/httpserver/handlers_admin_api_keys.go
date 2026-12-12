@@ -244,6 +244,10 @@ func (s *Handler) handleAdminCreateAPIKey(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validateSCIMKeyExpiry(req.Scopes, time.Now(), req.ExpiresAt, s.scimKeyMaxLifetime()); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	minted, err := apikey.Mint()
 	if err != nil {

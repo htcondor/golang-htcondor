@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -143,14 +144,26 @@ func TestSCIMAdminCheckWithTokenGroups(t *testing.T) {
 	if rec := scimRequest(t, srv, "GET", "/scim/v2/ServiceProviderConfig", stale, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("a service key verified three hours ago, nothing to re-verify with: %d", rec.Code)
 	}
-	// The token's own groups must still name an administrator group.
-	ok, _, _ := srv.scimHolderIsAdmin(t.Context(), "root", time.Now(), []string{"users"})
-	if ok {
-		t.Error("a token whose groups name no administrator group was admitted")
+	// A user-record oracle vouching that the creator is an active user
+	// says nothing about administrator membership: still refused.
+	srv.revocationOracles = []RevocationOracle{activeOracle{}}
+	if rec := scimRequest(t, srv, "GET", "/scim/v2/ServiceProviderConfig", stale, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("an oracle answering Active admitted a stale key: %d", rec.Code)
 	}
-	ok, _, _ = srv.scimHolderIsAdmin(t.Context(), "root", time.Now(), []string{"condor-admins"})
-	if !ok {
-		t.Error("a fresh administrator token was refused")
+	// An OAuth2 token: its grant's groups must name the administrator
+	// group; with none, or with no live source, it is refused.
+	for _, c := range []struct {
+		groups []string
+		want   bool
+	}{{[]string{"condor-admins"}, true}, {[]string{"users"}, false}, {nil, false}} {
+		ok, _, why := srv.scimHolderIsAdmin(t.Context(), scimOAuth2, "root", time.Time{}, c.groups)
+		if ok != c.want {
+			t.Errorf("token groups %v: admitted %v (%s)", c.groups, ok, why)
+		}
+	}
+	// The access token's issue time is not a membership verification.
+	if ok, _, _ := srv.scimHolderIsAdmin(t.Context(), scimOAuth2, "root", time.Now(), nil); ok {
+		t.Error("a fresh token with no groups was admitted")
 	}
 	// No administrator group configured: nobody.
 	srv.webuiAdminGroups = newGroupSet("")
@@ -183,5 +196,126 @@ func TestSCIMAuthorizerRequiresAScope(t *testing.T) {
 		case want == 0 && (err != nil || !caller.Read || caller.Write != (scopes == scopeSCIMWrite) || !caller.Constraint || caller.Holder != "root"):
 			t.Errorf("%s: caller %+v err %v", scopes, caller, err)
 		}
+	}
+}
+
+// activeOracle vouches for every user.
+type activeOracle struct{}
+
+func (activeOracle) Name() string { return "active" }
+func (activeOracle) Check(context.Context, string, []string) (ReauthDecision, error) {
+	return ReauthDecision{Status: UserStatusActive}, nil
+}
+
+// A key carrying a SCIM scope must expire, within the maximum lifetime.
+func TestSCIMKeyExpiry(t *testing.T) {
+	groups := &fakeGroups{groups: map[string][]string{"root": {"condor-admins"}}}
+	srv := scimServer(t, groups)
+	minted, err := apikey.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.apiKeyStore.Insert(context.Background(), minted.KeyID, minted.SecretHash, "k", "root",
+		[]string{scopeSCIMRead}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := scimRequest(t, srv, "GET", "/scim/v2/ServiceProviderConfig", minted.Full, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("a SCIM key with no expiry: %d", rec.Code)
+	}
+	now := time.Now()
+	long := now.Add(DefaultSCIMAPIKeyMaxLifetime + time.Hour)
+	ok := now.Add(DefaultSCIMAPIKeyMaxLifetime - time.Hour)
+	if validateSCIMKeyExpiry([]string{scopeSCIMWrite}, now, &long, DefaultSCIMAPIKeyMaxLifetime) == nil {
+		t.Error("a SCIM key living longer than the maximum was accepted")
+	}
+	if validateSCIMKeyExpiry([]string{scopeSCIMWrite}, now, nil, DefaultSCIMAPIKeyMaxLifetime) == nil {
+		t.Error("a SCIM key with no expiry was accepted")
+	}
+	if err := validateSCIMKeyExpiry([]string{scopeSCIMWrite}, now, &ok, DefaultSCIMAPIKeyMaxLifetime); err != nil {
+		t.Errorf("a SCIM key within the maximum: %v", err)
+	}
+	if err := validateSCIMKeyExpiry([]string{"metrics"}, now, nil, DefaultSCIMAPIKeyMaxLifetime); err != nil {
+		t.Errorf("a non-SCIM key: %v", err)
+	}
+}
+
+// A SCIM grant is for SCIM only: mixing with any scope but openid is
+// refused.
+func TestSCIMScopeMixing(t *testing.T) {
+	for scopes, want := range map[string]bool{
+		"scim:read":                      false,
+		"openid scim:read scim:write":    false,
+		"scim:read mcp:read":             true,
+		"scim:write offline_access":      true,
+		"scim:read condor:/READ":         true,
+		"mcp:read mcp:write":             false,
+		"anyuser:read scim:write openid": true,
+	} {
+		if got := scimScopeMixError(strings.Fields(scopes)); got != want {
+			t.Errorf("%q: mix error %v, want %v", scopes, got, want)
+		}
+	}
+}
+
+// Protected accounts: root, condor, QUEUE_SUPER_USERS, OAuth2 service
+// subjects, and the configured patterns.
+func TestSCIMProtectedAccounts(t *testing.T) {
+	srv := scimServer(t, nil)
+	srv.scimConfig.ProtectedUsers = []string{"svc-*", "*@example.org-not"}
+	for id, want := range map[string]bool{"root": true, "condor": true, "svc-backup": true, "alice": false} {
+		if got := srv.scimProtected(t.Context(), id) != ""; got != want {
+			t.Errorf("%s protected = %v, want %v", id, got, want)
+		}
+	}
+	if _, err := srv.oauth2Provider.GetStorage().GetDB().ExecContext(context.Background(),
+		`INSERT INTO oauth2_clients (id, client_secret, redirect_uris, grant_types, response_types, scopes, public, service_subject)
+		 VALUES ('svc', '', '[]', '[]', '[]', '[]', 0, 'robot@example.org')`); err != nil {
+		t.Skipf("cannot insert a client row directly: %v", err)
+	}
+	if srv.scimProtected(t.Context(), "robot") == "" {
+		t.Error("an OAuth2 client's service subject is not protected")
+	}
+}
+
+// The mix refusal at the token and device endpoints.
+func TestSCIMScopeMixRefusedAtEndpoints(t *testing.T) {
+	srv := scimServer(t, nil)
+	for _, path := range []string{srv.oauth2EndpointPath("token"), srv.oauth2EndpointPath("device/authorize")} {
+		form := url.Values{"grant_type": {"client_credentials"}, "client_id": {placementClientID}, "scope": {"scim:read mcp:read"}}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_scope") {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// A client registered for SCIM and other scopes cannot get both in one
+// token: the token endpoint refuses the mix.
+func TestSCIMScopeMixRefusedForRegisteredClient(t *testing.T) {
+	srv := scimServer(t, nil)
+	c, err := srv.createOAuth2Client(t.Context(), clientCreateSpec{
+		Name: "mixed", GrantTypes: []string{"client_credentials"}, Scopes: []string{scopeSCIMRead, "mcp:read"},
+		Origin: ClientOriginAdmin, ServiceSubject: "robot",
+	})
+	if err != nil {
+		t.Fatalf("createOAuth2Client: %v", err)
+	}
+	try := func(scope string) *httptest.ResponseRecorder {
+		form := url.Values{"grant_type": {"client_credentials"}, "scope": {scope}}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, srv.oauth2EndpointPath("token"), strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(c.ID, c.Secret)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := try("scim:read mcp:read"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "SCIM scopes cannot be combined") {
+		t.Errorf("mixed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := try("mcp:read"); strings.Contains(rec.Body.String(), "SCIM scopes cannot be combined") {
+		t.Errorf("mcp:read alone was refused as a mix: %s", rec.Body.String())
 	}
 }

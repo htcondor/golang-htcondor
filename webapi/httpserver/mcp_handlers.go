@@ -734,6 +734,11 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 			"The placement scope is granted through the device authorization flow only")
 		return
 	}
+	if scimScopeMixError(strings.Fields(filteredReq.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
+		return
+	}
 
 	// Parse authorization request
 	ar, err := h.oauth2Provider.GetProvider().NewAuthorizeRequest(ctx, filteredReq)
@@ -1203,6 +1208,12 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 		filteredReq = r
 	}
 	r = filteredReq
+
+	if scimScopeMixError(strings.Fields(r.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
+		return
+	}
 
 	grantType := r.FormValue("grant_type")
 
@@ -2093,6 +2104,11 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 	if placementScopeMixError(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The placement scope cannot be combined with other scopes")
+		return
+	}
+	if scimScopeMixError(scopes) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
 		return
 	}
 

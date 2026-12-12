@@ -38,6 +38,13 @@ type SCIMConfig struct {
 	Mirror string
 	// MaxStaleness is the mirror tolerance.
 	MaxStaleness time.Duration
+	// APIKeyMaxLifetime is the longest an API key carrying a SCIM scope
+	// may live; zero means DefaultSCIMAPIKeyMaxLifetime.
+	APIKeyMaxLifetime time.Duration
+	// ProtectedUsers are glob patterns of accounts SCIM must not change,
+	// beyond root, condor, QUEUE_SUPER_USERS and this server's service
+	// subjects.
+	ProtectedUsers []string
 }
 
 // newSCIMHandler builds the SCIM handler, or returns nil when SCIM is off.
@@ -46,9 +53,13 @@ func (h *Handler) newSCIMHandler() http.Handler {
 	if !cfg.Enable {
 		return nil
 	}
-	domain := cfg.UIDDomain
+	domain := h.scimDomain()
 	if domain == "" {
-		domain = h.uidDomain
+		if h.logger != nil {
+			h.logger.Error(logging.DestinationHTTP,
+				"SCIM is enabled but neither HTTP_API_SCIM_UID_DOMAIN nor UID_DOMAIN is set; /scim/v2/ is not served")
+		}
+		return nil
 	}
 	asDaemon := htcondor.WithDaemonCredential
 	var placement scim.Placement
@@ -75,7 +86,7 @@ func (h *Handler) newSCIMHandler() http.Handler {
 				mirror = scimMirror{h: h}
 			}
 		}
-		dir = scim.NewAPDirectory(scim.APDirectoryConfig{
+		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
 			Records:      scimRecords{h: h},
 			Mirror:       mirror,
 			Domain:       domain,
@@ -84,6 +95,8 @@ func (h *Handler) newSCIMHandler() http.Handler {
 			GroupsServed: groupsServed,
 			AsDaemon:     asDaemon,
 		})
+		h.scimDir = apDir
+		dir = apDir
 	}
 	if h.logger != nil && !h.webuiAdminGroups.configured() {
 		h.logger.Warn(logging.DestinationHTTP,
@@ -95,6 +108,7 @@ func (h *Handler) newSCIMHandler() http.Handler {
 		BasePath:   scimBasePath,
 		MaxResults: cfg.MaxResults,
 		Audit:      scimAudit{h: h},
+		Protected:  h.scimProtected,
 		Peer:       func(r *http.Request) string { return clientIP(r, h.trustedProxies) },
 		Log: func(r *http.Request, msg string, kv ...any) {
 			if h.logger != nil {
@@ -104,15 +118,23 @@ func (h *Handler) newSCIMHandler() http.Handler {
 	})
 }
 
-// scimMembers is the AP set in multi-AP mode: every trusted, present
-// member's schedd. Members are read from the schedd only.
+// scimMembers is the AP set in multi-AP mode: every member, with why one
+// cannot be reached. Members are read from their schedds only.
 func (h *Handler) scimMembers() []scim.Member {
 	var out []scim.Member
 	for _, m := range h.multi.registry.Members() {
-		if !m.Present || m.Untrusted() || m.Schedd == nil {
-			continue
+		sm := scim.Member{Name: m.Name}
+		switch {
+		case !m.Present:
+			sm.Unavailable = "absent from the collector"
+		case m.Untrusted():
+			sm.Unavailable = "untrusted"
+		case m.Schedd == nil:
+			sm.Unavailable = "no address"
+		default:
+			sm.Records = m.Schedd
 		}
-		out = append(out, scim.Member{Name: m.Name, Records: m.Schedd})
+		out = append(out, sm)
 	}
 	return out
 }
@@ -237,10 +259,19 @@ func (a scimAudit) RecordApp(ctx context.Context, e audit.AppEvent) { a.h.record
 // grant approved. A service key gets no exemption.
 type scimAuthorizer struct{ h *Handler }
 
+// scimCredKind is how a SCIM request authenticated.
+type scimCredKind int
+
+const (
+	scimAPIKey scimCredKind = iota + 1
+	scimOAuth2
+)
+
 func (a scimAuthorizer) Authorize(r *http.Request) (*scim.Caller, *scim.Error) {
 	h := a.h
 	raw, err := extractBearerToken(r)
 	if err != nil {
+		h.auditRefusal(r, "scim_no_credential", map[string]any{"Surface": "scim"})
 		return nil, &scim.Error{Status: http.StatusUnauthorized,
 			Detail: "SCIM needs a bearer credential: an API key or OAuth2 access token holding scim:read or scim:write"}
 	}
@@ -250,10 +281,13 @@ func (a scimAuthorizer) Authorize(r *http.Request) (*scim.Caller, *scim.Error) {
 		verifiedAt   time.Time
 		tokenGroups  []string
 		keyID        string
+		kind         scimCredKind
 	)
 	if apikey.LooksLikeKey(raw) {
+		kind = scimAPIKey
 		ctx, err := h.authenticateAPIKey(r, raw)
 		if err != nil {
+			h.auditRefusal(r, "scim_bad_api_key", map[string]any{"Surface": "scim"})
 			return nil, &scim.Error{Status: http.StatusUnauthorized, Detail: "the API key was not accepted"}
 		}
 		set, _ := scopedCredential(ctx)
@@ -266,18 +300,25 @@ func (a scimAuthorizer) Authorize(r *http.Request) (*scim.Caller, *scim.Error) {
 		}
 		row, err := h.apiKeyStore.LookupActive(r.Context(), parsed.KeyID)
 		if err != nil {
+			h.auditRefusal(r, "scim_bad_api_key", map[string]any{"Surface": "scim"})
 			return nil, &scim.Error{Status: http.StatusUnauthorized, Detail: "the API key was not accepted"}
 		}
 		holder, cred, keyID = row.Creator, "apikey:"+row.KeyID, row.KeyID
 		if row.EntitlementsCheckedAt != nil {
 			verifiedAt = *row.EntitlementsCheckedAt
 		}
+		if err := validateSCIMKeyExpiry(scopes, row.CreatedAt, row.ExpiresAt, h.scimKeyMaxLifetime()); err != nil {
+			return nil, a.refuse(r, holder, cred, "key_lifetime", err.Error())
+		}
 	} else {
+		kind = scimOAuth2
 		if h.oauth2Provider == nil {
+			h.auditRefusal(r, "scim_bad_token", map[string]any{"Surface": "scim"})
 			return nil, &scim.Error{Status: http.StatusUnauthorized, Detail: "the bearer token was not accepted"}
 		}
 		ar, err := h.oauth2Provider.IntrospectAccessToken(r.Context(), raw)
 		if err != nil {
+			h.auditRefusal(r, "scim_bad_token", map[string]any{"Surface": "scim"})
 			return nil, &scim.Error{Status: http.StatusUnauthorized, Detail: "the bearer token was not accepted"}
 		}
 		holder = h.extractUsernameFromToken(ar)
@@ -285,26 +326,18 @@ func (a scimAuthorizer) Authorize(r *http.Request) (*scim.Caller, *scim.Error) {
 			cred = "oauth2:" + ar.GetClient().GetID()
 		}
 		scopes = ar.GetGrantedScopes()
-		// The access token was minted by consent or by a refresh, both
-		// of which re-ran the grant policy that admits SCIM scopes only
-		// for an administrator.
-		verifiedAt = ar.GetRequestedAt()
 		if sess, ok := sessionFrom(ar); ok {
 			tokenGroups = sess.Groups
 		}
 	}
-	read := slices.Contains(scopes, scopeSCIMRead) || slices.Contains(scopes, scopeSCIMWrite)
+	read := holdsSCIMScope(scopes)
 	write := slices.Contains(scopes, scopeSCIMWrite)
 	if !read {
-		return nil, &scim.Error{Status: http.StatusForbidden, Detail: "this credential holds neither scim:read nor scim:write"}
+		return nil, a.refuse(r, holder, cred, "no_scim_scope", "this credential holds neither scim:read nor scim:write")
 	}
-	ok, confirmed, reason := h.scimHolderIsAdmin(r.Context(), holder, verifiedAt, tokenGroups)
+	ok, confirmed, reason := h.scimHolderIsAdmin(r.Context(), kind, holder, verifiedAt, tokenGroups)
 	if !ok {
-		if h.logger != nil {
-			h.logger.Info(logging.DestinationSecurity, "SCIM refused: the credential's holder is not an administrator",
-				"holder", holder, "credential", cred, "reason", reason)
-		}
-		return nil, &scim.Error{Status: http.StatusForbidden, Detail: "the credential's holder is not an administrator: " + reason}
+		return nil, a.refuse(r, holder, cred, "not_admin", "the credential's holder is not an administrator: "+reason)
 	}
 	// Only a live confirmation moves the window; admitting on the
 	// window itself must not extend it.
@@ -314,22 +347,42 @@ func (a scimAuthorizer) Authorize(r *http.Request) (*scim.Caller, *scim.Error) {
 	return &scim.Caller{Holder: holder, Credential: cred, Read: read, Write: write, Constraint: true}, nil
 }
 
+// refuse logs and journals a SCIM request refused after its credential was
+// identified, at most once an hour per holder and reason, and returns 403.
+func (a scimAuthorizer) refuse(r *http.Request, holder, cred, code, detail string) *scim.Error {
+	h := a.h
+	if h.logger != nil {
+		h.logger.Info(logging.DestinationSecurity, "SCIM request refused",
+			"holder", holder, "credential", cred, "reason", detail)
+	}
+	if h.auditThrottle.allow("scim.refused\x00"+holder+"\x00"+cred+"\x00"+code, auditUseEvery, time.Now()) {
+		e := h.appEvent(r, audit.AppRequestRefused, holder, audit.OutcomeDenied)
+		e.Reason = "scim_" + code
+		e.Error = detail
+		e.Subject = cred
+		e.Details = map[string]any{"Surface": "scim"}
+		h.recordApp(r.Context(), e)
+	}
+	return &scim.Error{Status: http.StatusForbidden, Detail: detail}
+}
+
 // scimHolderIsAdmin is the administrator check on use, the decision
 // requireAdmin makes for a session, for a credential's holder:
 //
 //   - where groups come from the system, a live lookup: someone removed from
 //     the administrator group loses SCIM on their next request;
-//   - where they came from the login token, verifyEntitlement's rule: the
-//     token's own groups must still name an administrator group, and the
-//     last verification must be within the staleness window, or the
-//     revocation oracles must vouch for the holder.
+//   - otherwise, for an OAuth2 token, the groups its grant was approved
+//     with must name the administrator group; a token with none is refused;
+//   - otherwise, for an API key, the last live confirmation (its mint, or a
+//     request whose live lookup confirmed it) must be within the
+//     entitlement window; past it the key is refused until a live source
+//     can confirm the creator again.
 //
-// verifiedAt is when the holder was last shown to be an administrator: an
-// API key's mint or last confirmed use, an access token's issue.
+// The revocation oracles are not consulted: they say whether the holder is
+// still a user, not whether they are an administrator.
 //
-// confirmed is set when a live source (the system's groups, an oracle)
-// answered, rather than the staleness window.
-func (h *Handler) scimHolderIsAdmin(ctx context.Context, holder string, verifiedAt time.Time, tokenGroups []string) (ok, confirmed bool, reason string) {
+// confirmed is set when the system's groups answered.
+func (h *Handler) scimHolderIsAdmin(ctx context.Context, kind scimCredKind, holder string, verifiedAt time.Time, tokenGroups []string) (ok, confirmed bool, reason string) {
 	if h.webuiAdminGroups == nil || !h.webuiAdminGroups.configured() {
 		return false, false, "no administrator group is configured (HTTP_API_WEBUI_ADMIN_GROUP)"
 	}
@@ -342,18 +395,72 @@ func (h *Handler) scimHolderIsAdmin(ctx context.Context, holder string, verified
 		}
 		return false, false, "not in the administrator group"
 	}
-	if tokenGroups != nil && !h.webuiAdminGroups.allows(tokenGroups) {
-		return false, false, "the token's groups name no administrator group"
-	}
-	if !verifiedAt.IsZero() && time.Since(verifiedAt) <= h.entitlementTTL() {
+	switch kind {
+	case scimOAuth2:
+		if tokenGroups == nil {
+			return false, false, "no live group source, and the token carries no groups"
+		}
+		if !h.webuiAdminGroups.allows(tokenGroups) {
+			return false, false, "the token's groups name no administrator group"
+		}
 		return true, false, ""
+	case scimAPIKey:
+		if !verifiedAt.IsZero() && time.Since(verifiedAt) <= h.entitlementTTL() {
+			return true, false, ""
+		}
+		return false, false, "no live group source has confirmed the key's creator within the entitlement window"
 	}
-	switch verdict, why := h.askOracles(ctx, holder); verdict {
-	case entitlementConfirmed:
-		return true, true, ""
-	case entitlementDenied:
-		return false, false, why
-	default:
-		return false, false, "nothing could confirm it within the staleness window"
-	}
+	return false, false, "unknown credential"
 }
+
+// scimProtected says why SCIM must not change account id, or "": root,
+// condor, QUEUE_SUPER_USERS, this server's service subjects (the
+// htcondordb token subject and every OAuth2 client's service subject), and
+// HTTP_API_SCIM_PROTECTED_USERS.
+func (h *Handler) scimProtected(ctx context.Context, id string) string {
+	p := scim.ProtectedAccounts{Domain: h.scimDomain(), Names: []string{"root", "condor"}, Globs: h.scimConfig.ProtectedUsers}
+	if h.htcondorConfig != nil {
+		if v, ok := h.htcondorConfig.Get("QUEUE_SUPER_USERS"); ok {
+			p.Names = append(p.Names, strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })...)
+		}
+	}
+	if h.dbMirrorTokenSubject != "" {
+		p.Names = append(p.Names, h.dbMirrorTokenSubject)
+	}
+	if why := p.Why(id); why != "" {
+		return why
+	}
+	if h.oauth2Provider != nil {
+		var n int
+		err := h.oauth2Provider.GetStorage().GetDB().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM oauth2_clients WHERE service_subject = ? OR service_subject = ?`,
+			id, id+"@"+h.scimDomain()).Scan(&n)
+		if err != nil {
+			return "the service-subject list could not be read"
+		}
+		if n > 0 {
+			return "an OAuth2 client's service subject"
+		}
+	}
+	return ""
+}
+
+// scimDomain is the UID domain SCIM ids are qualified with.
+func (h *Handler) scimDomain() string {
+	if h.scimConfig.UIDDomain != "" {
+		return h.scimConfig.UIDDomain
+	}
+	return h.uidDomain
+}
+
+// startSCIMHeartbeat reads the mirror's heartbeat every few seconds while
+// the server runs, so the mirror's freshness is known between SCIM requests.
+func (h *Handler) startSCIMHeartbeat(ctx context.Context) {
+	if h.scimDir == nil {
+		return
+	}
+	go h.scimDir.WatchHeartbeat(ctx, scimHeartbeatEvery)
+}
+
+// scimHeartbeatEvery is how often the mirror heartbeat is read.
+const scimHeartbeatEvery = 5 * time.Second

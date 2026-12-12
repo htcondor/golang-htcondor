@@ -52,6 +52,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/reservation"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/sandboxfs"
+	"github.com/htcondor/golang-htcondor/webapi/scim"
 	"github.com/htcondor/golang-htcondor/webapi/sftpjobs"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 	"github.com/htcondor/golang-htcondor/webapi/siteapps"
@@ -660,6 +661,8 @@ type Handler struct {
 	// scimConfig is HTTP_API_SCIM_*; setupRoutes mounts /scim/v2/ when
 	// it is enabled (scim_mount.go).
 	scimConfig SCIMConfig
+	// scimDir is the single-AP SCIM directory, for its heartbeat watcher.
+	scimDir *scim.APDirectory
 	// jobWatch stores registered watches and jobWatchEval runs them; see
 	// startJobWatchEvaluator.
 	jobWatch     *jobwatch.Store
@@ -3631,6 +3634,7 @@ func (h *Handler) background(fn func()) {
 func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) error {
 	// Set up all HTTP routes
 	h.setupRoutes()
+	h.startSCIMHeartbeat(ctx)
 
 	// Background work counts its reads as such (read_stats.go).
 	ctx = withReadState(ctx, &readState{metrics: h.httpMetricsState, route: routeBackground})
