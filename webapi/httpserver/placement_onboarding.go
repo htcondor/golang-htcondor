@@ -69,9 +69,6 @@ type placementOnboarding struct {
 	// see placementdReady.
 	resolving atomic.Bool
 
-	// placementBearers caches which bearer tokens hold the placement scope.
-	bearers placementBearerCache
-
 	// records, when set, replaces the schedd for user and project record
 	// calls. Tests set it.
 	records placementRecordClient

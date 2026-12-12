@@ -135,6 +135,9 @@ type Handler struct {
 	// placementOnboard is the user-facing placement state: identity
 	// claims, the device-flow shim's store. See placement_onboarding.go.
 	placementOnboard placementOnboarding
+	// confinedBearers caches which confined scopes (placement, identity)
+	// bearer tokens hold; see confined_scope.go.
+	confinedBearers confinedBearerCache
 	// placementUpgrades throttles re-running a placement-only session's
 	// identity mapping. See placement_session_upgrade.go.
 	placementUpgrades placementUpgradeThrottle
@@ -3281,9 +3284,9 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.placementSessionGate(w, r) {
 		return
 	}
-	// And a bearer token holding the placement scope reaches only the
-	// two endpoints it is for (placement_scope.go).
-	if h.placementBearerGate(w, r) {
+	// And a bearer token holding a confined scope (placement, identity)
+	// reaches only the endpoints it is for (confined_scope.go).
+	if h.confinedBearerGate(w, r) {
 		return
 	}
 	var next http.Handler = h.mux

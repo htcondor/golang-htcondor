@@ -711,6 +711,14 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 	// lookup is what consumes it.
 	ctx := WithRequestedRedirectURI(r.Context(), r.URL.Query().Get("redirect_uri"))
 
+	// An identity grant is for whoami and nothing else. Checked on the
+	// request as made, before the client's scope list filters it.
+	if identityScopeMixError(strings.Fields(r.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope can be combined only with openid")
+		return
+	}
+
 	// Filter requested scopes to only those allowed for the client
 	filteredReq, err := h.filterRequestedScopes(ctx, r)
 	if err != nil {
@@ -947,6 +955,7 @@ func getScopeDescription(scope string) string {
 		"condor:/DAEMON":        "HTCondor DAEMON authorization - allows daemon-to-daemon communication",
 		"condor:/NEGOTIATOR":    "HTCondor NEGOTIATOR authorization - allows negotiator operations",
 		idTokenScope:            "Use this sign-in with HTCondor command-line tools; each token keeps working with them until it expires, even after you sign out",
+		identityScope:           "Tell this application the account name you are signed in to this access point with. It gets no access to your jobs, files or data, and cannot act for you",
 	}
 
 	if desc, ok := descriptions[scope]; ok {
@@ -1187,6 +1196,14 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 	// grant. Mirrors the device-code branch below.
 	if r.FormValue("grant_type") == tokenExchangeGrantType {
 		h.handleTokenExchange(w, r)
+		return
+	}
+
+	// The same at the token endpoint, for the grants that name scopes
+	// here (client_credentials, refresh).
+	if identityScopeMixError(strings.Fields(r.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope can be combined only with openid")
 		return
 	}
 
@@ -2090,6 +2107,11 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 			"The placement scope cannot be combined with other scopes")
 		return
 	}
+	if identityScopeMixError(scopes) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope can be combined only with openid")
+		return
+	}
 
 	// Filter scopes to only those allowed for the client
 	allowedScopes := client.GetScopes()
@@ -2706,8 +2728,14 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
 				"                </li>\n", hidden.String(), html.EscapeString(strings.Join(signIn, ", ")))
 	}
 
+	// The identity scope is a fixed line as well, below the sign-in one:
+	// the login it is for has nothing to do without it.
+	if slices.Contains(p.RequestedScopes, identityScope) {
+		scopesHTML.WriteString(identityConsentLineHTML(p.Username))
+	}
+
 	for _, scope := range p.RequestedScopes {
-		if signInScopes[scope] {
+		if signInScopes[scope] || scope == identityScope {
 			continue
 		}
 		desc := html.EscapeString(getScopeDescription(scope))
@@ -2758,6 +2786,17 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
         </div>`
 			break
 		}
+	}
+
+	// The notice says the application will act for the user, which an
+	// identity grant cannot: it is left off a page asking for nothing else.
+	securityNotice := `
+        <div class="warning">
+            <strong>⚠️ Security Notice:</strong> Only authorize applications you trust.
+            This will allow the application to perform actions on your behalf with the permissions listed above.
+        </div>`
+	if identityOnlyConsent(p.RequestedScopes) {
+		securityNotice = ""
 	}
 
 	// Build device code section if applicable
@@ -3122,10 +3161,7 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
             }
         </script>
 
-        <div class="warning">
-            <strong>⚠️ Security Notice:</strong> Only authorize applications you trust.
-            This will allow the application to perform actions on your behalf with the permissions listed above.
-        </div>
+%s
     </div>
 </body>
 </html>`,
@@ -3141,6 +3177,7 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
 		privilegedWarning,
 		scopesHTML.String(),
 		hiddenFieldsHTML.String(),
+		securityNotice,
 	)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -3382,6 +3419,10 @@ func narrowConsentScopes(requestedScopes []string, form url.Values) []string {
 	if requestedSet["openid"] {
 		acceptedSet["openid"] = true
 	}
+	// The identity scope is a fixed line too, on the same terms.
+	if requestedSet[identityScope] {
+		acceptedSet[identityScope] = true
+	}
 	for _, s := range form["scope"] {
 		if requestedSet[s] {
 			acceptedSet[s] = true
@@ -3525,6 +3566,10 @@ type grantIDTokenRequest struct {
 // jti. generateGrantHTCondorToken is the short-lived form.
 func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, error) {
 	username, identity, scopes := req.username, req.identity, req.scopes
+	// An identity grant names its user and authorizes nothing.
+	if isIdentityGrant(scopes) {
+		return "", "", errIdentityGrantConfined
+	}
 	if h.signingKeyPath == "" {
 		return "", "", fmt.Errorf("signing key path not configured")
 	}

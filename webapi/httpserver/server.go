@@ -1676,7 +1676,9 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 					// requester rather than just the session: the
 					// granted scopes live on it, and they bound the
 					// IDTOKEN minted below.
-					ar, accessErr := s.oauth2Provider.IntrospectAccessToken(r.Context(), token)
+					// An identity grant is refused here, before it is
+					// cached or given a credential (identity_scope.go).
+					ar, accessErr := s.introspectRESTBearer(r.Context(), token)
 					if accessErr == nil {
 						// Honour oauth2UsernameClaim, as the MCP path
 						// does. Reading GetSubject() directly here

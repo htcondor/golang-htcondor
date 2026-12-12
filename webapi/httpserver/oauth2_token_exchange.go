@@ -208,6 +208,11 @@ func (h *Handler) resolveSubjectToken(ctx context.Context, token, tokenType stri
 		if isPlacementGrant(ar.GetGrantedScopes()) {
 			return exchangeSubject{}, fmt.Errorf("subject_token holds the placement scope, which cannot be exchanged")
 		}
+		// An identity grant answers whoami and nothing else; exchanged for
+		// a narrower set, it could lose the scope that confines it.
+		if isIdentityGrant(ar.GetGrantedScopes()) {
+			return exchangeSubject{}, fmt.Errorf("subject_token holds the %s scope, which cannot be exchanged", identityScope)
+		}
 		subject := ar.GetSession().GetSubject()
 		if subject == "" {
 			return exchangeSubject{}, fmt.Errorf("subject_token has no subject")
