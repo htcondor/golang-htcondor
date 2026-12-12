@@ -292,15 +292,21 @@ func (s *OAuth2Storage) CreateAuthorizeCodeSession(ctx context.Context, signatur
 	return s.createTokenSession(ctx, "oauth2_authorization_codes", signature, request)
 }
 
-// GetAuthorizeCodeSession retrieves an authorization code session
+// GetAuthorizeCodeSession retrieves an authorization code session. A code
+// already used is reported as fosite.ErrInvalidatedAuthorizeCode together
+// with its request, as fosite's AuthorizeCodeStorage contract specifies.
 func (s *OAuth2Storage) GetAuthorizeCodeSession(ctx context.Context, signature string, session fosite.Session) (fosite.Requester, error) {
-	return s.getTokenSession(ctx, "oauth2_authorization_codes", signature, session)
+	req, err := s.getTokenSession(ctx, "oauth2_authorization_codes", signature, session)
+	if errors.Is(err, fosite.ErrInactiveToken) {
+		return req, fosite.ErrInvalidatedAuthorizeCode
+	}
+	return req, err
 }
 
-// InvalidateAuthorizeCodeSession invalidates an authorization code
+// InvalidateAuthorizeCodeSession marks an authorization code used. It
+// returns fosite.ErrInvalidatedAuthorizeCode if the code is already used.
 func (s *OAuth2Storage) InvalidateAuthorizeCodeSession(ctx context.Context, signature string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE oauth2_authorization_codes SET active = 0 WHERE signature = ?`, signature)
-	return err
+	return deactivateOnce(ctx, s.db, "oauth2_authorization_codes", signature, fosite.ErrInvalidatedAuthorizeCode)
 }
 
 // CreatePKCERequestSession stores a PKCE request session

@@ -298,15 +298,21 @@ func (s *IDPStorage) CreateAuthorizeCodeSession(ctx context.Context, signature s
 	return s.createTokenSession(ctx, "idp_authorization_codes", signature, request)
 }
 
-// GetAuthorizeCodeSession retrieves an authorization code session
+// GetAuthorizeCodeSession retrieves an authorization code session. A code
+// already used is reported as fosite.ErrInvalidatedAuthorizeCode together
+// with its request, as fosite's AuthorizeCodeStorage contract specifies.
 func (s *IDPStorage) GetAuthorizeCodeSession(ctx context.Context, signature string, session fosite.Session) (fosite.Requester, error) {
-	return s.getTokenSession(ctx, "idp_authorization_codes", signature, session)
+	req, err := s.getTokenSession(ctx, "idp_authorization_codes", signature, session)
+	if errors.Is(err, fosite.ErrInactiveToken) {
+		return req, fosite.ErrInvalidatedAuthorizeCode
+	}
+	return req, err
 }
 
-// InvalidateAuthorizeCodeSession invalidates an authorization code
+// InvalidateAuthorizeCodeSession marks an authorization code used. It
+// returns fosite.ErrInvalidatedAuthorizeCode if the code is already used.
 func (s *IDPStorage) InvalidateAuthorizeCodeSession(ctx context.Context, signature string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE idp_authorization_codes SET active = 0 WHERE signature = ?`, signature)
-	return err
+	return deactivateOnce(ctx, s.db, "idp_authorization_codes", signature, fosite.ErrInvalidatedAuthorizeCode)
 }
 
 // CreateSession creates a new session for the given username. The
