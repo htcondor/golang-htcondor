@@ -81,6 +81,8 @@ ANNEX_NAME=
 REQUEST_ID=${SLURM_JOB_ID:-}
 REQUIRE_TARGET=false
 RENEWED_TOKEN=
+# RENEWED_INSTALLED is whether install_token installed the renewed token.
+RENEWED_INSTALLED=false
 IDLE=300
 LIFETIME=
 CPUS=
@@ -323,6 +325,7 @@ install_token() {
     src=$TOKEN
     if [ -n "$RENEWED_TOKEN" ] && [ -s "$RENEWED_TOKEN" ]; then
         src=$RENEWED_TOKEN
+        RENEWED_INSTALLED=true
     fi
     cp "$src" "$1/tokens.d/ap.idtoken"
     chmod 0600 "$1/tokens.d/ap.idtoken"
@@ -470,11 +473,9 @@ fi
         esac
         printf '%s' "$p" | base64 -d 2>/dev/null | sed -n 's/.*"exp" *: *\([0-9][0-9]*\).*/\1/p'
     }
-    # Once there has been a renewed token, --token is never used again.
-    renewed=false
-    if [ -n "$RENEWED_TOKEN" ] && [ -s "$RENEWED_TOKEN" ]; then
-        renewed=true
-    fi
+    # Once there has been a renewed token, --token is never used again:
+    # one installed before HTCondor started counts, gone since or not.
+    renewed=$RENEWED_INSTALLED
     while :; do
         sleep "$check" &
         nap=$!
