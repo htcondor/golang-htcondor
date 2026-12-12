@@ -275,7 +275,9 @@ Selected flags:
 | `-user-header` | — | Trust the named HTTP header for the username (demo and behind-a-trusted-proxy use only). |
 
 The server starts with minimal configuration: missing log paths fall
-back to stdout, an unset `TILDE` defaults `LOCAL_DIR` to `/usr`, and an
+back to stdout, an unset `TILDE` defaults `LOCAL_DIR` to `/usr`, the
+audit journal goes beside the database when the `LOG` directory does not
+exist (see [The audit journal](auth.md#the-audit-journal)), and an
 unspecified schedd is auto-discovered from a local address file or the
 collector.
 
