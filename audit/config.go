@@ -66,13 +66,13 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		RateLimit:     DefaultRateLimit,
 		RateBurst:     DefaultRateBurst,
 	}
-	if p, ok := cfg.Get(name + "_LOG"); ok {
+	if p, ok := cfg.Get(LogParam(subsys)); ok {
 		if strings.TrimSpace(p) == "" {
 			return Options{Subsys: subsys}, nil
 		}
 		opts.Path = p
 	} else if dir, ok := cfg.Get("LOG"); ok && dir != "" {
-		opts.Path = filepath.Join(dir, logging.LogFileName(name))
+		opts.Path = filepath.Join(dir, FileName(subsys))
 	} else {
 		return Options{}, fmt.Errorf("audit: neither %s_LOG nor LOG is set", name)
 	}
@@ -110,6 +110,17 @@ func OptionsFromConfig(cfg *config.Config, subsys string) (Options, error) {
 		opts.Host = h
 	}
 	return opts, nil
+}
+
+// LogParam is the setting naming subsys's journal file, <SUBSYS>_AUDIT_LOG.
+func LogParam(subsys string) string {
+	return strings.ToUpper(subsys) + "_AUDIT_LOG"
+}
+
+// FileName is the journal's default file name in $(LOG): HttpApiAuditLog
+// for HTTP_API.
+func FileName(subsys string) string {
+	return logging.LogFileName(strings.ToUpper(subsys) + "_AUDIT")
 }
 
 // rateFromConfig sets opts.RateLimit and RateBurst from AUDIT_RATE_LIMIT and

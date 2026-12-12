@@ -3132,12 +3132,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// SIGTERM/SIGINT/SIGHUP run loop via the shared daemon framework.
 	// Privileges were already dropped and the logger built above, so daemon.New
 	// reuses the logger and its own privilege drop is a no-op.
+	placeAuditJournal(cfg, "HTTP_API", mcpCfg.oauth2DBPath, logger)
 	d, err := daemon.New(daemon.Options{Subsys: "HTTP_API", Config: cfg, Logger: logger})
 	if err != nil {
 		return fmt.Errorf("daemon bootstrap: %w", err)
 	}
 	// The daemon keeps the audit journal ($(LOG)/HttpApiAuditLog by
-	// default); the server's application events go to it.
+	// default, else beside the database; see placeAuditJournal); the
+	// server's application events go to it.
 	if j := d.Audit(); j != nil {
 		server.SetAuditRecorder(j)
 	}

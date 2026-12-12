@@ -1228,7 +1228,11 @@ Each is one `app.*` record; the record types are listed in the Go `audit`
 package documentation.
 
 The journal is `$(LOG)/HttpApiAuditLog` unless `<SUBSYS>_AUDIT_LOG` names
-another file for this daemon's subsystem; defined but empty, it is off. Log
+another file for this daemon's subsystem; defined but empty, it is off. When
+`<SUBSYS>_AUDIT_LOG` is not defined and the `LOG` directory does not exist, as
+in the container image, the journal is `audit/HttpApiAuditLog` in the directory of
+[`HTTP_API_DB_PATH`](config.md#http_api_db_path), and the log says so at
+startup. Log
 verbosity does not affect it. Rotated files are compressed with zstd
 (`HttpApiAuditLog.<N>.zst`, readable with `zstdcat`); `AUDIT_LOG_COMPRESS =
 gzip` writes `.gz` files instead (readable with `zcat`), and a false value
