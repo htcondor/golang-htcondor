@@ -60,6 +60,9 @@ const (
 	AppPlacementAccessRequest = "app.placement.access_request"
 	AppPlacementRecord        = "app.placement.record"
 
+	AppSCIMUser  = "app.scim.user"
+	AppSCIMGroup = "app.scim.group"
+
 	AppSiteAgentEnrollment     = "app.siteagent.enrollment"
 	AppSiteAgentSession        = "app.siteagent.session"
 	AppSiteAgentClusterRemoved = "app.siteagent.cluster_removed"
