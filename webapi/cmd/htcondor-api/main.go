@@ -3111,6 +3111,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		DBMirrorName:                dbMirrorName,
 		DBMirrorAddress:             dbMirrorAddress,
 		DBMirrorRequired:            dbMirrorRequired,
+		SCIM:                        loadSCIMConfig(cfg, logger),
 		PingInterval:                pingInterval,
 		MCPWatchMaxWait:             mcpWatchMaxWait,
 		MCPMaxRequestDuration:       mcpMaxRequestDuration,
@@ -5027,4 +5028,34 @@ func loadPositiveDuration(cfg *config.Config, name string, logger *logging.Logge
 		log.Fatalf("invalid %s=%q: must be positive", name, raw)
 	}
 	return d
+}
+
+// loadSCIMConfig reads HTTP_API_SCIM_*. A Groups or Mirror value that is
+// neither auto nor false refuses to start: the two ways to misread it are
+// "served" and "not served".
+func loadSCIMConfig(cfg *config.Config, logger *logging.Logger) httpserver.SCIMConfig {
+	out := httpserver.SCIMConfig{
+		Enable:       knobs.ScimEnable.Get(cfg),
+		UIDDomain:    knobs.ScimUidDomain.Get(cfg),
+		MaxResults:   int(knobs.ScimMaxResults.Get(cfg)),
+		Groups:       strings.ToLower(strings.TrimSpace(knobs.ScimGroups.Get(cfg))),
+		Mirror:       strings.ToLower(strings.TrimSpace(knobs.ScimMirror.Get(cfg))),
+		MaxStaleness: knobs.ScimMirrorMaxStaleness.Get(cfg),
+	}
+	for name, v := range map[string]string{knobs.ScimGroups.Name(): out.Groups, knobs.ScimMirror.Name(): out.Mirror} {
+		if v != "auto" && v != "false" {
+			log.Fatalf("invalid %s=%q: must be auto or false", name, v)
+		}
+	}
+	if out.MaxResults <= 0 {
+		log.Fatalf("invalid %s=%d: must be a positive whole number", knobs.ScimMaxResults.Name(), out.MaxResults)
+	}
+	if out.MaxStaleness <= 0 {
+		log.Fatalf("invalid %s: must be a positive duration", knobs.ScimMirrorMaxStaleness.Name())
+	}
+	if out.Enable && logger != nil {
+		logger.Info(logging.DestinationHTTP, "SCIM enabled at /scim/v2/",
+			"groups", out.Groups, "mirror", out.Mirror, "max_results", out.MaxResults, "max_staleness", out.MaxStaleness)
+	}
+	return out
 }

@@ -1668,6 +1668,53 @@ var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup
 var ScheddConstraint = config.DefineString("HTTP_API_SCHEDD_CONSTRAINT", "", config.Startup,
 	"A ScheddAd constraint selecting the access points this server serves. Setting it IS what turns multi-AP mode on, so naming a single schedd as well is a contradiction and is refused rather than resolved in either direction. See \"Multi-AP mode\" in the operator guide.")
 
+// ScimEnable is HTTP_API_SCIM_ENABLE.
+//
+// Serve SCIM 2.0 at /scim/v2/: Users are the schedd's owner records,
+// Groups the placementd's projects. Callers need an administrator's
+// API key or OAuth2 token holding scim:read or scim:write. See "SCIM"
+// in the operator guide.
+var ScimEnable = config.DefineBool("HTTP_API_SCIM_ENABLE", false, config.Startup,
+	"Serve SCIM 2.0 at /scim/v2/: Users are the schedd's owner records, Groups the placementd's projects. Callers need an administrator's API key or OAuth2 token holding scim:read or scim:write. See \"SCIM\" in the operator guide.")
+
+// ScimGroups is HTTP_API_SCIM_GROUPS.
+//
+// Serve SCIM Groups: auto serves them when a placementd at API version
+// 2 is available; false never does.
+var ScimGroups = config.DefineString("HTTP_API_SCIM_GROUPS", "auto", config.Startup,
+	"Serve SCIM Groups: auto serves them when a placementd at API version 2 is available; false never does.")
+
+// ScimMaxResults is HTTP_API_SCIM_MAX_RESULTS.
+//
+// The largest page a SCIM list returns, advertised as maxResults. A
+// list that matches more without paging answers 400 tooMany.
+var ScimMaxResults = config.DefineInt("HTTP_API_SCIM_MAX_RESULTS", 200, config.Startup,
+	"The largest page a SCIM list returns, advertised as maxResults. A list that matches more without paging answers 400 tooMany.")
+
+// ScimMirror is HTTP_API_SCIM_MIRROR.
+//
+// Read SCIM Users and project records from the htcondordb mirror when
+// it is fresh: auto uses the mirror HTTP_API_DBMIRROR_* finds; false
+// always reads the schedd, and the constraint extension then answers
+// 503.
+var ScimMirror = config.DefineString("HTTP_API_SCIM_MIRROR", "auto", config.Startup,
+	"Read SCIM Users and project records from the htcondordb mirror when it is fresh: auto uses the mirror HTTP_API_DBMIRROR_* finds; false always reads the schedd, and the constraint extension then answers 503.")
+
+// ScimMirrorMaxStaleness is HTTP_API_SCIM_MIRROR_MAX_STALENESS.
+//
+// How far behind the htcondordb mirror may be and still serve a SCIM
+// read: its job queue lag, plus how long its heartbeat has stood
+// still, plus one heartbeat interval.
+var ScimMirrorMaxStaleness = config.DefineDuration("HTTP_API_SCIM_MIRROR_MAX_STALENESS", time.Duration(30000000000) /* 30s */, config.Startup,
+	"How far behind the htcondordb mirror may be and still serve a SCIM read: its job queue lag, plus how long its heartbeat has stood still, plus one heartbeat interval.")
+
+// ScimUidDomain is HTTP_API_SCIM_UID_DOMAIN.
+//
+// The domain stripped from a record's User to make a SCIM userName.
+// Records in other domains are not served.
+var ScimUidDomain = config.DefineString("HTTP_API_SCIM_UID_DOMAIN", "", config.Startup,
+	"The domain stripped from a record's User to make a SCIM userName. Records in other domains are not served.")
+
 // ServiceKeyMaxLifetime is HTTP_API_SERVICE_KEY_MAX_LIFETIME.
 //
 // The furthest out a service key carrying an entitlement may set its
@@ -2957,6 +3004,12 @@ var All = []config.Knob{
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
 	ScheddConstraint.Knob,
+	ScimEnable.Knob,
+	ScimGroups.Knob,
+	ScimMaxResults.Knob,
+	ScimMirror.Knob,
+	ScimMirrorMaxStaleness.Knob,
+	ScimUidDomain.Knob,
 	ServiceKeyMaxLifetime.Knob,
 	SessionIdleTimeout.Knob,
 	SessionMaxLifetime.Knob,

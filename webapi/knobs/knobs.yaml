@@ -781,6 +781,64 @@ knobs:
       - text: Refresh-grant re-authorization
         url: auth.md#refresh-grant-re-authorization
 
+  # SCIM 2.0 over the access point's user and project records
+  # (design_notes/AP_SCIM.md).
+  - name: HTTP_API_SCIM_ENABLE
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: SCIM
+        url: scim.md
+    doc: >
+      Serve SCIM 2.0 at /scim/v2/: Users are the schedd's owner records,
+      Groups the placementd's projects. Callers need an administrator's
+      API key or OAuth2 token holding scim:read or scim:write.
+
+  - name: HTTP_API_SCIM_UID_DOMAIN
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses UID_DOMAIN.
+    doc: >
+      The domain stripped from a record's User to make a SCIM userName.
+      Records in other domains are not served.
+
+  - name: HTTP_API_SCIM_MAX_RESULTS
+    type: int
+    default: "200"
+    scope: startup
+    doc: >
+      The largest page a SCIM list returns, advertised as maxResults. A
+      list that matches more without paging answers 400 tooMany.
+
+  - name: HTTP_API_SCIM_GROUPS
+    type: string
+    default: auto
+    scope: startup
+    doc: >
+      Serve SCIM Groups: auto serves them when a placementd at API
+      version 2 is available; false never does.
+
+  - name: HTTP_API_SCIM_MIRROR
+    type: string
+    default: auto
+    scope: startup
+    doc: >
+      Read SCIM Users and project records from the htcondordb mirror when
+      it is fresh: auto uses the mirror HTTP_API_DBMIRROR_* finds; false
+      always reads the schedd, and the constraint extension then answers
+      503.
+
+  - name: HTTP_API_SCIM_MIRROR_MAX_STALENESS
+    type: duration
+    default: 30s
+    scope: startup
+    doc: >
+      How far behind the htcondordb mirror may be and still serve a SCIM
+      read: its job queue lag, plus how long its heartbeat has stood
+      still, plus one heartbeat interval.
+
   - name: HTTP_API_SESSION_IDLE_TIMEOUT
     type: duration
     default: 0s

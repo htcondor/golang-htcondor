@@ -1919,6 +1919,54 @@ either direction.
 
 See [Multi-AP mode](multi-ap.md).
 
+### `HTTP_API_SCIM_ENABLE`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Serve SCIM 2.0 at /scim/v2/: Users are the schedd's owner records,
+Groups the placementd's projects. Callers need an administrator's API
+key or OAuth2 token holding scim:read or scim:write.
+
+See [SCIM](scim.md).
+
+### `HTTP_API_SCIM_GROUPS`
+
+**String.** Default `auto`. Changing it needs a restart.
+
+Serve SCIM Groups: auto serves them when a placementd at API version 2
+is available; false never does.
+
+### `HTTP_API_SCIM_MAX_RESULTS`
+
+**Whole number.** Default `200`. Changing it needs a restart.
+
+The largest page a SCIM list returns, advertised as maxResults. A list
+that matches more without paging answers 400 tooMany.
+
+### `HTTP_API_SCIM_MIRROR`
+
+**String.** Default `auto`. Changing it needs a restart.
+
+Read SCIM Users and project records from the htcondordb mirror when it
+is fresh: auto uses the mirror `HTTP_API_DBMIRROR_*` finds; false
+always reads the schedd, and the constraint extension then answers
+503.
+
+### `HTTP_API_SCIM_MIRROR_MAX_STALENESS`
+
+**Duration.** Default `30s`. Changing it needs a restart.
+
+How far behind the htcondordb mirror may be and still serve a SCIM
+read: its job queue lag, plus how long its heartbeat has stood still,
+plus one heartbeat interval.
+
+### `HTTP_API_SCIM_UID_DOMAIN`
+
+**String.** Unset uses UID_DOMAIN. Changing it needs a restart.
+
+The domain stripped from a record's User to make a SCIM userName.
+Records in other domains are not served.
+
 ### `HTTP_API_SERVICE_KEY_MAX_LIFETIME`
 
 **Duration.** Unset allows a year. Changing it needs a restart.
