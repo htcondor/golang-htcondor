@@ -182,7 +182,7 @@ func recordEnabled(ad *classad.ClassAd) bool {
 }
 
 // recordFlag reads a boolean the component wrote, accepting 0 and 1 too.
-func recordFlag(ad *classad.ClassAd, attr string) bool {
+func recordFlag(ad *classad.ClassAd, attr string) bool { //nolint:unparam // a reader for any flag, used for one so far
 	if b, ok := ad.EvaluateAttrBool(attr); ok {
 		return b
 	}

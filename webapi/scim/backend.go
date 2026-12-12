@@ -119,11 +119,7 @@ func (b *apBackend) query(ctx context.Context, q recordQuery) ([]*classad.ClassA
 	return ads, ReadInfo{}, err
 }
 
-// errMirrorDeclined is a mirror that answered but is not fresh enough for a
-// read the schedd could serve.
-var errMirrorDeclined = fmt.Errorf("mirror declined")
-
-func (b *apBackend) queryMirror(ctx context.Context, q recordQuery, required bool) ([]*classad.ClassAd, ReadInfo, error) {
+func (b *apBackend) queryMirror(ctx context.Context, q recordQuery, required bool) (ads []*classad.ClassAd, info ReadInfo, err error) {
 	if b.mirror == nil {
 		return nil, ReadInfo{}, errUnavailable("constraint is served from the htcondordb mirror only, and none is configured")
 	}
@@ -134,7 +130,7 @@ func (b *apBackend) queryMirror(ctx context.Context, q recordQuery, required boo
 		}
 		return nil, ReadInfo{}, err
 	}
-	defer release()
+	defer func() { release(err) }()
 	row, err := readSyncStatus(ctx, sess)
 	var st mirrorState
 	if err != nil {
@@ -146,7 +142,7 @@ func (b *apBackend) queryMirror(ctx context.Context, q recordQuery, required boo
 		st = b.fresh.judge(row, b.maxStale)
 	}
 	if !st.fresh && !required {
-		return nil, ReadInfo{}, errMirrorDeclined
+		return nil, ReadInfo{}, fmt.Errorf("%w: %s", ErrMirrorStale, st.reason)
 	}
 	rows, err := sess.QueryTable(ctx, tableUsers, b.scope(q, true), 0)
 	if err != nil {
@@ -155,7 +151,7 @@ func (b *apBackend) queryMirror(ctx context.Context, q recordQuery, required boo
 		}
 		return nil, ReadInfo{}, err
 	}
-	ads, err := parseRows(rows)
+	ads, err = parseRows(rows)
 	if err != nil {
 		return nil, ReadInfo{}, errUnavailable("the htcondordb mirror returned a row that does not parse: %v", err)
 	}

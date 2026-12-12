@@ -2,6 +2,7 @@ package scim
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -27,10 +28,16 @@ type MirrorSession interface {
 }
 
 // Mirror opens read sessions on an htcondordb mirror. release hands the
-// session back when the read is done.
+// session back when the read is done, with its outcome: nil when the mirror
+// served it, ErrMirrorStale when its heartbeat was not fresh enough, or the
+// error the read failed with.
 type Mirror interface {
-	Session(ctx context.Context) (session MirrorSession, release func(), err error)
+	Session(ctx context.Context) (session MirrorSession, release func(outcome error), err error)
 }
+
+// ErrMirrorStale is the outcome of a session whose heartbeat was not fresh
+// enough for a read the schedd could serve.
+var ErrMirrorStale = errors.New("the mirror is not fresh enough")
 
 // freshness judges a mirror's syncstatus heartbeat on this component's own
 // clock. It holds the one thing kept between requests: when the heartbeat's

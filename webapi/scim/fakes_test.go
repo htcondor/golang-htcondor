@@ -284,13 +284,13 @@ func (m *fakeMirror) sync() {
 	m.mu.Unlock()
 }
 
-func (m *fakeMirror) Session(context.Context) (MirrorSession, func(), error) {
+func (m *fakeMirror) Session(context.Context) (MirrorSession, func(error), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.down {
 		return nil, nil, errors.New("no mirror")
 	}
-	return m, func() {}, nil
+	return m, func(error) {}, nil
 }
 
 func (m *fakeMirror) QueryTable(_ context.Context, table, constraint string, _ int) ([]string, error) {
