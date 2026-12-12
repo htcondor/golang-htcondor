@@ -1159,7 +1159,11 @@ sends the browser back to htcondor-iri with `error=access_denied`.
 ### What the scope allows
 
 - `GET /api/v1/whoami` and nothing else. Every other route, `/mcp`
-  included, answers `403` before its handler runs.
+  included, answers `403` before its handler runs. That includes
+  `/oauth2/introspect`, where a caller may present its token in the
+  `access_token` form value instead of the `Authorization` header.
+- When the grant behind a bearer token cannot be read (a database error),
+  the request is answered `503` rather than let through.
 - `whoami` answers it from the grant: `user` is the grant's subject (or
   `HTTP_API_OAUTH2_USERNAME_CLAIM`), and no HTCondor token is minted, no
   schedd or collector is asked, and no `schedd` or `assignment` is
@@ -1167,11 +1171,19 @@ sends the browser back to htcondor-iri with `error=access_denied`.
 - Asking for `htcondor:identity` together with any scope but `openid` is
   refused with `invalid_scope` at the authorization, device and token
   endpoints.
-- The admin token page cannot change such a grant's scopes, and token
-  exchange refuses it as a subject token. Revoke it instead.
+- The scope comes only from the authorization code flow, with the user's
+  consent. Token exchange never grants it: asking for it is refused, a
+  trusted issuer's `allowed_scopes` that list it do not pass it on, and an
+  identity token is refused as a subject token.
+- The admin token page cannot change such a grant's scopes. Revoke it
+  instead.
 - The scope is not in the discovery document's `scopes_supported`. Any
   signed-in user may grant it; whether that account may use htcondor-iri
   is htcondor-iri's decision.
+- Any client may be registered for it: by an operator as above, by a user
+  as one of their own integrations, or by dynamic client registration.
+  Registering grants nothing. The token is issued only after the signed-in
+  user approves the consent line above.
 
 ## Token exchange (RFC 8693)
 
