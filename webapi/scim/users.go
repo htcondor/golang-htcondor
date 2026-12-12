@@ -35,6 +35,9 @@ func (h *Handler) serveUsers(w http.ResponseWriter, r *http.Request, caller *Cal
 		return
 	}
 	id := rest[0]
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && h.refuseProtected(w, r, id) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		h.getUser(w, r, id)
@@ -177,6 +180,9 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, caller *Cal
 	uw, verr := userWriteFromBody(body, "")
 	if verr != nil {
 		h.writeError(w, verr)
+		return
+	}
+	if h.refuseProtected(w, r, uw.ID) {
 		return
 	}
 	ctx := withWriteCaller(r.Context(), WriteCaller{Credential: caller.Credential, Holder: caller.Holder})
@@ -412,9 +418,7 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 	switch lower {
 	case "active":
 		if !set {
-			// Unassigned is the record's default: enabled.
-			uw.Active = true
-			return nil
+			return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "active is required and cannot be removed")
 		}
 		b, err := asBool(v, "active")
 		if err != nil {

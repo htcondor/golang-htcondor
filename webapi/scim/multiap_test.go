@@ -87,3 +87,33 @@ func TestMultiAPWritesAndReads(t *testing.T) {
 	e.must(e.do("GET", "/Users/alice", ""), 503)
 	e.must(e.do("GET", "/Groups", ""), 404)
 }
+
+// A member that cannot be reached (absent, untrusted) keeps a write from
+// reporting success; reads go on without it. More members than SCIM
+// addresses is an error, not a silent cut.
+func TestMultiAPUnreachableMembersAndCap(t *testing.T) {
+	up := newFakeSchedd()
+	members := []Member{{Name: "ap1", Records: up}, {Name: "ap2", Unavailable: "untrusted"}}
+	dir := NewMultiAPDirectory(MultiAPConfig{Domain: testDomain, Members: func() []Member { return members }})
+	e := &env{t: t, audit: &recordingAudit{}, caller: &Caller{Holder: "root", Credential: "apikey:k", Read: true, Write: true}}
+	e.h = NewHandler(Config{Directory: dir, BasePath: "/scim/v2", Audit: e.audit,
+		Authorizer: authFunc(func(*http.Request) (*Caller, *Error) { c := *e.caller; return &c, nil })})
+	r := e.must(e.do("POST", "/Users", `{"userName":"alice"}`), 503)
+	if d := r.body["detail"].(string); !strings.Contains(d, "ap2") || !strings.Contains(d, "untrusted") {
+		t.Errorf("503 detail = %q", d)
+	}
+	if up.owner("alice@ap.example") == nil {
+		t.Error("the reachable member did not keep the write")
+	}
+	if ev := e.audit.last(); ev.Details["APs"].(map[string]any)["ap2"] == "ok" {
+		t.Errorf("audit says the unreachable member applied it: %+v", ev.Details)
+	}
+	e.must(e.do("GET", "/Users/alice", ""), 200)
+
+	members = nil
+	for i := range maxMembers + 1 {
+		members = append(members, Member{Name: "ap" + itoa(i), Records: newFakeSchedd()})
+	}
+	e.must(e.do("GET", "/Users", ""), 500)
+	e.must(e.do("POST", "/Users", `{"userName":"bob"}`), 500)
+}

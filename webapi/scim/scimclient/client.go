@@ -315,3 +315,11 @@ func (c *Client) SetActive(ctx context.Context, id string, active bool, reason, 
 	u := w.user(-1)
 	return &u, nil
 }
+
+// QuoteFilterValue renders s as a SCIM filter string literal: a JSON string,
+// so a value with a quote or a backslash is compared, never parsed as part
+// of the filter.
+func QuoteFilterValue(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

@@ -77,6 +77,9 @@ type Config struct {
 	// Log records a request line; a constraint read records the
 	// expression with it. Nil logs nothing.
 	Log func(r *http.Request, msg string, kv ...any)
+	// Protected, when set, names accounts SCIM must not create, enable,
+	// disable or delete: it returns why id is protected, or "".
+	Protected func(ctx context.Context, id string) string
 }
 
 // Handler serves SCIM under Config.BasePath.
@@ -90,6 +93,7 @@ type Handler struct {
 	audit      audit.AppRecorder
 	peer       func(r *http.Request) string
 	log        func(r *http.Request, msg string, kv ...any)
+	protected  func(ctx context.Context, id string) string
 }
 
 // NewHandler returns a SCIM handler.
@@ -104,6 +108,7 @@ func NewHandler(cfg Config) *Handler {
 		audit:      cfg.Audit,
 		peer:       cfg.Peer,
 		log:        cfg.Log,
+		protected:  cfg.Protected,
 	}
 	if h.maxResults <= 0 {
 		h.maxResults = DefaultMaxResults
@@ -156,6 +161,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if !isRead {
+		sw := &statusWriter{ResponseWriter: w}
+		st := &requestState{}
+		r = r.WithContext(context.WithValue(r.Context(), requestStateKey{}, st))
+		w = sw
+		defer h.recordRefusal(r, caller, rest, sw, st)
+	}
 	if !caller.Write && (!isRead || !caller.Read) {
 		h.writeError(w, errorf(http.StatusForbidden, "", "this credential does not hold %s", map[bool]string{true: "scim:read", false: "scim:write"}[isRead]))
 		return
@@ -270,6 +282,9 @@ func (h *Handler) writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (h *Handler) writeError(w http.ResponseWriter, e *Error) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.err = e
+	}
 	if e.ETag != "" {
 		w.Header().Set("ETag", e.ETag)
 	}
@@ -548,7 +563,75 @@ func (h *Handler) record(r *http.Request, caller *Caller, a auditRecord) {
 		}
 	}
 	e.Details = details
+	if st, ok := r.Context().Value(requestStateKey{}).(*requestState); ok {
+		st.recorded = true
+	}
 	h.audit.RecordApp(r.Context(), e)
+}
+
+// statusWriter remembers a write request's status and SCIM error.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	err    *Error
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// requestState carries whether a write request was audited.
+type requestState struct{ recorded bool }
+
+type requestStateKey struct{}
+
+// recordRefusal audits a write refused before it reached the directory:
+// a bad body, a protected account, a read-only credential.
+func (h *Handler) recordRefusal(r *http.Request, caller *Caller, rest string, w *statusWriter, st *requestState) {
+	if st.recorded || w.status < 400 || h.audit == nil {
+		return
+	}
+	segs := strings.SplitN(rest, "/", 2)
+	typ := audit.AppSCIMUser
+	switch segs[0] {
+	case "Users":
+	case "Groups":
+		typ = audit.AppSCIMGroup
+	default:
+		return
+	}
+	target := ""
+	if len(segs) == 2 {
+		target, _ = url.PathUnescape(segs[1])
+	}
+	e := w.err
+	if e == nil {
+		e = &Error{Status: w.status, Detail: http.StatusText(w.status)}
+	}
+	h.record(r, caller, auditRecord{typ: typ, op: "refused", target: target, err: e})
+}
+
+// refuseProtected answers 403 for an account SCIM must not change.
+func (h *Handler) refuseProtected(w http.ResponseWriter, r *http.Request, id string) bool {
+	if h.protected == nil {
+		return false
+	}
+	why := h.protected(r.Context(), id)
+	if why == "" {
+		return false
+	}
+	h.writeError(w, errorf(http.StatusForbidden, "", "account %q is protected: %s; SCIM does not create, enable, disable or delete it", id, why))
+	return true
 }
 
 // errAs is asError, keeping a nil.

@@ -17,6 +17,7 @@ func TestScimClient(t *testing.T) {
 		e.schedd.addOwner(t, `[User = "`+n+`@ap.example"; ScimExternalId = "ext-`+n+`"]`)
 	}
 	e.mirror.sync()
+	e.primeMirror()
 	mux := http.NewServeMux()
 	mux.Handle("/scim/v2/", e.h)
 	srv := httptest.NewServer(mux)

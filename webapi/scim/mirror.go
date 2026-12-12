@@ -3,6 +3,7 @@ package scim
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -41,14 +42,28 @@ type Mirror interface {
 var ErrMirrorStale = errors.New("the mirror is not fresh enough")
 
 // freshness judges a mirror's syncstatus heartbeat on this component's own
-// clock. It holds the one thing kept between requests: when the heartbeat's
-// current sequence number was first seen.
+// clock. It holds the one thing kept between requests: what it has seen of
+// the heartbeat's sequence number.
+//
+// A sequence number seen for the first time says nothing about when it was
+// written: a mirror whose heartbeat stopped long ago shows the same row
+// forever. So the mirror counts as fresh only after this component has seen
+// the number ADVANCE, and then the new number was written no earlier than
+// the last time the old one was seen. Its age is bounded by that, and grows
+// on the local clock until the next advance.
 type freshness struct {
-	mu     sync.Mutex
-	now    func() time.Time
-	seq    int64
-	seenAt time.Time
-	known  bool
+	mu  sync.Mutex
+	now func() time.Time
+	// seq is the last sequence number seen, and lastSeen when it was last
+	// seen.
+	seq      int64
+	lastSeen time.Time
+	known    bool
+	// advanced is set once seq has been seen to increase, and since is
+	// then the earliest time the current seq can have been written: the
+	// last sight of the one before it.
+	advanced bool
+	since    time.Time
 }
 
 func newFreshness(now func() time.Time) *freshness {
@@ -64,8 +79,9 @@ type mirrorState struct {
 	// the schedd.
 	fresh bool
 	// age is the staleness in whole seconds (rounded up): the job queue's
-	// lag, plus how long this heartbeat has gone unchanged, plus one
-	// heartbeat interval.
+	// lag, plus the time since the current heartbeat can have been
+	// written, plus one heartbeat interval. Without an observed advance it
+	// is measured from the first sight and is a lower bound only.
 	age int64
 	// lagKnown is false when the row carries no JobQueueLagSeconds; age
 	// then leaves the lag out.
@@ -75,8 +91,8 @@ type mirrorState struct {
 }
 
 // judge reads a syncstatus row. HeartbeatTime is never compared with the
-// local clock: the row's own lag and the time this component has watched
-// the sequence number stand still are what measure it.
+// local clock: the row's own lag and what this component has seen of the
+// sequence number on its own clock are what measure it.
 func (f *freshness) judge(row *classad.ClassAd, maxStaleness time.Duration) mirrorState {
 	now := f.now()
 	seq, ok := row.EvaluateAttrInt("HeartbeatSeq")
@@ -84,10 +100,17 @@ func (f *freshness) judge(row *classad.ClassAd, maxStaleness time.Duration) mirr
 		return mirrorState{reason: "the heartbeat row has no HeartbeatSeq"}
 	}
 	f.mu.Lock()
-	if !f.known || seq != f.seq {
-		f.seq, f.seenAt, f.known = seq, now, true
+	switch {
+	case !f.known:
+		f.known, f.advanced, f.since = true, false, now
+	case seq > f.seq:
+		f.advanced, f.since = true, f.lastSeen
+	case seq < f.seq:
+		// A reset (a restored mirror): start over.
+		f.advanced, f.since = false, now
 	}
-	since := now.Sub(f.seenAt)
+	f.seq, f.lastSeen = seq, now
+	advanced, since := f.advanced, now.Sub(f.since)
 	f.mu.Unlock()
 
 	interval, ok := row.EvaluateAttrInt("HeartbeatIntervalSeconds")
@@ -103,6 +126,8 @@ func (f *freshness) judge(row *classad.ClassAd, maxStaleness time.Duration) mirr
 
 	caught, ok := row.EvaluateAttrBool("JobQueueCaughtUp")
 	switch {
+	case !advanced:
+		st.reason = "the heartbeat has not been seen to advance, so how old it is is unknown"
 	case !ok || !caught:
 		st.reason = "the mirror has not caught up with the job queue"
 	case !lagKnown:
@@ -150,4 +175,47 @@ func parseRows(rows []string) ([]*classad.ClassAd, error) {
 		out = append(out, ad)
 	}
 	return out, nil
+}
+
+// observeHeartbeat reads the heartbeat row once, so the freshness state
+// sees the sequence number advance between requests.
+func (b *apBackend) observeHeartbeat(ctx context.Context) {
+	if b.mirror == nil {
+		return
+	}
+	sess, release, err := b.mirror.Session(ctx)
+	if err != nil {
+		return
+	}
+	row, err := readSyncStatus(ctx, sess)
+	if err != nil {
+		release(err)
+		return
+	}
+	st := b.fresh.judge(row, b.maxStale)
+	if !st.fresh {
+		release(fmt.Errorf("%w: %s", ErrMirrorStale, st.reason))
+		return
+	}
+	release(nil)
+}
+
+// WatchHeartbeat reads the mirror's heartbeat every interval until ctx ends.
+// Without it the mirror is judged only when requests arrive, and a mirror
+// whose heartbeat was last seen longer ago than the tolerance is not used
+// until a later request sees it advance again.
+func (d *APDirectory) WatchHeartbeat(ctx context.Context, every time.Duration) {
+	if d.b.mirror == nil || every <= 0 {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		d.b.observeHeartbeat(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

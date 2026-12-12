@@ -189,11 +189,34 @@ func disableReason(requested string, curActive bool, curReason string) string {
 	}
 }
 
+// refuseMapfileAccount answers 409 when the user's placementd account is
+// owned by the mapfile: its state is the mapfile's to set, as its projects
+// are.
+func (d *APDirectory) refuseMapfileAccount(ctx context.Context, id string) error {
+	if !d.GroupsServed(ctx) {
+		return nil
+	}
+	accts, err := d.readAccounts(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if a, ok := accts[d.b.fullUser(id)]; ok && a.source == htcondor.PlacementSourceMapfile {
+		return errorf(http.StatusConflict, ScimTypeMutability,
+			"the placementd account for %q is owned by the mapfile; an administrator must adopt it before SCIM can change it", id)
+	}
+	return nil
+}
+
 // CreateUser implements Directory.
 func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult, error) {
 	cur, err := d.lookupOwner(ctx, w.ID)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	if cur == nil || cur.deleted {
+		if err := d.refuseMapfileAccount(ctx, w.ID); err != nil {
+			return WriteResult{}, err
+		}
 	}
 	var res WriteResult
 	wctx := d.b.asDaemon(ctx, "scim: create user")
@@ -262,6 +285,9 @@ func (d *APDirectory) editOptions(ctx context.Context) htcondor.PlacementEditOpt
 
 // UpdateUser implements Directory.
 func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (WriteResult, error) {
+	if err := d.refuseMapfileAccount(ctx, cur.ID); err != nil {
+		return WriteResult{}, err
+	}
 	attrs := htcondor.UserRecordAttrs{}
 	if w.ExternalID != cur.ExternalID {
 		if w.ExternalID == "" {
@@ -304,6 +330,9 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 func (d *APDirectory) DeleteUser(ctx context.Context, cur *User, reason string) (WriteResult, error) {
 	if reason == "" {
 		reason = reasonDeleted
+	}
+	if err := d.refuseMapfileAccount(ctx, cur.ID); err != nil {
+		return WriteResult{}, err
 	}
 	off := false
 	_, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: delete user"),
@@ -391,7 +420,7 @@ func (d *APDirectory) readProjects(ctx context.Context, name string) ([]*htcondo
 }
 
 func (d *APDirectory) groupFromProject(p *htcondor.PlacementProject) *Group {
-	g := &Group{ID: p.Name, Description: p.Description, projectID: p.ID, projectVersion: p.Version, Enabled: true}
+	g := &Group{ID: p.Name, Description: p.Description, projectID: p.ID, projectVersion: p.Version, projectSource: p.Source, Enabled: true}
 	var members []string
 	for _, acct := range p.Accounts {
 		if id, ok := localName(acct, d.b.domain); ok {
@@ -505,10 +534,23 @@ func (d *APDirectory) ListGroups(ctx context.Context, q Query, opt ReadOptions) 
 	return out, info, nil
 }
 
-// CreateGroup implements Directory.
+// CreateGroup implements Directory. A schedd project record that exists
+// and is disabled is a project someone turned off: 409, as for an existing
+// user, never re-enabled here. An enabled one is taken up with the
+// request's state.
 func (d *APDirectory) CreateGroup(ctx context.Context, w GroupWrite) (WriteResult, error) {
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
+	}
+	ads, _, err := d.b.query(ctx, recordQuery{kind: htcondor.UserRecordProject, filter: projectByName(w.ID), opt: ReadOptions{Authoritative: true}})
+	if err != nil {
+		return WriteResult{}, err
+	}
+	cur := &Group{ID: w.ID}
+	applyProjectRecord(cur, pickProject(ads, w.ID))
+	if cur.recordExists && !cur.Enabled {
+		return WriteResult{}, errorf(http.StatusConflict, ScimTypeUniqueness,
+			"the schedd has project %q, disabled; enable or delete it with condor_qusers first", w.ID)
 	}
 	fields := map[string]any{"Name": w.ID}
 	if w.Description != "" {
@@ -523,12 +565,6 @@ func (d *APDirectory) CreateGroup(ctx context.Context, w GroupWrite) (WriteResul
 		}
 		return WriteResult{}, err
 	}
-	ads, _, err := d.b.query(ctx, recordQuery{kind: htcondor.UserRecordProject, filter: projectByName(w.ID), opt: ReadOptions{Authoritative: true}})
-	if err != nil {
-		return WriteResult{}, err
-	}
-	cur := &Group{ID: w.ID}
-	applyProjectRecord(cur, pickProject(ads, w.ID))
 	if err := d.writeProjectRecord(ctx, cur, w); err != nil {
 		return WriteResult{}, err
 	}
@@ -593,10 +629,19 @@ func projectRecordChanged(res *htcondor.UserRecordActionResult, name string) err
 
 func (d *APDirectory) records() Records { return d.b.records }
 
+func mapfileProject(id string) *Error {
+	return errorf(http.StatusConflict, ScimTypeMutability,
+		"the placementd project %q is owned by the mapfile; an administrator must adopt it before SCIM can change it", id)
+}
+
 // UpdateGroup implements Directory.
 func (d *APDirectory) UpdateGroup(ctx context.Context, cur *Group, w GroupWrite, conditional bool) (WriteResult, error) {
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
+	}
+	if cur.projectSource == htcondor.PlacementSourceMapfile &&
+		(w.Description != cur.Description || w.Enabled != cur.Enabled || (!w.Enabled && w.DisableReason != "" && w.DisableReason != cur.DisableReason)) {
+		return WriteResult{}, mapfileProject(cur.ID)
 	}
 	var extra []htcondor.PlacementOp
 	if w.Description != cur.Description {
@@ -775,6 +820,9 @@ func (d *APDirectory) membershipAccounts(ctx context.Context, added, removed []s
 func (d *APDirectory) DeleteGroup(ctx context.Context, cur *Group, conditional bool) (WriteResult, error) {
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
+	}
+	if cur.projectSource == htcondor.PlacementSourceMapfile {
+		return WriteResult{}, mapfileProject(cur.ID)
 	}
 	op := htcondor.PlacementOp{
 		Operation: htcondor.PlacementOpDelete, TargetType: htcondor.PlacementTargetProject,

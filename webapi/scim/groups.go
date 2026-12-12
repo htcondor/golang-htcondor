@@ -123,8 +123,11 @@ func readMembers(v any) ([]string, *Error) {
 		if !ok {
 			return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "members must be a list of {\"value\": id}")
 		}
-		if t, ok := lookupKey(m, "type"); ok && t != nil && !strings.EqualFold(t.(string), "User") {
-			return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "a member must be a User; groups do not nest here")
+		if t, ok := lookupKey(m, "type"); ok && t != nil {
+			ts, isString := t.(string)
+			if !isString || !strings.EqualFold(ts, "User") {
+				return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "a member must be a User; groups do not nest here")
+			}
 		}
 		v, _ := lookupKey(m, "value")
 		id, err := checkName(v, "members.value")

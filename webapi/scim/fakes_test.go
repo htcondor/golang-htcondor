@@ -254,11 +254,13 @@ type fakeMirror struct {
 	rows      []*classad.ClassAd
 	queries   []string
 	snapshots int
+	seq, lag  int64
 }
 
 func (m *fakeMirror) setHeartbeat(seq, lag int64, caughtUp bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.seq, m.lag = seq, lag
 	m.heartbeat = fmt.Sprintf("HeartbeatSeq = %d\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = %v\nJobQueueLagSeconds = %d\nHeartbeatTime = 1\n",
 		seq, caughtUp, lag)
 }

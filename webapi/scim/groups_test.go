@@ -185,3 +185,45 @@ func TestGroupMembershipVersions(t *testing.T) {
 		t.Error("the description was not written")
 	}
 }
+
+// POST /Groups onto a schedd project someone disabled is 409, and the
+// project stays disabled; onto an enabled one it is taken up.
+func TestCreateGroupOntoExistingRecord(t *testing.T) {
+	e := groupEnv(t)
+	e.schedd.addProject(t, `[Name = "old"; Enabled = 0; DisableReason = "closed"]`)
+	r := e.must(e.do("POST", "/Groups", `{"displayName":"old"}`), 409).body
+	if r["scimType"] != ScimTypeUniqueness {
+		t.Errorf("409 = %v", r)
+	}
+	if recordEnabled(e.schedd.projects["old"]) || e.place.projects["old"] != nil {
+		t.Error("a refused create changed the project")
+	}
+	e.schedd.addProject(t, `[Name = "used"; Enabled = 1]`)
+	e.must(e.do("POST", "/Groups", `{"displayName":"used"}`), 201)
+}
+
+// The mapfile owns an account's and a project's state, not only their
+// membership.
+func TestMapfileOwnedStateIsMutability(t *testing.T) {
+	e := groupEnv(t)
+	e.schedd.addOwner(t, `[User = "mapped@ap.example"]`)
+	for _, req := range []struct{ method, body string }{
+		{"PATCH", `{"Operations":[{"op":"replace","path":"active","value":false}]}`},
+		{"PUT", `{"userName":"mapped","externalId":"x"}`},
+		{"DELETE", ""},
+	} {
+		r := e.must(e.do(req.method, "/Users/mapped", req.body), 409).body
+		if r["scimType"] != ScimTypeMutability || !strings.Contains(r["detail"].(string), "mapfile") {
+			t.Errorf("%s: %v", req.method, r)
+		}
+	}
+	if !recordEnabled(e.schedd.owner("mapped@ap.example")) {
+		t.Error("a mapfile-owned user was disabled")
+	}
+	e.place.projects["chem"].Source = htcondor.PlacementSourceMapfile
+	e.must(e.do("PATCH", "/Groups/chem", `{"Operations":[{"op":"replace","path":"`+SchemaGroupExtension+`:enabled","value":true}]}`), 409)
+	e.must(e.do("DELETE", "/Groups/chem", ""), 409)
+	if e.place.projects["chem"] == nil {
+		t.Error("a mapfile-owned project was deleted")
+	}
+}

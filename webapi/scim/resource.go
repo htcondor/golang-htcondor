@@ -81,6 +81,7 @@ type Group struct {
 	// Version when the group was read.
 	projectID      string
 	projectVersion int64
+	projectSource  string
 	// accounts are the member accounts' placementd state when the group
 	// was read authoritatively, keyed by account name; nil otherwise.
 	accounts map[string]placementAccount

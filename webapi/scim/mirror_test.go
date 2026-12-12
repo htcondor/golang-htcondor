@@ -18,8 +18,10 @@ func heartbeat(t *testing.T, text string) *classad.ClassAd {
 	return ad
 }
 
-// Freshness on this component's own clock: lag + time the sequence number
-// has stood still + one interval, against the tolerance.
+// Freshness on this component's own clock. A sequence number seen for the
+// first time is of unknown age; the mirror counts as fresh only once the
+// number has been seen to advance, and then lag + time since the previous
+// number was last seen + one interval must be within the tolerance.
 func TestFreshnessJudgement(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1_000, 0)}
 	f := newFreshness(clock.Now)
@@ -27,39 +29,88 @@ func TestFreshnessJudgement(t *testing.T) {
 	row := func(seq, lag int) *classad.ClassAd {
 		return heartbeat(t, "HeartbeatSeq = "+itoa(seq)+"\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\nJobQueueLagSeconds = "+itoa(lag)+"\nHeartbeatTime = 99999999\n")
 	}
-	st := f.judge(row(7, 3), tolerance)
-	if !st.fresh || st.age != 8 {
-		t.Fatalf("first sight: %+v, want fresh with age 3+0+5", st)
+	if st := f.judge(row(7, 3), tolerance); st.fresh || !strings.Contains(st.reason, "advance") {
+		t.Fatalf("first sight: %+v, want not fresh (age unknown)", st)
 	}
-	// The same sequence number ages on the local clock.
-	clock.advance(20 * time.Second)
-	if st := f.judge(row(7, 3), tolerance); !st.fresh || st.age != 28 {
-		t.Fatalf("after 20 s: %+v", st)
+	clock.advance(2 * time.Second)
+	if st := f.judge(row(7, 3), tolerance); st.fresh {
+		t.Fatalf("the same number again: %+v", st)
 	}
 	clock.advance(3 * time.Second)
-	if st := f.judge(row(7, 3), tolerance); st.fresh || st.age != 31 {
+	// Advanced: written no earlier than the last sight of 7, 3 s ago.
+	if st := f.judge(row(8, 3), tolerance); !st.fresh || st.age != 3+3+5 {
+		t.Fatalf("after an advance: %+v, want fresh with age 3+3+5", st)
+	}
+	// The same number ages on the local clock.
+	clock.advance(15 * time.Second)
+	if st := f.judge(row(8, 3), tolerance); !st.fresh || st.age != 3+18+5 {
+		t.Fatalf("after 15 s: %+v", st)
+	}
+	clock.advance(5 * time.Second)
+	if st := f.judge(row(8, 3), tolerance); st.fresh || st.age != 3+23+5 {
 		t.Fatalf("a heartbeat that stopped advancing past the tolerance: %+v", st)
 	}
-	// A new sequence number resets the clock.
-	if st := f.judge(row(8, 3), tolerance); !st.fresh || st.age != 8 {
-		t.Fatalf("new heartbeat: %+v", st)
+	// Advancing again, soon after the last sight, is fresh again.
+	clock.advance(time.Second)
+	if st := f.judge(row(9, 3), tolerance); !st.fresh || st.age != 3+1+5 {
+		t.Fatalf("advanced again: %+v", st)
 	}
-	// HeartbeatTime is never compared with the local clock: a row from
-	// far in the future or past judges the same.
-	if st := f.judge(heartbeat(t, "HeartbeatSeq = 8\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 3\nHeartbeatTime = 1\n"), tolerance); !st.fresh {
+	// HeartbeatTime is never compared with the local clock.
+	if st := f.judge(heartbeat(t, "HeartbeatSeq = 9\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 3\nHeartbeatTime = 1\n"), tolerance); !st.fresh {
 		t.Fatalf("HeartbeatTime changed the verdict: %+v", st)
 	}
+	// A number going backwards (a restored mirror) is unknown again.
+	if st := f.judge(row(2, 0), tolerance); st.fresh {
+		t.Fatalf("after a reset: %+v", st)
+	}
 	for name, text := range map[string]string{
-		"not caught up": "HeartbeatSeq = 9\nJobQueueCaughtUp = false\nJobQueueLagSeconds = 0\n",
-		"lag unknown":   "HeartbeatSeq = 9\nJobQueueCaughtUp = true\n",
+		"not caught up": "HeartbeatSeq = 50\nJobQueueCaughtUp = false\nJobQueueLagSeconds = 0\n",
+		"lag unknown":   "HeartbeatSeq = 51\nJobQueueCaughtUp = true\n",
 		"no sequence":   "JobQueueCaughtUp = true\nJobQueueLagSeconds = 0\n",
-		"lag too large": "HeartbeatSeq = 9\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 40\n",
+		"lag too large": "HeartbeatSeq = 52\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 40\n",
 	} {
 		if st := f.judge(heartbeat(t, text), tolerance); st.fresh {
 			t.Errorf("%s judged fresh: %+v", name, st)
 		} else if st.reason == "" {
 			t.Errorf("%s: no reason", name)
 		}
+	}
+}
+
+// The reviewer's case: a mirror whose heartbeat froze at 101, caught up and
+// claiming no lag, is never fresh, however often it is read, and whether
+// this component first saw it frozen or saw it reach 101 long ago.
+func TestFrozenHeartbeatIsNeverFresh(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(5_000, 0)}
+	frozen := heartbeat(t, "HeartbeatSeq = 101\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 0\n")
+	f := newFreshness(clock.Now)
+	for i := range 20 {
+		if st := f.judge(frozen, 30*time.Second); st.fresh {
+			t.Fatalf("read %d of a frozen heartbeat judged fresh: %+v", i, st)
+		}
+		clock.advance(time.Second)
+	}
+	// Seen at 100 an hour ago, then 101 (and frozen since): the advance
+	// bounds 101's age by that hour, not by now.
+	g := newFreshness(clock.Now)
+	g.judge(heartbeat(t, "HeartbeatSeq = 100\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\nJobQueueLagSeconds = 0\n"), 30*time.Second)
+	clock.advance(time.Hour)
+	if st := g.judge(frozen, 30*time.Second); st.fresh {
+		t.Fatalf("101 seen an hour after 100 judged fresh: %+v", st)
+	}
+
+	// Through the handler: every read goes to the schedd.
+	e := newEnv(t, envOpts{mirror: true})
+	e.schedd.addOwner(t, `[User = "alice@ap.example"]`)
+	e.mirror.sync()
+	e.mirror.setHeartbeat(101, 0, true)
+	for range 5 {
+		e.reads = nil
+		r := e.must(e.do("GET", "/Users/alice", ""), 200)
+		if strings.Join(e.reads, ",") != "schedd" || r.header.Get("Age") != "" {
+			t.Fatalf("frozen mirror: reads %v, Age %q", e.reads, r.header.Get("Age"))
+		}
+		e.clock.advance(time.Second)
 	}
 }
 
@@ -70,11 +121,18 @@ func TestMirrorFirstReads(t *testing.T) {
 	e.schedd.addOwner(t, `[User = "alice@ap.example"; ScimExternalId = "x"]`)
 	e.mirror.sync()
 
-	// Fresh: served by the mirror, with Age.
+	// Never seen to advance: the schedd answers.
+	e.reads = nil
+	e.must(e.do("GET", "/Users/alice", ""), 200)
+	if strings.Join(e.reads, ",") != "schedd" {
+		t.Fatalf("an unseen heartbeat served from %v", e.reads)
+	}
+	// Seen to advance: served by the mirror, with Age.
+	e.primeMirror()
 	e.reads = nil
 	r := e.must(e.do("GET", "/Users/alice", ""), 200)
-	if strings.Join(e.reads, ",") != "mirror" || r.header.Get("Age") != "7" {
-		t.Fatalf("reads %v, Age %q; want the mirror with Age 2+0+5", e.reads, r.header.Get("Age"))
+	if strings.Join(e.reads, ",") != "mirror" || r.header.Get("Age") != "8" {
+		t.Fatalf("reads %v, Age %q; want the mirror with Age 2+1+5", e.reads, r.header.Get("Age"))
 	}
 	mirrorETag := r.header.Get("ETag")
 
@@ -96,27 +154,35 @@ func TestMirrorFirstReads(t *testing.T) {
 		t.Errorf("the mirror answered with state it had not read: %v", g.body)
 	}
 	e.mirror.sync()
+	e.primeMirror()
 	if g := e.must(e.do("GET", "/Users/alice", ""), 200); g.body["active"] != false || g.header.Get("Age") == "" {
 		t.Errorf("after sync: %v", g.body)
 	}
 
 	// Each way of not being fresh falls back to the schedd, with no Age.
+	// Each way of not being fresh, starting from a fresh mirror, falls
+	// back to the schedd with no Age.
 	cases := map[string]func(){
-		"not caught up": func() { e.mirror.setHeartbeat(2, 1, false) },
+		"not caught up": func() { e.mirror.setHeartbeat(e.mirror.seq+1, 1, false) },
 		"lag unknown": func() {
-			e.mirror.heartbeat = "HeartbeatSeq = 3\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\n"
+			e.mirror.heartbeat = "HeartbeatSeq = " + itoa(int(e.mirror.seq+1)) + "\nHeartbeatIntervalSeconds = 5\nJobQueueCaughtUp = true\n"
 		},
-		"stalled heartbeat": func() {
-			e.mirror.setHeartbeat(4, 1, true)
-			e.do("GET", "/Users/alice", "")
-			e.clock.advance(time.Minute)
-		},
-		"no heartbeat row": func() { e.mirror.heartbeat = "" },
-		"no answer":        func() { e.mirror.down = true },
+		"stalled heartbeat": func() { e.clock.advance(time.Minute) },
+		"no heartbeat row":  func() { e.mirror.heartbeat = "" },
+		"no answer":         func() { e.mirror.down = true },
+		"reset":             func() { e.mirror.setHeartbeat(1, 1, true) },
 	}
+	base := int64(100)
 	for name, setup := range cases {
 		e.mirror.down = false
-		e.mirror.setHeartbeat(100, 1, true)
+		base += 10
+		e.mirror.setHeartbeat(base, 1, true)
+		e.primeMirror()
+		e.reads = nil
+		e.must(e.do("GET", "/Users/alice", ""), 200)
+		if strings.Join(e.reads, ",") != "mirror" {
+			t.Fatalf("%s: the primed mirror did not serve (%v)", name, e.reads)
+		}
 		setup()
 		e.reads = nil
 		r := e.must(e.do("GET", "/Users/alice", ""), 200)

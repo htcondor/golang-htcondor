@@ -64,6 +64,17 @@ func newEnv(t *testing.T, o envOpts) *env {
 	return e
 }
 
+// primeMirror lets the directory see the mirror's heartbeat advance, which
+// is what makes it fresh: one sight, then the next number a second later.
+func (e *env) primeMirror() {
+	e.t.Helper()
+	ctx := e.t.Context()
+	e.dir.b.observeHeartbeat(ctx)
+	e.mirror.setHeartbeat(e.mirror.seq+1, e.mirror.lag, true)
+	e.clock.advance(time.Second)
+	e.dir.b.observeHeartbeat(ctx)
+}
+
 type authFunc func(*http.Request) (*Caller, *Error)
 
 func (f authFunc) Authorize(r *http.Request) (*Caller, *Error) { return f(r) }
@@ -296,15 +307,15 @@ func TestUserPutAndMutability(t *testing.T) {
 			t.Errorf("PATCH %s: scimType %v, want %s", body, got["scimType"], typ)
 		}
 	}
-	// Removing active leaves it unassigned, which is enabled; removing a
-	// disabled user's reason clears it.
+	// Removing a disabled user's reason clears it; active is required and
+	// cannot be removed.
 	e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"`+SchemaUserExtension+`:disableReason","value":"r"}]}`), 200)
 	r2 := e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"remove","path":"`+SchemaUserExtension+`:disableReason"}]}`), 200).body
 	if r2["active"] != false || ext(r2) != nil {
 		t.Errorf("after removing the reason: %v", r2)
 	}
-	if r2 := e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"remove","path":"active"}]}`), 200).body; r2["active"] != true {
-		t.Errorf("after removing active: %v", r2)
+	if r2 := e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"remove","path":"active"}]}`), 400).body; r2["scimType"] != ScimTypeInvalidValue {
+		t.Errorf("removing active: %v", r2)
 	}
 	// Attributes the subset does not keep are accepted and dropped.
 	e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"name.givenName","value":"A"},{"op":"add","path":"emails","value":[{"value":"a@b"}]}]}`), 200)
@@ -424,4 +435,44 @@ func TestAuthorizationOutcomes(t *testing.T) {
 	e.caller = &Caller{Holder: "h", Credential: "c"}
 	e.must(e.do("GET", "/Users", ""), 403)
 	e.must(e.do("GET", "/ServiceProviderConfig", ""), 403)
+}
+
+// Protected accounts are refused every write, and the refusal is audited;
+// reads still work.
+func TestProtectedAccountsAndRefusalAudit(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.h.protected = ProtectedAccounts{Domain: testDomain, Names: []string{"root", "condor"}, Globs: []string{"svc-*"}}.Check
+	e.schedd.addOwner(t, `[User = "condor@ap.example"]`)
+	e.must(e.do("GET", "/Users/condor", ""), 200)
+	for _, req := range []struct{ method, path, body string }{
+		{"POST", "/Users", `{"userName":"root"}`},
+		{"POST", "/Users", `{"userName":"svc-backup"}`},
+		{"PATCH", "/Users/condor", `{"Operations":[{"op":"replace","path":"active","value":false}]}`},
+		{"PUT", "/Users/condor", `{"userName":"condor","active":false}`},
+		{"DELETE", "/Users/condor", ""},
+	} {
+		before := len(e.audit.events)
+		r := e.must(e.do(req.method, req.path, req.body), 403).body
+		if !strings.Contains(r["detail"].(string), "protected") {
+			t.Errorf("%s %s: %v", req.method, req.path, r)
+		}
+		if len(e.audit.events) != before+1 || e.audit.last().Outcome != "denied" || e.audit.last().Details["Op"] != "refused" {
+			t.Errorf("%s %s: refusal not audited: %+v", req.method, req.path, e.audit.last())
+		}
+	}
+	if e.schedd.commands != 0 || !recordEnabled(e.schedd.owner("condor@ap.example")) {
+		t.Fatal("a protected account was changed")
+	}
+	// A refused write for any other reason is audited too.
+	before := len(e.audit.events)
+	e.must(e.do("POST", "/Users", `not json`), 400)
+	if len(e.audit.events) != before+1 || e.audit.last().Outcome != "failure" {
+		t.Errorf("a malformed write was not audited: %+v", e.audit.last())
+	}
+	e.caller.Write = false
+	before = len(e.audit.events)
+	e.must(e.do("DELETE", "/Users/alice", ""), 403)
+	if len(e.audit.events) != before+1 {
+		t.Error("a write from a read-only credential was not audited")
+	}
 }

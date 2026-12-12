@@ -103,7 +103,9 @@ func (ap *liveAP) qusers(args ...string) string {
 // record reads one owner record with condor_qusers -long, as JSON.
 func (ap *liveAP) record(user string) map[string]any { //nolint:unparam // reads any user; the tests ask about one
 	ap.t.Helper()
-	out := ap.qusers("-long:json", user+"@"+ap.domain)
+	// =?= compares case-sensitively; condor_qusers' own name match is ==,
+	// which would also return Alice for alice.
+	out := ap.qusers("-long:json", "-constraint", `User =?= "`+user+"@"+ap.domain+`"`)
 	var ads []map[string]any
 	if err := json.Unmarshal([]byte(out), &ads); err != nil || len(ads) == 0 {
 		return nil
@@ -133,6 +135,17 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 		t.Errorf("created = %v", created.body)
 	}
 	e.must(ap.do("POST", "/Users", `{"userName":"alice"}`), 409)
+
+	// The schedd keys owner records on the user part case-sensitively
+	// (is_same_user without CASELESS_USER), so Alice is another account.
+	e.must(ap.do("POST", "/Users", `{"userName":"Alice"}`), 201)
+	if ap.record("Alice") == nil || ap.record("alice") == nil {
+		t.Fatal("alice and Alice are not two records at the schedd")
+	}
+	if l := e.must(ap.do("GET", "/Users?filter=userName+eq+%22ALICE%22", ""), 200).body; l["totalResults"] != float64(2) {
+		t.Errorf("userName eq ALICE (caseExact false) = %v", l["totalResults"])
+	}
+	e.must(ap.do("DELETE", "/Users/Alice", ""), 204)
 
 	// condor_qusers -disable, seen by an authoritative GET at once.
 	ap.qusers("-disable", "alice@"+ap.domain, "-reason", "Account review")

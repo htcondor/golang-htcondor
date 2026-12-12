@@ -39,13 +39,20 @@ type Member struct {
 	// Name is the schedd's Name.
 	Name    string
 	Records Records
-	// Mirror is the member's htcondordb mirror, or nil.
+	// Mirror is the member's htcondordb mirror, or nil. htcondor-api gives
+	// members none: multi-AP reads go to each schedd, and constraint=
+	// answers 503.
 	Mirror Mirror
+	// Unavailable, when set, says why the member cannot be reached now
+	// (absent from the collector, untrusted, no address). Reads leave it
+	// out; a write is not reported as a success while one is.
+	Unavailable string
 }
 
 // MultiAPConfig configures a MultiAPDirectory.
 type MultiAPConfig struct {
-	// Members returns the current set: trusted, present members only.
+	// Members returns the current set, every member, with Unavailable set
+	// on those that cannot be reached.
 	Members func() []Member
 	Domain  string
 	// MaxStaleness and Now are as for APDirectoryConfig.
@@ -81,18 +88,30 @@ func NewMultiAPDirectory(cfg MultiAPConfig) *MultiAPDirectory {
 	}
 }
 
-// memberDirs returns a directory per member, kept between requests so each
-// member's mirror heartbeat is judged over time.
-func (d *MultiAPDirectory) memberDirs() []namedDir {
+// memberDirs returns a directory per reachable member, kept between
+// requests so each member's mirror heartbeat is judged over time, and the
+// members that cannot be reached with why. More members than maxMembers is
+// an error rather than a silent cut.
+func (d *MultiAPDirectory) memberDirs() ([]namedDir, map[string]string, error) {
 	ms := d.cfg.Members()
 	if len(ms) > maxMembers {
-		ms = ms[:maxMembers]
+		return nil, nil, errorf(http.StatusInternalServerError, "",
+			"the AP set has %d members, more than the %d SCIM addresses", len(ms), maxMembers)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := make([]namedDir, 0, len(ms))
+	missing := map[string]string{}
 	seen := map[string]bool{}
 	for _, m := range ms {
+		if m.Unavailable != "" || m.Records == nil {
+			why := m.Unavailable
+			if why == "" {
+				why = "no schedd"
+			}
+			missing[m.Name] = why
+			continue
+		}
 		seen[m.Name] = true
 		dir := d.members[m.Name]
 		if dir == nil || dir.b.records != m.Records || dir.b.mirror != m.Mirror {
@@ -110,7 +129,7 @@ func (d *MultiAPDirectory) memberDirs() []namedDir {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	return out
+	return out, missing, nil
 }
 
 type namedDir struct {
@@ -198,7 +217,10 @@ func (d *MultiAPDirectory) withGroups(ctx context.Context, users []*User, ids []
 
 // GetUser implements Directory.
 func (d *MultiAPDirectory) GetUser(ctx context.Context, id string, opt ReadOptions) (*User, ReadInfo, error) {
-	dirs := d.memberDirs()
+	dirs, _, err := d.memberDirs()
+	if err != nil {
+		return nil, ReadInfo{}, err
+	}
 	var mu sync.Mutex
 	per := map[string]*User{}
 	var info ReadInfo
@@ -255,7 +277,10 @@ func failedMembers(errs map[string]error) string {
 
 // ListUsers implements Directory.
 func (d *MultiAPDirectory) ListUsers(ctx context.Context, q Query, opt ReadOptions) ([]*User, ReadInfo, error) {
-	dirs := d.memberDirs()
+	dirs, _, err := d.memberDirs()
+	if err != nil {
+		return nil, ReadInfo{}, err
+	}
 	var mu sync.Mutex
 	per := map[string]map[string]*User{}
 	var info ReadInfo
@@ -331,11 +356,17 @@ func countFailed(errs map[string]error) int {
 	return n
 }
 
-// writeAll runs a write on every member and folds the outcome: success when
-// every member applied it, else 503 naming those that did not.
-func writeAll(dirs []namedDir, f func(namedDir) error) (WriteResult, error) {
-	if len(dirs) == 0 {
-		return WriteResult{}, errUnavailable("no access point is available")
+// writeAll runs a write on every reachable member and folds the outcome:
+// success only when every member of the set applied it. Members that failed
+// or could not be reached are named in a 503; the others keep the write, and
+// since every write sets a state, repeating it once they are back converges.
+func (d *MultiAPDirectory) writeAll(f func(namedDir) error) (WriteResult, error) {
+	dirs, missing, err := d.memberDirs()
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if len(dirs) == 0 && len(missing) == 0 {
+		return WriteResult{}, errUnavailable("no access point is configured")
 	}
 	errs := fanOut(dirs, f)
 	res := WriteResult{Members: map[string]string{}}
@@ -343,15 +374,19 @@ func writeAll(dirs []namedDir, f func(namedDir) error) (WriteResult, error) {
 	for name, err := range errs {
 		if err != nil {
 			res.Members[name] = err.Error()
-			failed = append(failed, name)
+			failed = append(failed, name+" ("+err.Error()+")")
 		} else {
 			res.Members[name] = "ok"
 		}
 	}
+	for name, why := range missing {
+		res.Members[name] = "not reached: " + why
+		failed = append(failed, name+" (not reached: "+why+")")
+	}
 	if len(failed) > 0 {
 		sort.Strings(failed)
-		return res, errUnavailable("the write did not reach every access point; failed: %s (%s); the others applied it, and retrying converges",
-			strings.Join(failed, ", "), failedMembers(errs))
+		return res, errUnavailable("the write did not reach every access point: %s; the others applied it, and repeating the request once they are back converges",
+			strings.Join(failed, "; "))
 	}
 	return res, nil
 }
@@ -365,7 +400,7 @@ func (d *MultiAPDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteRe
 	}
 	var mu sync.Mutex
 	retaken := false
-	res, err := writeAll(d.memberDirs(), func(nd namedDir) error {
+	res, err := d.writeAll(func(nd namedDir) error {
 		r, err := nd.dir.CreateUser(ctx, w)
 		var se *Error
 		if errors.As(err, &se) && se.ScimType == ScimTypeUniqueness {
@@ -398,7 +433,7 @@ func (d *MultiAPDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteRe
 // UpdateUser implements Directory: each member is moved from its own state,
 // and a member without the record gets one.
 func (d *MultiAPDirectory) UpdateUser(ctx context.Context, _ *User, w UserWrite) (WriteResult, error) {
-	return writeAll(d.memberDirs(), func(nd namedDir) error {
+	return d.writeAll(func(nd namedDir) error {
 		cur, _, err := nd.dir.GetUser(ctx, w.ID, ReadOptions{Authoritative: true})
 		if isNotFound(err) {
 			_, err = nd.dir.CreateUser(ctx, w)
@@ -414,7 +449,7 @@ func (d *MultiAPDirectory) UpdateUser(ctx context.Context, _ *User, w UserWrite)
 
 // DeleteUser implements Directory.
 func (d *MultiAPDirectory) DeleteUser(ctx context.Context, cur *User, reason string) (WriteResult, error) {
-	return writeAll(d.memberDirs(), func(nd namedDir) error {
+	return d.writeAll(func(nd namedDir) error {
 		mc, _, err := nd.dir.GetUser(ctx, cur.ID, ReadOptions{Authoritative: true})
 		if isNotFound(err) {
 			return nil
