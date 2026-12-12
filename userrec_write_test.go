@@ -1,0 +1,151 @@
+package htcondor
+
+import (
+	"testing"
+
+	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/cedar/commands"
+)
+
+func okReply(t *testing.T) *classad.ClassAd {
+	t.Helper()
+	return mustAd(t, map[string]any{"Result": 0, "NumAds": 1})
+}
+
+// isDeleteRef reports whether attr is the bare reference `delete`, which the
+// schedd reads as "remove this attribute".
+func isDeleteRef(ad *classad.ClassAd, attr string) bool {
+	e, ok := ad.Lookup(attr)
+	return ok && e.String() == "delete"
+}
+
+func TestCreateUserRecordWireFormat(t *testing.T) {
+	f := newFakeUserRecSchedd(t, okReply(t))
+	s := NewSchedd("test", f.addr)
+	_, err := s.CreateUserRecord(placementTestContext(t), "alice@ap.example", false,
+		UserRecordAttrs{"ScimExternalId": "comanage:1", "DisableReason": "review"})
+	if err != nil {
+		t.Fatalf("CreateUserRecord: %v", err)
+	}
+	if f.cmd != commands.ENABLE_USERREC || len(f.ads) != 1 {
+		t.Fatalf("cmd=%d ads=%d", f.cmd, len(f.ads))
+	}
+	ad := f.ads[0]
+	for attr, want := range map[string]string{"User": "alice@ap.example", "ScimExternalId": "comanage:1", "DisableReason": "review"} {
+		if got, _ := ad.EvaluateAttrString(attr); got != want {
+			t.Errorf("%s = %q, want %q", attr, got, want)
+		}
+	}
+	if v, ok := ad.EvaluateAttrBool("_userrec_opt_create"); !ok || !v {
+		t.Error("create option missing")
+	}
+	if v, ok := ad.EvaluateAttrBool("Enabled"); !ok || v {
+		t.Errorf("Enabled = %v,%v; want false", v, ok)
+	}
+	if _, ok := ad.Lookup("TargetType"); ok {
+		t.Error("an owner create carried TargetType")
+	}
+}
+
+func TestCreateProjectRecordWireFormat(t *testing.T) {
+	f := newFakeUserRecSchedd(t, okReply(t))
+	s := NewSchedd("test", f.addr)
+	if _, err := s.CreateProjectRecord(placementTestContext(t), "physics-lab", true, nil); err != nil {
+		t.Fatalf("CreateProjectRecord: %v", err)
+	}
+	ad := f.ads[0]
+	if got, _ := ad.EvaluateAttrString("TargetType"); got != "Project" {
+		t.Errorf("TargetType = %q", got)
+	}
+	if got, _ := ad.EvaluateAttrString("Name"); got != "physics-lab" {
+		t.Errorf("Name = %q", got)
+	}
+	if v, ok := ad.EvaluateAttrBool("_userrec_opt_create_project"); !ok || !v {
+		t.Error("create_project option missing")
+	}
+	if _, ok := ad.Lookup("User"); ok {
+		t.Error("a project create carried User")
+	}
+}
+
+func TestUpdateUserRecordWireFormat(t *testing.T) {
+	f := newFakeUserRecSchedd(t, okReply(t))
+	s := NewSchedd("test", f.addr)
+	enabled := true
+	_, err := s.UpdateUserRecord(placementTestContext(t), UserRecordOwner, "alice@ap.example", &enabled,
+		UserRecordAttrs{"ScimExternalId": nil, "ScimDeleted": nil})
+	if err != nil {
+		t.Fatalf("UpdateUserRecord: %v", err)
+	}
+	ad := f.ads[0]
+	if f.cmd != commands.ENABLE_USERREC {
+		t.Fatalf("cmd = %d", f.cmd)
+	}
+	if v, ok := ad.EvaluateAttrBool("_userrec_opt_update"); !ok || !v {
+		t.Error("update option missing")
+	}
+	if v, ok := ad.EvaluateAttrBool("Enabled"); !ok || !v {
+		t.Error("Enabled not sent")
+	}
+	for _, attr := range []string{"ScimExternalId", "ScimDeleted"} {
+		if !isDeleteRef(ad, attr) {
+			t.Errorf("%s not sent as delete", attr)
+		}
+	}
+
+	// Without enabled, Enabled is not sent, so the record's state stays.
+	f.ads = nil
+	if _, err := s.UpdateUserRecord(placementTestContext(t), UserRecordOwner, "alice@ap.example", nil,
+		UserRecordAttrs{"ScimExternalId": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.ads[0].Lookup("Enabled"); ok {
+		t.Error("Enabled sent without being asked for")
+	}
+}
+
+func TestEditAndDeleteUserRecordWireFormat(t *testing.T) {
+	f := newFakeUserRecSchedd(t, okReply(t))
+	s := NewSchedd("test", f.addr)
+	if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "alice@ap.example",
+		UserRecordAttrs{"ScimDeleted": true, "Count": 3}); err != nil {
+		t.Fatalf("EditUserRecord: %v", err)
+	}
+	if f.cmd != commands.EDIT_USERREC {
+		t.Fatalf("cmd = %d", f.cmd)
+	}
+	if v, ok := f.ads[0].EvaluateAttrBool("ScimDeleted"); !ok || !v {
+		t.Error("ScimDeleted not sent")
+	}
+	if v, ok := f.ads[0].EvaluateAttrInt("Count"); !ok || v != 3 {
+		t.Error("Count not sent")
+	}
+
+	f.ads = nil
+	if _, err := s.DeleteUserRecord(placementTestContext(t), UserRecordProject, "lab", "gone"); err != nil {
+		t.Fatalf("DeleteUserRecord: %v", err)
+	}
+	if f.cmd != commands.DELETE_USERREC {
+		t.Fatalf("cmd = %d", f.cmd)
+	}
+	if got, _ := f.ads[0].EvaluateAttrString("DisableReason"); got != "gone" {
+		t.Errorf("DisableReason = %q", got)
+	}
+}
+
+// An attribute that would change what the command does, rather than what
+// the record holds, is refused before dialing.
+func TestUserRecordAttrsRefuseControlAttributes(t *testing.T) {
+	s := NewSchedd("test", "<127.0.0.1:1>")
+	for _, attr := range []string{"User", "name", "TargetType", "Requirements", "Enabled", "_userrec_opt_create"} {
+		if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "a@b", UserRecordAttrs{attr: "x"}); err == nil {
+			t.Errorf("attribute %s accepted", attr)
+		}
+	}
+	if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "a@b", nil); err == nil {
+		t.Error("an edit with nothing to change was sent")
+	}
+	if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "a@b", UserRecordAttrs{"X": 1.5}); err == nil {
+		t.Error("an unsupported value type was accepted")
+	}
+}

@@ -39,7 +39,7 @@ func newFakeUserRecSchedd(t *testing.T, reply *classad.ClassAd) *fakeUserRecSche
 		Integrity:      security.SecurityOptional,
 		SessionCache:   security.NewSessionCache(),
 	})
-	for _, cmd := range []int{commands.ENABLE_USERREC, commands.DISABLE_USERREC} {
+	for _, cmd := range []int{commands.ENABLE_USERREC, commands.DISABLE_USERREC, commands.EDIT_USERREC, commands.DELETE_USERREC} {
 		cmd := cmd
 		srv.Handle(cmd, func(ctx context.Context, c *cedarserver.Conn) error {
 			in := message.NewMessageFromStream(c.Stream)

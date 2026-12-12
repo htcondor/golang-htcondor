@@ -294,8 +294,12 @@ func (s *Schedd) actOnUserRecord(ctx context.Context, cmd int, kind UserRecordKi
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("a record name is required")
 	}
-	ad := userRecordActionAd(cmd, kind, name, reason)
+	return s.sendUserRecordCommand(ctx, cmd, userRecordActionAd(cmd, kind, name, reason))
+}
 
+// sendUserRecordCommand sends one command ad for ENABLE_USERREC,
+// DISABLE_USERREC, EDIT_USERREC or DELETE_USERREC and reads the reply.
+func (s *Schedd) sendUserRecordCommand(ctx context.Context, cmd int, ad *classad.ClassAd) (result *UserRecordActionResult, err error) {
 	secConfig, err := GetSecurityConfigOrDefault(ctx, s.cfg, cmd, "CLIENT", s.address)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security config: %w", err)
@@ -361,4 +365,156 @@ func userRecordActionResultFromAd(ad *classad.ClassAd) (*UserRecordActionResult,
 	}
 	out.Warning, _ = ad.EvaluateAttrString("Warning")
 	return out, nil
+}
+
+// The command-ad options the schedd reads on ENABLE_USERREC (see
+// condor_attributes.h, ATTR_USERREC_OPT_*). The schedd never merges an
+// attribute with this prefix into a record.
+const (
+	userRecOptCreate        = "_userrec_opt_create"
+	userRecOptCreateProject = "_userrec_opt_create_project"
+	userRecOptUpdate        = "_userrec_opt_update"
+)
+
+// UserRecordAttrs are attributes to merge into a user or project record.
+// A value may be a string, a bool, any integer type, or nil. Nil deletes
+// the attribute: it is sent as the bare reference `delete`, which
+// UpdateUserRecAttributes reads as a request to remove it.
+//
+// The schedd ignores the record's key (User, Owner, Name, NTDomain),
+// Enabled, the live counters, and anything starting with _userrec_opt_.
+// DisableReason is merged only into a record that is (or is being made)
+// disabled.
+type UserRecordAttrs map[string]any
+
+// CreateUserRecord creates the owner record for user, a fully-qualified
+// name ("alice@example.org"), the way `condor_qusers -add` does:
+// ENABLE_USERREC with _userrec_opt_create. enabled is the new record's
+// Enabled; attrs are merged into it.
+//
+// The schedd has no "create only": when a record for user already exists,
+// the command acts on it as an enable (and sets Enabled from enabled)
+// instead of failing. Callers that must not touch an existing record look
+// it up first.
+func (s *Schedd) CreateUserRecord(ctx context.Context, user string, enabled bool, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	ad, err := userRecordCommandAd(UserRecordOwner, user, attrs)
+	if err != nil {
+		return nil, err
+	}
+	ad.InsertAttrBool(userRecOptCreate, true)
+	ad.InsertAttrBool("Enabled", enabled)
+	return s.sendUserRecordCommand(ctx, commands.ENABLE_USERREC, ad)
+}
+
+// CreateProjectRecord creates the project record name
+// (`condor_qusers -add -project`): ENABLE_USERREC with
+// _userrec_opt_create_project. As with CreateUserRecord, an existing
+// record is enabled rather than refused.
+func (s *Schedd) CreateProjectRecord(ctx context.Context, name string, enabled bool, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	ad, err := userRecordCommandAd(UserRecordProject, name, attrs)
+	if err != nil {
+		return nil, err
+	}
+	ad.InsertAttrBool(userRecOptCreateProject, true)
+	ad.InsertAttrBool("Enabled", enabled)
+	return s.sendUserRecordCommand(ctx, commands.ENABLE_USERREC, ad)
+}
+
+// UpdateUserRecord changes an existing record in one schedd transaction:
+// ENABLE_USERREC with _userrec_opt_update. attrs are merged; enabled, when
+// non-nil, enables or disables the record. Enabling clears DisableReason.
+//
+// Disabling through this command always leaves a DisableReason: the one in
+// attrs, or the schedd's "by update command" when attrs has none. A caller
+// that wants to keep a disabled record's current reason sends it again.
+func (s *Schedd) UpdateUserRecord(ctx context.Context, kind UserRecordKind, name string, enabled *bool, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	ad, err := userRecordCommandAd(kind, name, attrs)
+	if err != nil {
+		return nil, err
+	}
+	ad.InsertAttrBool(userRecOptUpdate, true)
+	if enabled != nil {
+		ad.InsertAttrBool("Enabled", *enabled)
+	}
+	return s.sendUserRecordCommand(ctx, commands.ENABLE_USERREC, ad)
+}
+
+// EditUserRecord merges attrs into an existing record
+// (`condor_qusers -edit`): EDIT_USERREC. It never changes Enabled.
+func (s *Schedd) EditUserRecord(ctx context.Context, kind UserRecordKind, name string, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	if len(attrs) == 0 {
+		return nil, fmt.Errorf("no attributes to edit")
+	}
+	ad, err := userRecordCommandAd(kind, name, attrs)
+	if err != nil {
+		return nil, err
+	}
+	return s.sendUserRecordCommand(ctx, commands.EDIT_USERREC, ad)
+}
+
+// DeleteUserRecord removes a record (`condor_qusers -delete`):
+// DELETE_USERREC. An owner record that jobs still refer to is disabled
+// instead; a project record in use is left alone (the schedd reports
+// NumAds 0 for it rather than an error).
+func (s *Schedd) DeleteUserRecord(ctx context.Context, kind UserRecordKind, name, reason string) (*UserRecordActionResult, error) {
+	ad, err := userRecordCommandAd(kind, name, nil)
+	if err != nil {
+		return nil, err
+	}
+	if reason != "" {
+		ad.InsertAttrString("DisableReason", reason)
+	}
+	return s.sendUserRecordCommand(ctx, commands.DELETE_USERREC, ad)
+}
+
+// userRecordCommandAd builds the command ad for one record: User for an
+// owner, TargetType="Project" plus Name for a project, then attrs.
+func userRecordCommandAd(kind UserRecordKind, name string, attrs UserRecordAttrs) (*classad.ClassAd, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf("a record name is required")
+	}
+	ad := classad.New()
+	if kind == UserRecordProject {
+		ad.InsertAttrString("TargetType", string(UserRecordProject))
+		ad.InsertAttrString("Name", name)
+	} else {
+		ad.InsertAttrString("User", name)
+	}
+	for attr, v := range attrs {
+		if err := checkUserRecordAttrName(attr); err != nil {
+			return nil, err
+		}
+		switch val := v.(type) {
+		case nil:
+			del, err := classad.ParseExpr("delete")
+			if err != nil {
+				return nil, fmt.Errorf("building delete for %s: %w", attr, err)
+			}
+			ad.InsertExpr(attr, del)
+		case string:
+			ad.InsertAttrString(attr, val)
+		case bool:
+			ad.InsertAttrBool(attr, val)
+		case int:
+			ad.InsertAttr(attr, int64(val))
+		case int64:
+			ad.InsertAttr(attr, val)
+		default:
+			return nil, fmt.Errorf("attribute %s: unsupported value type %T", attr, v)
+		}
+	}
+	return ad, nil
+}
+
+// checkUserRecordAttrName refuses an attribute name that would change what
+// the command does rather than what the record holds.
+func checkUserRecordAttrName(attr string) error {
+	switch strings.ToLower(attr) {
+	case "user", "name", "targettype", "requirements", "enabled", "owner", "ntdomain":
+		return fmt.Errorf("attribute %s cannot be set through the record attributes", attr)
+	}
+	if strings.HasPrefix(strings.ToLower(attr), "_userrec_opt_") {
+		return fmt.Errorf("attribute %s is a command option, not a record attribute", attr)
+	}
+	return nil
 }
