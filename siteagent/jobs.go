@@ -153,6 +153,12 @@ type JobDescription struct {
 	Outputs OutputSpec `json:"outputs"`
 	// Batch says what to ask the batch system for.
 	Batch BatchDirectives `json:"batch"`
+	// Credential, when set, asks for an IDTOKEN for the access point,
+	// which the agent keeps in the job's directory while the job is
+	// queued or running. It is a request, and public: the server decides
+	// at creation whether to grant it, and the agent obtains each token
+	// by token exchange (ExchangeJobCredential).
+	Credential *CredentialRequest `json:"credential,omitempty"`
 }
 
 // InputFile is one input. Its contents come from the GAHP through the
@@ -301,6 +307,11 @@ func (d *JobDescription) Validate() error {
 	for _, name := range names {
 		if err := ValidJobPath(name); err != nil {
 			return fmt.Errorf("output: %w", err)
+		}
+	}
+	if d.Credential != nil {
+		if err := d.Credential.Check(names); err != nil {
+			return err
 		}
 	}
 	return d.Batch.Validate()
@@ -659,6 +670,9 @@ type AgentJob struct {
 	// CancelRequested says a cancel is queued, so the batch job's end
 	// is the cancel's and not the site's.
 	CancelRequested bool `json:"cancel_requested,omitempty"`
+	// Credential is the file the description's credential is kept in;
+	// empty when it asks for none.
+	Credential string `json:"credential,omitempty"`
 }
 
 // AgentJobList answers GET PathAgentJobs. Next, when set, is passed as

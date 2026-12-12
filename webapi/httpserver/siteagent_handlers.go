@@ -796,28 +796,16 @@ func (h *Handler) siteAgentCaller(w http.ResponseWriter, r *http.Request) (*site
 		h.writeError(w, http.StatusUnauthorized, "An agent token is required")
 		return nil, false
 	}
-	ar, err := h.oauth2Provider.IntrospectSiteAgentToken(r.Context(), strings.TrimSpace(token))
-	if err != nil {
-		h.writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "The agent's token is not valid; it refreshes, or enrolls again")
+	c, ar, status, msg := h.siteAgentOf(r.Context(), strings.TrimSpace(token))
+	switch {
+	case status == http.StatusUnauthorized:
+		h.writeOAuthError(w, status, "invalid_token", msg)
 		return nil, false
-	}
-	if ar.GetClient() == nil || ar.GetClient().GetID() != siteagent.ClientID ||
-		!slices.Contains(ar.GetGrantedScopes(), siteagent.Scope) {
-		h.writeError(w, http.StatusForbidden, "This token is not a site agent's")
-		return nil, false
-	}
-	c, err := h.siteAgents().byGrant(r.Context(), ar.GetID())
-	if err != nil {
-		h.logger.Error(logging.DestinationHTTP, "Finding an agent's cluster failed", "error", err)
-		h.writeError(w, http.StatusInternalServerError, "Could not find this agent's cluster")
+	case c == nil:
+		h.writeError(w, status, msg)
 		return nil, false
 	}
 	actor := h.extractUsernameFromToken(ar)
-	if c == nil || c.Owner != ownerFromActor(actor) {
-		h.writeError(w, http.StatusForbidden,
-			"This agent no longer serves a cluster: it was removed, or replaced by another enrollment. Enroll it again.")
-		return nil, false
-	}
 	// The agent acts for the cluster's owner. Agent requests never
 	// reach createAuthenticatedContext, so usage counting and the
 	// request audit learn the caller here or not at all.
@@ -829,6 +817,29 @@ func (h *Handler) siteAgentCaller(w http.ResponseWriter, r *http.Request) (*site
 		return nil, false
 	}
 	return c, true
+}
+
+// siteAgentOf finds the cluster an agent's access token serves. With
+// none, it says why, and the status to answer with.
+func (h *Handler) siteAgentOf(ctx context.Context, token string) (*siteClusterRow, fosite.AccessRequester, int, string) {
+	ar, err := h.oauth2Provider.IntrospectSiteAgentToken(ctx, token)
+	if err != nil {
+		return nil, nil, http.StatusUnauthorized, "The agent's token is not valid; it refreshes, or enrolls again"
+	}
+	if ar.GetClient() == nil || ar.GetClient().GetID() != siteagent.ClientID ||
+		!slices.Contains(ar.GetGrantedScopes(), siteagent.Scope) {
+		return nil, nil, http.StatusForbidden, "This token is not a site agent's"
+	}
+	c, err := h.siteAgents().byGrant(ctx, ar.GetID())
+	if err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Finding an agent's cluster failed", "error", err)
+		return nil, nil, http.StatusInternalServerError, "Could not find this agent's cluster"
+	}
+	if c == nil || c.Owner != ownerFromActor(h.extractUsernameFromToken(ar)) {
+		return nil, nil, http.StatusForbidden,
+			"This agent no longer serves a cluster: it was removed, or replaced by another enrollment. Enroll it again."
+	}
+	return c, ar, 0, ""
 }
 
 func (h *Handler) siteAgentLimiter() *LoginRateLimiter {

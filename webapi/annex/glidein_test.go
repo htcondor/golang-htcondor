@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -438,24 +439,27 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 // the job's directory), with a stand-in HTCondor: the token reaches the
 // configuration HTCondor runs from, and the glidein exits with the
 // master's status.
-func TestGlideinRunsHTCondor(t *testing.T) {
+// runGlidein runs glidein.sh with a fake HTCondor whose master is
+// master, with args after the usual ones, in a job directory holding
+// token as idtoken. It returns the output, and the job directory and
+// SEEN directory the master can write to.
+func runGlidein(t *testing.T, master, token string, env []string, args ...string) (out []byte, job, seen string) {
+	t.Helper()
 	for _, tool := range []string{"curl", "sha256sum"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s not found", tool)
 		}
 	}
 	dir := t.TempDir()
-	seen := filepath.Join(dir, "seen")
+	seen = filepath.Join(dir, "seen")
 	tarball := tarGz(t, map[string]string{
 		"condor-25.15.15-x86_64_AlmaLinux9-stripped/":     "",
 		"condor-25.15.15-x86_64_AlmaLinux9-stripped/bin/": "",
 		"condor-25.15.15-x86_64_AlmaLinux9-stripped/bin/make-personal-from-tarball": "#!/bin/sh\n" +
 			"mkdir -p local/config.d local/tokens.d && echo personal > local/config.d/00-personal-condor\n",
-		"condor-25.15.15-x86_64_AlmaLinux9-stripped/sbin/": "",
-		// The master records what it was given and exits as told.
-		"condor-25.15.15-x86_64_AlmaLinux9-stripped/sbin/condor_master": "#!/bin/sh\n" +
-			"mkdir -p \"$SEEN\" && cp local/tokens.d/ap.idtoken \"$SEEN/token\" && ls local/config.d > \"$SEEN/config\" && exit 99\n",
-		"condor-25.15.15-x86_64_AlmaLinux9-stripped/condor.sh": "PATH=$PWD/sbin:$PATH; export PATH\n",
+		"condor-25.15.15-x86_64_AlmaLinux9-stripped/sbin/":              "",
+		"condor-25.15.15-x86_64_AlmaLinux9-stripped/sbin/condor_master": master,
+		"condor-25.15.15-x86_64_AlmaLinux9-stripped/condor.sh":          "PATH=$PWD/sbin:$PATH; export PATH\n",
 	})
 	sum := sha256.Sum256(tarball)
 	const alias = "condor-x86_64_AlmaLinux9-stripped.tar.gz"
@@ -471,19 +475,19 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	job := filepath.Join(dir, "job")
+	job = filepath.Join(dir, "job")
 	if err := os.MkdirAll(job, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	const token = "header.payload.signature\n"
 	if err := os.WriteFile(filepath.Join(job, "idtoken"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "bash", script(t), "--token", "idtoken", "--schedd", "ap.example.edu", "--pool", "cm.example.edu", //nolint:gosec // the test runs the glidein and HTCondor's tools
-		"--owner", "alice", "--lifetime", "3600", "--tarball-url", srv.URL+"/"+alias)
+	all := append([]string{script(t), "--token", "idtoken", "--schedd", "ap.example.edu", "--pool", "cm.example.edu",
+		"--owner", "alice", "--tarball-url", srv.URL + "/" + alias}, args...)
+	cmd := exec.CommandContext(t.Context(), "bash", all...) //nolint:gosec // the test runs the glidein and HTCondor's tools
 	cmd.Dir = job
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "SEEN=" + seen,
-		"TAPIS_ANNEX_TARBALL_BASE=" + srv.URL + "/", "TAPIS_ANNEX_CACHE=" + filepath.Join(dir, "cache")}
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "SEEN=" + seen, "JOB=" + job,
+		"TAPIS_ANNEX_TARBALL_BASE=" + srv.URL + "/", "TAPIS_ANNEX_CACHE=" + filepath.Join(dir, "cache")}, env...)
 	// A process left behind holding the glidein's output open fails the
 	// test rather than hanging it.
 	cmd.WaitDelay = 10 * time.Second
@@ -494,6 +498,15 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glidein.sh: %v\n%s", err, out)
 	}
+	return out, job, seen
+}
+
+func TestGlideinRunsHTCondor(t *testing.T) {
+	const token = "header.payload.signature\n"
+	// The master records what it was given and exits as told.
+	out, job, seen := runGlidein(t, "#!/bin/sh\n"+
+		"mkdir -p \"$SEEN\" && cp local/tokens.d/ap.idtoken \"$SEEN/token\" && ls local/config.d > \"$SEEN/config\" && exit 99\n",
+		token, nil, "--lifetime", "3600")
 	if got := read(t, filepath.Join(seen, "token")); got != token {
 		t.Errorf("the master's token is %q, want %q", got, token)
 	}
@@ -506,6 +519,37 @@ func TestGlideinRunsHTCondor(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(job, "glidein-logs.tar.gz")); err != nil {
 		t.Errorf("no glidein-logs.tar.gz: %v", err)
+	}
+}
+
+// A token renewed in the job's directory, as the site agent renews it,
+// reaches the directory HTCondor reads tokens from. A glidein with no
+// lifetime and no idle limit runs until it is stopped.
+func TestGlideinPicksUpARenewedToken(t *testing.T) {
+	// The master renews the token as the agent would, waits for it to
+	// be installed, and exits.
+	master := "#!/bin/sh\n" +
+		"mkdir -p \"$SEEN\"\n" +
+		"grep '^STARTD_NOCLAIM_SHUTDOWN\\|^ANNEX_GLIDEIN_IDLE' local/config.d/* > \"$SEEN/idle\"\n" +
+		"printf 'renewed.payload.signature\\n' > \"$JOB/idtoken.tmp\" && mv \"$JOB/idtoken.tmp\" \"$JOB/idtoken\"\n" +
+		"n=0\n" +
+		"while [ \"$(cat local/tokens.d/ap.idtoken)\" != renewed.payload.signature ]; do\n" +
+		"  n=$((n+1)); [ $n -lt 300 ] || exit 3; sleep 0.1\n" +
+		"done\n" +
+		"stat -c %a local/tokens.d/ap.idtoken > \"$SEEN/mode\" 2>/dev/null || stat -f %Lp local/tokens.d/ap.idtoken > \"$SEEN/mode\"\n" +
+		"exit 99\n"
+	out, _, seen := runGlidein(t, master, "first.payload.signature\n", []string{"TAPIS_ANNEX_TOKEN_CHECK=1"}, "--idle", "0")
+	if !strings.Contains(string(out), "HTCondor exited with status 99") {
+		t.Fatalf("the renewed token was not installed:\n%s", out)
+	}
+	if got := strings.TrimSpace(read(t, filepath.Join(seen, "mode"))); got != "600" {
+		t.Errorf("installed token mode %s", got)
+	}
+	if idle := read(t, filepath.Join(seen, "idle")); !strings.Contains(idle, "ANNEX_GLIDEIN_IDLE = 0") {
+		t.Errorf("idle configuration:\n%s", idle)
+	}
+	if strings.Contains(string(out), "until ") {
+		t.Errorf("a glidein with no lifetime set a shutdown time:\n%s", out)
 	}
 }
 
@@ -571,5 +615,68 @@ func TestGlideinExtraConfig(t *testing.T) {
 	_, log, err = dryRun(t, nil, "--schedd", "ap", "--pool", "cm", "--owner", "alice", "--config", filepath.Join(t.TempDir(), "none"))
 	if err == nil || !strings.Contains(log, "no configuration in") {
 		t.Errorf("a missing --config file was not refused: %v\n%s", err, log)
+	}
+}
+
+// A glidein with a renewed token that has expired, with no new one,
+// stops: it can no longer reach the access point. So does one whose
+// renewed token was there when it started and is never replaced, as
+// where the access point stops asking after the job early.
+func TestGlideinStopsWhenItsTokenExpires(t *testing.T) {
+	expired := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`)) + ".c2ln"
+	env := []string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}
+	// The master stops gracefully, on TERM.
+	wait := "n=0\nwhile [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done\nexit 3\n"
+
+	// Renewed after the glidein starts, as the agent would.
+	master := "#!/bin/sh\ntrap 'exit 99' TERM\n" +
+		"printf '" + expired + "\\n' > \"$JOB/renewed.tmp\" && mv \"$JOB/renewed.tmp\" \"$JOB/renewed.idtoken\"\n" + wait
+	out, _, _ := runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", "renewed.idtoken")
+	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
+		t.Fatalf("renewed later: output:\n%s", out)
+	}
+
+	// There from the start.
+	renewed := filepath.Join(t.TempDir(), "renewed.idtoken")
+	if err := os.WriteFile(renewed, []byte(expired+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	master = "#!/bin/sh\ntrap 'exit 99' TERM\n" +
+		"[ \"$(cat local/tokens.d/ap.idtoken)\" = '" + expired + "' ] || exit 4\n" + wait
+	out, _, _ = runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", renewed)
+	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
+		t.Fatalf("renewed from the start: output:\n%s", out)
+	}
+
+	// There from the start, then gone: the launch token does not come
+	// back.
+	if err := os.WriteFile(renewed, []byte(expired+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	master = "#!/bin/sh\ntrap 'exit 99' TERM\nrm -f '" + renewed + "'\n" + wait
+	out, _, _ = runGlidein(t, master, "first.payload.signature\n", env, "--idle", "0", "--renewed-token", renewed)
+	if !strings.Contains(string(out), "HTCondor exited with status 99") || !strings.Contains(string(out), "IDTOKEN for the access point expired") {
+		t.Fatalf("renewed, then gone: output:\n%s", out)
+	}
+}
+
+// A glidein whose token is not renewed runs on past its expiry: its
+// claims need no IDTOKEN. So does one told where a renewed token would
+// be that never gets one, as where the access point refused to renew
+// it. Settings that are not numbers are the defaults'.
+func TestGlideinWithATokenNotRenewedRunsOn(t *testing.T) {
+	master := "#!/bin/sh\ntrap 'exit 99' TERM\nn=0\nwhile [ $n -lt 25 ]; do n=$((n+1)); sleep 0.1; done\nexit 0\n"
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"alice@d","exp":1000}`))
+	for _, args := range [][]string{{"--idle", "0"}, {"--idle", "0", "--renewed-token", "renewed.idtoken"}} {
+		out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
+			[]string{"TAPIS_ANNEX_TOKEN_CHECK=1", "TAPIS_ANNEX_TOKEN_GRACE=0"}, args...)
+		if !strings.Contains(string(out), "HTCondor exited with status 0") || strings.Contains(string(out), "expired") {
+			t.Fatalf("%v: output:\n%s", args, out)
+		}
+	}
+	out, _, _ := runGlidein(t, master, "e30."+payload+".c2ln\n",
+		[]string{"TAPIS_ANNEX_TOKEN_CHECK=soon", "TAPIS_ANNEX_TOKEN_GRACE=x"}, "--idle", "0", "--renewed-token", "renewed.idtoken")
+	if !strings.Contains(string(out), "HTCondor exited with status 0") {
+		t.Fatalf("output:\n%s", out)
 	}
 }

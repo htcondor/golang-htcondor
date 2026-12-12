@@ -419,12 +419,50 @@ The GAHP sends only the files each job's record lists, and writes
 outputs only to the paths the job declares, inside its initial
 directory. A request for anything else is refused and logged.
 
+## Job credentials
+
+A job may ask for an IDTOKEN for this access point, which the cluster's
+agent keeps in the job's directory while the job is queued or running
+(`+remote_SiteCredential`; see
+[Running jobs on your own cluster](../user/site-jobs.md#a-token-for-the-access-point)).
+Annex glideins use it where one token may not last
+([Annexes](annex.md)).
+
+- The request is checked when the GAHP creates the job, as
+  [an IDTOKEN in a job's sandbox](auth.md#an-idtoken-in-a-jobs-sandbox)
+  is: `HTTP_API_JOB_IDTOKEN_SCOPES`, `HTTP_API_JOB_IDTOKEN_GROUPS`, and
+  the signing key. The GAHP's request has no browser session, so the
+  owner's groups are read from this machine's accounts, unless the
+  groups are `*`. Refused, the job is not created, and is held with the
+  reason. A request marked optional (`+remote_SiteCredentialOptional`)
+  creates the job without a credential instead. The GAHP asking again
+  for a job it created is not checked again.
+- Not on a cluster whose agent sends jobs to an HTCondor pool.
+- The agent gets each token by OAuth2 token exchange (RFC 8693) at the
+  token endpoint: its access token is the `actor_token`, and the
+  `subject_token` is the job, `<key>.<generation>`, of type
+  `urn:htcondor:params:oauth:token-type:site-job`. The agent must hold
+  the cluster's lease. No refresh token is issued.
+- A token is issued while the job is submitting, queued or running, for
+  its current generation, and while the GAHP has asked for the job's
+  status (`POST /api/v1/clusters/jobs/status`), or created it again, in
+  the last 15 minutes. A job that ends, or whose GAHP stops asking, gets
+  no more.
+- Each lasts four hours, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`; the
+  agent gets the next when half is gone. One job gets at most three at
+  once, then one per five minutes.
+- Each holds the granted levels that `HTTP_API_JOB_IDTOKEN_SCOPES` still
+  lists, for the job's owner. An owner the groups now exclude gets none;
+  groups that cannot be read do not refuse.
+- Each is logged and audited as a job IDTOKEN (`app.token.issued`,
+  `Kind` `job_idtoken`), without the token.
+
 ## What an agent's token can do
 
 An agent's token works only on `/api/v1/agent/`, for the one cluster it
-was approved for. Every other endpoint refuses it, and it cannot be
-exchanged for another token. Removing the cluster, or replacing its
-agent, revokes it.
+was approved for, and as the actor in a job's credential exchange
+(above). Every other endpoint refuses it, and it cannot be exchanged for
+another token. Removing the cluster, or replacing its agent, revokes it.
 
 One agent serves a cluster at a time. It holds a lease that it renews;
 a second agent for the same cluster is turned away until the lease

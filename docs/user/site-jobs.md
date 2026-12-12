@@ -144,6 +144,30 @@ environment, not the login node's; `getenv = PATH, HOME` in the extra
 lines brings those along. A job held by the pool is held here with the
 pool's reason and code.
 
+### A token for the access point
+
+A job that talks to the access point, such as a glidein, can have the
+agent keep an IDTOKEN for it in the job's directory:
+
+```
++remote_SiteCredential       = "ap.token"
++remote_SiteCredentialLevels = "READ, ADVERTISE_STARTD"
+```
+
+The token names you and holds those authorization levels. It is in
+`ap.token` in the job's working directory when the job starts, and is
+replaced each time half its life is gone while the job is queued or
+running. It goes when the job ends, and never comes back as an output.
+
+- The access point decides when you submit: it must mint job IDTOKENs
+  for you with those levels. If it does not, the job is held with the
+  reason; with `+remote_SiteCredentialOptional = true`, it runs without
+  one instead.
+- Not on a cluster that sends jobs to an HTCondor pool.
+- The name may be one of your inputs; the token replaces it.
+- No new token comes once the job ends, or once the access point has not
+  asked for the job's status for 15 minutes.
+
 ### Files
 
 - The executable is sent with the job. With `transfer_executable = false`

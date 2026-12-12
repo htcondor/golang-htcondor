@@ -788,6 +788,10 @@ type Handler struct {
 	siteRelay          siteRelay
 	siteJobLimitOnce   sync.Once
 	siteJobCreateLimit *LoginRateLimiter
+	// siteJobCredentialLimit bounds how often one remote job's
+	// credential is issued.
+	siteJobCredentialLimitOnce sync.Once
+	siteJobCredentialLimit     *LoginRateLimiter
 	// jobSetCache holds one workflow's jobs at a time for paging.
 	jobSetCacheOnce sync.Once
 	jobSetCacheVal  *jobSetCache
