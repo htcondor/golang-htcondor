@@ -109,7 +109,10 @@ func (s *Schedd) queryUserRecords(ctx context.Context, kind UserRecordKind, opts
 
 	// The schedd streams matching ads and then a single ad with
 	// MyType == "Summary" to mark the end. Unlike QUERY_JOB_ADS there is no
-	// per-ad "more" flag; the summary ad is the only terminator.
+	// per-ad "more" flag; the summary ad is the only terminator. All of them
+	// are one CEDAR message (command_query_user_ads ends the message only
+	// after the summary), so they are read from one message reader.
+	responseMsg := message.NewMessageFromStream(cedarStream)
 	for {
 		select {
 		case <-ctx.Done():
@@ -117,7 +120,6 @@ func (s *Schedd) queryUserRecords(ctx context.Context, kind UserRecordKind, opts
 		default:
 		}
 
-		responseMsg := message.NewMessageFromStream(cedarStream)
 		ad, err := responseMsg.GetClassAd(ctx)
 		if err != nil {
 			return records, fmt.Errorf("failed to read user record ad: %w", err)
