@@ -190,6 +190,19 @@ A few endpoints accept **only** that cookie and refuse a bearer token —
 connecting a cloud account is the one you are most likely to meet, and
 [Connecting an account](connectors.md) says why.
 
+### Signing in to another service
+
+A service run alongside this access point, such as the IRI Facility
+API, may sign you in with your account here. Its consent page asks for
+one thing:
+
+> **Tell this application your account name** (required)
+> It learns that you are signed in to this access point as `alice`.
+> It gets no access to your jobs, files or data, and cannot act for you.
+
+Approving tells that service your account name and nothing more. The
+page appears at every sign-in. **Deny** cancels the sign-in.
+
 ## Checking that it works
 
 ```bash
