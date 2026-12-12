@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -118,6 +119,10 @@ func (s *Handler) bearerGrantScopes(r *http.Request, bearer string) ([]string, b
 		return nil, false
 	}
 	ar, err := s.oauth2Provider.IntrospectAccessToken(r.Context(), bearer)
+	if errors.Is(err, errIdentityGrantConfined) {
+		// This server's token, scoped to nothing these routes accept.
+		return nil, true
+	}
 	if err != nil {
 		return nil, false
 	}

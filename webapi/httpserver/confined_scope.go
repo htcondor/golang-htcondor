@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ory/fosite"
+
+	"github.com/htcondor/golang-htcondor/logging"
 )
 
 // A confined scope makes a bearer token good for a few endpoints and
@@ -64,17 +68,43 @@ func (set confinedSet) holds(scope string) bool {
 	return false
 }
 
-// gateBearer returns the bearer token on r for the gate, or "".
-//
-// The scheme is matched without regard to case, and surrounding space is
-// dropped, so the gate sees every token any handler below it would accept:
-// the MCP endpoint reads the scheme case-insensitively.
-func gateBearer(r *http.Request) string {
+// headerBearer returns the bearer token in r's Authorization header, or "".
+// The scheme is matched without regard to case, as the MCP endpoint and
+// fosite match it, and surrounding space is dropped.
+func headerBearer(r *http.Request) string {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return ""
 	}
 	return strings.TrimSpace(token)
+}
+
+// gateBearers returns every bearer token a handler below the gate could
+// accept from r: the Authorization header's, as written and trimmed, and on
+// the introspection endpoints the access_token form value, which fosite
+// reads when the header carries none.
+func gateBearers(r *http.Request) []string {
+	var out []string
+	add := func(tok string) {
+		for _, t := range []string{tok, strings.TrimSpace(tok)} {
+			if t != "" && !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	if _, raw, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && headerBearer(r) != "" {
+		add(raw)
+	}
+	if isIntrospectionPath(r.URL.Path) {
+		add(fosite.AccessTokenFromRequest(r))
+	}
+	return out
+}
+
+// isIntrospectionPath reports whether path is this server's RFC 7662
+// endpoint, under either spelling.
+func isIntrospectionPath(path string) bool {
+	return path == oauth2EndpointPathFor(true, "introspect") || path == oauth2EndpointPathFor(false, "introspect")
 }
 
 // confinedBearerGate keeps a bearer token holding a confined scope to the
@@ -83,16 +113,24 @@ func gateBearer(r *http.Request) string {
 //
 // Which confined scopes a bearer holds is cached by the token's hash: a
 // grant's confined scopes never change (it can neither gain nor lose one;
-// see the admin scope editor), so the answer is stable.
+// see the admin scope editor), so the answer is stable. A bearer whose
+// grant cannot be read -- a storage error, a cancelled request -- is
+// refused, and nothing is cached for it.
 func (h *Handler) confinedBearerGate(w http.ResponseWriter, r *http.Request) bool {
 	if h.oauth2Provider == nil {
 		return false
 	}
-	bearer := gateBearer(r)
-	if bearer == "" {
-		return false
+	var set confinedSet
+	for _, bearer := range gateBearers(r) {
+		held, err := h.confinedBearers.held(r.Context(), h, bearer)
+		if err != nil {
+			h.logger.Warn(logging.DestinationHTTP, "Could not read the grant behind a bearer token",
+				"method", r.Method, "path", r.URL.Path, "error", err)
+			h.writeError(w, http.StatusServiceUnavailable, "This token could not be checked right now; try again.")
+			return true
+		}
+		set |= held
 	}
-	set := h.confinedBearers.held(r.Context(), h, bearer)
 	if set == 0 {
 		return false
 	}
@@ -118,31 +156,36 @@ type confinedBearerEntry struct {
 
 const confinedBearerCacheMax = 10000
 
-// held is the confinedSet of the grant behind bearer, or none for a token
-// this server did not issue or that is no longer live.
-func (c *confinedBearerCache) held(ctx context.Context, h *Handler, bearer string) confinedSet {
+// held is the confinedSet of the grant behind bearer: none for a token this
+// server did not issue or that is no longer live, and an error when
+// introspection could not tell (see unreadable).
+func (c *confinedBearerCache) held(ctx context.Context, h *Handler, bearer string) (confinedSet, error) {
 	sum := sha256.Sum256([]byte(bearer))
 	key := hex.EncodeToString(sum[:])
 	now := time.Now()
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && now.Before(e.until) {
 		c.mu.Unlock()
-		return e.set
+		return e.set, nil
 	}
 	c.mu.Unlock()
 
 	var set confinedSet
 	until := now.Add(time.Hour)
-	if ar, err := h.oauth2Provider.IntrospectAccessToken(ctx, bearer); err == nil {
+	ar, err := h.oauth2Provider.introspectAnyAccessToken(ctx, bearer)
+	switch {
+	case err == nil:
 		set = confinedSetOf(ar.GetGrantedScopes())
 		if exp := ar.GetSession().GetExpiresAt(fosite.AccessToken); !exp.IsZero() && exp.Before(until) {
 			until = exp
 		}
-	} else {
+	case !unreadable(err):
 		// Not a token this server issued, or not live: nothing to keep
 		// out here, and the handler will refuse it if it must. Not
 		// cached for long, so a token issued a moment later is seen.
 		until = now.Add(time.Minute)
+	default:
+		return 0, err
 	}
 	c.mu.Lock()
 	if c.entries == nil || len(c.entries) >= confinedBearerCacheMax {
@@ -150,5 +193,13 @@ func (c *confinedBearerCache) held(ctx context.Context, h *Handler, bearer strin
 	}
 	c.entries[key] = confinedBearerEntry{set: set, until: until}
 	c.mu.Unlock()
-	return set
+	return set, nil
+}
+
+// unreadable reports whether an introspection error is a failure to read
+// the token's grant -- the store, or the request's own context -- rather than
+// an answer that the token is unknown, malformed, expired or revoked.
+func unreadable(err error) bool {
+	return errors.Is(err, errTokenStorage) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded)
 }

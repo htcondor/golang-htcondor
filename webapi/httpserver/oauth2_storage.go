@@ -393,8 +393,24 @@ func tokenSessionExpiresAt(table string, session fosite.Session) time.Time {
 	return time.Now().Add(time.Hour)
 }
 
-//nolint:dupl // Similar to IDPStorage but uses different query builders
+// errTokenStorage marks a token lookup that failed for want of the store
+// (a database error, a cancelled request, an unreadable row), as opposed to
+// one that found the token unknown or inactive.
+var errTokenStorage = errors.New("the token store could not be read")
+
+// getTokenSession reads a token's session. An unknown token is
+// fosite.ErrNotFound and an inactive one fosite.ErrInactiveToken; every other
+// failure wraps errTokenStorage.
 func (s *OAuth2Storage) getTokenSession(ctx context.Context, table string, signature string, session fosite.Session) (fosite.Requester, error) {
+	request, err := s.readTokenSession(ctx, table, signature, session)
+	if err != nil && !errors.Is(err, fosite.ErrNotFound) && !errors.Is(err, fosite.ErrInactiveToken) {
+		return request, fmt.Errorf("%w: %w", errTokenStorage, err)
+	}
+	return request, err
+}
+
+//nolint:dupl // Similar to IDPStorage but uses different query builders
+func (s *OAuth2Storage) readTokenSession(ctx context.Context, table string, signature string, session fosite.Session) (fosite.Requester, error) {
 	var (
 		requestID     string
 		requestedAt   time.Time

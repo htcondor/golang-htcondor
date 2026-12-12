@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,9 +93,17 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 
 	// Scope-down: the result may only narrow the subject's authorization.
 	requested := strings.Fields(r.FormValue("scope"))
-	granted := subj.scopes
+	// The identity scope comes only from the authorization code flow, with
+	// the user's consent: never asked for here, and never carried over
+	// from the subject's ceiling.
+	if slices.Contains(requested, identityScope) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope is not available through token exchange")
+		return
+	}
+	granted := slices.DeleteFunc(slices.Clone(subj.scopes), func(s string) bool { return s == identityScope })
 	if len(requested) > 0 {
-		granted = intersectScopes(requested, subj.scopes)
+		granted = intersectScopes(requested, granted)
 		if len(granted) == 0 {
 			h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 				"requested scope is not within the subject token's grant")
@@ -207,11 +216,6 @@ func (h *Handler) resolveSubjectToken(ctx context.Context, token, tokenType stri
 		// keyed to its own subject, which an exchanged grant would not carry.
 		if isPlacementGrant(ar.GetGrantedScopes()) {
 			return exchangeSubject{}, fmt.Errorf("subject_token holds the placement scope, which cannot be exchanged")
-		}
-		// An identity grant answers whoami and nothing else; exchanged for
-		// a narrower set, it could lose the scope that confines it.
-		if isIdentityGrant(ar.GetGrantedScopes()) {
-			return exchangeSubject{}, fmt.Errorf("subject_token holds the %s scope, which cannot be exchanged", identityScope)
 		}
 		subject := ar.GetSession().GetSubject()
 		if subject == "" {

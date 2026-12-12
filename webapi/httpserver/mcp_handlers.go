@@ -464,6 +464,9 @@ func (h *Handler) validateOAuth2Token(r *http.Request) (fosite.AccessRequester, 
 		if isSiteAgentGrant(accessRequest) {
 			return nil, errSiteAgentToken
 		}
+		if isIdentityGrant(accessRequest.GetGrantedScopes()) {
+			return nil, errIdentityGrantConfined
+		}
 		// Successfully validated as OAuth2 token
 		return accessRequest, nil
 	}
@@ -1190,20 +1193,20 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = WithRequestedRedirectURI(ctx, r.FormValue("redirect_uri"))
 
+	// The same at the token endpoint, for every grant that names scopes
+	// here (token exchange, client_credentials, refresh).
+	if identityScopeMixError(strings.Fields(r.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope can be combined only with openid")
+		return
+	}
+
 	// Token exchange (RFC 8693) is dispatched before scope filtering and the
 	// fosite pipeline: it authenticates its own client, manages its own
 	// scope-down against the subject token, and fosite has no handler for the
 	// grant. Mirrors the device-code branch below.
 	if r.FormValue("grant_type") == tokenExchangeGrantType {
 		h.handleTokenExchange(w, r)
-		return
-	}
-
-	// The same at the token endpoint, for the grants that name scopes
-	// here (client_credentials, refresh).
-	if identityScopeMixError(strings.Fields(r.FormValue("scope"))) {
-		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
-			"The "+identityScope+" scope can be combined only with openid")
 		return
 	}
 
@@ -2095,7 +2098,7 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 	scopeStr := r.FormValue("scope")
 	var scopes []string
 	if scopeStr != "" {
-		scopes = strings.Split(scopeStr, " ")
+		scopes = strings.Fields(scopeStr)
 	} else {
 		// Default scopes
 		scopes = []string{"openid", "mcp:read", "mcp:write"}

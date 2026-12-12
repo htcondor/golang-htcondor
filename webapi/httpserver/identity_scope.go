@@ -1,13 +1,10 @@
 package httpserver
 
 import (
-	"context"
 	"errors"
 	"html"
 	"net/http"
 	"slices"
-
-	"github.com/ory/fosite"
 
 	"github.com/htcondor/golang-htcondor/logging"
 )
@@ -24,8 +21,11 @@ import (
 //     checkbox (identityConsentLineHTML);
 //   - handleWhoAmI answers it from the grant alone (identityWhoAmI), with no
 //     HTCondor token minted and no schedd contacted;
-//   - mintGrantIDToken refuses to mint for it, and token exchange and the
-//     admin scope editor refuse to change it.
+//   - OAuth2Provider.IntrospectAccessToken refuses it, so every handler that
+//     authenticates a bearer through it does; whoami uses
+//     IntrospectIdentityToken instead;
+//   - mintGrantIDToken refuses to mint for it, token exchange never grants
+//     it, and the admin scope editor refuses to change it.
 
 // identityScope is the scope an identity grant holds.
 const identityScope = "htcondor:identity"
@@ -61,6 +61,9 @@ func identityBearerAllowed(method, path string) bool {
 // anything but whoami.
 var errIdentityGrantConfined = errors.New("an " + identityScope + " token is accepted only by /api/v1/whoami")
 
+// errNotIdentityToken is IntrospectIdentityToken's refusal of any other token.
+var errNotIdentityToken = errors.New("this token does not hold the " + identityScope + " scope")
+
 // identityConsentLineHTML is the consent page's fixed line for the identity
 // scope. The account name is the one whoami will report for the grant.
 func identityConsentLineHTML(username string) string {
@@ -81,23 +84,25 @@ func (s *Handler) identityWhoAmI(r *http.Request) (WhoAmIResponse, bool) {
 	if s.oauth2Provider == nil {
 		return WhoAmIResponse{}, false
 	}
-	bearer := gateBearer(r)
+	bearer := headerBearer(r)
 	if bearer == "" {
 		return WhoAmIResponse{}, false
 	}
-	if !s.confinedBearers.held(r.Context(), s, bearer).holds(identityScope) {
-		return WhoAmIResponse{}, false
-	}
-	ar, err := s.oauth2Provider.IntrospectAccessToken(r.Context(), bearer)
+	set, err := s.confinedBearers.held(r.Context(), s, bearer)
 	if err != nil {
-		// Revoked or expired since it was cached. Answered here rather
-		// than by the general path, which would mint for it if it were
-		// still live.
-		s.logger.Debug(logging.DestinationHTTP, "An identity token is no longer valid", "error", err)
+		// Not known either way; the gate refuses such a request before
+		// this runs, and this answers the same way it would.
 		return WhoAmIResponse{Authenticated: false}, true
 	}
-	if !isIdentityGrant(ar.GetGrantedScopes()) {
+	if !set.holds(identityScope) {
 		return WhoAmIResponse{}, false
+	}
+	ar, err := s.oauth2Provider.IntrospectIdentityToken(r.Context(), bearer)
+	if err != nil {
+		// Revoked or expired since it was cached. Answered here: every
+		// other path refuses an identity token.
+		s.logger.Debug(logging.DestinationHTTP, "An identity token is no longer valid", "error", err)
+		return WhoAmIResponse{Authenticated: false}, true
 	}
 	user := s.extractUsernameFromToken(ar)
 	if user == "" {
@@ -120,15 +125,4 @@ func identityOnlyConsent(scopes []string) bool {
 		}
 	}
 	return true
-}
-
-// introspectRESTBearer is IntrospectAccessToken for the REST authentication
-// path, which refuses an identity grant: whoami answers it on its own, and
-// nothing else may cache it or mint a credential for it.
-func (s *Handler) introspectRESTBearer(ctx context.Context, token string) (fosite.AccessRequester, error) {
-	ar, err := s.oauth2Provider.IntrospectAccessToken(ctx, token)
-	if err == nil && isIdentityGrant(ar.GetGrantedScopes()) {
-		return nil, errIdentityGrantConfined
-	}
-	return ar, err
 }

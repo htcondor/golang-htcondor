@@ -3,6 +3,8 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -241,6 +243,12 @@ func TestIdentityScopeCannotBeMixed(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_scope") {
 			t.Errorf("token %q = %d %s", scope, rec.Code, rec.Body.String())
 		}
+	}
+	// Scopes are split on any run of spaces, at the device endpoint as at
+	// the others.
+	if rec := s.form(t, nil, s.oauth2EndpointPath("device/authorize"),
+		url.Values{"client_id": {clientID}, "scope": {"openid  " + identityScope}}); rec.Code != http.StatusOK {
+		t.Errorf("device authorize with a double space: %d %s", rec.Code, rec.Body.String())
 	}
 	// Alone, or with openid, it reaches the consent page.
 	for _, scope := range []string{identityScope, "openid " + identityScope} {
@@ -748,5 +756,113 @@ func TestIdentityConsentApprovalAlwaysGrantsTheScope(t *testing.T) {
 	}
 	if rec := s.bearer(t, tok["access_token"].(string), http.MethodGet, "/api/v1/templates", ""); rec.Code != http.StatusForbidden {
 		t.Errorf("/api/v1/templates: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Token exchange never yields the identity scope: asking for it is refused,
+// alone or mixed, and a ceiling that carries it (an external issuer allowed
+// it) does not pass it on. An identity grant comes only from the
+// authorization-code flow, with the user's consent.
+func TestTokenExchangeNeverGrantsIdentity(t *testing.T) {
+	server, _ := newProvenanceServer(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuers, err := parseTrustedIssuers(`[{"issuer":"https://idp.example.org","jwks_uri":"https://idp.example.org/jwks","audience":"htcondor-mcp","identity_domain":"idp.example.org","allowed_scopes":["` + identityScope + `","condor:/READ"]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.extIssuers = newExtIssuerValidator(issuers, func(context.Context, string) ([]byte, error) { return jwksJSON(t, key), nil })
+	secret := insertConfidentialClient(t, server, "gateway", []string{tokenExchangeGrantType}, []string{identityScope, "condor:/READ"})
+	extToken := func() string {
+		return signedJWT(t, key, map[string]any{
+			"iss": "https://idp.example.org", "sub": "bob", "aud": "htcondor-mcp",
+			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
+		})
+	}
+	exchange := func(scope string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"grant_type": {tokenExchangeGrantType}, "client_id": {"gateway"}, "client_secret": {secret},
+			"subject_token": {extToken()}, "subject_token_type": {tokenTypeJWT},
+		}
+		if scope != "" {
+			form.Set("scope", scope)
+		}
+		return postTokenExchange(t, server, form)
+	}
+
+	for scope, refusal := range map[string]string{
+		identityScope:                   "not available through token exchange",
+		identityScope + " condor:/READ": "can be combined only with openid",
+	} {
+		if rec := exchange(scope); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), refusal) {
+			t.Errorf("exchange for %q: %d %s", scope, rec.Code, rec.Body.String())
+		}
+	}
+
+	// With no scope named, the ceiling is the issuer's, less the identity scope.
+	rec := exchange("")
+	var resp struct {
+		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil || resp.Scope != "condor:/READ" {
+		t.Fatalf("exchange with no scope: %d %s", rec.Code, rec.Body.String())
+	}
+	if ar, err := server.oauth2Provider.IntrospectAccessToken(context.Background(), resp.AccessToken); err != nil ||
+		isIdentityGrant(ar.GetGrantedScopes()) {
+		t.Errorf("exchanged token: %v", err)
+	}
+
+	// And an identity grant is no subject token.
+	subject := mintSubjectToken(t, server, "alice", []string{identityScope})
+	rec = postTokenExchange(t, server, url.Values{
+		"grant_type": {tokenExchangeGrantType}, "client_id": {"gateway"}, "client_secret": {secret},
+		"subject_token": {subject}, "subject_token_type": {tokenTypeAccessToken},
+	})
+	if rec.Code == http.StatusOK {
+		t.Errorf("an identity grant was exchanged: %s", rec.Body.String())
+	}
+}
+
+// Every introspector but whoami's refuses an identity token, and the paths
+// that introspect for themselves do too.
+func TestIdentityTokenRefusedByEveryIntrospector(t *testing.T) {
+	s := identityServer(t)
+	access := mintGrantToken(t, s.Handler, "alice", "openid", identityScope)
+	ordinary := mintGrantToken(t, s.Handler, "alice", "openid", "mcp:read")
+	ctx := context.Background()
+
+	if _, err := s.oauth2Provider.IntrospectAccessToken(ctx, access); !errors.Is(err, errIdentityGrantConfined) {
+		t.Errorf("IntrospectAccessToken: %v", err)
+	}
+	if _, err := s.oauth2Provider.IntrospectToken(ctx, access); !errors.Is(err, errIdentityGrantConfined) {
+		t.Errorf("IntrospectToken: %v", err)
+	}
+	if ar, err := s.oauth2Provider.IntrospectIdentityToken(ctx, access); err != nil || ar.GetSession().GetSubject() != "alice" {
+		t.Errorf("IntrospectIdentityToken: %v", err)
+	}
+	if _, err := s.oauth2Provider.IntrospectIdentityToken(ctx, ordinary); !errors.Is(err, errNotIdentityToken) {
+		t.Errorf("IntrospectIdentityToken of an ordinary token: %v", err)
+	}
+
+	// The MCP endpoint's own validation.
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer "+access)
+	if _, err := s.validateOAuth2Token(req); !errors.Is(err, errIdentityGrantConfined) {
+		t.Errorf("validateOAuth2Token: %v", err)
+	}
+
+	// The REST scope gate, behind the bearer gate, sees it as scoped to
+	// nothing it admits.
+	reached := false
+	gated := s.requireCondorScope(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	req = httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/jobs", nil)
+	req.Header.Set("Authorization", "Bearer "+access)
+	rec := httptest.NewRecorder()
+	gated.ServeHTTP(rec, req)
+	if reached || rec.Code != http.StatusForbidden {
+		t.Errorf("requireCondorScope: reached %v, %d %s", reached, rec.Code, rec.Body.String())
 	}
 }
