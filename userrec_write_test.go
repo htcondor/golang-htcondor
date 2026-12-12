@@ -1,10 +1,16 @@
 package htcondor
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"testing"
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/commands"
+	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/cedar/security"
+	cedarserver "github.com/htcondor/cedar/server"
 )
 
 func okReply(t *testing.T) *classad.ClassAd {
@@ -147,5 +153,52 @@ func TestUserRecordAttrsRefuseControlAttributes(t *testing.T) {
 	}
 	if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "a@b", UserRecordAttrs{"X": 1.5}); err == nil {
 		t.Error("an unsupported value type was accepted")
+	}
+}
+
+// The schedd answers QUERY_USERREC_ADS with every matching ad and the
+// summary in one CEDAR message (command_query_user_ads ends the message
+// only after the summary). Reading each ad as a message of its own failed
+// on the second read whenever any record matched.
+func TestQueryUserRecordsReadsOneMessage(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := cedarserver.New(&security.SecurityConfig{
+		AuthMethods:    []security.AuthMethod{security.AuthFS},
+		Authentication: security.SecurityRequired,
+		CryptoMethods:  []security.CryptoMethod{security.CryptoAES},
+		Encryption:     security.SecurityOptional,
+		Integrity:      security.SecurityOptional,
+		SessionCache:   security.NewSessionCache(),
+	})
+	srv.Handle(commands.QUERY_USERREC_ADS, func(ctx context.Context, c *cedarserver.Conn) error {
+		if _, err := message.NewMessageFromStream(c.Stream).GetClassAd(ctx); err != nil {
+			return err
+		}
+		out := message.NewMessageForStream(c.Stream)
+		for _, ad := range []*classad.ClassAd{
+			mustAd(t, map[string]any{"MyType": "Owner", "User": "alice@ap", "Enabled": 0}),
+			mustAd(t, map[string]any{"MyType": "Owner", "User": "bob@ap"}),
+			mustAd(t, map[string]any{"MyType": "Summary"}),
+		} {
+			if err := out.PutClassAd(ctx, ad); err != nil {
+				return err
+			}
+		}
+		return out.FinishMessage(ctx)
+	}, "READ")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Serve(ctx, ln) }()
+	t.Cleanup(func() { cancel(); _ = ln.Close() })
+
+	s := NewSchedd("test", fmt.Sprintf("<%s>", ln.Addr().String()))
+	recs, err := s.QueryUserRecords(placementTestContext(t), &UserRecordQueryOptions{Constraint: "true"})
+	if err != nil {
+		t.Fatalf("QueryUserRecords: %v", err)
+	}
+	if len(recs) != 2 || recs[0].User != "alice@ap" || !recs[0].IsDisabled() || recs[1].User != "bob@ap" {
+		t.Fatalf("records = %+v", recs)
 	}
 }
