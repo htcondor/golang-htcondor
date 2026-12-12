@@ -2,15 +2,14 @@ package scim
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
-	"time"
 )
 
 // ClientsFile authorizes htcondor-scim's clients from HTCONDOR_SCIM_CLIENTS_FILE.
@@ -20,16 +19,20 @@ import (
 //
 // with # comments. A client presents its secret as a bearer token; read
 // holds scim:read, write holds scim:write, and constraint lets it use the
-// constraint extension. The file is reread when it changes, and refused
-// when anyone but its owner can read or write it.
+// constraint extension.
+//
+// The file is opened without following a symbolic link, must be a regular
+// file owned by the daemon's effective user (or root) with no group or other
+// permissions, and is reread on every request; it is parsed again when its
+// content changes.
 type ClientsFile struct {
 	Path string
 
 	mu      sync.Mutex
-	modTime time.Time
-	size    int64
+	sum     [32]byte
 	clients []fileClient
 	err     error
+	loaded  bool
 }
 
 type fileClient struct {
@@ -41,34 +44,29 @@ type fileClient struct {
 
 var _ Authorizer = (*ClientsFile)(nil)
 
-// load rereads the file when its size or modification time changed.
+// maxClientsFileBytes bounds the clients file.
+const maxClientsFileBytes = 1 << 20
+
 func (c *ClientsFile) load() ([]fileClient, error) {
+	data, err := readClientsFile(c.Path)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	st, err := os.Stat(c.Path)
 	if err != nil {
-		c.clients, c.err = nil, fmt.Errorf("clients file: %w", err)
-		return nil, c.err
+		c.clients, c.err, c.loaded = nil, err, false
+		return nil, err
 	}
-	if st.ModTime().Equal(c.modTime) && st.Size() == c.size && (c.clients != nil || c.err != nil) {
+	sum := sha256.Sum256(data)
+	if c.loaded && sum == c.sum {
 		return c.clients, c.err
 	}
-	c.modTime, c.size = st.ModTime(), st.Size()
-	c.clients, c.err = parseClientsFile(c.Path, st.Mode())
+	c.sum, c.loaded = sum, true
+	c.clients, c.err = parseClients(c.Path, data)
 	return c.clients, c.err
 }
 
-func parseClientsFile(path string, mode os.FileMode) ([]fileClient, error) {
-	if mode.Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("clients file %s is accessible to others (mode %o); it must be readable by its owner only", path, mode.Perm())
-	}
-	f, err := os.Open(path) //nolint:gosec // G304: the operator's configured clients file
-	if err != nil {
-		return nil, fmt.Errorf("clients file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
+func parseClients(path string, data []byte) ([]fileClient, error) {
 	out := []fileClient{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	n := 0
 	for sc.Scan() {
 		n++

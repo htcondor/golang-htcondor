@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func secretHash(s string) string {
@@ -52,10 +51,11 @@ func TestClientsFile(t *testing.T) {
 		}
 	}
 
-	// Reread when it changes: iri loses its line.
+	// Reread when its content changes, whatever its times say: iri loses
+	// its line, and the modification time is set back to what it was.
+	before, _ := os.Stat(path)
 	write("comanage "+secretHash("s-co")+" write\n", 0o600)
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(path, future, future); err != nil {
+	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := authAs(t, c, "s-iri"); err == nil {
@@ -66,20 +66,28 @@ func TestClientsFile(t *testing.T) {
 	}
 
 	// Readable by others: refused outright.
-	write("comanage "+secretHash("s-co")+" write\n", 0o644)
-	if err := os.Chtimes(path, future.Add(time.Hour), future.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	write("comanage "+secretHash("s-co")+" write\n", 0o640)
 	if _, err := authAs(t, c, "s-co"); err == nil || err.Status != http.StatusServiceUnavailable {
-		t.Errorf("a world-readable clients file was used: %v", err)
+		t.Errorf("a group-readable clients file was used: %v", err)
 	}
 	if c.LoadError() == nil {
 		t.Error("LoadError did not report the mode")
 	}
+	// A symbolic link is not followed.
+	write("comanage "+secretHash("s-co")+" write\n", 0o600)
+	link := filepath.Join(filepath.Dir(path), "link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if (&ClientsFile{Path: link}).LoadError() == nil {
+		t.Error("a clients file reached through a symbolic link was used")
+	}
+	if (&ClientsFile{Path: filepath.Dir(path)}).LoadError() == nil {
+		t.Error("a directory was used as the clients file")
+	}
 
 	for _, body := range []string{"x y read\n", "x " + secretHash("a") + " admin\n", "x " + secretHash("a") + " read sudo\n", "x\n"} {
-		write(body, 0o600)
-		if _, err := parseClientsFile(path, 0o600); err == nil {
+		if _, err := parseClients(path, []byte(body)); err == nil {
 			t.Errorf("%q parsed", body)
 		}
 	}

@@ -15,6 +15,9 @@
 //	HTCONDOR_SCIM_MIRROR_MAX_STALENESS  seconds; default 30
 //	HTCONDOR_SCIM_PLACEMENTD_ADDRESS    a placementd at API version 2 serves Groups
 //	HTCONDOR_SCIM_AUDIT_LOG             the audit journal; default $(LOG)/HTCondorScimAuditLog
+//	HTCONDOR_SCIM_USER                  the account to run as when started as root (required then)
+//	HTCONDOR_SCIM_PROTECTED_USERS       accounts SCIM must not change, as shell patterns,
+//	                                    beyond root, condor, QUEUE_SUPER_USERS and the daemon's own
 //
 // The schedd is the local one, found through its address file.
 package main
@@ -29,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"strconv"
 	"strings"
 	"syscall"
@@ -64,6 +68,9 @@ func run() error {
 		return fmt.Errorf("reading the HTCondor configuration: %w", err)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := dropRoot(cfg, logger); err != nil {
+		return err
+	}
 
 	clientsPath := get(cfg, "CLIENTS_FILE", "")
 	if clientsPath == "" {
@@ -129,13 +136,19 @@ func run() error {
 		GroupsServed: groupsServed,
 	})
 
+	opts, err := audit.OptionsFromConfig(cfg, subsys)
+	if err != nil {
+		return fmt.Errorf("the audit configuration: %w", err)
+	}
 	var journal *audit.Journal
-	if opts, err := audit.OptionsFromConfig(cfg, subsys); err == nil && opts.Path != "" {
+	if opts.Path != "" {
 		opts.DaemonName = "htcondor-scim"
 		if journal, err = audit.Open(opts); err != nil {
 			return fmt.Errorf("opening the audit journal: %w", err)
 		}
 		defer func() { _ = journal.Close() }()
+	} else {
+		logger.Warn("the audit journal is turned off (" + subsys + "_AUDIT_LOG is empty)")
 	}
 	var rec audit.AppRecorder
 	if journal != nil {
@@ -148,6 +161,7 @@ func run() error {
 		BasePath:   "/scim/v2",
 		MaxResults: maxResults,
 		Audit:      rec,
+		Protected:  protected(cfg, domain).Check,
 		Log: func(r *http.Request, msg string, kv ...any) {
 			logger.Info(msg, append(kv, "path", r.URL.Path, "peer", r.RemoteAddr)...)
 		},
@@ -266,4 +280,56 @@ func (m locatorMirror) Session(ctx context.Context) (scim.MirrorSession, func(er
 		return nil, nil, err
 	}
 	return cl, func(error) { release() }, nil
+}
+
+// protected is the accounts SCIM must not change: root, condor,
+// QUEUE_SUPER_USERS, the account this daemon runs as, and
+// HTCONDOR_SCIM_PROTECTED_USERS.
+func protected(cfg *config.Config, domain string) scim.ProtectedAccounts {
+	p := scim.ProtectedAccounts{Domain: domain, Names: []string{"root", "condor"}}
+	if v, ok := cfg.Get("QUEUE_SUPER_USERS"); ok {
+		p.Names = append(p.Names, strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })...)
+	}
+	if u, err := user.Current(); err == nil {
+		p.Names = append(p.Names, u.Username)
+	}
+	if v := get(cfg, "PROTECTED_USERS", ""); v != "" {
+		p.Globs = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+	}
+	return p
+}
+
+// dropRoot switches to HTCONDOR_SCIM_USER when started as root, and refuses
+// to run as root without one.
+func dropRoot(cfg *config.Config, logger *slog.Logger) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	name := get(cfg, "USER", "")
+	if name == "" {
+		return fmt.Errorf("started as root: set %s_USER to the account to run as", subsys)
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return fmt.Errorf("%s_USER=%s: %w", subsys, name, err)
+	}
+	uid, err1 := strconv.Atoi(u.Uid)
+	gid, err2 := strconv.Atoi(u.Gid)
+	if err1 != nil || err2 != nil || uid == 0 {
+		return fmt.Errorf("%s_USER=%s is not an unprivileged account", subsys, name)
+	}
+	if err := syscall.Setgroups([]int{gid}); err != nil {
+		return fmt.Errorf("dropping groups: %w", err)
+	}
+	if err := syscall.Setgid(gid); err != nil {
+		return fmt.Errorf("switching to gid %d: %w", gid, err)
+	}
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("switching to uid %d: %w", uid, err)
+	}
+	if os.Geteuid() == 0 {
+		return fmt.Errorf("still root after switching to %s", name)
+	}
+	logger.Info("running as", "user", name, "uid", uid, "gid", gid)
+	return nil
 }
