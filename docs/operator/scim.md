@@ -33,12 +33,36 @@ Every request needs a bearer credential holding `scim:read` (GETs) or
 
 Neither scope appears in any `scopes_supported`, a client that registers
 itself cannot request them, and they are granted only to members of
-`HTTP_API_WEBUI_ADMIN_GROUP`. On every request the key's creator or the
-token's subject must still be an administrator: where groups come from
-the system this is a live lookup; where they came from the login token,
-the last verification must be within [`HTTP_API_API_KEY_ENTITLEMENT_TTL`](config.md#http_api_api_key_entitlement_ttl),
-or the revocation oracles must vouch for the holder. A service key is
-checked the same way. Browser session cookies are not accepted.
+`HTTP_API_WEBUI_ADMIN_GROUP`. A grant holding one holds nothing else but
+`openid`; asking for a SCIM scope with any other is refused with
+`invalid_scope`, and token exchange does not carry them. An API key with
+one must expire, at most
+[`HTTP_API_SCIM_API_KEY_MAX_LIFETIME`](config.md#http_api_scim_api_key_max_lifetime)
+after it is minted.
+
+On every request the key's creator or the token's subject must still be
+an administrator:
+
+- where groups come from the system, a live lookup;
+- otherwise, for an OAuth2 token, the groups it was approved with must
+  name the administrator group; a token with no groups is refused;
+- otherwise, for an API key, the last live confirmation (its mint, or a
+  request whose live lookup confirmed it) must be within
+  [`HTTP_API_API_KEY_ENTITLEMENT_TTL`](config.md#http_api_api_key_entitlement_ttl);
+  past it the key is refused.
+
+A service key is checked the same way. Browser session cookies are not
+accepted. Refused requests are journalled as `app.request.refused`.
+
+## Protected accounts
+
+SCIM refuses (`403`) to create, enable, disable or delete `root`,
+`condor`, the accounts in `QUEUE_SUPER_USERS`, this server's service
+subjects (`HTTP_API_DBMIRROR_TOKEN_SUBJECT` and every OAuth2 client's
+service subject), and the shell patterns in
+[`HTTP_API_SCIM_PROTECTED_USERS`](config.md#http_api_scim_protected_users).
+A User or project whose placementd entry the mapfile owns answers `409
+mutability` to every state change, not only to membership changes.
 
 ## What is served
 
@@ -72,7 +96,9 @@ stored.
 
 - `POST` creates the record (`ENABLE_USERREC` with create) and, with a
   placementd, an account of the same name with no grants. An existing
-  user is `409 uniqueness`.
+  user is `409 uniqueness`. The schedd keys records on the user part
+  case-sensitively, so `Alice` and `alice` are two accounts; filters
+  compare them case-insensitively.
 - `active: false` with no `disableReason` writes `Disabled by SCIM
   provisioning`, or keeps the reason of a user already disabled.
 - `DELETE` disables the record and sets `ScimDeleted = true`, with the
@@ -97,6 +123,9 @@ contain a backslash or a control character.
 The schedd keeps project records, and so a Group's `enabled` and
 `disableReason`, only with `PERSISTENT_PROJECT_RECORDS = true` in its
 configuration; without it, disabling a Group answers `500`.
+
+`POST` onto a schedd project record that exists and is disabled is `409
+uniqueness`; it is not re-enabled. An enabled record is taken up.
 
 `PATCH` takes `add`, `remove` and `replace` on `members` (including
 `members[value eq "alice"]`), and `replace` on the extension's
@@ -147,7 +176,11 @@ its lag, and
 JobQueueLagSeconds + (time this server has seen the same HeartbeatSeq) + HeartbeatIntervalSeconds
 ```
 
-is at most `HTTP_API_SCIM_MIRROR_MAX_STALENESS`. A mirror-served response
+is at most `HTTP_API_SCIM_MIRROR_MAX_STALENESS`, and this server has seen
+`HeartbeatSeq` advance: a heartbeat seen only at one number is of unknown
+age and the read goes to the schedd. The server reads the heartbeat every
+5 s, and the time is measured from the last sight of the number before
+the current one. A mirror-served response
 carries `Age` (that sum, in seconds); a schedd-served one has none.
 `Cache-Control: no-cache` on a `GET` skips the mirror. Membership and
 descriptions always come from the placementd.
@@ -200,18 +233,21 @@ records each batch with the comment `scim <credential>`.
 | `If-Match` does not match | `412` |
 | Membership changed concurrently, after retries | `409` |
 | Schedd or placementd unreachable; a multi-AP partial write; `constraint` with no mirror | `503` with `Retry-After: 30` |
-| No credential; not an administrator or no SCIM scope | `401`; `403` |
+| No credential; not an administrator, no SCIM scope, or a key past its allowed lifetime | `401`; `403` |
+| A protected account | `403` |
 
 ## Multi-AP
 
 In [multi-AP mode](multi-ap.md) a User is the records on every trusted,
 present access point. `active` is `true` when the user is enabled on any
 member that answered, and the extension's `aps` lists each member. Writes
-go to every member; when some fail the answer is `503` naming them, the
-others keep the write, and a retry converges. A `PUT` or `PATCH` creates
-the record on a member that lacks it. Filters are evaluated on the
-combined representation. Each member is read from its schedd. Groups are
-not served in multi-AP mode.
+go to every member; when some fail, or some member is absent, untrusted
+or has no address, the answer is `503` naming each, the others keep the
+write, and repeating it once they are back converges: a `PUT` or `PATCH`
+creates the record on a member that lacks it. Filters are evaluated on the
+combined representation. Each member is read from its schedd, so
+`constraint=` answers `503` in multi-AP mode. A set of more than 64 access
+points is an error. Groups are not served in multi-AP mode.
 
 ## Conformance
 
@@ -231,7 +267,7 @@ The checks this server fails, by design of the subset:
 - Members must be existing Users; the tester adds made-up ids.
 - A Group's `externalId` is accepted and not stored, and a
   `disableReason` is stored only while the User or Group is disabled.
-- `active` is always present; removing it sets it to `true`.
+- `active` is required: removing it is `400`.
 
 ## Settings
 
@@ -243,3 +279,5 @@ The checks this server fails, by design of the subset:
 | [`HTTP_API_SCIM_GROUPS`](config.md#http_api_scim_groups) | `auto` or `false`. Default `auto` |
 | [`HTTP_API_SCIM_MIRROR`](config.md#http_api_scim_mirror) | `auto` or `false`. Default `auto` |
 | [`HTTP_API_SCIM_MIRROR_MAX_STALENESS`](config.md#http_api_scim_mirror_max_staleness) | Mirror tolerance. Default `30s` |
+| [`HTTP_API_SCIM_API_KEY_MAX_LIFETIME`](config.md#http_api_scim_api_key_max_lifetime) | Longest life of an API key with a SCIM scope. Default `2160h` |
+| [`HTTP_API_SCIM_PROTECTED_USERS`](config.md#http_api_scim_protected_users) | Accounts SCIM must not change, as shell patterns |

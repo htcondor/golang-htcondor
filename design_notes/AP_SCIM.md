@@ -333,7 +333,7 @@ more.
 | `PATCH /Users/{id}` | `replace`/`add` on `active`, `externalId`, the extension's `disableReason`; `remove` on `externalId`. Conditional with `If-Match` |
 | `DELETE /Users/{id}` | Deactivates: `DISABLE_USERREC` (reason `Deleted by SCIM provisioning`, or the extension's if set) and `ScimDeleted = true`. From then on the user is `404`, as RFC 7644 section 3.6 requires. Jobs and history keep their owner; `condor_qusers -delete` remains the administrator's. Conditional with `If-Match` |
 | `GET /Groups/{id}`, `GET /Groups?filter=...`, `GET /Groups?constraint=...`, `GET /Groups` | The project with its members |
-| `POST /Groups` | Creates the placementd project and the schedd project record (`_userrec_opt_create_project`), then adds `members` |
+| `POST /Groups` | Creates the placementd project and the schedd project record (`_userrec_opt_create_project`), then adds `members`. A schedd project record that exists and is disabled is `409 uniqueness`, never re-enabled; an enabled one is taken up |
 | `PATCH /Groups/{id}` | `add`/`remove` on `members` (edits each account's `Projects`, using `ExpectedVersion` and retrying a version mismatch); `replace` on the extension's `description`, `enabled`, `disableReason`. Conditional with `If-Match` |
 | `PUT /Groups/{id}` | Replaces `members` and the extension's attributes. Conditional with `If-Match` |
 | `DELETE /Groups/{id}` | Removes the project from every account and deletes the placementd project (`Cascade`), then disables the schedd project record (the schedd refuses to delete one in use) |
@@ -487,12 +487,20 @@ The mirror is used when it is fresh, measured from its `syncstatus`
 row, read in the same session just before the data query:
 
 - `JobQueueCaughtUp` is true and `JobQueueLagSeconds` is present;
-- the component remembers, on its own clock, when it first saw the
-  row's current `HeartbeatSeq`; a heartbeat that stops advancing ages;
-- staleness = `JobQueueLagSeconds` + (now − when that `HeartbeatSeq`
-  was first seen) + `HeartbeatIntervalSeconds`;
+- the component has seen `HeartbeatSeq` advance. A number seen for the
+  first time is of unknown age (a mirror whose heartbeat stopped shows
+  the same row forever), so it is not fresh. When the number advances,
+  the new one was written no earlier than the last time the old one was
+  seen, on the component's own clock;
+- staleness = `JobQueueLagSeconds` + (now − the last sight of the
+  previous `HeartbeatSeq`) + `HeartbeatIntervalSeconds`; a heartbeat
+  that stops advancing ages;
 - fresh when staleness ≤ `HTTP_API_SCIM_MIRROR_MAX_STALENESS` (default
   30 s).
+
+htcondor-api reads the heartbeat every 5 s while it runs, so the advance
+is seen between SCIM requests; without that, only requests closer
+together than the tolerance would find the mirror fresh.
 
 `users` is filled by the same tailer as `jobs`, so the job queue's lag
 is the right measure. `HeartbeatTime` is never compared with the local
@@ -547,9 +555,28 @@ disabled user or project, so `active: false` stops new placement tokens
 with no change to the placementd.
 
 A placementd account whose `Source` is `mapfile` cannot be edited
-(`PlacementErrOwnedBySource`): a membership change on it answers
-`409` with `scimType: mutability` and says the mapfile owns it. Adopting
-is an administrator's decision, not SCIM's.
+(`PlacementErrOwnedBySource`): a membership change on it, and any change
+to the state of its User (create, activate, deactivate, `externalId`,
+delete), answers `409` with `scimType: mutability` and says the mapfile
+owns it. The same holds for a mapfile-owned project's description,
+`enabled`, `disableReason` and deletion. Adopting is an administrator's
+decision, not SCIM's.
+
+### Protected accounts
+
+SCIM refuses to create, enable, disable or delete the records of system
+and service accounts, answering `403`:
+
+- `root` and `condor`;
+- the names in the schedd's `QUEUE_SUPER_USERS`;
+- htcondor-api's service subjects: `HTTP_API_DBMIRROR_TOKEN_SUBJECT` and
+  every OAuth2 client's service subject (`htcondor-scim`: the account it
+  runs as);
+- `HTTP_API_SCIM_PROTECTED_USERS` (`HTCONDOR_SCIM_PROTECTED_USERS`):
+  shell patterns over the account name or the name with its domain.
+
+Reads of them are served as for any user. Their state is changed with
+`condor_qusers`.
 
 ## Multi-AP
 
@@ -557,12 +584,18 @@ The component sits where htcondor-api already manages several APs: next
 to the placementd and the AP registry, in one htcondor-api fronting the
 set. One push reaches every AP.
 
-- Writes go to every trusted, present member's schedd, in parallel
-  (bounded as `multiAPOracle` is). A write succeeds when every member
-  applied it. When some did not, the answer is `503` with a SCIM error
-  whose `detail` names the members that failed; the members that applied
-  it keep it. Every write is idempotent (it sets a state), so the client
-  retrying converges.
+- Writes go to every reachable member's schedd, in parallel (bounded as
+  `multiAPOracle` is). A write succeeds only when every member of the
+  set applied it. When some did not, or some member could not be
+  reached (absent from the collector, untrusted, no address), the answer
+  is `503` with a SCIM error whose `detail` names each one and why; the
+  members that applied it keep it. Every write sets a state, so the
+  client repeating it once those members are back converges: a `PUT` or
+  `PATCH` creates the record on a member that lacks it.
+- The set is at most 64 members; a larger one is an error on every
+  request rather than a set silently cut short.
+- Members are read from their schedds; htcondor-api gives them no
+  mirror, so `constraint=` answers `503` in multi-AP mode.
 - Placementd writes go to the placementd htcondor-api is configured with
   (`HTTP_API_PLACEMENTD_NAME`); whether a multi-AP site runs one
   placementd or one per AP is open question 6.
@@ -604,28 +637,45 @@ answered for.
   administrators.
 - **Two ways to hold one**, each re-checked on use:
   - an **API key** minted by an administrator with `scim:read` or
-    `scim:write` (added to `validScopes`);
+    `scim:write` (added to `validScopes`). It must have an expiry, at most
+    `HTTP_API_SCIM_API_KEY_MAX_LIFETIME` (default 90 days) after it is
+    minted;
   - an **OAuth2 access token** from a client whose registration names
     the scope, for a user who is an administrator and approved it.
+- **Not mixed.** A grant holding a SCIM scope holds no other scope but
+  `openid`: an authorization, device or token request asking for
+  `scim:*` with anything else is refused with `invalid_scope`, as for
+  `placement`, and token exchange neither accepts a subject token
+  holding `scim:*` nor issues one.
 - **Admin check on use, on both paths.** At every request on
   `/scim/v2/`, the key's creator or the token's subject must be an
   administrator (the `HTTP_API_WEBUI_ADMIN_GROUP` decision `requireAdmin`
-  makes), not only when the key was minted or the grant approved. Where
-  groups come from the system this is a live lookup, and someone removed
-  from the admin group loses SCIM on their next request. Where groups
-  came from the login token, it is `verifyEntitlement`'s rule: the last
-  verification within the staleness window, then the revocation
-  oracles. Unlike `anyuser:*`, a service key gets no exemption: its
-  creator is re-checked too, so a key handed to htcondor-iri stops when
-  the administrator who minted it stops being one.
+  makes), not only when the key was minted or the grant approved:
+  - where groups come from the system, a live lookup: someone removed
+    from the admin group loses SCIM on their next request, and a key
+    whose creator is confirmed has its verification time moved on;
+  - otherwise, for an OAuth2 token, the groups its grant was approved
+    with must name the admin group; a token with no groups is refused;
+  - otherwise, for an API key, the last live confirmation (its mint, or
+    a request a live lookup confirmed) must be within
+    `HTTP_API_API_KEY_ENTITLEMENT_TTL`; past it the key is refused.
+  The revocation oracles are not consulted: they say whether the holder
+  is still a user, not whether they are an administrator. Unlike
+  `anyuser:*`, a service key gets no exemption: its creator is
+  re-checked too, so a key handed to htcondor-iri stops when the
+  administrator who minted it stops being one.
 - Browser session cookies are not accepted on `/scim/v2/`. The admin
   pages call the `Directory` code directly.
 - htcondor-iri gets a `scim:read` credential; a provisioning system a
   `scim:write` one.
 - `htcondor-scim` standalone: `HTCONDOR_SCIM_CLIENTS_FILE` lists client
   names with the SHA-256 of their secret, `read` or `write`, and
-  optionally `constraint`; reread when it changes; must not be readable
-  by others.
+  optionally `constraint`. It is opened without following a symbolic
+  link, must be a regular file owned by the daemon's account or root
+  with no group or other permissions, and is parsed again when its
+  content changes. Started as root, the daemon switches to
+  `HTCONDOR_SCIM_USER` and refuses to run without one; it refuses to
+  start when its audit configuration is in error.
 - Toward the schedd and the placementd, the component uses the daemon's
   credential (`WithDaemonCredential`), as the record views do today.
   Toward the mirror, see the `constraint` extension above.
@@ -648,8 +698,15 @@ What changes in golang-htcondor's OAuth2 code:
   `member_add`, `member_remove`, `retake`), the target, the
   `DisableReason` where there is one, the credential (API key id or
   OAuth2 client) and its holder, and in multi-AP mode each member's
-  result. Refused writes, including a failed `If-Match`, are audited
-  with the SCIM error.
+  result. Refused writes, including a failed `If-Match`, a protected
+  account, a malformed body and a read-only credential, are audited
+  with the SCIM error (`Op` `refused` when the write never reached the
+  directory).
+- A refused authorization (no or a bad credential, no SCIM scope, not an
+  administrator, an over-long key) is journalled as
+  `app.request.refused` with a `scim_*` reason, at most once a minute per
+  client address for an unidentified caller and once an hour per holder
+  and reason for an identified one.
 - The placementd's own history records each batch with
   `ChangeComment = "scim <credential id>"`.
 - Reads are logged as requests (`app.api.request`), not audited
@@ -740,6 +797,8 @@ SCIM error responses (`urn:ietf:params:scim:api:messages:2.0:Error`),
 | Bulk, `/Me`, `.search` | `501` |
 | Schedd or placementd unreachable; multi-AP partial write; `constraint` with no mirror | `503`, `Retry-After: 30` |
 | Missing or wrong credential; not an admin | `401`; `403` |
+| A protected account (root, condor, `QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`) | `403` |
+| A write in multi-AP mode with a member absent, untrusted or failing | `503`, naming each |
 
 The schedd's `ErrorString` and the placementd's error name go into
 `detail`.
@@ -843,6 +902,8 @@ a precondition on the schedd's user-record commands; acting-user reads
 | `HTTP_API_SCIM_GROUPS` | `auto` | Serve Groups: `auto` (with a placementd at API version 2), `false` |
 | `HTTP_API_SCIM_MIRROR` | `auto` | Read from the htcondordb mirror when it is fresh: `auto`, `false` (always the schedd; `constraint` then answers `503`) |
 | `HTTP_API_SCIM_MIRROR_MAX_STALENESS` | `30` | Seconds of mirror staleness at or under which reads use it |
+| `HTTP_API_SCIM_API_KEY_MAX_LIFETIME` | `2160h` | Longest an API key carrying `scim:*` may live; such a key must expire |
+| `HTTP_API_SCIM_PROTECTED_USERS` | | Shell patterns of accounts SCIM refuses to change, beyond root, condor, `QUEUE_SUPER_USERS` and service subjects |
 | `HTCONDOR_SCIM_CLIENTS_FILE` | | Standalone only: client names, secret hashes, `read`/`write`, `constraint` |
 
 ## Open questions
