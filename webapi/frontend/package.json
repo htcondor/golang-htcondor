@@ -19,7 +19,7 @@
     "@ai-sdk/react": "^4.0.198",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@mui/material": "^7.3.11",
+    "@mui/material": "^9.6.0",
     "@pelicanplatform/components": "^1.10.0",
     "@pelicanplatform/web-client": "^2.2.0",
     "@tanstack/react-query": "^5.108.7",
