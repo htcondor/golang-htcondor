@@ -991,22 +991,40 @@ func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
 	if t.credential != "" {
 		skip = append(skip[:len(skip):len(skip)], t.credential)
 	}
-	outs, missing, lerr := listOutputs(root, t.outputs, skip)
-	switch {
-	case lerr != nil:
+	outs, missing, unreadable, lerr := listOutputs(root, t.outputs, skip)
+	if lerr != nil {
 		u.State = siteagent.BatchStopped
 		u.Ad.JobStatus = siteagent.StatusHeld
 		u.Ad.HoldReason = fmt.Sprintf("The job finished, but its outputs could not be listed: %v", lerr)
 		u.Ad.HoldReasonCode = siteagent.HoldCodeTransferOutputError
-	case len(missing) > 0:
+		return u
+	}
+	if why := outputTrouble(missing, unreadable, "on the cluster"); why != "" {
 		u.State = siteagent.BatchStopped
 		u.Ad.JobStatus = siteagent.StatusHeld
-		u.Ad.HoldReason = "The job finished, but these output files are missing on the cluster: " + strings.Join(missing, ", ")
+		u.Ad.HoldReason = why
 		u.Ad.HoldReasonCode = siteagent.HoldCodeTransferOutputError
-	default:
-		u.Outputs = outs
+		return u
 	}
+	u.Outputs = outs
 	return u
+}
+
+// outputTrouble is the hold reason of a finished job whose declared
+// outputs are missing, or whose outputs could not be read, where; ""
+// when there are none.
+func outputTrouble(missing, unreadable []string, where string) string {
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "these output files are missing "+where+": "+strings.Join(missing, ", "))
+	}
+	if len(unreadable) > 0 {
+		parts = append(parts, "these outputs could not be read "+where+": "+strings.Join(unreadable, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "The job finished, but " + strings.Join(parts, "; and ") + "."
 }
 
 // removeCredential removes an ended job's credential, which never comes

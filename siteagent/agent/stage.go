@@ -255,18 +255,18 @@ func (s *stager) stageOut(ctx context.Context) error {
 	if s.man.Credential != "" {
 		skip = append(skip, s.man.Credential)
 	}
-	outs, missing, err := listOutputs(root, s.man.Outputs, skip)
+	outs, missing, unreadable, err := listOutputs(root, s.man.Outputs, skip)
 	if err != nil {
 		return fmt.Errorf("listing the job's outputs: %w", err)
 	}
 	if outs == nil {
 		outs = []siteagent.OutputFile{}
 	}
-	list := siteagent.PodOutputs{Generation: s.man.Generation, Outputs: outs, Missing: missing}
+	list := siteagent.PodOutputs{Generation: s.man.Generation, Outputs: outs, Missing: missing, Unreadable: unreadable}
 	if err := s.retry(ctx, "listing the outputs", func() error { return s.tc.PostOutputs(ctx, s.man.Key, list) }); err != nil {
 		return err
 	}
-	s.log.Info("outputs listed", "outputs", len(outs), "missing", len(missing))
+	s.log.Info("outputs listed", "outputs", len(outs), "missing", len(missing), "unreadable", len(unreadable))
 	return s.serveOutputs(ctx, root, outs)
 }
 

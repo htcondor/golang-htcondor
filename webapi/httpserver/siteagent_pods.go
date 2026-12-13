@@ -168,7 +168,7 @@ func (s *siteAgentStore) addTransferToken(ctx context.Context, id int64, gen int
 	defer func() { _ = tx.Rollback() }()
 	// A new generation's pod lists its outputs anew.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO site_job_pods (site_job_id, generation) VALUES (?, ?)
-		ON CONFLICT (site_job_id) DO UPDATE SET generation = excluded.generation, outputs = NULL, missing = NULL, listed_at = NULL
+		ON CONFLICT (site_job_id) DO UPDATE SET generation = excluded.generation, listing = NULL, listed_at = NULL
 		WHERE site_job_pods.generation <> excluded.generation`, id, gen); err != nil {
 		return err
 	}
@@ -204,12 +204,12 @@ func (s *siteAgentStore) podOf(ctx context.Context, id int64) (*sitePodRow, erro
 		return nil, err
 	}
 	var (
-		p                sitePodRow
-		outputs, missing sql.NullString
-		listed           sql.NullTime
+		p       sitePodRow
+		listing sql.NullString
+		listed  sql.NullTime
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT generation, outputs, missing, listed_at FROM site_job_pods WHERE site_job_id = ?`, id).
-		Scan(&p.Generation, &outputs, &missing, &listed)
+	err := s.db.QueryRowContext(ctx, `SELECT generation, listing, listed_at FROM site_job_pods WHERE site_job_id = ?`, id).
+		Scan(&p.Generation, &listing, &listed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -217,15 +217,11 @@ func (s *siteAgentStore) podOf(ctx context.Context, id int64) (*sitePodRow, erro
 		return nil, err
 	}
 	if listed.Valid {
-		l := &siteagent.PodOutputs{Generation: p.Generation}
-		if err := json.Unmarshal([]byte(outputs.String), &l.Outputs); err != nil {
+		l := &siteagent.PodOutputs{}
+		if err := json.Unmarshal([]byte(listing.String), l); err != nil {
 			return nil, fmt.Errorf("reading a pod's output list: %w", err)
 		}
-		if missing.String != "" {
-			if err := json.Unmarshal([]byte(missing.String), &l.Missing); err != nil {
-				return nil, fmt.Errorf("reading a pod's output list: %w", err)
-			}
-		}
+		l.Generation = p.Generation
 		p.Listing = l
 	}
 	return &p, nil
@@ -237,18 +233,12 @@ func (s *siteAgentStore) savePodOutputs(ctx context.Context, id int64, l siteage
 	if err := s.ok(); err != nil {
 		return false, err
 	}
-	outs, err := json.Marshal(l.Outputs)
+	raw, err := json.Marshal(l)
 	if err != nil {
 		return false, err
 	}
-	var missing []byte
-	if len(l.Missing) > 0 {
-		if missing, err = json.Marshal(l.Missing); err != nil {
-			return false, err
-		}
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE site_job_pods SET outputs = ?, missing = ?, listed_at = ?
-		WHERE site_job_id = ? AND generation = ? AND listed_at IS NULL`, string(outs), string(missing), dbTime(now), id, l.Generation)
+	res, err := s.db.ExecContext(ctx, `UPDATE site_job_pods SET listing = ?, listed_at = ?
+		WHERE site_job_id = ? AND generation = ? AND listed_at IS NULL`, string(raw), dbTime(now), id, l.Generation)
 	if err != nil {
 		return false, err
 	}
@@ -392,7 +382,7 @@ func (h *Handler) handleSitePodOutputs(w http.ResponseWriter, r *http.Request, j
 	}
 	if saved {
 		h.logger.Info(logging.DestinationHTTP, "A pod listed its job's outputs", "cluster", j.Cluster, "job", j.Key,
-			"outputs", len(l.Outputs), "missing", len(l.Missing))
+			"outputs", len(l.Outputs), "missing", len(l.Missing), "unreadable", len(l.Unreadable))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -450,11 +440,17 @@ func podEnd(u siteagent.AgentJobUpdate, p *sitePodRow) (siteagent.AgentJobUpdate
 		return u, false
 	}
 	u.OutputsFromPod = false
-	if len(p.Listing.Missing) > 0 {
+	if len(p.Listing.Missing) > 0 || len(p.Listing.Unreadable) > 0 {
+		var parts []string
+		if len(p.Listing.Missing) > 0 {
+			parts = append(parts, "these output files are missing in its pod: "+strings.Join(p.Listing.Missing, ", "))
+		}
+		if len(p.Listing.Unreadable) > 0 {
+			parts = append(parts, "these outputs could not be read in its pod: "+strings.Join(p.Listing.Unreadable, ", "))
+		}
 		u.State = siteagent.BatchStopped
 		u.Ad.JobStatus = siteagent.StatusHeld
-		u.Ad.HoldReason = "The job finished, but these output files are missing in its pod: " +
-			strings.Join(p.Listing.Missing, ", ")
+		u.Ad.HoldReason = clean("The job finished, but "+strings.Join(parts, "; and ")+".", 4096)
 		u.Ad.HoldReasonCode = siteagent.HoldCodeTransferOutputError
 		u.Outputs = nil
 		return u, true

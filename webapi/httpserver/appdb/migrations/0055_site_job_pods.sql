@@ -3,13 +3,12 @@
 
 -- A remote job whose pod moves its own files: the cluster's agent asked
 -- for a transfer token for it. Output requests for it go to the pod, and
--- its end waits for the pod's list of outputs (outputs, missing: JSON),
--- which is for generation.
+-- its end waits for the pod's list of outputs (listing: JSON), which is
+-- for generation.
 CREATE TABLE site_job_pods (
     site_job_id INTEGER PRIMARY KEY REFERENCES site_jobs (id) ON DELETE CASCADE,
     generation INTEGER NOT NULL,
-    outputs TEXT,
-    missing TEXT,
+    listing TEXT,
     listed_at TIMESTAMP
 );
 

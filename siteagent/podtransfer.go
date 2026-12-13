@@ -60,20 +60,25 @@ const (
 )
 
 // PodOutputs is a finished job's output list, as its pod's stage-out
-// container makes it: Outputs to bring back, in order, and Missing, the
-// declared outputs the job did not leave.
+// container makes it: Outputs to bring back, in order; Missing, the
+// declared outputs the job did not leave; and Unreadable, outputs that
+// are there but could not be read, each with why.
 type PodOutputs struct {
 	Generation int          `json:"generation"`
 	Outputs    []OutputFile `json:"outputs"`
 	Missing    []string     `json:"missing,omitempty"`
+	Unreadable []string     `json:"unreadable,omitempty"`
 }
+
+// maxUnreadableEntry bounds one Unreadable entry: a name and why.
+const maxUnreadableEntry = 1280
 
 // Validate checks a list from a pod, which the server does not trust.
 func (p *PodOutputs) Validate() error {
 	if p.Generation < 1 {
 		return errors.New("the output list names no generation")
 	}
-	if len(p.Outputs) > MaxOutputFiles || len(p.Missing) > MaxOutputFiles {
+	if len(p.Outputs) > MaxOutputFiles || len(p.Missing) > MaxOutputFiles || len(p.Unreadable) > MaxOutputFiles {
 		return fmt.Errorf("at most %d outputs", MaxOutputFiles)
 	}
 	seen := map[string]bool{}
@@ -95,6 +100,11 @@ func (p *PodOutputs) Validate() error {
 	for _, m := range p.Missing {
 		if err := ValidJobPath(m); err != nil {
 			return fmt.Errorf("missing output: %w", err)
+		}
+	}
+	for _, u := range p.Unreadable {
+		if u == "" || len(u) > maxUnreadableEntry || strings.ContainsFunc(u, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return fmt.Errorf("an unreadable output is not up to %d printable bytes", maxUnreadableEntry)
 		}
 	}
 	return nil
