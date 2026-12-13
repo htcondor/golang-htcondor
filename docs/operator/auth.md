@@ -34,7 +34,8 @@ Three authentication channels, in precedence order:
    SSH and `/warm` run code in the job and need WRITE whatever the
    method. A token granted none of these is refused there, and on
    `/api/v1/version`, the SSH certificate routes, `/api/v1/clusters`
-   and `/api/v1/annexes` too.
+   and `/api/v1/annexes` too; `/api/v1/whoami` answers it from its
+   grant.
 3. **Schedd JWT / pool token** — for `condor_*`-tool–style clients
    that already hold a valid HTCondor token.
 

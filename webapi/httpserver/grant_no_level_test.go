@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,5 +174,74 @@ func TestGrantWithNoLevelRefusedByTheScopeGate(t *testing.T) {
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "scope") {
 			t.Errorf("%s %s = %d %s; want the scope gate's 403", c.method, c.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// whoami answers a grant holding no HTCondor level from the grant: the
+// user, with nothing minted, no collector or schedd asked and no
+// credential cached. The same server answering a grant with a level does
+// all of that, which is what shows the counters work.
+func TestWhoAmIAnswersGrantWithNoLevelFromTheGrant(t *testing.T) {
+	cfg := newTestConfig(t)
+	cfg.EnableMCP = true
+	cfg.OAuth2Issuer = "https://api.example.org"
+	cfg.TrustDomain = testTrustDomain
+	cfg.SigningKeyPath = writeTestSigningKey(t)
+	cfg.UIDDomain = "example.org"
+	cfg.ScheddName = ""
+	cfg.ScheddAddr = thisAPSchedd
+	s, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.oauth2Provider.Close() })
+	q := &countingQuery{coll: sharedCollector(t)}
+	s.scheddNameQuery = q.query
+	s.setupRoutes()
+
+	whoamiAs := func(bearer string) WhoAmIResponse {
+		t.Helper()
+		rec := serveBearer(t, s, bearer, http.MethodGet, "/api/v1/whoami", "")
+		var out WhoAmIResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("whoami = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+
+	readTok := mintRESTAccessToken(t, s.Handler, "alice", []string{"openid", "mcp:read"})
+	if got := whoamiAs(readTok); !got.Authenticated || got.Schedd != thisAPHost {
+		t.Fatalf("control, an mcp:read grant: %+v", got)
+	}
+	if entry, ok := s.tokenCache.Get(readTok); !ok || entry.CondorCredential == "" || q.calls == 0 {
+		t.Fatalf("control: cached %v, collector calls %d", ok, q.calls)
+	}
+	calls := q.calls
+
+	for _, scopes := range [][]string{{"openid"}, {"openid", "offline_access", "profile", "email"}} {
+		tok := mintRESTAccessToken(t, s.Handler, "alice", scopes)
+		got := whoamiAs(tok)
+		if !got.Authenticated || got.User != "alice" || got.Schedd != "" || got.Assignment != nil {
+			t.Errorf("grant of %q: %+v", scopes, got)
+		}
+		if entry, ok := s.tokenCache.Get(tok); ok && entry.CondorCredential != "" {
+			t.Errorf("grant of %q: whoami minted a credential", scopes)
+		}
+	}
+	if q.calls != calls {
+		t.Errorf("whoami for grants with no level asked the collector %d times", q.calls-calls)
+	}
+
+	// Nothing to mint with, and the answer is the same.
+	s.signingKeyPath = ""
+	tok := mintRESTAccessToken(t, s.Handler, "alice", []string{"openid"})
+	if got := whoamiAs(tok); !got.Authenticated || got.User != "alice" {
+		t.Errorf("openid grant with no signing key: %+v", got)
+	}
+	// A grant with a level is not answered from the grant when its
+	// credential cannot be minted: whoami reports what REST would do.
+	readTok = mintRESTAccessToken(t, s.Handler, "alice", []string{"openid", "mcp:read"})
+	if got := whoamiAs(readTok); got.Authenticated {
+		t.Errorf("mcp:read grant with no signing key: %+v", got)
 	}
 }
