@@ -579,6 +579,9 @@ type Config struct {
 	Placementd htcondor.PlacementdClient
 	// PlacementDisabled turns placement off; see HandlerConfig.
 	PlacementDisabled bool
+	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
+	AccountDirectory       string
+	PlacementTokenLifetime time.Duration
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -810,6 +813,8 @@ func NewServer(cfg Config) (*Server, error) {
 		Credd:                       cfg.Credd,
 		Placementd:                  cfg.Placementd,
 		PlacementDisabled:           cfg.PlacementDisabled,
+		AccountDirectory:            cfg.AccountDirectory,
+		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,
@@ -1399,7 +1404,7 @@ func (s *Handler) extractOrGenerateToken(r *http.Request) (token, mintedFor stri
 			// No signing key configured, cannot generate token from session
 			return "", "", fmt.Errorf("session cookie found but token generation not configured")
 		}
-		if sessionData.IsPlacementd() {
+		if sessionData.IsDirectoryMapped() {
 			sid, _ := getSessionCookie(r)
 			return s.mintPlacementSessionToken(r.Context(), sid, sessionData)
 		}

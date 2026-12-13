@@ -198,9 +198,10 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
 	} else if ok {
 		resp.Authenticated = true
-		if session.PlacementIdentity != "" && s.placementOnboardingEnabled(r.Context()) {
+		if session.PlacementIdentity != "" &&
+			(s.placementOnboardingEnabled(r.Context()) || (session.IsUserrec() && s.userrecTokensEnabled())) {
 			resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
-			if session.IsPlacementd() {
+			if session.IsDirectoryMapped() {
 				resp.Placement.Account = session.Placement.Account
 				resp.Placement.Levels = session.Placement.Levels()
 				resp.Placement.Projects = session.Placement.Projects

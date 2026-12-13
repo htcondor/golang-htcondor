@@ -131,6 +131,16 @@ type Handler struct {
 	// placementDisabled is HTTP_API_PLACEMENT_DISABLE: placementd
 	// stays nil whatever is running.
 	placementDisabled bool
+	// accountDirectory is HTTP_API_ACCOUNT_DIRECTORY: where directory
+	// writes go (SCIM, the user and project pages, access approvals)
+	// and where project membership is read from.
+	accountDirectory string
+	// identityStepsCfg is HTTP_API_IDENTITY_MAP as stages
+	// (identitySteps); nil when it is unset.
+	identityStepsCfg []identityStep
+	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
+	// long a placement token minted here (for a userrec account) lives.
+	placementTokenLifetime time.Duration
 	// placementdLocator found placementd and is its resolver; nil when
 	// the client was supplied rather than discovered.
 	placementdLocator *placementdLocator
@@ -1732,6 +1742,12 @@ type HandlerConfig struct {
 	// Placementd is ignored, so the server behaves as one with no
 	// placementd, and the placement endpoints say why.
 	PlacementDisabled bool
+	// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY: AccountDirectoryPlacementd
+	// (the default, for "") or AccountDirectoryRecords.
+	AccountDirectory string
+	// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME; zero
+	// means DefaultPlacementTokenLifetime.
+	PlacementTokenLifetime time.Duration
 	// PlacementIdentityClaims are the userinfo claims, in order, that a
 	// session's placement identity is taken from
 	// (HTTP_API_PLACEMENT_IDENTITY_CLAIMS). Empty means "sub".
@@ -1949,6 +1965,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		credd:                     cfg.Credd,
 		placementd:                cfg.Placementd,
 		placementDisabled:         cfg.PlacementDisabled,
+		placementTokenLifetime:    cfg.PlacementTokenLifetime,
 		dbMirrorTokenSubject:      cfg.DBMirrorTokenSubject,
 		trustDomain:               cfg.TrustDomain,
 		uidDomain:                 cfg.UIDDomain,
@@ -2515,6 +2532,11 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	localStrategies, placementdFirst, placementdMapped := splitPlacementdStrategy(cfg.IdentityMapStrategies)
 	h.placementOnboard.mapIdentity = placementdMapped
 	h.placementOnboard.mapIdentityFirst = placementdFirst
+	h.identityStepsCfg = identitySteps(cfg.IdentityMapStrategies)
+	h.accountDirectory, _ = ParseAccountDirectory(cfg.AccountDirectory)
+	if h.placementTokenLifetime <= 0 {
+		h.placementTokenLifetime = DefaultPlacementTokenLifetime
+	}
 	if li := newLocalIdentity(localStrategies, cfg.IdentityGroupSources,
 		cfg.IdentityMapPasswdFile, cfg.IdentityMapTTL, cfg.IdentityMapStripDomain, logger); li != nil {
 		h.localIdentity = li

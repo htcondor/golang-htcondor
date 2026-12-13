@@ -129,7 +129,7 @@ every other caller.
 
 | Knob | Purpose |
 | --- | --- |
-| [`HTTP_API_PLACEMENT_DISABLE`](config.md#http_api_placement_disable) | `true` turns every placement feature off; see [Turning placement off](#turning-placement-off). Default `false`. A value that is not a boolean refuses to start. Read at startup. |
+| [`HTTP_API_PLACEMENT_DISABLE`](config.md#http_api_placement_disable) | `true` turns every placement feature off; see [Turning placement off](#turning-placement-off). Requires `HTTP_API_ACCOUNT_DIRECTORY = records`. Default `false`. A value that is not a boolean refuses to start. Read at startup. |
 | [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims) | Userinfo claims, in order, the placement identity is taken from. Default `sub`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`](config.md#http_api_placement_display_name_claims) | Claims, in order, the person is greeted by. Default `name`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DEVICE_CLIENTS`](config.md#http_api_placement_device_clients) | Comma-separated `client_id`s the device flow accepts. Default `placement_client,curl,` -- the trailing comma is deliberate: that empty entry admits a client sending no `client_id`, which is what `curl` does. Set empty to accept none. Read at startup. |
@@ -252,7 +252,11 @@ behaves as if no placementd existed, whether or not one is running:
   earlier reaches nothing.
 
 `HTTP_API_IDENTITY_MAP` naming `placementd` with the knob `true`
-refuses to start.
+refuses to start, and so does
+[`HTTP_API_ACCOUNT_DIRECTORY`](config.md#http_api_account_directory) at
+`placementd`, set or by default: set it to `records` (see
+[Accounts on the schedd's records](accounts.md)). Placement tokens stay
+off for accounts the records map, too.
 
 ## API endpoints
 

@@ -371,7 +371,7 @@ func (h *Handler) superuserScopeFor(session *SessionData) superuserScope {
 	// An account assigned by the placementd acts only as itself: superuser
 	// mode impersonates through identities this server looks up locally,
 	// and such an account has none.
-	if session == nil || session.IsPlacementd() {
+	if session == nil || session.IsDirectoryMapped() {
 		return superuserScope{}
 	}
 	return superuserScope{

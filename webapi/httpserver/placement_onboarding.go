@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -165,12 +166,22 @@ const placementOffReason = "Placement is turned off on this server (HTTP_API_PLA
 // through a placementd that HTTP_API_PLACEMENT_DISABLE has turned off:
 // every login would depend on a service the server will never use.
 func checkPlacementConfig(cfg HandlerConfig) error {
+	directory, err := ParseAccountDirectory(cfg.AccountDirectory)
+	if err != nil {
+		return fmt.Errorf("HTTP_API_ACCOUNT_DIRECTORY: %w", err)
+	}
 	if !cfg.PlacementDisabled {
 		return nil
 	}
 	if _, _, mapped := splitPlacementdStrategy(cfg.IdentityMapStrategies); mapped {
 		return errors.New("HTTP_API_IDENTITY_MAP names placementd but HTTP_API_PLACEMENT_DISABLE is true: " +
 			"remove placementd from HTTP_API_IDENTITY_MAP or set HTTP_API_PLACEMENT_DISABLE to false")
+	}
+	if directory == AccountDirectoryPlacementd {
+		// Accounts, projects and access approvals would have nowhere to
+		// go: the placementd is off and the records are not chosen.
+		return errors.New("HTTP_API_PLACEMENT_DISABLE is true but HTTP_API_ACCOUNT_DIRECTORY is placementd " +
+			"(the default): set HTTP_API_ACCOUNT_DIRECTORY = records, or set HTTP_API_PLACEMENT_DISABLE to false")
 	}
 	return nil
 }

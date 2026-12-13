@@ -1702,6 +1702,18 @@ func placementDisabled(cfg *config.Config) bool {
 	return v
 }
 
+// accountDirectory reads HTTP_API_ACCOUNT_DIRECTORY, placementd when unset;
+// any other value than placementd or records is fatal.
+func accountDirectory(cfg *config.Config) string {
+	key := knobs.AccountDirectory.Name()
+	raw, _ := cfg.Get(key)
+	v, err := httpserver.ParseAccountDirectory(raw)
+	if err != nil {
+		log.Fatalf("invalid %s=%q: %v", key, raw, err)
+	}
+	return v
+}
+
 // annexEnabled reads HTTP_API_ANNEX; a value that is not a boolean is
 // fatal, as HTTP_API_SITE_AGENT's is.
 func annexEnabled(cfg *config.Config) bool {
@@ -3006,6 +3018,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementRequestRetention:  configDurationSetting(cfg, knobs.PlacementRequestRetention.Name(), logger),
 		PlacementdName:             placementdName,
 		PlacementDisabled:          placementOff,
+		AccountDirectory:           accountDirectory(cfg),
+		PlacementTokenLifetime:     configDurationSetting(cfg, knobs.PlacementTokenLifetime.Name(), logger),
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
 		IdentityMapStrategies:      mcpCfg.identityMapStrategies,

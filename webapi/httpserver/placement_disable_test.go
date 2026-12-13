@@ -47,6 +47,7 @@ func placementEnableServer(t *testing.T, disabled bool) *onboardingServer {
 		SessionTTL:        time.Hour,
 		Placementd:        fake,
 		PlacementDisabled: disabled,
+		AccountDirectory:  AccountDirectoryRecords,
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -203,6 +204,7 @@ func TestPlacementOffSkipsDiscovery(t *testing.T) {
 				HTCondorConfig:    cfg,
 				SessionTTL:        time.Hour,
 				PlacementDisabled: tc.disabled,
+				AccountDirectory:  AccountDirectoryRecords,
 			})
 			if err != nil {
 				t.Fatalf("NewServer: %v", err)
@@ -237,6 +239,7 @@ func TestPlacementOffRefusesPlacementdIdentityMap(t *testing.T) {
 	if err := checkPlacementConfig(HandlerConfig{
 		IdentityMapStrategies: []idmap.Strategy{idmap.StrategyGecos},
 		PlacementDisabled:     true,
+		AccountDirectory:      AccountDirectoryRecords,
 	}); err != nil {
 		t.Errorf("gecos with placement off: %v", err)
 	}
@@ -244,5 +247,42 @@ func TestPlacementOffRefusesPlacementdIdentityMap(t *testing.T) {
 		IdentityMapStrategies: []idmap.Strategy{idmap.StrategyPlacementd},
 	}); err != nil {
 		t.Errorf("placementd with placement on: %v", err)
+	}
+}
+
+// Placement off leaves accounts, projects and approvals nowhere to go unless
+// the records are the account directory: the server refuses to start with
+// the directory at placementd, whether set or by default, and names both
+// settings.
+func TestPlacementOffRefusesThePlacementdDirectory(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{"", "placementd", "PlacementD"} {
+		_, err := NewServer(Config{
+			Logger:            newTestLogger(t),
+			ScheddName:        "ap.example",
+			ScheddAddr:        "127.0.0.1:1",
+			OAuth2DBPath:      t.TempDir() + "/oauth2.db",
+			SessionTTL:        time.Hour,
+			PlacementDisabled: true,
+			AccountDirectory:  dir,
+		})
+		if err == nil || !strings.Contains(err.Error(), "HTTP_API_ACCOUNT_DIRECTORY") ||
+			!strings.Contains(err.Error(), "HTTP_API_PLACEMENT_DISABLE") || !strings.Contains(err.Error(), "records") {
+			t.Errorf("directory %q with placement off: NewServer error = %v", dir, err)
+		}
+	}
+	for _, cfg := range []HandlerConfig{
+		{PlacementDisabled: true, AccountDirectory: "records"},
+		{AccountDirectory: "placementd"},
+		{AccountDirectory: "records"},
+		{},
+	} {
+		if err := checkPlacementConfig(cfg); err != nil {
+			t.Errorf("%+v: %v", cfg, err)
+		}
+	}
+	if err := checkPlacementConfig(HandlerConfig{AccountDirectory: "ldap"}); err == nil ||
+		!strings.Contains(err.Error(), "HTTP_API_ACCOUNT_DIRECTORY") {
+		t.Errorf("an unknown directory: %v", err)
 	}
 }

@@ -32,6 +32,21 @@ code uses rather than a second copy of them. Alphabetical by parameter.
 
 <!-- BEGIN GENERATED SETTINGS: edit webapi/knobs/knobs.yaml, then run `make knobs` -->
 
+### `HTTP_API_ACCOUNT_DIRECTORY`
+
+**String.** Default `placementd`. Changing it needs a restart.
+
+Where accounts, projects and access approvals are written: placementd
+(condor_placementd's directory) or records (the schedd's owner and
+project records). It decides where SCIM, the user and project pages
+and access approvals write, and where SCIM Groups and project
+membership are read from. With records, the placementd's directory is
+not written. Set it to records when `HTTP_API_PLACEMENT_DISABLE` is
+true: the server refuses to start with placement off and this at
+placementd. Any other value refuses to start.
+
+See [Accounts on the schedd's records](accounts.md).
+
 ### `HTTP_API_ADVERTISE`
 
 **Boolean.** Default `true`. Changing it needs a restart.
@@ -763,11 +778,14 @@ when it is not a non-negative whole number.
 Ordered strategies for turning a token subject into a local account,
 separated by commas; the first to answer wins. gecos matches the
 subject against accounts' GECOS names, username treats it as a login
-name, and placementd asks condor_placementd. Unset does no mapping. An
-unparseable list refuses to start rather than falling back to an
-unmapped identity, which would own no jobs.
+name, placementd asks condor_placementd, and userrec finds the schedd
+owner record whose _htc_SignInIdentities lists the sign-in identity.
+Unset does no mapping. An unparseable list refuses to start rather
+than falling back to an unmapped identity, which would own no jobs.
 
-See [Local identity mapping](auth.md#local-identity-mapping).
+See [Local identity mapping](auth.md#local-identity-mapping) and
+[Mapping sign-ins through the
+records](accounts.md#mapping-sign-ins-userrec).
 
 ### `HTTP_API_IDENTITY_MAP_PASSWD_FILE`
 
@@ -1687,8 +1705,9 @@ Turn every placement feature off, whether or not a placementd is
 running: no placementd is looked for, the placement endpoints answer
 as they do with none, an unmapped sign-in is refused, the device flow
 grants no placement scope, and the admin Placement page is not
-offered. `HTTP_API_IDENTITY_MAP` naming placementd refuses to start
-with this true. A value that is not a boolean refuses to start.
+offered. `HTTP_API_IDENTITY_MAP` naming placementd, or
+`HTTP_API_ACCOUNT_DIRECTORY` at placementd (its default), refuses to
+start with this true. A value that is not a boolean refuses to start.
 
 See [Placement](placement.md#turning-placement-off).
 
@@ -1740,6 +1759,19 @@ The SCHEDD_HOST shown to a user alongside their token, for
 so it is separate from how this server reaches the schedd.
 
 See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_TOKEN_LIFETIME`
+
+**Duration.** Default `24h`. Changing it needs a restart.
+
+How long a placement token this server mints itself lives: one for an
+account the schedd's owner records map (`HTTP_API_IDENTITY_MAP` =
+userrec). The default is placementd's own token lifetime. A token
+never outlives the account's access. Tokens the placementd issues keep
+the placementd's lifetime.
+
+See [Placement tokens for records
+accounts](accounts.md#placement-tokens).
 
 ### `HTTP_API_POOL_QUERY_EXTRA_ATTRS`
 

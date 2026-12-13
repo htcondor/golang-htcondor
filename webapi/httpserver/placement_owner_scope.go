@@ -23,7 +23,7 @@ import (
 func (h *Handler) withPlacementOwnerScope(ctx context.Context, r *http.Request, actor string) context.Context {
 	if r != nil {
 		if sd, ok := h.getSessionFromRequest(r); ok {
-			if sd.IsPlacementd() {
+			if sd.IsDirectoryMapped() {
 				return ownerscope.WithUserScope(ctx)
 			}
 			return ctx

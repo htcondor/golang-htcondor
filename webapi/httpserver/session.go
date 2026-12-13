@@ -46,11 +46,13 @@ type SessionData struct {
 	Scope string
 	// IdentitySource is identitySourcePlacementd when the session's
 	// HTCondor identity is the account condor_placementd assigned to
-	// PlacementIdentity (HTTP_API_IDENTITY_MAP = placementd). Username is
-	// then that account, verbatim, and Placement describes it.
+	// PlacementIdentity (HTTP_API_IDENTITY_MAP = placementd), and
+	// identitySourceUserrec when it is the schedd owner record listing
+	// PlacementIdentity (userrec). Username is then that account,
+	// verbatim, and Placement describes it.
 	IdentitySource string
-	// Placement is the placementd account behind the session, for
-	// IdentitySource == identitySourcePlacementd; nil otherwise.
+	// Placement is the account behind the session for either source;
+	// nil otherwise.
 	Placement *PlacementAccountInfo
 	// IDPSubject is the provider's subject for the sign-in, kept on a
 	// placement-only session so the sign-in's identity mapping can be
@@ -59,13 +61,40 @@ type SessionData struct {
 	IDPSubject string
 }
 
-// identitySourcePlacementd marks a session mapped through condor_placementd.
-const identitySourcePlacementd = "placementd"
+const (
+	// identitySourcePlacementd marks a session mapped through
+	// condor_placementd.
+	identitySourcePlacementd = "placementd"
+	// identitySourceUserrec marks a session mapped through the schedd's
+	// owner records (HTTP_API_IDENTITY_MAP = userrec).
+	identitySourceUserrec = "userrec"
+)
 
-// IsPlacementd reports whether the session's HTCondor identity came from
+// isDirectorySource reports whether src is an account directory: an
+// identity source whose account comes with bounds this server mints within.
+func isDirectorySource(src string) bool {
+	return src == identitySourcePlacementd || src == identitySourceUserrec
+}
+
+// IsDirectoryMapped reports whether the session's HTCondor identity is an
+// account an account directory assigned -- condor_placementd or the
+// schedd's owner records -- rather than a local account this server looked
+// up. Such an account is held to what the directory grants it, and has no
+// local account behind it for features that act as one.
+func (sd *SessionData) IsDirectoryMapped() bool {
+	return sd != nil && isDirectorySource(sd.IdentitySource) && sd.Placement != nil
+}
+
+// IsPlacementd reports whether the session's account came from
 // condor_placementd.
 func (sd *SessionData) IsPlacementd() bool {
-	return sd != nil && sd.IdentitySource == identitySourcePlacementd && sd.Placement != nil
+	return sd.IsDirectoryMapped() && sd.IdentitySource == identitySourcePlacementd
+}
+
+// IsUserrec reports whether the session's account came from the schedd's
+// owner records.
+func (sd *SessionData) IsUserrec() bool {
+	return sd.IsDirectoryMapped() && sd.IdentitySource == identitySourceUserrec
 }
 
 const (
@@ -290,9 +319,9 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 	if data.Scope != sessionScopeFull && data.Scope != sessionScopePlacement {
 		return "", nil, nil, fmt.Errorf("unknown session scope %q", data.Scope)
 	}
-	if data.IdentitySource == identitySourcePlacementd &&
+	if isDirectorySource(data.IdentitySource) &&
 		(data.Placement == nil || data.Placement.Account == "" || data.Username != data.Placement.Account) {
-		return "", nil, nil, fmt.Errorf("a placementd session's username must be its placementd account")
+		return "", nil, nil, fmt.Errorf("a %s session's username must be its account", data.IdentitySource)
 	}
 	sessionID, err := generateSessionID()
 	if err != nil {
@@ -320,7 +349,7 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 		session.ExpiresAt = data.ExpiresAt
 	}
 	// A placementd account is honored no longer than its mapping.
-	if session.IsPlacementd() && !session.Placement.MappingExpiresAt.IsZero() &&
+	if session.IsDirectoryMapped() && !session.Placement.MappingExpiresAt.IsZero() &&
 		session.Placement.MappingExpiresAt.Before(session.ExpiresAt) {
 		session.ExpiresAt = session.Placement.MappingExpiresAt
 	}
@@ -393,7 +422,7 @@ func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 	if groupsJSON.Valid && groupsJSON.String != "" {
 		_ = json.Unmarshal([]byte(groupsJSON.String), &session.Groups)
 	}
-	if session.IdentitySource == identitySourcePlacementd {
+	if isDirectorySource(session.IdentitySource) {
 		info, err := decodePlacementAccount(placementJSON)
 		if err != nil || info == nil || info.Account != session.Username {
 			// A placementd session whose account cannot be read back is
@@ -421,8 +450,8 @@ func (s *SessionStore) UpdatePlacement(sessionID string, info *PlacementAccountI
 	defer s.cache.invalidate(sessionKey(sessionID))
 	_, err = s.db.ExecContext(context.Background(),
 		`UPDATE http_sessions SET placement_json = ?, expires_at = ?
-		 WHERE session_id = ? AND identity_source = ?`,
-		placementJSON, expiresAt, sessionKey(sessionID), identitySourcePlacementd)
+		 WHERE session_id = ? AND identity_source IN (?, ?)`,
+		placementJSON, expiresAt, sessionKey(sessionID), identitySourcePlacementd, identitySourceUserrec)
 	return err
 }
 
@@ -439,7 +468,7 @@ func (s *SessionStore) SetMaxLifetime(d time.Duration) {
 // account mapping, which UpdatePlacement keeps; both keep the expiry they
 // were created with.
 func (s *SessionStore) slides(sd *SessionData) bool {
-	return sd != nil && sd.Scope == sessionScopeFull && sd.IdentitySource != identitySourcePlacementd
+	return sd != nil && sd.Scope == sessionScopeFull && !isDirectorySource(sd.IdentitySource)
 }
 
 // cookieExpiry is when the browser should drop sd's cookie: the lifetime

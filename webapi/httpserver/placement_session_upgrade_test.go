@@ -151,7 +151,7 @@ func TestPlacementOnlySessionUpgradesAfterOnboarding(t *testing.T) {
 
 	fresh := requireRotatedCookie(t, rec, old)
 	newSD, ok := s.getSessionFromRequest(cookieRequest(fresh))
-	if !ok || !newSD.IsPlacementd() || newSD.Username != newbieAcct || newSD.PlacementIdentity != newbieIdentity {
+	if !ok || !newSD.IsDirectoryMapped() || newSD.Username != newbieAcct || newSD.PlacementIdentity != newbieIdentity {
 		t.Fatalf("new session = %v %+v", ok, newSD)
 	}
 	if newSD.ExpiresAt.After(oldSD.ExpiresAt) {

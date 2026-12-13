@@ -64,7 +64,9 @@ func (h *Handler) newSCIMHandler() http.Handler {
 	asDaemon := htcondor.WithDaemonCredential
 	var placement scim.Placement
 	var groupsServed func(context.Context) bool
-	if !strings.EqualFold(cfg.Groups, "false") {
+	// With the records as the account directory, SCIM writes go to the
+	// records only; the placementd's directory is not written.
+	if !strings.EqualFold(cfg.Groups, "false") && h.accountDirectory != AccountDirectoryRecords {
 		placement = scimPlacement{h: h}
 		groupsServed = func(ctx context.Context) bool {
 			return h.placementd != nil && h.placementAPIVersion(ctx) >= htcondor.PlacementdAPIVersionDirectory

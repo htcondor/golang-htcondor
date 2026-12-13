@@ -8,6 +8,20 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 )
 
+// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY.
+//
+// Where accounts, projects and access approvals are written:
+// placementd (condor_placementd's directory) or records (the schedd's
+// owner and project records). It decides where SCIM, the user and
+// project pages and access approvals write, and where SCIM Groups and
+// project membership are read from. With records, the placementd's
+// directory is not written. Set it to records when
+// HTTP_API_PLACEMENT_DISABLE is true: the server refuses to start with
+// placement off and this at placementd. Any other value refuses to
+// start. See "Accounts on the schedd's records" in the operator guide.
+var AccountDirectory = config.DefineString("HTTP_API_ACCOUNT_DIRECTORY", "placementd", config.Startup,
+	"Where accounts, projects and access approvals are written: placementd (condor_placementd's directory) or records (the schedd's owner and project records). It decides where SCIM, the user and project pages and access approvals write, and where SCIM Groups and project membership are read from. With records, the placementd's directory is not written. Set it to records when HTTP_API_PLACEMENT_DISABLE is true: the server refuses to start with placement off and this at placementd. Any other value refuses to start. See \"Accounts on the schedd's records\" in the operator guide.")
+
 // Advertise is HTTP_API_ADVERTISE.
 //
 // Advertise this API server to the collector, as an HTCondorAPI ad
@@ -549,12 +563,14 @@ var IdempotencyKeyTimeout = config.DefineInt("HTTP_API_IDEMPOTENCY_KEY_TIMEOUT",
 // Ordered strategies for turning a token subject into a local account,
 // separated by commas; the first to answer wins. gecos matches the
 // subject against accounts' GECOS names, username treats it as a login
-// name, and placementd asks condor_placementd. Unset does no mapping.
-// An unparseable list refuses to start rather than falling back to an
-// unmapped identity, which would own no jobs. See "Local identity
-// mapping" in the operator guide.
+// name, placementd asks condor_placementd, and userrec finds the
+// schedd owner record whose _htc_SignInIdentities lists the sign-in
+// identity. Unset does no mapping. An unparseable list refuses to
+// start rather than falling back to an unmapped identity, which would
+// own no jobs. See "Local identity mapping" in the operator guide. See
+// "Mapping sign-ins through the records" in the operator guide.
 var IdentityMap = config.DefineString("HTTP_API_IDENTITY_MAP", "", config.Startup,
-	"Ordered strategies for turning a token subject into a local account, separated by commas; the first to answer wins. gecos matches the subject against accounts' GECOS names, username treats it as a login name, and placementd asks condor_placementd. Unset does no mapping. An unparseable list refuses to start rather than falling back to an unmapped identity, which would own no jobs. See \"Local identity mapping\" in the operator guide.")
+	"Ordered strategies for turning a token subject into a local account, separated by commas; the first to answer wins. gecos matches the subject against accounts' GECOS names, username treats it as a login name, placementd asks condor_placementd, and userrec finds the schedd owner record whose _htc_SignInIdentities lists the sign-in identity. Unset does no mapping. An unparseable list refuses to start rather than falling back to an unmapped identity, which would own no jobs. See \"Local identity mapping\" in the operator guide. See \"Mapping sign-ins through the records\" in the operator guide.")
 
 // IdentityMapPasswdFile is HTTP_API_IDENTITY_MAP_PASSWD_FILE.
 //
@@ -1446,11 +1462,12 @@ var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIE
 // running: no placementd is looked for, the placement endpoints answer
 // as they do with none, an unmapped sign-in is refused, the device
 // flow grants no placement scope, and the admin Placement page is not
-// offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start
-// with this true. A value that is not a boolean refuses to start. See
-// "Placement" in the operator guide.
+// offered. HTTP_API_IDENTITY_MAP naming placementd, or
+// HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to
+// start with this true. A value that is not a boolean refuses to
+// start. See "Placement" in the operator guide.
 var PlacementDisable = config.DefineBool("HTTP_API_PLACEMENT_DISABLE", false, config.Startup,
-	"Turn every placement feature off, whether or not a placementd is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, the device flow grants no placement scope, and the admin Placement page is not offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
+	"Turn every placement feature off, whether or not a placementd is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, the device flow grants no placement scope, and the admin Placement page is not offered. HTTP_API_IDENTITY_MAP naming placementd, or HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
 
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //
@@ -1494,6 +1511,17 @@ var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUES
 // "Placement" in the operator guide.
 var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
 	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
+
+// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME.
+//
+// How long a placement token this server mints itself lives: one for
+// an account the schedd's owner records map (HTTP_API_IDENTITY_MAP =
+// userrec). The default is placementd's own token lifetime. A token
+// never outlives the account's access. Tokens the placementd issues
+// keep the placementd's lifetime. See "Placement tokens for records
+// accounts" in the operator guide.
+var PlacementTokenLifetime = config.DefineDuration("HTTP_API_PLACEMENT_TOKEN_LIFETIME", time.Duration(86400000000000) /* 24h */, config.Startup,
+	"How long a placement token this server mints itself lives: one for an account the schedd's owner records map (HTTP_API_IDENTITY_MAP = userrec). The default is placementd's own token lifetime. A token never outlives the account's access. Tokens the placementd issues keep the placementd's lifetime. See \"Placement tokens for records accounts\" in the operator guide.")
 
 // PoolQueryExtraAttrs is HTTP_API_POOL_QUERY_EXTRA_ATTRS.
 //
@@ -2882,6 +2910,7 @@ func (s SiteAppSettings) Icon() config.StringKnob {
 // that check the table against the code. A family's per-instance settings
 // are not here: they have no name until an instance does.
 var All = []config.Knob{
+	AccountDirectory.Knob,
 	Advertise.Knob,
 	Annex.Knob,
 	AnyUserReadGroups.Knob,
@@ -3028,6 +3057,7 @@ var All = []config.Knob{
 	PlacementPrefillDomains.Knob,
 	PlacementRequestRetention.Knob,
 	PlacementScheddHost.Knob,
+	PlacementTokenLifetime.Knob,
 	PoolQueryExtraAttrs.Knob,
 	PoolQueryIdentity.Knob,
 	PprofListenAddr.Knob,

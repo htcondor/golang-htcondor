@@ -32,7 +32,7 @@ func TestPlacementdSessionTakesSystemGroups(t *testing.T) {
 	rec := withSystemGroups(t, s, "ap.example", map[string][]string{"alice": {"ap-users"}})
 
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/jobs"))
-	if !sd.IsPlacementd() || sd.Username != aliceAcct {
+	if !sd.IsDirectoryMapped() || sd.Username != aliceAcct {
 		t.Fatalf("session = %+v", sd)
 	}
 	if !slices.Equal(sd.Groups, []string{"ap-users"}) {
@@ -58,7 +58,7 @@ func TestPlacementdSessionOutsideUIDDomainHasNoGroups(t *testing.T) {
 	rec := withSystemGroups(t, s, "other.example", map[string][]string{"alice": {"condor-admins"}})
 
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/jobs"))
-	if !sd.IsPlacementd() || sd.Username != aliceAcct {
+	if !sd.IsDirectoryMapped() || sd.Username != aliceAcct {
 		t.Fatalf("session = %+v", sd)
 	}
 	if len(sd.Groups) != 0 {

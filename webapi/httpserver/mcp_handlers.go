@@ -786,7 +786,7 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 		if session, ok := h.getSessionFromRequest(r); ok {
 			username = session.Username
 			userGroups = session.Groups
-			if session.IsPlacementd() {
+			if session.IsDirectoryMapped() {
 				placementIdentity = session.PlacementIdentity
 			}
 			h.logger.Info(logging.DestinationHTTP, "User authenticated via session", "username", username)

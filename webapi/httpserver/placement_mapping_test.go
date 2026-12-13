@@ -65,8 +65,8 @@ func staleSession(t *testing.T, s *onboardingServer, sid string) *SessionData {
 func assertMapsToAliceAcct(t *testing.T, s *onboardingServer, project string) string {
 	t.Helper()
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-	if !sd.IsPlacementd() || sd.Username != aliceAcct || sd.Placement.Account != aliceAcct {
-		t.Fatalf("signed in as %q (placementd %v), want the mapped %q", sd.Username, sd.IsPlacementd(), aliceAcct)
+	if !sd.IsDirectoryMapped() || sd.Username != aliceAcct || sd.Placement.Account != aliceAcct {
+		t.Fatalf("signed in as %q (placementd %v), want the mapped %q", sd.Username, sd.IsDirectoryMapped(), aliceAcct)
 	}
 	if sd.Placement.Project != project {
 		t.Errorf("project = %q, want %q", sd.Placement.Project, project)
