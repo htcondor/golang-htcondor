@@ -14,8 +14,7 @@ otherwise get another set.
 This note makes SCIM 2.0 (RFC 7643, RFC 7644) the AP's provisioning and
 directory interface:
 
-- a standalone SCIM component in golang-htcondor, mounted by
-  htcondor-api or run on its own;
+- a SCIM component in golang-htcondor, served by htcondor-api;
 - a **façade** over the schedd and placementd records, with no directory
   state of its own, so `condor_qusers -disable` and SCIM always agree;
 - reads served from the htcondordb mirror of those records when it is
@@ -208,15 +207,16 @@ From htcondordb (`cmd/htcondordb/scheddsync_manager.go`,
   - `placementDirectory`: a `scheddDirectory` plus a placementd at API
     version 2, for membership and project metadata;
   - `multiAPDirectory`: fans out to every trusted member of the AP set.
-- Package `webapi/scim/scimclient`: a small client for the subset (get
-  by id, filter, patch `active`), used by htcondor-iri and tests.
 - **Mounted by htcondor-api** at `/scim/v2/` when `HTTP_API_SCIM_ENABLE`
-  is true, using its schedd, mirror, placementd and AP registry.
-- **Standalone**: `htcondor-scim`, a small daemon built from the same
-  package, for an AP without htcondor-api. It runs under
-  `condor_master` with a credential the schedd accepts at
-  ADMINISTRATOR, and authenticates clients with bearer secrets from a
-  file.
+  is true, using its schedd, mirror, placementd and AP registry. This is
+  the only way SCIM is served.
+
+Possible later steps, if needed:
+
+- A standalone daemon built from the same package, for an AP without
+  htcondor-api.
+- A Go client. Each consumer writes its own reader; htcondor-iri will
+  write one.
 
 ### A façade, with no directory state
 
@@ -413,8 +413,7 @@ GET /scim/v2/Users?filter=active%20eq%20false&constraint=regexp(%22%5Elab-%22%2C
   the administrator check on this request (see Authentication). In
   htcondor-api every SCIM caller does today; a narrower credential, such
   as the per-project write of open question 9, would not, and gets
-  `403`. In the standalone daemon a client gets it only when its entry
-  in the clients file is marked `constraint`.
+  `403`.
 - **Pure expressions only**, by the rules htcondordb applies to its row
   policies (table-acl §5.6): built-in functions that depend only on
   their arguments; no `time()` or other clock or random functions, no
@@ -570,10 +569,9 @@ and service accounts, answering `403`:
 - `root` and `condor`;
 - the names in the schedd's `QUEUE_SUPER_USERS`;
 - htcondor-api's service subjects: `HTTP_API_DBMIRROR_TOKEN_SUBJECT` and
-  every OAuth2 client's service subject (`htcondor-scim`: the account it
-  runs as);
-- `HTTP_API_SCIM_PROTECTED_USERS` (`HTCONDOR_SCIM_PROTECTED_USERS`):
-  shell patterns over the account name or the name with its domain.
+  every OAuth2 client's service subject;
+- `HTTP_API_SCIM_PROTECTED_USERS`: shell patterns over the account name
+  or the name with its domain.
 
 Reads of them are served as for any user. Their state is changed with
 `condor_qusers`.
@@ -668,14 +666,6 @@ answered for.
   pages call the `Directory` code directly.
 - htcondor-iri gets a `scim:read` credential; a provisioning system a
   `scim:write` one.
-- `htcondor-scim` standalone: `HTCONDOR_SCIM_CLIENTS_FILE` lists client
-  names with the SHA-256 of their secret, `read` or `write`, and
-  optionally `constraint`. It is opened without following a symbolic
-  link, must be a regular file owned by the daemon's account or root
-  with no group or other permissions, and is parsed again when its
-  content changes. Started as root, the daemon switches to
-  `HTCONDOR_SCIM_USER` and refuses to run without one; it refuses to
-  start when its audit configuration is in error.
 - Toward the schedd and the placementd, the component uses the daemon's
   credential (`WithDaemonCredential`), as the record views do today.
   Toward the mirror, see the `constraint` extension above.
@@ -875,7 +865,7 @@ The schedd's `ErrorString` and the placementd's error name go into
 2. `webapi/scim` with `scheddDirectory` reading the schedd: discovery,
    Users, the filter subset and its translation, strong ETags and
    conditional writes, the error model, the scopes, the admin check on
-   use, audit. Mounted behind `HTTP_API_SCIM_ENABLE`. `scimclient`.
+   use, audit. Mounted behind `HTTP_API_SCIM_ENABLE`.
 3. Mirror-first reads for `scheddDirectory`: the `syncstatus` freshness
    check, `Age`, `Cache-Control: no-cache`; the `constraint` extension
    with its validator.
@@ -883,7 +873,7 @@ The schedd's `ErrorString` and the placementd's error name go into
    with users.
 5. `multiAPDirectory`.
 6. Admin pages on the `Directory` code; deprecations.
-7. `htcondor-scim` standalone daemon.
+7. Later, if needed: a standalone daemon.
 8. Removal of the deprecated routes.
 
 Separate changes elsewhere, not blocking the above: `users` as a
@@ -904,7 +894,6 @@ a precondition on the schedd's user-record commands; acting-user reads
 | `HTTP_API_SCIM_MIRROR_MAX_STALENESS` | `30` | Seconds of mirror staleness at or under which reads use it |
 | `HTTP_API_SCIM_API_KEY_MAX_LIFETIME` | `2160h` | Longest an API key carrying `scim:*` may live; such a key must expire |
 | `HTTP_API_SCIM_PROTECTED_USERS` | | Shell patterns of accounts SCIM refuses to change, beyond root, condor, `QUEUE_SUPER_USERS` and service subjects |
-| `HTCONDOR_SCIM_CLIENTS_FILE` | | Standalone only: client names, secret hashes, `read`/`write`, `constraint` |
 
 ## Open questions
 
