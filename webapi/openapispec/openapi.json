@@ -8250,8 +8250,8 @@
     },
     "/data/{source}/archive": {
       "get": {
-        "summary": "Download a collection from a data source as a zip",
-        "description": "Every object under a collection, at any depth, in one zip file whose entries are under the collection's name. The collection is walked before anything is sent, so one that cannot be is refused with a status; an object that cannot be read after that ends the connection, leaving the download incomplete. A collection holding more than 5000 objects is refused.",
+        "summary": "Download a collection from a data source as a zip or a tar.gz",
+        "description": "Every object under a collection, at any depth, in one archive whose entries are under the collection's name. The collection is listed before anything is sent, so one that cannot be is refused with a status. A zip is walked whole before it is sent and is refused past 5000 objects or 500 collections; a tar.gz lists each collection as it reaches it, carries the collections as directories, and has no bound. A failure after the status is sent ends the connection, leaving the download incomplete.",
         "operationId": "downloadDataArchive",
         "parameters": [
           {
@@ -8271,13 +8271,33 @@
               "type": "string"
             },
             "description": "The collection to download, under the source's root: a path in the federation, a path relative to the root, or a pelican:// URL in the source's federation (osdf:/// for the OSDF), without '.', '..' or empty segments."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zip",
+                "tar.gz"
+              ],
+              "default": "zip"
+            },
+            "description": "The archive's format"
           }
         ],
         "responses": {
           "200": {
-            "description": "A zip of the collection's objects",
+            "description": "The collection's objects, as a zip or a tar.gz",
             "content": {
               "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/gzip": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -8286,7 +8306,7 @@
             }
           },
           "400": {
-            "description": "The path is not a collection path under the source's root",
+            "description": "The path is not a collection path under the source's root, or format is not zip or tar.gz",
             "content": {
               "application/json": {
                 "schema": {
@@ -8336,7 +8356,7 @@
             }
           },
           "422": {
-            "description": "The collection holds too many objects for one archive",
+            "description": "The collection holds too many objects or collections for one zip",
             "content": {
               "application/json": {
                 "schema": {

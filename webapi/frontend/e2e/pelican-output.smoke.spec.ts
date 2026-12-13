@@ -92,6 +92,10 @@ test('a job writing under a Pelican prefix lists its files with a download for e
     'href',
     `/api/v1/data/chtc/archive?path=${encodeURIComponent(OUT)}`,
   );
+  await expect(panel.getByTestId('pelican-output-targz')).toHaveAttribute(
+    'href',
+    `/api/v1/data/chtc/archive?path=${encodeURIComponent(OUT)}&format=tar.gz`,
+  );
   expect(asked).toEqual([OUT]);
 
   // Into a collection and back out.

@@ -88,7 +88,7 @@ func (s *Handler) handleDataSources(w http.ResponseWriter, r *http.Request) {
 
 // handleDataItem answers GET /api/v1/data/{source}/{verb}?path=...:
 // list for one collection's contents, object for one object's content,
-// archive for every object under a collection, as a zip.
+// archive for everything under a collection, as a zip or a tar.gz.
 func (s *Handler) handleDataItem(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/data/")
 	name, verb, _ := strings.Cut(rest, "/")
@@ -109,7 +109,7 @@ func (s *Handler) handleDataItem(w http.ResponseWriter, r *http.Request) {
 	case "object":
 		s.serveDataObject(ctx, w, name, objectPath)
 	case "archive":
-		s.serveDataArchive(ctx, w, name, objectPath)
+		s.serveDataArchive(ctx, w, name, objectPath, r.URL.Query().Get("format"))
 	default:
 		out, err := s.data.List(ctx, name, objectPath)
 		if err != nil {
@@ -203,19 +203,40 @@ func (s *Handler) serveDataObject(ctx context.Context, w http.ResponseWriter, na
 }
 
 // serveDataArchive answers GET /api/v1/data/{source}/archive?path=...
-func (s *Handler) serveDataArchive(ctx context.Context, w http.ResponseWriter, name, objectPath string) {
-	// Moves the deadline on while the collection is walked, too.
+// with format zip, the default, or tar.gz. A zip's objects are all found
+// before it is sent, so it is bounded; a tar.gz is listed as it is
+// written, and is not.
+func (s *Handler) serveDataArchive(ctx context.Context, w http.ResponseWriter, name, objectPath, format string) {
+	if format != "" && format != "zip" && format != "tar.gz" {
+		s.writeError(w, http.StatusBadRequest, "format must be zip or tar.gz")
+		return
+	}
+	// Moves the deadline on while the collection is listed, too.
 	pw := newProgressWriter(w)
 	ar, err := s.data.Archive(ctx, name, objectPath)
 	if err != nil {
 		s.writeDataError(w, name, objectPath, "list a collection to archive", err)
 		return
 	}
-	setDownloadHeaders(w, "application/zip", ar.Name+".zip")
-	w.WriteHeader(http.StatusOK)
-	if err := ar.WriteZip(ctx, pw); err != nil {
+	if format == "tar.gz" {
+		setDownloadHeaders(w, "application/gzip", ar.Name+".tar.gz")
+		w.WriteHeader(http.StatusOK)
+		err = ar.WriteTarGz(ctx, pw)
+	} else {
+		files, ferr := ar.Files(ctx)
+		if ferr != nil {
+			s.writeDataError(w, name, objectPath, "list a collection to archive", ferr)
+			return
+		}
+		setDownloadHeaders(w, "application/zip", ar.Name+".zip")
+		w.WriteHeader(http.StatusOK)
+		err = ar.WriteZip(ctx, pw, files)
+	}
+	if err != nil {
 		s.logger.Info(logging.DestinationHTTP, "a data archive download ended early",
-			"source", name, "path", ar.Path, "error", err)
+			"source", name, "path", ar.Path, "format", format, "error", err)
+		// The status is sent; ending the connection is how the browser
+		// learns the download is not whole.
 		panic(http.ErrAbortHandler)
 	}
 }

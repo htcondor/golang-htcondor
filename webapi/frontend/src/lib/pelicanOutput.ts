@@ -93,9 +93,10 @@ export function objectDownloadURL(source: string, path: string): string {
   return dataURL(source, 'object', path);
 }
 
-/** Where a collection downloads from, as a zip. */
-export function archiveDownloadURL(source: string, path: string): string {
-  return dataURL(source, 'archive', path);
+/** Where a collection downloads from, as a zip or a tar.gz. */
+export function archiveDownloadURL(source: string, path: string, format: 'zip' | 'tar.gz' = 'zip'): string {
+  const url = dataURL(source, 'archive', path);
+  return format === 'zip' ? url : `${url}&format=${encodeURIComponent(format)}`;
 }
 
 /** A size in bytes, for a person. */

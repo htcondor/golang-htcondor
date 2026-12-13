@@ -175,7 +175,8 @@ there.
 
 Each job's page lists what it wrote under its prefix, under **Output
 files in Pelican**, with a download for each file and **Download all as
-zip** for the whole prefix. The listing and the downloads use your
+zip** or **Download all as tar.gz** for the whole prefix. A zip holds at
+most 5000 files; a tar.gz has no limit. The listing and the downloads use your
 connected account, so connect it if the page asks. The page shows this
 after the job has left the queue too, since the files stay in Pelican.
 

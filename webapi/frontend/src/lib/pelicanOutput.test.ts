@@ -73,6 +73,9 @@ describe('download URLs', () => {
   it('escape the source and the path', () => {
     expect(objectDownloadURL('my src', '/a/b c#?.txt')).toBe('/api/v1/data/my%20src/object?path=%2Fa%2Fb%20c%23%3F.txt');
     expect(archiveDownloadURL('chtc', '/a/1.0')).toBe('/api/v1/data/chtc/archive?path=%2Fa%2F1.0');
+    expect(archiveDownloadURL('chtc', '/a/1.0', 'tar.gz')).toBe(
+      '/api/v1/data/chtc/archive?path=%2Fa%2F1.0&format=tar.gz',
+    );
   });
 });
 

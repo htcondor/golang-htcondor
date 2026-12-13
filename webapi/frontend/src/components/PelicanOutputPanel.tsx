@@ -175,14 +175,24 @@ function Listing({
           </table>
         )}
         {entries.length > 0 && (
-          <a
-            href={archiveDownloadURL(source.name, dir)}
-            className="inline-block text-sm rounded-sm bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700"
-            data-testid="pelican-output-zip"
-            download
-          >
-            Download all as zip
-          </a>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={archiveDownloadURL(source.name, dir)}
+              className="inline-block text-sm rounded-sm bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700"
+              data-testid="pelican-output-zip"
+              download
+            >
+              Download all as zip
+            </a>
+            <a
+              href={archiveDownloadURL(source.name, dir, 'tar.gz')}
+              className="inline-block text-sm rounded-sm border border-brand-600 px-3 py-1.5 text-brand-700 hover:bg-brand-50"
+              data-testid="pelican-output-targz"
+              download
+            >
+              Download all as tar.gz
+            </a>
+          </div>
         )}
       </>
     );

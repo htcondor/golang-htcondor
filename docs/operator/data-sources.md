@@ -80,7 +80,7 @@ turned off or is not `oauth2` makes the source answer 503.
 | `GET /api/v1/data` | The sources the caller can list, each with the caller's root |
 | `GET /api/v1/data/<name>/list?path=...` | One collection's entries, each with its `pelican://` URL; `path` defaults to the root |
 | `GET /api/v1/data/<name>/object?path=...` | One object's content, as an attachment |
-| `GET /api/v1/data/<name>/archive?path=...` | Every object under a collection, as a zip of at most 5000 |
+| `GET /api/v1/data/<name>/archive?path=...` | Every object under a collection, as a zip of at most 5000; with `format=tar.gz`, as a tar.gz of any number |
 
 `path` may be a path in the federation, a path relative to the root, or
 a `pelican://` URL in the source's federation, such as an entry's `url`;
