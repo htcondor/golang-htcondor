@@ -32,16 +32,19 @@ Three authentication channels, in precedence order:
    `condor:/WRITE` for writes, or, on a grant with no `condor:/*`
    scope, `mcp:read` / `mcp:write`. The job and Jupyter proxies, job
    SSH and `/warm` run code in the job and need WRITE whatever the
-   method. A token granted none of these is refused there, and on
-   `/api/v1/version`, the SSH certificate routes, `/api/v1/clusters`
-   and `/api/v1/annexes` too; `/api/v1/whoami` answers it from its
-   grant.
+   method. A token granted none of these is refused.
 3. **Schedd JWT / pool token** — for `condor_*`-tool–style clients
    that already hold a valid HTCondor token.
 
 A separate browser-session cookie is used for the SPA UI; it sits
 on top of (2) — the IDP issues the token; the cookie carries the
 session.
+
+An access token whose grant holds none of `condor:/READ`,
+`condor:/WRITE`, `mcp:read` and `mcp:write` -- `openid` and the profile
+scopes alone, say -- is also refused on `/api/v1/version`, the SSH
+certificate routes, `/api/v1/clusters` and `/api/v1/annexes`.
+`/api/v1/whoami` answers it from its grant.
 
 ## Service keys and entitlements
 
