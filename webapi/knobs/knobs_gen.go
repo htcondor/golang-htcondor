@@ -1393,6 +1393,17 @@ var OAuth2UserinfoURL = config.DefineString("HTTP_API_OAUTH2_USERINFO_URL", "", 
 var OAuth2UsernameClaim = config.DefineString("HTTP_API_OAUTH2_USERNAME_CLAIM", "", config.Startup,
 	"Which claim names the account that owns the jobs, e.g. eppn, where the provider's subject is not it. Unset uses the subject. See \"Local identity mapping\" in the operator guide.")
 
+// OsUserMinUid is HTTP_API_OS_USER_MIN_UID.
+//
+// The lowest uid an OS account named for a user may have (a SCIM
+// osUser, an approval's OS account): accounts below it are system
+// accounts, and are refused, as are root, condor, condor_pool, nobody,
+// the schedd's QUEUE_SUPER_USERS, and names this host does not know. A
+// value that is not a positive integer is reported and the default
+// kept. See "OS accounts" in the operator guide.
+var OsUserMinUid = config.DefineInt("HTTP_API_OS_USER_MIN_UID", 1000, config.Startup,
+	"The lowest uid an OS account named for a user may have (a SCIM osUser, an approval's OS account): accounts below it are system accounts, and are refused, as are root, condor, condor_pool, nobody, the schedd's QUEUE_SUPER_USERS, and names this host does not know. A value that is not a positive integer is reported and the default kept. See \"OS accounts\" in the operator guide.")
+
 // OTelEndpoint is HTTP_API_OTEL_ENDPOINT.
 //
 // The OTLP/HTTP base URL to send traces to, e.g.
@@ -3077,6 +3088,7 @@ var All = []config.Knob{
 	OAuth2TokenURL.Knob,
 	OAuth2UserinfoURL.Knob,
 	OAuth2UsernameClaim.Knob,
+	OsUserMinUid.Knob,
 	OTelEndpoint.Knob,
 	OTelSampleRatio.Knob,
 	PingInterval.Knob,

@@ -72,3 +72,21 @@ func TestConstraintsQuote(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestNormalizeIdentity(t *testing.T) {
+	for in, want := range map[string]string{
+		"Alice@IDP.Example":                    "Alice@idp.example",
+		"a@b@C.org":                            "a@b@c.org",
+		"HTTP://CILogon.Org/serverA/users/ABC": "http://cilogon.org/serverA/users/ABC",
+		"https://Host.Example":                 "https://host.example",
+		" plain ":                              "plain",
+	} {
+		if got := NormalizeIdentity(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	a := ad(t, `[_htc_SignInIdentities = {"Alice@IDP.example"}]`)
+	if !HasIdentity(a, "Alice@idp.EXAMPLE") || HasIdentity(a, "alice@idp.example") {
+		t.Error("HasIdentity must ignore the domain's case and keep the user part's")
+	}
+}

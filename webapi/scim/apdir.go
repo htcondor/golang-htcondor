@@ -60,6 +60,10 @@ type APDirectoryConfig struct {
 	// osUser is OsUserPool; nil means there is no pool, and such a
 	// request is refused.
 	AssignOsUser func(ctx context.Context, user string) (string, error)
+	// CheckOsUser refuses an explicit osUser this server will not put on
+	// a record (a system account, say), with the reason; nil checks only
+	// the reserved names and that no other record holds it.
+	CheckOsUser func(ctx context.Context, osUser string) error
 }
 
 // APDirectory is one access point's directory.
@@ -69,6 +73,7 @@ type APDirectory struct {
 	groupsServed func(ctx context.Context) bool
 	assignOsUser func(ctx context.Context, user string) (string, error)
 	access       AccessGroups
+	checkOsUser  func(ctx context.Context, osUser string) error
 }
 
 var _ Directory = (*APDirectory)(nil)
@@ -95,6 +100,7 @@ func NewAPDirectory(cfg APDirectoryConfig) *APDirectory {
 		groupsServed: cfg.GroupsServed,
 		assignOsUser: cfg.AssignOsUser,
 		access:       cfg.Access,
+		checkOsUser:  cfg.CheckOsUser,
 	}
 }
 
@@ -315,6 +321,9 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 			}
 			attrs["OsUser"] = osUser
 		default:
+			if err := d.explicitOsUserAllowed(ctx, w.ID, w.OsUser); err != nil {
+				return WriteResult{}, err
+			}
 			attrs["OsUser"] = w.OsUser
 		}
 		if _, err := d.b.records.CreateUserRecord(wctx, d.b.fullUser(w.ID), w.Active, attrs); err != nil {
@@ -999,4 +1008,37 @@ func effectiveLevels(u *User) []string {
 		return []string{"READ", "WRITE"}
 	}
 	return u.Levels
+}
+
+// explicitOsUserAllowed refuses an explicit osUser for user id that another
+// record already runs jobs as, or that the server's CheckOsUser refuses.
+func (d *APDirectory) explicitOsUserAllowed(ctx context.Context, id, osUser string) error {
+	if d.checkOsUser != nil {
+		if err := d.checkOsUser(ctx, osUser); err != nil {
+			var se *Error
+			if errors.As(err, &se) {
+				return se
+			}
+			return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "osUser %q: %v", osUser, err)
+		}
+	}
+	recs, err := d.b.records.QueryUserRecords(d.b.asDaemon(ctx, "scim: osUser uniqueness"),
+		&htcondor.UserRecordQueryOptions{Constraint: "true", Projection: []string{"User", "OsUser"}})
+	if err != nil {
+		return err
+	}
+	self := d.b.fullUser(id)
+	for _, r := range recs {
+		if r.Ad == nil {
+			continue
+		}
+		held, _ := r.Ad.EvaluateAttrString("OsUser")
+		if at := strings.IndexByte(held, '@'); at > 0 {
+			held = held[:at]
+		}
+		if user, _ := r.Ad.EvaluateAttrString("User"); held == osUser && user != self {
+			return errorf(http.StatusConflict, ScimTypeUniqueness, "osUser %q is already the account of %s", osUser, user)
+		}
+	}
+	return nil
 }

@@ -586,6 +586,8 @@ type Config struct {
 	ProvisionalGroup           string
 	ProvisionalDefaultDuration time.Duration
 	ProvisionalMaxDuration     time.Duration
+	// OsUserMinUID; see HandlerConfig.
+	OsUserMinUID int
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -822,6 +824,7 @@ func NewServer(cfg Config) (*Server, error) {
 		ProvisionalGroup:            cfg.ProvisionalGroup,
 		ProvisionalDefaultDuration:  cfg.ProvisionalDefaultDuration,
 		ProvisionalMaxDuration:      cfg.ProvisionalMaxDuration,
+		OsUserMinUID:                cfg.OsUserMinUID,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,

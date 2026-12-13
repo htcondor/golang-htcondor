@@ -144,6 +144,10 @@ type Handler struct {
 	// record: every mint reads it, and a page load mints for several
 	// requests at once (userrec_identity_map.go).
 	userrecLookups singleflight.Group
+	// osUserMinUID is HTTP_API_OS_USER_MIN_UID; osUserLookup, when set,
+	// replaces the NSS uid lookup (tests).
+	osUserMinUID int
+	osUserLookup func(name string) (int, error)
 	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
 	// long a placement token minted here (for a userrec account) lives.
 	placementTokenLifetime time.Duration
@@ -1760,6 +1764,9 @@ type HandlerConfig struct {
 	ProvisionalGroup           string
 	ProvisionalDefaultDuration time.Duration
 	ProvisionalMaxDuration     time.Duration
+	// OsUserMinUID is HTTP_API_OS_USER_MIN_UID; zero means
+	// DefaultOsUserMinUID.
+	OsUserMinUID int
 	// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME; zero
 	// means DefaultPlacementTokenLifetime.
 	PlacementTokenLifetime time.Duration
@@ -1984,6 +1991,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		placementd:                cfg.Placementd,
 		placementDisabled:         cfg.PlacementDisabled,
 		placementTokenLifetime:    cfg.PlacementTokenLifetime,
+		osUserMinUID:              cfg.OsUserMinUID,
 		dbMirrorTokenSubject:      cfg.DBMirrorTokenSubject,
 		trustDomain:               cfg.TrustDomain,
 		uidDomain:                 cfg.UIDDomain,

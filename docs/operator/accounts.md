@@ -64,8 +64,10 @@ condor_qusers -edit alice@ap.example '_htc_SignInIdentities = {"alice@idp.exampl
 maps a sign-in identity to the owner record whose
 `_htc_SignInIdentities` lists it. The identity is the one
 [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims)
-derives from the provider's claims. Identities compare exactly,
-case included.
+derives from the provider's claims. Identities are stored and compared
+with the domain of a scoped identity (`user@domain`) and the scheme and
+host of a URL identity lower-cased; the rest, such as the user part,
+compares exactly, case included.
 
 - The list is ordered, as with `placementd`: the first strategy that
   maps the sign-in wins. `userrec` and `placementd` may both be listed.
@@ -80,6 +82,8 @@ case included.
   project in the `project` claim. A project is offered when its record
   is enabled and lists the account in `_htc_Members`;
   `_htc_DefaultProject` comes first when it is one of them.
+- When the records cannot be read, the sign-in is refused with a
+  message saying so; later strategies are not tried.
 - The records are read at every mint, for request tokens, OAuth2 grants
   the session approves, and placement tokens. A record that is disabled,
   deleted, no longer lists the identity, or names another account ends
@@ -164,6 +168,15 @@ Administrators manage memberships at `/api/v1/admin/access-groups`:
 | `POST /api/v1/admin/access-groups/access:provisional/members/{account}/promote` `{"to": "access:staff"}` | move provisional access to a standing group, or with no `to`, end it |
 
 SCIM writes memberships through the User extension's `access` attribute.
+
+## OS accounts
+
+An OS account named for a user -- a SCIM `osUser` -- must be one this
+host knows, with a uid of at least
+[`HTTP_API_OS_USER_MIN_UID`](config.md#http_api_os_user_min_uid)
+(default 1000), and not root, condor, condor_pool, nobody or one of the
+schedd's `QUEUE_SUPER_USERS`. One no other record already runs jobs as:
+a second user naming it is `409 uniqueness`.
 
 ## Placement tokens
 
