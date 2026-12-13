@@ -270,7 +270,7 @@ func submittedAds(t *testing.T, subs []fakeschedd.Submitted) map[string]*classad
 		ad := classad.New()
 		for _, attrs := range []map[string]string{cluster[s.Cluster], s.Attrs} {
 			for k, v := range attrs {
-				e, err := classad.ParseExpr(v)
+				e, err := classad.ParseExprOld(v) // as the schedd reads SetAttribute
 				if err != nil {
 					t.Fatalf("%s = %s: %v", k, v, err)
 				}

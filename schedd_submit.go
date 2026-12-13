@@ -463,7 +463,12 @@ func (q *QmgmtConnection) newProc(ctx context.Context, clusterID int) (int, erro
 	return procID, nil
 }
 
-// SetAttribute sets an attribute on a job (cluster.proc) or cluster (cluster.-1)
+// SetAttribute sets an attribute on a job (cluster.proc) or cluster (cluster.-1).
+//
+// attrValue is sent as it is. The schedd parses it in the old ClassAd syntax,
+// as it does condor_qedit's values: in a string literal a backslash is an
+// ordinary character unless a double quote follows it. QuoteSetAttributeString
+// writes a string value that way.
 func (q *QmgmtConnection) SetAttribute(ctx context.Context, clusterID, procID int, attrName, attrValue string, flags SetAttributeFlags) error {
 	if !q.inTransaction {
 		return fmt.Errorf("must be in a transaction to set attributes")
@@ -742,7 +747,9 @@ func (q *QmgmtConnection) sendProcAttributes(ctx context.Context, clusterID, pro
 }
 
 // sendAdAttributes sends every attribute of ad that belongs in the ad
-// identified by (clusterID, procID), as one SetAttribute call each.
+// identified by (clusterID, procID), as one SetAttribute call each. Each
+// value is written in old ClassAd syntax (setAttributeText), as
+// condor_submit writes it, so the schedd stores what condor_submit would.
 //
 // keep is the placement this ad accepts: an attribute forced to the other
 // placement is skipped. dedupAgainst, when non-nil, is an ad already sent
@@ -765,7 +772,7 @@ func (q *QmgmtConnection) sendAdAttributes(
 		if !ok || expr == nil {
 			continue
 		}
-		if err := q.SetAttribute(ctx, clusterID, procID, attr, expr.String(), 0); err != nil {
+		if err := q.SetAttribute(ctx, clusterID, procID, attr, setAttributeText(expr), 0); err != nil {
 			return fmt.Errorf("failed to set attribute %s: %w", attr, err)
 		}
 	}
@@ -849,7 +856,7 @@ func (q *QmgmtConnection) sendJobAttributes(ctx context.Context, clusterID, proc
 			continue
 		}
 
-		if err := q.SetAttribute(ctx, clusterID, procID, attr, expr.String(), 0); err != nil {
+		if err := q.SetAttribute(ctx, clusterID, procID, attr, setAttributeText(expr), 0); err != nil {
 			return fmt.Errorf("failed to set attribute %s: %w", attr, err)
 		}
 	}

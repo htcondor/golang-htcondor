@@ -326,11 +326,16 @@ apcurl -X PATCH -H 'Content-Type: application/json' \
 Numbers and booleans mean what they look like. **A bare string does
 not** — it is passed through as a ClassAd expression, so
 `{"Arguments": "hello"}` sets `Arguments` to the *expression* `hello`
-rather than to the text. To set a string, say so:
+rather than to the text. The expression is read as `condor_qedit`
+reads one: inside a quoted string, a backslash is an ordinary
+character. To set a string, say so:
 
 ```json
 {"attributes": {"Arguments": {"type": "string", "value": "a, b"}}}
 ```
+
+The job then holds the text exactly as given, backslashes and quotes
+included.
 
 Attributes HTCondor protects, and those it will not let anyone change
 after submission, are refused.
