@@ -48,3 +48,16 @@ func TestStartAsUserRefusesUnreadableCredentials(t *testing.T) {
 		t.Error("startAsUser started the command with unreadable thread credentials")
 	}
 }
+
+func TestStartAsCondorRefusesUnreadableCredentials(t *testing.T) {
+	failCapture(t)
+	cmd := exec.CommandContext(context.Background(), "true")
+	m := &Manager{defaultIdentity: Identity{UID: 65534, GID: 65534}}
+	if err := m.StartAsCondor(cmd); err == nil {
+		t.Error("StartAsCondor returned nil with unreadable thread credentials")
+	}
+	if cmd.Process != nil {
+		_ = cmd.Wait()
+		t.Error("StartAsCondor started the command with unreadable thread credentials")
+	}
+}

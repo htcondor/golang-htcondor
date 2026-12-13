@@ -217,6 +217,13 @@ func (s *Handler) getScopesForGroups(actor string, userGroups []string, requeste
 			if s.anyUserWrite.allows(actor, userGroups) {
 				grantedScopes = append(grantedScopes, scope)
 			}
+		case scopeSCIMRead, scopeSCIMWrite:
+			// The access point's directory: administrators only. A case
+			// of its own so it never reaches the default branch, which
+			// grants an unrecognised scope.
+			if s.scimScopeAllowed(userGroups) {
+				grantedScopes = append(grantedScopes, scope)
+			}
 		case idTokenScope:
 			// Changes the access token's form, not what it may do: its
 			// levels come from the grant's other scopes. Withheld where

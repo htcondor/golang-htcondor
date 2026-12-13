@@ -745,6 +745,11 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 			"The placement scope is granted through the device authorization flow only")
 		return
 	}
+	if scimScopeMixError(strings.Fields(filteredReq.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
+		return
+	}
 
 	// Parse authorization request
 	ar, err := h.oauth2Provider.GetProvider().NewAuthorizeRequest(ctx, filteredReq)
@@ -937,6 +942,9 @@ var privilegedScopes = map[string]bool{
 	// a cross-user power rendered as an ordinary pre-ticked checkbox.
 	"mcp:admin":     true,
 	"mcp:superuser": true,
+	// The directory of every user on the access point.
+	scopeSCIMRead:  true,
+	scopeSCIMWrite: true,
 }
 
 func getScopeDescription(scope string) string {
@@ -957,6 +965,8 @@ func getScopeDescription(scope string) string {
 		"condor:/CONFIG":        "HTCondor CONFIG authorization - allows modifying configuration",
 		"condor:/DAEMON":        "HTCondor DAEMON authorization - allows daemon-to-daemon communication",
 		"condor:/NEGOTIATOR":    "HTCondor NEGOTIATOR authorization - allows negotiator operations",
+		scopeSCIMRead:           "Read the access point's user and project directory",
+		scopeSCIMWrite:          "Change the access point's user and project directory: create, suspend and delete users and projects",
 		idTokenScope:            "Use this sign-in with HTCondor command-line tools; each token keeps working with them until it expires, even after you sign out",
 		identityScope:           "Tell this application the account name you are signed in to this access point with. It gets no access to your jobs, files or data, and cannot act for you",
 	}
@@ -1218,6 +1228,12 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 		filteredReq = r
 	}
 	r = filteredReq
+
+	if scimScopeMixError(strings.Fields(r.FormValue("scope"))) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
+		return
+	}
 
 	grantType := r.FormValue("grant_type")
 
@@ -1634,7 +1650,7 @@ func (h *Handler) handleOAuth2Register(w http.ResponseWriter, r *http.Request) {
 	// The set itself is supportedClientScopes, shared with the two explicit
 	// creation paths so all three agree on what a client may ask for.
 	for _, scope := range regReq.Scopes {
-		if !supportedClientScopes[scope] {
+		if !supportedClientScopes[scope] || adminRegisteredOnlyScopes[scope] {
 			h.writeError(w, http.StatusBadRequest, fmt.Sprintf("Unsupported scope: %s", scope))
 			return
 		}
@@ -2113,6 +2129,11 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 	if identityScopeMixError(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The "+identityScope+" scope can be combined only with openid")
+		return
+	}
+	if scimScopeMixError(scopes) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be combined with other scopes")
 		return
 	}
 

@@ -182,6 +182,7 @@ type Config struct {
 	DBMirrorName     string          // HTTP_API_DBMIRROR_NAME
 	DBMirrorAddress  string          // HTTP_API_DBMIRROR_ADDRESS
 	DBMirrorRequired bool            // HTTP_API_DBMIRROR_REQUIRED
+	SCIM             SCIMConfig      // HTTP_API_SCIM_*
 	Logger           *logging.Logger // Logger instance (optional, creates default if nil)
 	JupyterWorkDir   string          // Per-instance scratch dir for JupyterLab submission artifacts; default <TempDir>/htcondor-api-jupyter
 	// JupyterMaxLifetimeSec is the wall-clock ceiling on a JupyterLab
@@ -658,6 +659,7 @@ func NewServer(cfg Config) (*Server, error) {
 		DBMirrorName:                cfg.DBMirrorName,
 		DBMirrorAddress:             cfg.DBMirrorAddress,
 		DBMirrorRequired:            cfg.DBMirrorRequired,
+		SCIM:                        cfg.SCIM,
 		MetricsCacheTTL:             cfg.MetricsCacheTTL,
 		Logger:                      cfg.Logger,
 		EnableMCP:                   cfg.EnableMCP,

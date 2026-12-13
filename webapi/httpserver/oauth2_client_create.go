@@ -82,6 +82,11 @@ var supportedClientScopes = map[string]bool{
 	// off (withIDTokenScope); accepted here so a client that names it
 	// when registering is not refused.
 	idTokenScope: true,
+	// Requestable by a client an administrator registered, and granted
+	// only to an administrator (getScopesForGroups). Not advertised;
+	// dynamic registration refuses them (adminRegisteredOnlyScopes).
+	scopeSCIMRead:  true,
+	scopeSCIMWrite: true,
 }
 
 const (

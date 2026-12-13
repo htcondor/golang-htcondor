@@ -211,6 +211,12 @@
 //     values). app.placement.access_request: an access request denied or
 //     resolved without a change. app.placement.record: a schedd user
 //     record suspended or unsuspended.
+//   - app.scim.user, app.scim.group: a SCIM write (Details.Op: create,
+//     replace, activate, deactivate, delete, member_add, member_remove,
+//     retake), with the target, the credential and its holder, the
+//     DisableReason where there is one and, in multi-AP mode, each
+//     access point's result. A refused write, including a failed
+//     If-Match, is recorded with the SCIM error.
 //   - app.siteagent.enrollment, app.siteagent.session,
 //     app.siteagent.cluster_removed, app.siteagent.job: site-agent
 //     enrollment decisions, agent sessions, removed clusters, and remote

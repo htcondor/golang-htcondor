@@ -9,3 +9,13 @@ import "os/exec"
 func startAsUser(_ Identity, cmd *exec.Cmd) error {
 	return cmd.Start()
 }
+
+// startAsCondor on non-Linux platforms starts cmd as the current user, like startAsUser.
+func startAsCondor(_ Identity, cmd *exec.Cmd) error {
+	return cmd.Start()
+}
+
+// checkNoAmbientCaps has nothing to check: ambient capabilities are Linux-only.
+func checkNoAmbientCaps(_ *exec.Cmd) error {
+	return nil
+}

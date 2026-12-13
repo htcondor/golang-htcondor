@@ -101,6 +101,11 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 			"The "+identityScope+" scope is not available through token exchange")
 		return
 	}
+	if scimScopeMixError(requested) || holdsSCIMScope(requested) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The SCIM scopes cannot be obtained by token exchange")
+		return
+	}
 	granted := slices.DeleteFunc(slices.Clone(subj.scopes), func(s string) bool { return s == identityScope })
 	if len(requested) > 0 {
 		granted = intersectScopes(requested, granted)
@@ -216,6 +221,9 @@ func (h *Handler) resolveSubjectToken(ctx context.Context, token, tokenType stri
 		// keyed to its own subject, which an exchanged grant would not carry.
 		if isPlacementGrant(ar.GetGrantedScopes()) {
 			return exchangeSubject{}, fmt.Errorf("subject_token holds the placement scope, which cannot be exchanged")
+		}
+		if holdsSCIMScope(ar.GetGrantedScopes()) {
+			return exchangeSubject{}, fmt.Errorf("subject_token holds a SCIM scope, which cannot be exchanged")
 		}
 		subject := ar.GetSession().GetSubject()
 		if subject == "" {

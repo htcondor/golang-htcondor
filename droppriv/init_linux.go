@@ -1,6 +1,5 @@
 //go:build linux
 
-// Package droppriv provides privilege dropping functionality for Unix-like systems.
 package droppriv
 
 import (
