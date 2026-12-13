@@ -1361,6 +1361,12 @@ func (s *Handler) handleAdminSetTokenScopes(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusConflict, "A placement token's scopes cannot be changed; revoke it instead.")
 		return
 	}
+	// So is an identity grant's: dropping the identity scope would leave
+	// a token that is no longer held to whoami (identity_scope.go).
+	if isIdentityGrant(current) {
+		s.writeError(w, http.StatusConflict, "An identity token's scopes cannot be changed; revoke it instead.")
+		return
+	}
 
 	// Before anything changes: a grant issued before the authorized set was
 	// recorded has none, and the read below would then fall back to the

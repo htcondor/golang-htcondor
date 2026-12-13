@@ -10582,7 +10582,7 @@
     "/whoami": {
       "get": {
         "summary": "Get current authenticated user",
-        "description": "Returns the currently-authenticated user based on the authentication with the schedd",
+        "description": "Returns the currently-authenticated user based on the authentication with the schedd. An access token holding the htcondor:identity scope is answered from its grant alone, with no schedd contacted; it is accepted by no other endpoint.",
         "operationId": "whoami",
         "responses": {
           "200": {

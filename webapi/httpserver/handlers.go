@@ -3677,6 +3677,13 @@ func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A token holding the identity scope is answered from its grant
+	// alone (identity_scope.go).
+	if response, ok := s.identityWhoAmI(r); ok {
+		s.writeJSON(w, http.StatusOK, response)
+		return
+	}
+
 	// Create authenticated context to get user information
 	ctx, _, err := s.requireAuthentication(r)
 	if err != nil {

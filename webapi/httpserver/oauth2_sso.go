@@ -155,6 +155,10 @@ func (s *Handler) getScopesForGroups(actor string, userGroups []string, requeste
 			// which records whose identity the grant acts for. A grant
 			// made through any other path would act for nobody.
 			continue
+		case identityScope:
+			// Names the signed-in user to the client and authorizes
+			// nothing, so every signed-in user may grant it.
+			grantedScopes = append(grantedScopes, scope)
 		case "mcp:read":
 			if s.readScopeAllowed(actor, userGroups) {
 				grantedScopes = append(grantedScopes, scope)

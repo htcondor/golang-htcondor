@@ -521,6 +521,9 @@ func (h *Handler) sshGatewayIdentity(ctx context.Context, g *sshgateway.Grant) (
 	if isSiteAgentGrant(ar) {
 		return "", errSiteAgentToken
 	}
+	if isIdentityGrant(ar.GetGrantedScopes()) {
+		return "", errIdentityGrantConfined
+	}
 	// ownerFromActor, the same truncation the certificate endpoint
 	// applies, so the two paths cannot disagree about who somebody is.
 	//

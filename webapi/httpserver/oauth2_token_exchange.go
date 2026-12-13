@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,14 +93,22 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 
 	// Scope-down: the result may only narrow the subject's authorization.
 	requested := strings.Fields(r.FormValue("scope"))
+	// The identity scope comes only from the authorization code flow, with
+	// the user's consent: never asked for here, and never carried over
+	// from the subject's ceiling.
+	if slices.Contains(requested, identityScope) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"The "+identityScope+" scope is not available through token exchange")
+		return
+	}
 	if scimScopeMixError(requested) || holdsSCIMScope(requested) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The SCIM scopes cannot be obtained by token exchange")
 		return
 	}
-	granted := subj.scopes
+	granted := slices.DeleteFunc(slices.Clone(subj.scopes), func(s string) bool { return s == identityScope })
 	if len(requested) > 0 {
-		granted = intersectScopes(requested, subj.scopes)
+		granted = intersectScopes(requested, granted)
 		if len(granted) == 0 {
 			h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 				"requested scope is not within the subject token's grant")

@@ -290,15 +290,29 @@ func (p *OAuth2Provider) AuthenticateClient(ctx context.Context, r *http.Request
 // a subject_token to its authorization. Unlike IntrospectToken it keeps the
 // requester, which is where the granted scopes live.
 //
-// A site agent's token is refused here; see IntrospectSiteAgentToken.
+// A site agent's token is refused here; see IntrospectSiteAgentToken. So is
+// a token holding the identity scope, which only whoami accepts; see
+// IntrospectIdentityToken.
 func (p *OAuth2Provider) IntrospectAccessToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
-	session := newEmptySession()
-	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session)
+	ar, err := p.introspectAnyAccessToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	if isSiteAgentGrant(ar) {
 		return nil, errSiteAgentToken
+	}
+	if isIdentityGrant(ar.GetGrantedScopes()) {
+		return nil, errIdentityGrantConfined
+	}
+	return ar, nil
+}
+
+// introspectAnyAccessToken validates one of our access tokens whatever it
+// holds. Only the introspectors here and the confined-bearer gate use it.
+func (p *OAuth2Provider) introspectAnyAccessToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
+	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, newEmptySession())
+	if err != nil {
+		return nil, err
 	}
 	return ar, nil
 }
@@ -307,8 +321,7 @@ func (p *OAuth2Provider) IntrospectAccessToken(ctx context.Context, token string
 // endpoints, and the only way a site agent's token is accepted: it
 // returns the requester only when the token IS one.
 func (p *OAuth2Provider) IntrospectSiteAgentToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
-	session := newEmptySession()
-	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session)
+	ar, err := p.introspectAnyAccessToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
@@ -318,16 +331,27 @@ func (p *OAuth2Provider) IntrospectSiteAgentToken(ctx context.Context, token str
 	return ar, nil
 }
 
-// IntrospectToken validates an access token and returns the session.
-// A site agent's token is refused, as by IntrospectAccessToken.
-func (p *OAuth2Provider) IntrospectToken(ctx context.Context, token string) (fosite.Session, error) {
-	session := newEmptySession()
-	_, ar, err := p.oauth2.IntrospectToken(ctx, token, fosite.AccessToken, session, []string{}...)
+// IntrospectIdentityToken is IntrospectAccessToken for whoami, and the only
+// way a token holding the identity scope is accepted: it returns the
+// requester only when the token holds that scope.
+func (p *OAuth2Provider) IntrospectIdentityToken(ctx context.Context, token string) (fosite.AccessRequester, error) {
+	ar, err := p.introspectAnyAccessToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	if isSiteAgentGrant(ar) {
-		return nil, errSiteAgentToken
+	if !isIdentityGrant(ar.GetGrantedScopes()) {
+		return nil, errNotIdentityToken
 	}
-	return session, nil
+	return ar, nil
+}
+
+// IntrospectToken validates an access token and returns the session.
+// A site agent's token and an identity token are refused, as by
+// IntrospectAccessToken.
+func (p *OAuth2Provider) IntrospectToken(ctx context.Context, token string) (fosite.Session, error) {
+	ar, err := p.IntrospectAccessToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return ar.GetSession(), nil
 }
