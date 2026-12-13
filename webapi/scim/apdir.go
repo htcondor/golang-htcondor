@@ -266,7 +266,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		case OsUserPool:
 			if d.assignOsUser == nil {
 				return WriteResult{}, errorf(http.StatusBadRequest, ScimTypeInvalidValue,
-					"osUser %q asks for a generic account, and this server has no pool (HTTP_API_GENERIC_OS_USERS)", OsUserPool)
+					"osUser %q asks for a generic account, and this server has no generic account pool", OsUserPool)
 			}
 			osUser, err := d.assignOsUser(ctx, d.b.fullUser(w.ID))
 			if err != nil {
