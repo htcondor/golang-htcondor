@@ -46,6 +46,9 @@ type filterAttr struct {
 	eqValue func(string) string
 	// subAttr is the record attribute co, sw and pr read.
 	subAttr string
+	// legacyAttr, when set, is the name eqAttr and subAttr had before; a
+	// record that does not carry the current name is compared on it.
+	legacyAttr string
 	// enabled marks the Enabled flag, which is a boolean the schedd
 	// writes as 0 or 1 and whose absence means true.
 	enabled bool
@@ -72,9 +75,10 @@ func userFilterSpec(domain string) *resourceSpec {
 		core:     SchemaUser,
 		ext:      SchemaUserExtension,
 		attrs: map[string]*filterAttr{
-			"id":            &idAttr,
-			"username":      id,
-			"externalid":    {name: "externalId", kind: kindString, eqAttr: "ScimExternalId", subAttr: "ScimExternalId"},
+			"id":       &idAttr,
+			"username": id,
+			"externalid": {name: "externalId", kind: kindString, eqAttr: AttrExternalID, subAttr: AttrExternalID,
+				legacyAttr: legacyAttrExternalID},
 			"active":        {name: "active", kind: kindBool, enabled: true},
 			"disablereason": {name: "disableReason", kind: kindString, ext: true, eqAttr: "DisableReason", subAttr: "DisableReason"},
 		},
@@ -433,6 +437,25 @@ func toClassAd(n filterNode) string {
 
 func cmpToClassAd(n *cmpNode) string {
 	a := n.attr
+	emptyCompare := (n.op == "eq" || n.op == "ne") && n.str == ""
+	if a.legacyAttr != "" && !a.enabled && !emptyCompare {
+		// The current name where the record carries it, else the old one.
+		cur, old := *a, *a
+		cur.legacyAttr, old.legacyAttr = "", ""
+		old.eqAttr, old.subAttr = a.legacyAttr, a.legacyAttr
+		pos := *n
+		if pos.op == "ne" {
+			pos.op = "eq"
+		}
+		pos.attr = &cur
+		e := cmpToClassAd(&pos)
+		pos.attr = &old
+		e = "(" + e + " || (" + a.eqAttr + " =?= undefined && " + cmpToClassAd(&pos) + "))"
+		if n.op == "ne" {
+			return "!" + e
+		}
+		return e
+	}
 	if a.enabled {
 		disabled := "(Enabled =?= false || Enabled =?= 0)"
 		switch {

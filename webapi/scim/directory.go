@@ -55,6 +55,22 @@ type UserWrite struct {
 	DisableReason string
 	// ClearReason removes a disabled user's reason (a PATCH remove).
 	ClearReason bool
+
+	// Identities, DefaultProject and Levels are the extension's
+	// identities, defaultProject and levels; nil leaves the record's
+	// value as it is, so a client that does not know the extension
+	// changes none of them.
+	Identities     *[]string
+	DefaultProject *string
+	Levels         *[]string
+	// OsUser is the extension's osUser, taken on create only: an
+	// account name, OsUserPool for one assigned from the pool, or "" for
+	// the schedd's default. Later writes may only repeat the current one.
+	OsUser string
+
+	// curIdentities are the user's identities when a PATCH began, for an
+	// add to extend.
+	curIdentities []string
 }
 
 // GroupWrite is the state a group write asks for.

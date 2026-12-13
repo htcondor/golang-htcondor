@@ -139,7 +139,7 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 	if rec == nil {
 		t.Fatalf("condor_qusers does not list alice after POST")
 	}
-	if rec["ScimExternalId"] != "comanage:1" {
+	if rec["_htc_ScimExternalId"] != "comanage:1" {
 		t.Errorf("record = %v", rec)
 	}
 	if created.body["active"] != true {
@@ -189,14 +189,14 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 	// condor_qusers change makes it stale (412).
 	g := e.must(ap.do("GET", "/Users/alice", "", "Cache-Control", "no-cache"), 200)
 	etag := g.header.Get("ETag")
-	ap.qusers("-edit", "alice@"+ap.domain, `ScimExternalId="changed-elsewhere"`)
+	ap.qusers("-edit", "alice@"+ap.domain, `_htc_ScimExternalId="changed-elsewhere"`)
 	e.must(ap.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"externalId","value":"x"}]}`, "If-Match", etag), 412)
 
 	// DELETE keeps the record, disabled and marked; then 404; POST takes
 	// it back.
 	e.must(ap.do("DELETE", "/Users/alice", ""), 204)
 	rec = ap.record("alice")
-	if rec == nil || rec["ScimDeleted"] != true || rec["DisableReason"] != reasonDeleted {
+	if rec == nil || rec["_htc_ScimDeleted"] != true || rec["DisableReason"] != reasonDeleted {
 		t.Fatalf("record after DELETE = %v", rec)
 	}
 	e.must(ap.do("GET", "/Users/alice", ""), 404)
@@ -204,8 +204,8 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 	if back["active"] != false {
 		t.Errorf("taken back = %v", back)
 	}
-	if rec = ap.record("alice"); rec["ScimDeleted"] != nil {
-		t.Errorf("ScimDeleted survived the retake: %v", rec)
+	if rec = ap.record("alice"); rec["_htc_ScimDeleted"] != nil {
+		t.Errorf("_htc_ScimDeleted survived the retake: %v", rec)
 	}
 
 	// condor_qusers -add creates a record SCIM serves.

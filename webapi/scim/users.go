@@ -167,6 +167,15 @@ func userWriteFromBody(body map[string]any, id string) (UserWrite, *Error) {
 			}
 			w.DisableReason = s
 		}
+		for k, ev := range ext {
+			op := "body"
+			if ev == nil {
+				op = "remove"
+			}
+			if _, err := applyUserExtAttr(&w, k, ev, op); err != nil {
+				return w, err
+			}
+		}
 	}
 	return w, nil
 }
@@ -227,6 +236,9 @@ func (h *Handler) putUser(w http.ResponseWriter, r *http.Request, caller *Caller
 		return
 	}
 	uw, verr := userWriteFromBody(body, cur.ID)
+	if verr == nil {
+		verr = refuseOsUserChange(cur, uw)
+	}
 	if verr != nil {
 		h.writeError(w, verr)
 		return
@@ -338,7 +350,7 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request, caller *Call
 		h.writeError(w, rerr)
 		return
 	}
-	uw := UserWrite{ID: cur.ID, Active: cur.Active, ExternalID: cur.ExternalID}
+	uw := UserWrite{ID: cur.ID, Active: cur.Active, ExternalID: cur.ExternalID, curIdentities: cur.Identities}
 	if !cur.Active {
 		uw.DisableReason = cur.DisableReason
 	}
@@ -347,6 +359,10 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request, caller *Call
 			h.writeError(w, err)
 			return
 		}
+	}
+	if err := refuseOsUserChange(cur, uw); err != nil {
+		h.writeError(w, err)
+		return
 	}
 	h.applyUser(w, r, caller, cur, etag, uw)
 }
@@ -362,7 +378,7 @@ func applyUserPatch(uw *UserWrite, op patchOp) *Error {
 			return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "an operation with no path needs an object value")
 		}
 		for k, v := range m {
-			if err := applyUserAttr(uw, k, v, true); err != nil {
+			if err := applyUserAttr(uw, k, v, op.op); err != nil {
 				return err
 			}
 		}
@@ -371,10 +387,11 @@ func applyUserPatch(uw *UserWrite, op patchOp) *Error {
 	if op.op != "remove" && !op.hasV {
 		return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s %s needs a value", op.op, op.path)
 	}
-	return applyUserAttr(uw, op.path, op.value, op.op != "remove")
+	return applyUserAttr(uw, op.path, op.value, op.op)
 }
 
-func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
+func applyUserAttr(uw *UserWrite, path string, v any, op string) *Error {
+	set := op != "remove"
 	inExt, attr := splitPath(path, SchemaUser, SchemaUserExtension)
 	lower := strings.ToLower(attr)
 	if inExt {
@@ -393,7 +410,7 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 				if strings.EqualFold(k, "schemas") {
 					continue
 				}
-				if err := applyUserAttr(uw, SchemaUserExtension+":"+k, ev, true); err != nil {
+				if err := applyUserAttr(uw, SchemaUserExtension+":"+k, ev, op); err != nil {
 					return err
 				}
 			}
@@ -410,8 +427,9 @@ func applyUserAttr(uw *UserWrite, path string, v any, set bool) *Error {
 			}
 			uw.DisableReason = s
 			return nil
-		case "aps":
-			return errorf(http.StatusBadRequest, ScimTypeMutability, "aps is read-only")
+		}
+		if known, err := applyUserExtAttr(uw, attr, v, op); known {
+			return err
 		}
 		return errorf(http.StatusBadRequest, ScimTypeInvalidPath, "no attribute %q in %s", attr, SchemaUserExtension)
 	}

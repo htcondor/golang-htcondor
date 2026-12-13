@@ -1,6 +1,7 @@
 package scim
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,8 +27,9 @@ type env struct {
 }
 
 type envOpts struct {
-	mirror    bool
-	placement bool
+	mirror       bool
+	placement    bool
+	assignOsUser func(ctx context.Context, user string) (string, error)
 }
 
 func newEnv(t *testing.T, o envOpts) *env {
@@ -39,7 +41,7 @@ func newEnv(t *testing.T, o envOpts) *env {
 		audit:  &recordingAudit{},
 		caller: &Caller{Holder: "root@ap.example", Credential: "apikey:k1", Read: true, Write: true, Constraint: true},
 	}
-	cfg := APDirectoryConfig{Records: e.schedd, Domain: testDomain, Now: e.clock.Now}
+	cfg := APDirectoryConfig{Records: e.schedd, Domain: testDomain, Now: e.clock.Now, AssignOsUser: o.assignOsUser}
 	if o.mirror {
 		e.mirror = &fakeMirror{schedd: e.schedd}
 		e.mirror.setHeartbeat(1, 2, true)
@@ -184,7 +186,7 @@ func TestUserLifecycle(t *testing.T) { //nolint:gocyclo // one story, told in or
 		t.Fatalf("record = %v", rec)
 	}
 	if v, _ := rec.EvaluateAttrString(AttrExternalID); v != "comanage:1" {
-		t.Errorf("ScimExternalId = %q", v)
+		t.Errorf("_htc_ScimExternalId = %q", v)
 	}
 	if ev := e.audit.last(); ev.Type != audit.AppSCIMUser || ev.Details["Op"] != "create" || ev.Target != "alice" ||
 		ev.Actor != "root@ap.example" || ev.Subject != "apikey:k1" || ev.Outcome != audit.OutcomeSuccess {
@@ -474,5 +476,48 @@ func TestProtectedAccountsAndRefusalAudit(t *testing.T) {
 	e.must(e.do("DELETE", "/Users/alice", ""), 403)
 	if len(e.audit.events) != before+1 {
 		t.Error("a write from a read-only credential was not audited")
+	}
+}
+
+// Records written before the _htc_ prefix carry ScimExternalId and
+// ScimDeleted. They are read under those names until the next release, and
+// the first write that sets externalId or the deleted marker moves them to
+// the prefixed names.
+func TestUsersReadPrePrefixAttributes(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.schedd.addOwner(t, `[User = "old@ap.example"; ScimExternalId = "legacy:1"]`)
+	e.schedd.addOwner(t, `[User = "gone@ap.example"; Enabled = 0; ScimDeleted = true]`)
+	e.schedd.addOwner(t, `[User = "back@ap.example"; ScimDeleted = true; _htc_ScimDeleted = false]`)
+
+	u := e.must(e.do("GET", "/Users/old", ""), 200).body
+	if u["externalId"] != "legacy:1" {
+		t.Errorf("externalId from ScimExternalId = %v", u["externalId"])
+	}
+	l := e.must(e.do("GET", `/Users?filter=externalId+eq+%22legacy:1%22`, ""), 200).body
+	if l["totalResults"] != float64(1) {
+		t.Errorf("filter on the old name matched %v", l["totalResults"])
+	}
+	e.must(e.do("GET", "/Users/gone", ""), 404)
+	// The prefixed name wins where both are present.
+	e.must(e.do("GET", "/Users/back", ""), 200)
+
+	e.must(e.do("PATCH", "/Users/old", `{"Operations":[{"op":"replace","path":"externalId","value":"new:2"}]}`), 200)
+	rec := e.schedd.owner("old@ap.example")
+	if v, _ := rec.EvaluateAttrString(AttrExternalID); v != "new:2" {
+		t.Errorf("%s = %q", AttrExternalID, v)
+	}
+	if _, ok := rec.Lookup(legacyAttrExternalID); ok {
+		t.Errorf("the write left %s behind", legacyAttrExternalID)
+	}
+	// A POST takes back the user deleted under the old name, removing it.
+	e.must(e.do("POST", "/Users", `{"userName":"gone"}`), 201)
+	rec = e.schedd.owner("gone@ap.example")
+	if _, ok := rec.Lookup(legacyAttrDeleted); ok {
+		t.Errorf("the retake left %s behind", legacyAttrDeleted)
+	}
+	e.must(e.do("DELETE", "/Users/old", ""), 204)
+	rec = e.schedd.owner("old@ap.example")
+	if !recordFlag(rec, AttrDeleted) {
+		t.Errorf("DELETE did not set %s: %v", AttrDeleted, rec)
 	}
 }

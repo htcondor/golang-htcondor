@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // Placement is the placementd's directory commands (API version 2).
@@ -51,6 +53,10 @@ type APDirectoryConfig struct {
 	AsDaemon func(ctx context.Context, purpose string) context.Context
 	// Now is the clock the mirror's freshness is judged on.
 	Now func() time.Time
+	// AssignOsUser picks a generic OS account for a new user whose
+	// osUser is OsUserPool; nil means there is no pool, and such a
+	// request is refused.
+	AssignOsUser func(ctx context.Context, user string) (string, error)
 }
 
 // APDirectory is one access point's directory.
@@ -58,6 +64,7 @@ type APDirectory struct {
 	b            *apBackend
 	placement    Placement
 	groupsServed func(ctx context.Context) bool
+	assignOsUser func(ctx context.Context, user string) (string, error)
 }
 
 var _ Directory = (*APDirectory)(nil)
@@ -82,6 +89,7 @@ func NewAPDirectory(cfg APDirectoryConfig) *APDirectory {
 		},
 		placement:    cfg.Placement,
 		groupsServed: cfg.GroupsServed,
+		assignOsUser: cfg.AssignOsUser,
 	}
 }
 
@@ -220,18 +228,22 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 	}
 	var res WriteResult
 	wctx := d.b.asDaemon(ctx, "scim: create user")
-	switch {
-	case cur != nil && !cur.deleted:
+	if cur != nil && !cur.deleted {
 		return WriteResult{}, errorf(http.StatusConflict, ScimTypeUniqueness, "user %q already exists", w.ID)
+	}
+	if err := d.checkIdentitiesFree(ctx, w.ID, w.Identities); err != nil {
+		return WriteResult{}, err
+	}
+	switch {
 	case cur != nil:
 		// Taken back: the deleted marker goes and the request's values
-		// apply, in one schedd transaction.
-		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil}
-		if w.ExternalID != "" {
-			attrs[AttrExternalID] = w.ExternalID
-		} else if cur.ExternalID != "" {
-			attrs[AttrExternalID] = nil
+		// apply, in one schedd transaction. The account keeps its osUser.
+		if err := refuseOsUserChange(cur, w); err != nil && w.OsUser != OsUserPool {
+			return WriteResult{}, err
 		}
+		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil, legacyAttrDeleted: nil}
+		withExternalID(attrs, w.ExternalID)
+		accountAttrs(attrs, nil, w)
 		if !w.Active {
 			attrs["DisableReason"] = disableReason(w.DisableReason, true, "")
 		}
@@ -247,6 +259,22 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		}
 		if !w.Active {
 			attrs["DisableReason"] = disableReason(w.DisableReason, true, "")
+		}
+		accountAttrs(attrs, nil, w)
+		switch w.OsUser {
+		case "":
+		case OsUserPool:
+			if d.assignOsUser == nil {
+				return WriteResult{}, errorf(http.StatusBadRequest, ScimTypeInvalidValue,
+					"osUser %q asks for a generic account, and this server has no pool (HTTP_API_GENERIC_OS_USERS)", OsUserPool)
+			}
+			osUser, err := d.assignOsUser(ctx, d.b.fullUser(w.ID))
+			if err != nil {
+				return WriteResult{}, err
+			}
+			attrs["OsUser"] = osUser
+		default:
+			attrs["OsUser"] = w.OsUser
 		}
 		if _, err := d.b.records.CreateUserRecord(wctx, d.b.fullUser(w.ID), w.Active, attrs); err != nil {
 			return WriteResult{}, err
@@ -290,12 +318,12 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 	}
 	attrs := htcondor.UserRecordAttrs{}
 	if w.ExternalID != cur.ExternalID {
-		if w.ExternalID == "" {
-			attrs[AttrExternalID] = nil
-		} else {
-			attrs[AttrExternalID] = w.ExternalID
-		}
+		withExternalID(attrs, w.ExternalID)
 	}
+	if err := d.checkIdentitiesFree(ctx, cur.ID, w.Identities); err != nil {
+		return WriteResult{}, err
+	}
+	accountAttrs(attrs, cur, w)
 	var enabled *bool
 	if w.Active != cur.Active {
 		v := w.Active
@@ -337,7 +365,7 @@ func (d *APDirectory) DeleteUser(ctx context.Context, cur *User, reason string) 
 	off := false
 	_, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: delete user"),
 		htcondor.UserRecordOwner, d.b.fullUser(cur.ID), &off,
-		htcondor.UserRecordAttrs{AttrDeleted: true, "DisableReason": reason})
+		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason})
 	return WriteResult{}, err
 }
 
@@ -846,4 +874,84 @@ func (d *APDirectory) DeleteGroup(ctx context.Context, cur *Group, conditional b
 		}
 	}
 	return WriteResult{Removed: cur.Members}, nil
+}
+
+// accountAttrs adds the extension's account attributes w changes to attrs:
+// against cur when updating, or all that w sets when cur is nil.
+func accountAttrs(attrs htcondor.UserRecordAttrs, cur *User, w UserWrite) {
+	if w.Identities != nil && (cur == nil || !slices.Equal(*w.Identities, cur.Identities)) {
+		switch {
+		case len(*w.Identities) == 0 && cur == nil:
+			// Nothing to write on a new record.
+		case len(*w.Identities) == 0:
+			attrs[recattrs.SignInIdentities] = nil
+		default:
+			attrs[recattrs.SignInIdentities] = *w.Identities
+		}
+	}
+	if w.DefaultProject != nil && (cur == nil || *w.DefaultProject != cur.DefaultProject) {
+		switch {
+		case *w.DefaultProject == "" && cur == nil:
+			// Nothing to write on a new record.
+		case *w.DefaultProject == "":
+			attrs[recattrs.DefaultProject] = nil
+		default:
+			attrs[recattrs.DefaultProject] = *w.DefaultProject
+		}
+	}
+	if w.Levels != nil && (cur == nil || !slices.Equal(*w.Levels, effectiveLevels(cur))) {
+		if recattrs.AllLevels(*w.Levels) {
+			// The default; a record without the attribute holds both.
+			if cur != nil {
+				attrs[recattrs.TokenLevels] = nil
+			}
+		} else {
+			attrs[recattrs.TokenLevels] = *w.Levels
+		}
+	}
+}
+
+// checkIdentitiesFree answers 409 uniqueness when another account lists one
+// of ids: a sign-in identity maps to at most one record, in any domain. A
+// record SCIM has deleted still holds its identities, and counts.
+func (d *APDirectory) checkIdentitiesFree(ctx context.Context, id string, ids *[]string) error {
+	if ids == nil || len(*ids) == 0 {
+		return nil
+	}
+	self := d.b.fullUser(id)
+	clauses := make([]string, 0, len(*ids))
+	for _, ident := range *ids {
+		clauses = append(clauses, recattrs.IdentityConstraint(ident))
+	}
+	recs, err := d.b.records.QueryUserRecords(d.b.asDaemon(ctx, "scim: identity uniqueness"),
+		&htcondor.UserRecordQueryOptions{
+			Constraint: strings.Join(clauses, " || "),
+			Projection: []string{"User", recattrs.SignInIdentities},
+		})
+	if err != nil {
+		return err
+	}
+	for _, r := range recs {
+		if r.Ad == nil {
+			continue
+		}
+		user, _ := r.Ad.EvaluateAttrString("User")
+		if user == self {
+			continue
+		}
+		for _, ident := range *ids {
+			if recattrs.HasIdentity(r.Ad, ident) {
+				return errorf(http.StatusConflict, ScimTypeUniqueness, "the identity %q is already mapped to %s", ident, user)
+			}
+		}
+	}
+	return nil
+}
+
+// effectiveLevels is what u may be minted: its narrowing, or READ and WRITE.
+func effectiveLevels(u *User) []string {
+	if u.Levels == nil {
+		return []string{"READ", "WRITE"}
+	}
+	return u.Levels
 }
