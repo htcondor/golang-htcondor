@@ -54,7 +54,8 @@ func (f *Schedd) applyEdits(edits map[[2]int]map[string]string, user string) {
 				continue
 			}
 			for name, value := range attrs {
-				if expr, err := classad.ParseExpr(value); err == nil {
+				// The schedd reads a SetAttribute value in old syntax.
+				if expr, err := classad.ParseExprOld(value); err == nil {
 					ad.InsertExpr(name, expr)
 				}
 			}
@@ -124,20 +125,29 @@ func (f *Schedd) queueCommitted(batch []Submitted) {
 		if s.Proc < 0 {
 			continue
 		}
-		var b strings.Builder
-		b.WriteString("[")
-		for k, v := range clusterAttrs[s.Cluster] {
-			fmt.Fprintf(&b, "%s = %s;", k, v)
+		// Each value is SetAttribute text, which the schedd reads in old
+		// syntax; a value it cannot parse leaves the job out.
+		ad := classad.New()
+		ok := true
+		for _, attrs := range []map[string]string{clusterAttrs[s.Cluster], s.Attrs} {
+			for k, v := range attrs {
+				expr, err := classad.ParseExprOld(v)
+				if err != nil {
+					ok = false
+					break
+				}
+				ad.InsertExpr(k, expr)
+			}
 		}
-		for k, v := range s.Attrs {
-			fmt.Fprintf(&b, "%s = %s;", k, v)
-		}
-		owner, _, _ := strings.Cut(s.User, "@")
-		fmt.Fprintf(&b, "Owner = %q; ClusterId = %d; ProcId = %d; JobStatus = 5; HoldReasonCode = 16;]", owner, s.Cluster, s.Proc)
-		ad, err := classad.Parse(b.String())
-		if err != nil {
+		if !ok {
 			continue
 		}
+		owner, _, _ := strings.Cut(s.User, "@")
+		ad.InsertAttrString("Owner", owner)
+		ad.InsertAttr("ClusterId", int64(s.Cluster))
+		ad.InsertAttr("ProcId", int64(s.Proc))
+		ad.InsertAttr("JobStatus", 5)
+		ad.InsertAttr("HoldReasonCode", 16)
 		f.jobs = append(f.jobs, ad)
 	}
 }
