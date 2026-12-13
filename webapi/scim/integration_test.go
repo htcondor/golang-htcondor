@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -19,7 +18,6 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
-	"github.com/htcondor/golang-htcondor/webapi/scim/scimclient"
 )
 
 // liveAP is a personal HTCondor with SCIM in front of its schedd.
@@ -27,8 +25,6 @@ type liveAP struct {
 	t      *testing.T
 	h      *htcondor.CondorTestHarness
 	domain string
-	url    string
-	client *scimclient.Client
 	e      *env
 }
 
@@ -62,12 +58,6 @@ func startLiveAP(t *testing.T) *liveAP {
 		caller: &Caller{Holder: "root", Credential: "test", Read: true, Write: true, Constraint: true}}
 	ap.e.h = NewHandler(Config{Directory: dir, BasePath: "/scim/v2", Audit: ap.e.audit,
 		Authorizer: authFunc(func(*http.Request) (*Caller, *Error) { c := *ap.e.caller; return &c, nil })})
-	mux := http.NewServeMux()
-	mux.Handle("/scim/v2/", ap.e.h)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	ap.url = srv.URL + "/scim/v2"
-	ap.client = &scimclient.Client{BaseURL: ap.url, Token: "x", NoCache: true}
 	return ap
 }
 
@@ -117,6 +107,27 @@ func (ap *liveAP) do(method, path, body string, hdr ...string) resp {
 	return ap.e.do(method, path, body, hdr...)
 }
 
+// getUser reads a user from the schedd, skipping any mirror.
+func (ap *liveAP) getUser(id string) map[string]any {
+	ap.t.Helper()
+	return ap.e.must(ap.do("GET", "/Users/"+id, "", "Cache-Control", "no-cache"), 200).body
+}
+
+// setActive patches a user's active flag, with reason as the
+// disableReason when disabling, and returns the user as the write left it.
+func (ap *liveAP) setActive(id string, active bool, reason string) map[string]any {
+	ap.t.Helper()
+	ops := []map[string]any{{"op": "replace", "path": "active", "value": active}}
+	if !active && reason != "" {
+		ops = append(ops, map[string]any{"op": "replace", "path": SchemaUserExtension + ":disableReason", "value": reason})
+	}
+	b, err := json.Marshal(map[string]any{"schemas": []string{SchemaPatchOp}, "Operations": ops})
+	if err != nil {
+		ap.t.Fatal(err)
+	}
+	return ap.e.must(ap.do("PATCH", "/Users/"+id, string(b)), 200).body
+}
+
 // SCIM and condor_qusers, interleaved: each sees the other's changes at once.
 func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 	ap := startLiveAP(t)
@@ -149,19 +160,16 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 
 	// condor_qusers -disable, seen by an authoritative GET at once.
 	ap.qusers("-disable", "alice@"+ap.domain, "-reason", "Account review")
-	u, err := ap.client.GetUser(t.Context(), "alice")
-	if err != nil || u.Active || u.DisableReason != "Account review" {
-		t.Fatalf("after condor_qusers -disable: %+v %v", u, err)
+	if u := ap.getUser("alice"); u["active"] != false || ext(u)["disableReason"] != "Account review" {
+		t.Fatalf("after condor_qusers -disable: %v", u)
 	}
 	ap.qusers("-enable", "alice@"+ap.domain)
-	if u, _ := ap.client.GetUser(t.Context(), "alice"); !u.Active || u.DisableReason != "" {
-		t.Errorf("after condor_qusers -enable: %+v", u)
+	if u := ap.getUser("alice"); u["active"] != true || ext(u)["disableReason"] != nil {
+		t.Errorf("after condor_qusers -enable: %v", u)
 	}
 
 	// SCIM deactivates; condor_qusers sees Enabled 0 and the reason.
-	if _, err := ap.client.SetActive(t.Context(), "alice", false, "Ticket 5678", ""); err != nil {
-		t.Fatal(err)
-	}
+	ap.setActive("alice", false, "Ticket 5678")
 	rec = ap.record("alice")
 	if fmt.Sprint(rec["Enabled"]) != "0" && rec["Enabled"] != false {
 		t.Errorf("Enabled after SCIM deactivate = %v", rec["Enabled"])
@@ -170,8 +178,8 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 		t.Errorf("DisableReason = %v", rec["DisableReason"])
 	}
 	// Re-enabled via SCIM.
-	if u, err := ap.client.SetActive(t.Context(), "alice", true, "", ""); err != nil || !u.Active {
-		t.Fatalf("SetActive true: %+v %v", u, err)
+	if u := ap.setActive("alice", true, ""); u["active"] != true {
+		t.Fatalf("PATCH active true: %v", u)
 	}
 	if rec = ap.record("alice"); fmt.Sprint(rec["Enabled"]) != "1" && rec["Enabled"] != true {
 		t.Errorf("Enabled after SCIM activate = %v", rec["Enabled"])
@@ -202,8 +210,8 @@ func TestIntegrationUsersAgainstSchedd(t *testing.T) {
 
 	// condor_qusers -add creates a record SCIM serves.
 	ap.qusers("-add", "bob@"+ap.domain)
-	if u, err := ap.client.GetUser(t.Context(), "bob"); err != nil || !u.Active {
-		t.Errorf("bob added by condor_qusers: %+v %v", u, err)
+	if u := ap.getUser("bob"); u["active"] != true {
+		t.Errorf("bob added by condor_qusers: %v", u)
 	}
 }
 
@@ -291,15 +299,11 @@ func TestIntegrationDeactivateRefusesSubmit(t *testing.T) {
 	if out, err := submit(); err != nil {
 		t.Fatalf("first submit: %v\n%s", err, out)
 	}
-	if _, err := ap.client.SetActive(t.Context(), me.Username, false, "scim test", ""); err != nil {
-		t.Fatalf("deactivate %s: %v", me.Username, err)
-	}
+	ap.setActive(me.Username, false, "scim test")
 	if out, err := submit(); err == nil {
 		t.Fatalf("a deactivated user submitted:\n%s", out)
 	}
-	if _, err := ap.client.SetActive(t.Context(), me.Username, true, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	ap.setActive(me.Username, true, "")
 	if out, err := submit(); err != nil {
 		t.Fatalf("submit after reactivation: %v\n%s", err, out)
 	}
