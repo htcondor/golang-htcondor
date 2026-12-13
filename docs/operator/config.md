@@ -657,6 +657,42 @@ people in and serves the device flow.
 
 See [Agents: MCP, site skills, chat](agents.md).
 
+### `HTTP_API_GENERIC_OS_USERS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The pool of generic OS accounts this server assigns, at access
+approval or for a SCIM User with osUser "pool", to somebody with no
+Unix account of their own: names and ranges separated by commas or
+spaces, a range being a format with one integer verb followed by
+:lo-hi (gen%04d:1-500 is gen0001 to gen0500). The accounts must exist
+on the access point. Names the schedd's own AP_GENERIC_OS_USERS holds
+are never assigned. Unset means no pool. A value that does not parse
+refuses to start, as does setting this and
+`HTTP_API_GENERIC_OS_USERS_KNOB` together.
+
+See [Generic accounts](accounts.md#generic-accounts).
+
+### `HTTP_API_GENERIC_OS_USERS_KNOB`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Read the generic account pool from this knob of the access point's
+configuration instead, in the same format as
+`HTTP_API_GENERIC_OS_USERS`, each time it is needed.
+
+See [Generic accounts](accounts.md#generic-accounts).
+
+### `HTTP_API_GENERIC_OS_USER_QUARANTINE`
+
+**Duration.** Unset keeps a retired account in quarantine until an administrator marks it cleaned. Changing it needs a restart.
+
+How long a generic account stays out of the pool after its user is
+retired, when no administrator marks it cleaned first. A value without
+a unit refuses to start.
+
+See [Generic accounts](accounts.md#generic-accounts).
+
 ### `HTTP_API_GROUP_SOURCE`
 
 **String.** Unset keeps the groups the token carried, as "token" does. Changing it needs a restart.

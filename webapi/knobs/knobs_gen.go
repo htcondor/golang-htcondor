@@ -452,6 +452,39 @@ var EnableIDP = config.DefineBool("HTTP_API_ENABLE_IDP", false, config.Startup,
 var EnableMCP = config.DefineBool("HTTP_API_ENABLE_MCP", false, config.Startup,
 	"Serve the MCP endpoint at /mcp, the /mcp/oauth2/* spelling of the OAuth2 endpoints, and the mcp:read and mcp:write scopes in OAuth2 metadata. Required by the chat assistant. OAuth2 itself is served whenever the web UI OR MCP is on, so a web UI with this off still logs people in and serves the device flow. See \"Agents: MCP, site skills, chat\" in the operator guide.")
 
+// GenericOsUsers is HTTP_API_GENERIC_OS_USERS.
+//
+// The pool of generic OS accounts this server assigns, at access
+// approval or for a SCIM User with osUser "pool", to somebody with no
+// Unix account of their own: names and ranges separated by commas or
+// spaces, a range being a format with one integer verb followed by
+// :lo-hi (gen%04d:1-500 is gen0001 to gen0500). The accounts must
+// exist on the access point. Names the schedd's own
+// AP_GENERIC_OS_USERS holds are never assigned. Unset means no pool. A
+// value that does not parse refuses to start, as does setting this and
+// HTTP_API_GENERIC_OS_USERS_KNOB together. See "Generic accounts" in
+// the operator guide.
+var GenericOsUsers = config.DefineString("HTTP_API_GENERIC_OS_USERS", "", config.Startup,
+	"The pool of generic OS accounts this server assigns, at access approval or for a SCIM User with osUser \"pool\", to somebody with no Unix account of their own: names and ranges separated by commas or spaces, a range being a format with one integer verb followed by :lo-hi (gen%04d:1-500 is gen0001 to gen0500). The accounts must exist on the access point. Names the schedd's own AP_GENERIC_OS_USERS holds are never assigned. Unset means no pool. A value that does not parse refuses to start, as does setting this and HTTP_API_GENERIC_OS_USERS_KNOB together. See \"Generic accounts\" in the operator guide.")
+
+// GenericOsUsersKnob is HTTP_API_GENERIC_OS_USERS_KNOB.
+//
+// Read the generic account pool from this knob of the access point's
+// configuration instead, in the same format as
+// HTTP_API_GENERIC_OS_USERS, each time it is needed. See "Generic
+// accounts" in the operator guide.
+var GenericOsUsersKnob = config.DefineString("HTTP_API_GENERIC_OS_USERS_KNOB", "", config.Startup,
+	"Read the generic account pool from this knob of the access point's configuration instead, in the same format as HTTP_API_GENERIC_OS_USERS, each time it is needed. See \"Generic accounts\" in the operator guide.")
+
+// GenericOsUserQuarantine is HTTP_API_GENERIC_OS_USER_QUARANTINE.
+//
+// How long a generic account stays out of the pool after its user is
+// retired, when no administrator marks it cleaned first. A value
+// without a unit refuses to start. See "Generic accounts" in the
+// operator guide.
+var GenericOsUserQuarantine = config.DefineDuration("HTTP_API_GENERIC_OS_USER_QUARANTINE", time.Duration(0) /* 0s */, config.Startup,
+	"How long a generic account stays out of the pool after its user is retired, when no administrator marks it cleaned first. A value without a unit refuses to start. See \"Generic accounts\" in the operator guide.")
+
 // GroupSource is HTTP_API_GROUP_SOURCE.
 //
 // Where group membership comes from, as a comma-separated list: token
@@ -2986,6 +3019,9 @@ var All = []config.Knob{
 	DBPath.Knob,
 	EnableIDP.Knob,
 	EnableMCP.Knob,
+	GenericOsUsers.Knob,
+	GenericOsUsersKnob.Knob,
+	GenericOsUserQuarantine.Knob,
 	GroupSource.Knob,
 	HubAddress.Knob,
 	HubFailAfter.Knob,

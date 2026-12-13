@@ -25,6 +25,10 @@ type recordsFake struct {
 	err      error
 	queries  int
 	writes   int
+	// noProjects is a schedd without PERSISTENT_PROJECT_RECORDS; inUse
+	// names owner records jobs still refer to.
+	noProjects bool
+	inUse      map[string]bool
 }
 
 func newRecordsFake() *recordsFake {
@@ -68,7 +72,11 @@ func (f *recordsFake) query(m map[string]*classad.ClassAd, opts *htcondor.UserRe
 	if f.err != nil {
 		return nil, f.err
 	}
-	expr, err := classad.ParseExpr(opts.Constraint)
+	constraint := opts.Constraint
+	if constraint == "" {
+		constraint = "true"
+	}
+	expr, err := classad.ParseExpr(constraint)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +160,82 @@ func (f *recordsFake) EditUserRecord(_ context.Context, kind htcondor.UserRecord
 		return nil, &htcondor.UserRecordError{Code: htcondor.UserRecordErrNotFound}
 	}
 	applyFakeAttrs(ad, attrs)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
+func (f *recordsFake) EditUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string,
+	attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return f.UpdateUserRecordIf(ctx, kind, name, requirements, nil, attrs)
+}
+
+func (f *recordsFake) UpdateUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string, enabled *bool,
+	attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	res, err := f.UpdateUserRecordIf(ctx, kind, name, "", enabled, attrs)
+	if err == nil && res.NumAds == 0 {
+		return nil, &htcondor.UserRecordError{Code: htcondor.UserRecordErrNotFound}
+	}
+	return res, err
+}
+
+func (f *recordsFake) create(m map[string]*classad.ClassAd, key, keyAttr string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.noProjects && keyAttr == "Name" {
+		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
+	}
+	ad := m[key]
+	if ad == nil {
+		ad = classad.New()
+		ad.InsertAttrString(keyAttr, key)
+		if keyAttr == "User" {
+			local, _, _ := strings.Cut(key, "@")
+			ad.InsertAttrString("OsUser", local)
+		}
+		m[key] = ad
+	}
+	if enabled {
+		ad.InsertAttr("Enabled", 1)
+	} else {
+		ad.InsertAttr("Enabled", 0)
+	}
+	applyFakeAttrs(ad, attrs)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
+func (f *recordsFake) CreateUserRecord(_ context.Context, user string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return f.create(f.owners, user, "User", enabled, attrs)
+}
+
+func (f *recordsFake) CreateProjectRecord(_ context.Context, name string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return f.create(f.projects, name, "Name", enabled, attrs)
+}
+
+func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes++
+	if f.err != nil {
+		return nil, f.err
+	}
+	m := f.owners
+	if kind == htcondor.UserRecordProject {
+		m = f.projects
+	}
+	ad := m[name]
+	if ad == nil {
+		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
+	}
+	if f.inUse[name] {
+		// Jobs still name it: the schedd disables instead.
+		ad.InsertAttr("Enabled", 0)
+		ad.InsertAttrString("DisableReason", reason)
+		return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+	}
+	delete(m, name)
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 

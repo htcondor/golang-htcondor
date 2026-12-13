@@ -127,16 +127,16 @@ func TestUserAccountAttributesRefused(t *testing.T) {
 // osUser "pool" takes an account from the pool's assigner.
 func TestUserOsUserPool(t *testing.T) {
 	var asked []string
-	e := newEnv(t, envOpts{assignOsUser: func(_ context.Context, user string) (string, error) {
+	e := newEnv(t, envOpts{assignOsUser: func(ctx context.Context, user string, create func(context.Context, string) error, _ func(context.Context) error) (string, error) {
 		asked = append(asked, user)
-		return "gen0007", nil
+		return "gen0007", create(ctx, "gen0007")
 	}})
 	u := e.must(e.do("POST", "/Users", `{"userName":"dave","`+SchemaUserExtension+`":{"osUser":"pool"}}`), 201).body
 	if ext(u)["osUser"] != "gen0007" || !slices.Equal(asked, []string{"dave@ap.example"}) {
 		t.Errorf("osUser = %v, asked %v", ext(u)["osUser"], asked)
 	}
 	// A failed assignment creates nothing.
-	e2 := newEnv(t, envOpts{assignOsUser: func(context.Context, string) (string, error) {
+	e2 := newEnv(t, envOpts{assignOsUser: func(context.Context, string, func(context.Context, string) error, func(context.Context) error) (string, error) {
 		return "", errorf(409, "", "the pool is exhausted")
 	}})
 	e2.must(e2.do("POST", "/Users", `{"userName":"erin","`+SchemaUserExtension+`":{"osUser":"pool"}}`), 409)

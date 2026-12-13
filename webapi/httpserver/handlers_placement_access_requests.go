@@ -187,21 +187,38 @@ func (s *Handler) createPlacementAccessRequest(w http.ResponseWriter, r *http.Re
 	}
 
 	// Only somebody without access may ask for it.
-	self, err := s.lookupPlacementSelf(r, identity)
-	if err != nil {
-		s.writePlacementError(w, "look up your placement identity", err)
-		return
-	}
-	if self.authorized {
-		s.writeError(w, http.StatusConflict, "You already have access to this access point.")
-		return
-	}
-	// An expired mapping is still in the directory, where an approval
-	// cannot create it again: it needs its expiry extended.
-	if self.expired {
-		s.writeError(w, http.StatusConflict,
-			"Your access to this access point has expired. Ask an administrator of this access point to extend it.")
-		return
+	if s.recordsOnboardingEnabled() {
+		_, err := s.lookupUserrecAccount(r.Context(), identity)
+		var refusal *userrecRefusal
+		switch {
+		case err == nil:
+			s.writeError(w, http.StatusConflict, "You already have access to this access point.")
+			return
+		case errors.As(err, &refusal) && refusal.disabled:
+			s.writeError(w, http.StatusConflict,
+				"Your access to this access point has expired or been suspended. Ask an administrator of this access point to extend it.")
+			return
+		case userrecUnanswered(err):
+			s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the account records: %v", err))
+			return
+		}
+	} else {
+		self, err := s.lookupPlacementSelf(r, identity)
+		if err != nil {
+			s.writePlacementError(w, "look up your placement identity", err)
+			return
+		}
+		if self.authorized {
+			s.writeError(w, http.StatusConflict, "You already have access to this access point.")
+			return
+		}
+		// An expired mapping is still in the directory, where an
+		// approval cannot create it again: it needs its expiry extended.
+		if self.expired {
+			s.writeError(w, http.StatusConflict,
+				"Your access to this access point has expired. Ask an administrator of this access point to extend it.")
+			return
+		}
 	}
 
 	req, err := po.requests.create(r.Context(), placementAccessRequest{
@@ -294,6 +311,8 @@ type placementAccessRequestList struct {
 	// CanApprove is whether the placementd serves the directory edits an
 	// approval needs. Without them the requests are read-only.
 	CanApprove bool `json:"can_approve"`
+	// Directory is where approvals write: "placementd" or "records".
+	Directory string `json:"directory,omitempty"`
 }
 
 // placementApproveBody is POST .../requests/{id}/approve.
@@ -313,6 +332,9 @@ type placementApproveBody struct {
 	// changes the account: its grants stay as they are, and the
 	// authorizations and projects given are not used.
 	AttachToExisting bool `json:"attach_to_existing"`
+	// OsUser, on the records, is the OS account: a name, "pool" for a
+	// generic account, or "" for the site account or else the pool.
+	OsUser string `json:"os_user,omitempty"`
 }
 
 // placementAccountExistsBody is the 409 an approval answers when the
@@ -455,6 +477,21 @@ func (s *Handler) handlePlacementAccessRequestsAdmin(w http.ResponseWriter, r *h
 		s.writeError(w, http.StatusNotFound, "Placement admin endpoint not found")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "proposal" {
+		if !placementMethod(s, w, r, http.MethodGet) {
+			return
+		}
+		if !s.recordsOnboardingEnabled() {
+			s.writeError(w, http.StatusNotFound, "Proposals are made for approvals on the records.")
+			return
+		}
+		req, ok := s.pendingAccessRequest(w, r, id)
+		if !ok {
+			return
+		}
+		s.writeJSON(w, http.StatusOK, s.recordsProposalFor(r.Context(), req))
+		return
+	}
 	if len(parts) == 1 {
 		if !placementMethod(s, w, r, http.MethodGet) {
 			return
@@ -518,8 +555,9 @@ func (s *Handler) listPlacementAccessRequests(w http.ResponseWriter, r *http.Req
 	for i := range reqs {
 		out.Requests = append(out.Requests, *s.accessRequestJSON(&reqs[i]))
 	}
-	out.CanApprove = s.placementdReady(r.Context()) &&
-		s.placementAPIVersion(r.Context()) >= htcondor.PlacementdAPIVersionDirectory
+	out.CanApprove = s.recordsOnboardingEnabled() || (s.placementdReady(r.Context()) &&
+		s.placementAPIVersion(r.Context()) >= htcondor.PlacementdAPIVersionDirectory)
+	out.Directory = s.accountDirectory
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -581,6 +619,14 @@ func (s *Handler) writeIdentityExists(w http.ResponseWriter, identity string) {
 }
 
 func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
+	if s.recordsOnboardingEnabled() {
+		body, in, comment, ok := s.decodeApproval(w, r)
+		if !ok {
+			return
+		}
+		s.approveRecordsAccessRequest(w, r, id, body, in, comment)
+		return
+	}
 	if !s.placementdReady(r.Context()) {
 		s.writeError(w, http.StatusServiceUnavailable, s.placementUnavailable(
 			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool."))
@@ -896,7 +942,8 @@ func (s *Handler) denyPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 // the directory, for an identity that was given access some other way. It
 // checks the placementd: the identity must have access now.
 func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
-	if !s.placementdReady(r.Context()) {
+	records := s.recordsOnboardingEnabled()
+	if !records && !s.placementdReady(r.Context()) {
 		s.writeError(w, http.StatusServiceUnavailable, s.placementUnavailable(
 			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool."))
 		return
@@ -929,32 +976,48 @@ func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	users, err := s.placementd.QueryUsers(placementContext(r), req.Identity)
-	if err != nil {
-		s.writePlacementError(w, "look up the identity", err)
-		return
-	}
-	var user *htcondor.PlacementUser
-	for i := range users {
-		if users[i].UserName == req.Identity {
-			user = &users[i]
+	var account string
+	if records {
+		// On the records: the identity must map to an account now.
+		info, err := s.lookupUserrecAccount(r.Context(), req.Identity)
+		if userrecUnanswered(err) {
+			s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the account records: %v", err))
+			return
 		}
-	}
-	if user == nil || !user.Authorized ||
-		(!user.MappingExpiration.IsZero() && user.MappingExpiration.Before(time.Now())) {
-		s.writeError(w, http.StatusConflict, fmt.Sprintf("The identity %s does not have access yet.", req.Identity))
-		return
+		if err != nil {
+			s.writeError(w, http.StatusConflict, fmt.Sprintf("The identity %s does not have access yet.", req.Identity))
+			return
+		}
+		account = info.Account
+	} else {
+		users, err := s.placementd.QueryUsers(placementContext(r), req.Identity)
+		if err != nil {
+			s.writePlacementError(w, "look up the identity", err)
+			return
+		}
+		var user *htcondor.PlacementUser
+		for i := range users {
+			if users[i].UserName == req.Identity {
+				user = &users[i]
+			}
+		}
+		if user == nil || !user.Authorized ||
+			(!user.MappingExpiration.IsZero() && user.MappingExpiration.Before(time.Now())) {
+			s.writeError(w, http.StatusConflict, fmt.Sprintf("The identity %s does not have access yet.", req.Identity))
+			return
+		}
+		account = user.APUserID
 	}
 	admin := s.sessionAdmin(r)
 	decided, err := s.placementOnboard.requests.decide(r.Context(), id, placementAccessDecision{
-		Status: accessRequestApproved, By: admin, Note: comment, Account: user.APUserID,
+		Status: accessRequestApproved, By: admin, Note: comment, Account: account,
 	})
 	if !s.writeDecisionError(w, id, err) {
 		return
 	}
 	s.logger.Info(logging.DestinationSecurity, "Access request marked resolved",
-		"admin", admin, "request", id, "identity", req.Identity, "account", user.APUserID)
-	s.auditAccessRequest(r, admin, id, req.Identity, user.APUserID, "resolved")
+		"admin", admin, "request", id, "identity", req.Identity, "account", account)
+	s.auditAccessRequest(r, admin, id, req.Identity, account, "resolved")
 	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(decided))
 }
 

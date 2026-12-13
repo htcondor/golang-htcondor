@@ -767,6 +767,10 @@ var reconfigParams = []reconfigParam{
 	// Where accounts and projects are written, decided when the handler
 	// is built.
 	fromKnob(knobs.AccountDirectory.Knob),
+	// The generic account pool, read when the handler is built.
+	fromKnob(knobs.GenericOsUsers.Knob),
+	fromKnob(knobs.GenericOsUsersKnob.Knob),
+	fromKnob(knobs.GenericOsUserQuarantine.Knob),
 	// Provisional access, read when the handler is built.
 	fromKnob(knobs.ProvisionalGroup.Knob),
 	fromKnob(knobs.ProvisionalDefaultDuration.Knob),

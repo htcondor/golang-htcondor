@@ -1,0 +1,509 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
+)
+
+// Access requests on the schedd's records (HTTP_API_ACCOUNT_DIRECTORY =
+// records).
+//
+// Filing is unchanged: the request lives in this server's database. An
+// approval writes, in order, each step audited:
+//
+//  1. the owner record, created with _htc_SignInIdentities (the request's
+//     identity), OsUser, _htc_DefaultProject and _htc_ProvisionalExpires --
+//     refused when the record exists, unless the administrator chose to
+//     attach the identity to it;
+//  2. the provisional access membership with its expiry;
+//  3. the project memberships (_htc_Members, compare-and-set).
+//
+// The request is approved when all three committed. A failure after step 1
+// leaves the record disabled and the request back in pending, with the
+// error shown.
+//
+// The OS account, in order of preference: the one the administrator named;
+// the site account the local identity strategies find for the sign-in; a
+// generic account from the pool (generic_os_users.go).
+
+// recordsOnboardingEnabled reports whether onboarding -- onboarding
+// sessions, access requests and their approval -- runs on the records: the
+// records are the account directory, there is a schedd, and this is not a
+// multi-AP server.
+func (h *Handler) recordsOnboardingEnabled() bool {
+	return h.multi == nil && h.accountDirectory == AccountDirectoryRecords &&
+		h.placementRecords() != nil && h.placementOnboard.requests != nil
+}
+
+// onboardingEnabled reports whether onboarding sessions and access requests
+// are served, by the placementd or on the records.
+func (h *Handler) onboardingEnabled(ctx context.Context) bool {
+	return h.recordsOnboardingEnabled() || h.placementOnboardingEnabled(ctx)
+}
+
+// recordsProposal is GET .../requests/{id}/proposal: what the approval form
+// offers for a request on the records.
+type recordsProposal struct {
+	// SiteAccount is the local account the identity strategies find for
+	// the sign-in, when there is one.
+	SiteAccount string `json:"site_account,omitempty"`
+	// Account is the AP account (User) proposed: the site account in
+	// UID_DOMAIN, else the one suggested from the identity.
+	Account string `json:"account,omitempty"`
+	// OsUser is the OS account proposed: the site account, or "pool".
+	OsUser string `json:"os_user"`
+	// ExistingAccount is set when a record for Account exists already.
+	ExistingAccount bool `json:"existing_account"`
+	// Pool is the generic account pool, when one is configured.
+	Pool *genericPoolState `json:"pool,omitempty"`
+	// PoolError says why the pool could not be read.
+	PoolError string `json:"pool_error,omitempty"`
+	// ProvisionalExpiresAt is the default expiry; ProvisionalMaxExpiresAt
+	// the latest allowed now.
+	ProvisionalExpiresAt    time.Time `json:"provisional_expires_at"`
+	ProvisionalMaxExpiresAt time.Time `json:"provisional_max_expires_at"`
+	ProvisionalGroup        string    `json:"provisional_group"`
+}
+
+// siteAccountFor is the local account the configured local strategies map
+// req's sign-in to, or "".
+func (h *Handler) siteAccountFor(ctx context.Context, req *placementAccessRequest) string {
+	if h.localIdentity == nil || !h.localIdentity.mapsAccount() || req.IDPSubject == "" {
+		return ""
+	}
+	account, _, _, err := h.localIdentity.resolveWithHint(ctx, req.IDPSubject, nil, "")
+	if err != nil {
+		return ""
+	}
+	return account
+}
+
+func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRequest) recordsProposal {
+	now := h.access.clock()
+	p := recordsProposal{
+		OsUser:                  OsUserPoolValue,
+		ProvisionalGroup:        h.access.provisionalGroup,
+		ProvisionalExpiresAt:    now.Add(h.access.defaultDuration).UTC().Truncate(time.Second),
+		ProvisionalMaxExpiresAt: now.Add(h.access.maxDuration).UTC().Truncate(time.Second),
+	}
+	if site := h.siteAccountFor(ctx, req); site != "" {
+		p.SiteAccount, p.OsUser = site, site
+		if h.uidDomain != "" {
+			p.Account = site + "@" + h.uidDomain
+		}
+	}
+	if p.Account == "" {
+		p.Account = h.suggestedPlacementAccount(req.Identity)
+	}
+	if p.Account != "" {
+		if rec, err := h.ownerRecord(ctx, p.Account); err == nil && rec != nil {
+			p.ExistingAccount = true
+		}
+	}
+	if h.genericOS.configured() {
+		free, state, err := h.genericFreeList(ctx)
+		if err != nil {
+			p.PoolError = err.Error()
+		} else {
+			if len(free) > 200 {
+				free = free[:200]
+			}
+			state.FreeNames = free
+			p.Pool = &state
+		}
+	} else if p.OsUser == OsUserPoolValue {
+		p.OsUser = ""
+	}
+	return p
+}
+
+// OsUserPoolValue is the approval os_user that asks for a generic account.
+const OsUserPoolValue = "pool"
+
+// ownerRecord reads account's owner record from the schedd, or nil.
+func (h *Handler) ownerRecord(ctx context.Context, account string) (*htcondor.UserRecord, error) {
+	records := h.placementRecords()
+	if records == nil {
+		return nil, errNoSchedd
+	}
+	recs, err := records.QueryUserRecords(htcondor.WithDaemonCredential(ctx, "access approval: owner record"),
+		&htcondor.UserRecordQueryOptions{Constraint: "User == " + htcondor.QuoteClassAdString(account)})
+	if err != nil {
+		return nil, err
+	}
+	for i := range recs {
+		if recs[i].User == account || (recs[i].Ad != nil && recordString(recs[i], "User") == account) {
+			return &recs[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func recordString(r htcondor.UserRecord, attr string) string {
+	if r.Ad == nil {
+		return ""
+	}
+	v, _ := r.Ad.EvaluateAttrString(attr)
+	return v
+}
+
+// accountProtected says why an approval may not create or attach to
+// account, or "": the reserved accounts and SCIM's protected users.
+func (h *Handler) accountProtected(ctx context.Context, account string) string {
+	if err := h.checkPlacementAccountName(account); err != nil {
+		return err.Error()
+	}
+	if id, ok := strings.CutSuffix(account, "@"+h.scimDomain()); ok && h.scimDomain() != "" {
+		if why := h.scimProtected(ctx, id); why != "" {
+			return "account " + account + " is protected: " + why
+		}
+	}
+	return ""
+}
+
+// recordsApproval is an approval on the records.
+type recordsApproval struct {
+	account        string
+	osUser         string
+	attach         bool
+	levels         []string
+	projects       []string
+	defaultProject string
+	expires        time.Time
+}
+
+// approveRecordsAccessRequest is the records half of
+// approvePlacementAccessRequest.
+func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Request, id int64, body placementApproveBody, in approveInput, comment string) {
+	req, ok := h.pendingAccessRequest(w, r, id)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	admin := h.sessionAdmin(r)
+	a, msg := h.recordsApprovalFrom(ctx, body, in)
+	if msg != "" {
+		h.writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+
+	// The identity must not be mapped already: onboarded some other way,
+	// the administrator marks the request resolved instead.
+	if _, err := h.lookupUserrecAccount(ctx, req.Identity); err == nil || userrecStops(err) {
+		h.writeIdentityExists(w, req.Identity)
+		return
+	} else if userrecUnanswered(err) {
+		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the owner records: %v", err))
+		return
+	}
+	existing, err := h.ownerRecord(ctx, a.account)
+	if err != nil {
+		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the owner records: %v", err))
+		return
+	}
+	if existing != nil && !a.attach {
+		h.writeJSON(w, http.StatusConflict, map[string]any{
+			"error":          http.StatusText(http.StatusConflict),
+			"message":        fmt.Sprintf("The account %s already exists. Confirm attaching this identity to it.", a.account),
+			"code":           http.StatusConflict,
+			"account_exists": true,
+			"account":        map[string]any{"name": a.account, "identities": recattrs.Identities(existing.Ad), "enabled": !existing.IsDisabled()},
+		})
+		return
+	}
+	if body.DryRun || placementDryRun(r) {
+		h.writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "committed": false,
+			"proposal": h.recordsProposalFor(ctx, req), "attach": existing != nil})
+		return
+	}
+
+	store := h.placementOnboard.requests
+	if _, err := store.beginApproval(ctx, id, admin); !h.writeDecisionError(w, id, err) {
+		return
+	}
+	fail := func(status int, msg string, created bool) {
+		if created {
+			off := false
+			if _, err := h.placementRecords().UpdateUserRecord(htcondor.WithDaemonCredential(context.WithoutCancel(ctx), "access approval: undo"),
+				htcondor.UserRecordOwner, a.account, &off,
+				htcondor.UserRecordAttrs{"DisableReason": "Access approval did not complete"}); err != nil {
+				h.logger.Error(logging.DestinationHTTP, "Could not disable the record of an approval that did not complete",
+					"account", a.account, "error", err)
+			}
+		}
+		if err := store.abandonApproval(context.WithoutCancel(ctx), id); err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Could not return an access request to pending", "request", id, "error", err)
+		}
+		h.writeError(w, status, msg)
+	}
+
+	osUser, created, err := h.writeApprovalRecord(ctx, req, a, existing)
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, errPoolExhausted), errors.Is(err, errNotFree):
+			status = http.StatusConflict
+		case errors.Is(err, errNoPool):
+			status = http.StatusBadRequest
+		}
+		fail(status, fmt.Sprintf("Could not write the owner record: %v", err), created)
+		return
+	}
+	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record", map[string]any{"OsUser": osUser, "Attached": existing != nil})
+
+	if h.access.enabled {
+		if _, err := h.grantAccess(ctx, accessActor{Name: admin, Role: "admin"}, h.access.provisionalGroup, a.account, a.expires,
+			fmt.Sprint(id)); err != nil {
+			fail(http.StatusBadGateway, fmt.Sprintf("Could not grant provisional access: %v", err), created)
+			return
+		}
+	}
+	for _, p := range a.projects {
+		if err := h.addProjectMember(ctx, p, a.account); err != nil {
+			fail(http.StatusBadGateway, fmt.Sprintf("Could not add the account to project %s: %v", p, err), created)
+			return
+		}
+	}
+	if len(a.projects) > 0 {
+		h.auditApprovalStep(r, admin, id, req.Identity, a.account, "projects", map[string]any{"Projects": a.projects})
+	}
+	decided, err := store.finishApproval(context.WithoutCancel(ctx), id, placementAccessDecision{By: admin, Note: comment, Account: a.account})
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Approved an access request the records now reflect, but could not record it",
+			"request", id, "error", err)
+	}
+	h.logger.Info(logging.DestinationSecurity, "Access request approved on the records",
+		"admin", admin, "request", id, "identity", req.Identity, "account", a.account, "os_user", osUser,
+		"attached", existing != nil, "projects", a.projects)
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"committed": true, "account": a.account, "os_user": osUser, "request": h.accessRequestJSON(decided),
+	})
+}
+
+// recordsApprovalFrom checks an approval's body for the records, returning
+// a message for a 400 when it is refused.
+func (h *Handler) recordsApprovalFrom(ctx context.Context, body placementApproveBody, in approveInput) (recordsApproval, string) {
+	a := recordsApproval{
+		account:        in.account,
+		osUser:         strings.TrimSpace(body.OsUser),
+		attach:         body.AttachToExisting,
+		projects:       in.projects,
+		defaultProject: in.defaultProject,
+	}
+	if len(in.authorizations) > 0 {
+		for _, l := range in.authorizations {
+			if !recattrs.IsMintableLevel(l) {
+				return a, fmt.Sprintf("%q is not READ or WRITE.", l)
+			}
+		}
+		a.levels = recattrs.NormalizeLevels(in.authorizations)
+	}
+	if t, ok := in.expires.(time.Time); ok {
+		a.expires = t
+	}
+	for _, p := range append(slices.Clone(a.projects), a.defaultProject) {
+		if p != "" && sanitizePlacementProject(p) != p {
+			return a, fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", p)
+		}
+	}
+	if a.defaultProject != "" && !slices.Contains(a.projects, a.defaultProject) {
+		a.projects = append(a.projects, a.defaultProject)
+	}
+	if why := h.accountProtected(ctx, a.account); why != "" {
+		return a, capitalize(why) + "."
+	}
+	if a.osUser != "" && a.osUser != OsUserPoolValue && (!genericNameRE.MatchString(a.osUser) || reservedOsUserNames[strings.ToLower(a.osUser)]) {
+		return a, fmt.Sprintf("%q is not an OS account an approval may assign.", a.osUser)
+	}
+	if h.access.enabled {
+		if _, err := h.checkProvisionalExpiry(a.expires); err != nil {
+			return a, capitalize(err.Error()) + "."
+		}
+	}
+	return a, ""
+}
+
+// writeApprovalRecord does step 1: attaches the identity to existing, or
+// creates the record with its OS account. created reports a new record.
+func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessRequest, a recordsApproval, existing *htcondor.UserRecord) (osUser string, created bool, err error) {
+	records := h.placementRecords()
+	rctx := htcondor.WithDaemonCredential(ctx, "access approval: owner record")
+	if existing != nil {
+		ids := append(recattrs.Identities(existing.Ad), req.Identity)
+		attrs := htcondor.UserRecordAttrs{recattrs.SignInIdentities: ids}
+		if a.defaultProject != "" {
+			attrs[recattrs.DefaultProject] = a.defaultProject
+		}
+		if _, err := records.EditUserRecord(rctx, htcondor.UserRecordOwner, a.account, attrs); err != nil {
+			return "", false, err
+		}
+		return recordString(*existing, "OsUser"), false, nil
+	}
+	attrs := htcondor.UserRecordAttrs{recattrs.SignInIdentities: []string{req.Identity}}
+	if a.defaultProject != "" {
+		attrs[recattrs.DefaultProject] = a.defaultProject
+	}
+	if a.levels != nil && !recattrs.AllLevels(a.levels) {
+		attrs[recattrs.TokenLevels] = a.levels
+	}
+	create := func(ctx context.Context, os string) error {
+		cattrs := htcondor.UserRecordAttrs{}
+		for k, v := range attrs {
+			cattrs[k] = v
+		}
+		if os != "" {
+			cattrs["OsUser"] = os
+		}
+		res, err := records.CreateUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: owner record"), a.account, true, cattrs)
+		if err != nil {
+			return err
+		}
+		if res != nil && res.NumAds == 0 {
+			return fmt.Errorf("the schedd created no record for %s", a.account)
+		}
+		created = true
+		return nil
+	}
+	want := a.osUser
+	if want == "" {
+		if site := h.siteAccountFor(ctx, req); site != "" {
+			want = site
+		} else if h.genericOS.configured() {
+			want = OsUserPoolValue
+		}
+	}
+	switch {
+	case want == OsUserPoolValue:
+		osUser, err = h.assignGenericOSUser(ctx, a.account, "", create, func(ctx context.Context) error {
+			_, err := records.DeleteUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: undo duplicate"),
+				htcondor.UserRecordOwner, a.account, "duplicate generic account")
+			created = false
+			return err
+		})
+		return osUser, created, err
+	case h.genericOS.configured() && h.inGenericPool(ctx, want):
+		// An administrator's pick from the pool: it must be free.
+		osUser, err = h.assignGenericOSUser(ctx, a.account, want, create, func(ctx context.Context) error {
+			_, err := records.DeleteUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: undo duplicate"),
+				htcondor.UserRecordOwner, a.account, "duplicate generic account")
+			created = false
+			return err
+		})
+		return osUser, created, err
+	default:
+		// A site account, or none: the schedd's default (the local part).
+		return want, created, create(ctx, want)
+	}
+}
+
+// inGenericPool reports whether name is one of the pool's accounts.
+func (h *Handler) inGenericPool(ctx context.Context, name string) bool {
+	pool, _, err := h.genericPoolNames(ctx)
+	if err != nil {
+		return false
+	}
+	_, found := slices.BinarySearch(pool, name)
+	return found
+}
+
+func (h *Handler) auditApprovalStep(r *http.Request, admin string, id int64, identity, account, step string, details map[string]any) {
+	ev := h.appEvent(r, audit.AppPlacementAccessRequest, admin, audit.OutcomeSuccess)
+	ev.Target = account
+	ev.Subject = identity
+	ev.Reason = "approve:" + step
+	if details == nil {
+		details = map[string]any{}
+	}
+	details["AccessRequest"] = id
+	details["Directory"] = AccountDirectoryRecords
+	ev.Details = details
+	h.recordApp(r.Context(), ev)
+}
+
+// projectMembersRetries is how many times a membership compare-and-set is
+// tried before giving up.
+const projectMembersRetries = 5
+
+// addProjectMember adds account to project's _htc_Members by
+// compare-and-set on _htc_MembersVersion, creating the project record when
+// the schedd has none.
+func (h *Handler) addProjectMember(ctx context.Context, project, account string) error {
+	return h.editProjectMembers(ctx, project, func(members []string) ([]string, bool) {
+		if slices.Contains(members, account) {
+			return members, false
+		}
+		return append(members, account), true
+	})
+}
+
+// editProjectMembers applies change to project's member list by
+// compare-and-set: read the record, write the new list with the version
+// bumped only while the record still holds the version read, retry on a
+// lost race. change reports whether it changed anything.
+func (h *Handler) editProjectMembers(ctx context.Context, project string, change func([]string) ([]string, bool)) error {
+	records := h.placementRecords()
+	if records == nil {
+		return errNoSchedd
+	}
+	rctx := htcondor.WithDaemonCredential(ctx, "project membership")
+	for range projectMembersRetries {
+		recs, err := records.QueryProjectRecords(rctx, &htcondor.UserRecordQueryOptions{
+			Constraint: "Name == " + htcondor.QuoteClassAdString(project),
+		})
+		if err != nil {
+			return err
+		}
+		var rec *htcondor.UserRecord
+		for i := range recs {
+			if recordString(recs[i], "Name") == project {
+				rec = &recs[i]
+			}
+		}
+		if rec == nil {
+			members, _ := change(nil)
+			res, err := records.CreateProjectRecord(rctx, project, true, htcondor.UserRecordAttrs{
+				recattrs.Members: members, recattrs.MembersVersion: 1,
+			})
+			if err != nil {
+				return err
+			}
+			if res != nil && res.NumAds == 0 {
+				return fmt.Errorf("the schedd did not keep project record %q; it keeps project records only with PERSISTENT_PROJECT_RECORDS = true", project)
+			}
+			return nil
+		}
+		version, _ := rec.Ad.EvaluateAttrInt(recattrs.MembersVersion)
+		members, changed := change(recattrs.MembersOf(rec.Ad))
+		if !changed {
+			return nil
+		}
+		cond := "TARGET." + recattrs.MembersVersion + " =?= undefined"
+		if _, has := rec.Ad.Lookup(recattrs.MembersVersion); has {
+			cond = fmt.Sprintf("TARGET.%s =?= %d", recattrs.MembersVersion, version)
+		}
+		var mv any = members
+		if len(members) == 0 {
+			mv = []string{}
+		}
+		res, err := records.EditUserRecordIf(rctx, htcondor.UserRecordProject, project, cond, htcondor.UserRecordAttrs{
+			recattrs.Members: mv, recattrs.MembersVersion: version + 1,
+		})
+		if err != nil {
+			return err
+		}
+		if res.NumAds > 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("the members of %q kept changing; gave up after %d attempts", project, projectMembersRetries)
+}

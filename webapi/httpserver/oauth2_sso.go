@@ -935,7 +935,7 @@ type loginMapping struct {
 func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint string) loginMapping {
 	m := loginMapping{subject: li.subject, groups: li.groups}
 	mayPlacementOnly := func() bool {
-		return li.browser && li.placementID != "" && s.placementOnboardingEnabled(ctx)
+		return li.browser && li.placementID != "" && s.onboardingEnabled(ctx)
 	}
 	unmapped := func(err error) loginMapping {
 		// Somebody with no local account may still be here for a

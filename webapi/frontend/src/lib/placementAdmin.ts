@@ -174,8 +174,56 @@ export interface AccessRequestList {
   requests: AccessRequest[];
   // Every pending request, whatever the filter.
   pending: number;
-  // Whether approving is possible: the placementd serves directory edits.
+  // Whether approving is possible: the placementd serves directory edits,
+  // or the approvals write to the schedd's records.
   can_approve: boolean;
+  // Where approvals write: "placementd" or "records".
+  directory?: "placementd" | "records";
+}
+
+// The generic account pool, as an approval form shows it.
+export interface GenericPoolState {
+  size: number;
+  free: number;
+  free_names?: string[];
+  quarantined: number;
+  overlap?: number;
+}
+
+// RecordsProposal is what the approval form offers for a request whose
+// approval writes the schedd's records.
+export interface RecordsProposal {
+  site_account?: string;
+  account?: string;
+  // The OS account proposed: the site account, "pool", or "" for the
+  // schedd's default.
+  os_user: string;
+  existing_account: boolean;
+  pool?: GenericPoolState;
+  pool_error?: string;
+  provisional_expires_at: string;
+  provisional_max_expires_at: string;
+  provisional_group: string;
+}
+
+// RecordsApproveInput approves a request on the records.
+export interface RecordsApproveInput {
+  account: string;
+  // A name, "pool" for a generic account, or "" for the site account or
+  // else the pool.
+  os_user: string;
+  projects: string[];
+  default_project: string;
+  expires_at?: string | null;
+  comment?: string;
+  attach_to_existing?: boolean;
+}
+
+export interface RecordsApproveResponse {
+  committed: boolean;
+  account?: string;
+  os_user?: string;
+  request?: AccessRequest;
 }
 
 export interface ApproveInput {
@@ -203,6 +251,8 @@ export class PlacementAdminError extends ApiError {
   results: EditResult[];
   // An approval found the identity already in the directory.
   identityExists: boolean;
+  // An approval on the records found the account's record already there.
+  accountExists: boolean;
   constructor(
     status: number,
     message: string,
@@ -212,6 +262,7 @@ export class PlacementAdminError extends ApiError {
       cascade_required?: boolean;
       results?: EditResult[];
       identity_exists?: boolean;
+      account_exists?: boolean;
     },
   ) {
     super(status, message);
@@ -220,6 +271,7 @@ export class PlacementAdminError extends ApiError {
     this.cascadeRequired = body.cascade_required === true;
     this.results = body.results ?? [];
     this.identityExists = body.identity_exists === true;
+    this.accountExists = body.account_exists === true;
   }
 
   // A version mismatch: someone else changed the row first.
@@ -356,6 +408,11 @@ export const placementAdmin = {
       method: "POST",
       body: JSON.stringify({ ...input, dry_run: dryRun }),
     }),
+  // proposal is what the approval form offers, for approvals on the
+  // records.
+  requestProposal: (id: number): Promise<RecordsProposal> => request(`${BASE}/requests/${id}/proposal`),
+  approveRecordsRequest: (id: number, input: RecordsApproveInput): Promise<RecordsApproveResponse> =>
+    request(`${BASE}/requests/${id}/approve`, { method: "POST", body: JSON.stringify(input) }),
   denyRequest: (id: number, reason: string): Promise<AccessRequest> =>
     request(`${BASE}/requests/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
   // resolve marks a request approved for an identity given access some

@@ -1,7 +1,6 @@
 package scim
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +28,7 @@ type env struct {
 type envOpts struct {
 	mirror       bool
 	placement    bool
-	assignOsUser func(ctx context.Context, user string) (string, error)
+	assignOsUser OsUserAssigner
 }
 
 func newEnv(t *testing.T, o envOpts) *env {

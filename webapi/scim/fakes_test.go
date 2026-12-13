@@ -205,6 +205,17 @@ func (f *fakeSchedd) UpdateUserRecord(_ context.Context, kind htcondor.UserRecor
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
+func (f *fakeSchedd) DeleteUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, _ string) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.owners
+	if kind == htcondor.UserRecordProject {
+		m = f.projects
+	}
+	delete(m, name)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
 func (f *fakeSchedd) DisableUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

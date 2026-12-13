@@ -133,6 +133,26 @@ func (f *fakeRecords) UpdateUserRecordIf(context.Context, htcondor.UserRecordKin
 	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
 }
 
+func (f *fakeRecords) EditUserRecordIf(context.Context, htcondor.UserRecordKind, string, string, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) UpdateUserRecord(context.Context, htcondor.UserRecordKind, string, *bool, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) CreateUserRecord(context.Context, string, bool, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) CreateProjectRecord(context.Context, string, bool, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) DeleteUserRecord(context.Context, htcondor.UserRecordKind, string, string) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
 func boolp(b bool) *bool { return &b }
 
 const (

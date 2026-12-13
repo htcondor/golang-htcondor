@@ -92,7 +92,15 @@ func (h *Handler) newSCIMHandler() http.Handler {
 		if h.access.enabled {
 			access = scimAccess{h: h}
 		}
+		var assign scim.OsUserAssigner
+		if h.genericOS.configured() {
+			assign = func(ctx context.Context, user string, create func(context.Context, string) error, undo func(context.Context) error) (string, error) {
+				os, err := h.assignGenericOSUser(ctx, user, "", create, undo)
+				return os, scimPoolError(err)
+			}
+		}
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
+			AssignOsUser: assign,
 			Access:       access,
 			Records:      scimRecords{h: h},
 			Mirror:       mirror,
@@ -205,6 +213,14 @@ func (s scimRecords) DisableUserRecord(ctx context.Context, kind htcondor.UserRe
 		return nil, err
 	}
 	return sc.DisableUserRecord(ctx, kind, name, reason)
+}
+
+func (s scimRecords) DeleteUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
+	sc, err := s.schedd()
+	if err != nil {
+		return nil, err
+	}
+	return sc.DeleteUserRecord(ctx, kind, name, reason)
 }
 
 // scimMirror opens read sessions on the mirror job reads use, through the

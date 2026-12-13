@@ -3301,6 +3301,52 @@ knobs:
       that answers wins.
 
   # Read through Name() like HTTP_API_PLACEMENT_REQUEST_RETENTION: a
+  # Generic OS accounts for approvals on the records. Read at startup;
+  # a pool that does not parse refuses to start, and the quarantine is
+  # read through Name() like the other durations.
+  - name: HTTP_API_GENERIC_OS_USERS
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Generic accounts
+        url: accounts.md#generic-accounts
+    doc: >
+      The pool of generic OS accounts this server assigns, at access
+      approval or for a SCIM User with osUser "pool", to somebody with no
+      Unix account of their own: names and ranges separated by commas or
+      spaces, a range being a format with one integer verb followed by
+      :lo-hi (gen%04d:1-500 is gen0001 to gen0500). The accounts must
+      exist on the access point. Names the schedd's own
+      AP_GENERIC_OS_USERS holds are never assigned. Unset means no pool.
+      A value that does not parse refuses to start, as does setting this
+      and HTTP_API_GENERIC_OS_USERS_KNOB together.
+
+  - name: HTTP_API_GENERIC_OS_USERS_KNOB
+    type: string
+    default: ""
+    scope: startup
+    see:
+      - text: Generic accounts
+        url: accounts.md#generic-accounts
+    doc: >
+      Read the generic account pool from this knob of the access point's
+      configuration instead, in the same format as
+      HTTP_API_GENERIC_OS_USERS, each time it is needed.
+
+  - name: HTTP_API_GENERIC_OS_USER_QUARANTINE
+    type: duration
+    default: 0s
+    scope: startup
+    default_doc: Unset keeps a retired account in quarantine until an administrator marks it cleaned.
+    see:
+      - text: Generic accounts
+        url: accounts.md#generic-accounts
+    doc: >
+      How long a generic account stays out of the pool after its user is
+      retired, when no administrator marks it cleaned first. A value
+      without a unit refuses to start.
+
   # Provisional access (database access groups). Durations are read
   # through Name(): a value without a unit refuses to start.
   - name: HTTP_API_PROVISIONAL_GROUP
