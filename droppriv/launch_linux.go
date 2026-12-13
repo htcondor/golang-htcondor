@@ -3,6 +3,7 @@
 package droppriv
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -17,6 +18,17 @@ import (
 // even be read, cmd is not started: who it would run as is unknown, and in a process that can
 // still become root that is root.
 func startAsUser(target Identity, cmd *exec.Cmd) error {
+	return launchAs(target, cmd, false)
+}
+
+// startAsCondor is startAsUser for the condor account, refusing a target with uid or gid 0
+// once the thread holds root: from there the child would really run as root. An
+// unprivileged process is not refused, since its child runs as the current user anyway.
+func startAsCondor(target Identity, cmd *exec.Cmd) error {
+	return launchAs(target, cmd, true)
+}
+
+func launchAs(target Identity, cmd *exec.Cmd, refuseRoot bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -27,6 +39,11 @@ func startAsUser(target Identity, cmd *exec.Cmd) error {
 	if err := elevateToRoot(state); err != nil {
 		_ = restoreThreadCredentials(state)
 		return cmd.Start() // not privileged to regain root: run as the current user
+	}
+	if refuseRoot && (target.UID == 0 || target.GID == 0) {
+		restoreErr := restoreThreadCredentials(state)
+		return errors.Join(fmt.Errorf("%w (uid %d, gid %d): set CONDOR_IDS or CONDOR_USER to a non-root account",
+			ErrCondorIsRoot, target.UID, target.GID), restoreErr)
 	}
 	setChildCredential(cmd, target)
 	startErr := cmd.Start()
@@ -45,4 +62,13 @@ func setChildCredential(cmd *exec.Cmd, target Identity) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Credential = &syscall.Credential{Uid: target.UID, Gid: target.GID}
+}
+
+// checkNoAmbientCaps refuses a cmd that asks for ambient capabilities: they survive the
+// child's setuid and exec, so a child started "as condor" would keep them.
+func checkNoAmbientCaps(cmd *exec.Cmd) error {
+	if cmd.SysProcAttr != nil && len(cmd.SysProcAttr.AmbientCaps) > 0 {
+		return errors.New("droppriv: StartAsCondor does not grant capabilities; clear SysProcAttr.AmbientCaps")
+	}
+	return nil
 }
