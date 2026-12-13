@@ -153,6 +153,13 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc("/docs", h.handleSwaggerUI)
 	mux.HandleFunc("/docs/oauth2-redirect", h.handleSwaggerOAuth2Redirect)
 
+	// SCIM 2.0 over the access point's user and project records, when
+	// HTTP_API_SCIM_ENABLE is set. Server-to-server: no CORS, and the
+	// handler accepts bearer credentials only.
+	if scimHandler := h.newSCIMHandler(); scimHandler != nil {
+		mux.Handle(scimBasePath+"/", scimHandler)
+	}
+
 	// The access points this server fronts, in multi-AP mode only.
 	if h.multi != nil {
 		mux.Handle("/api/v1/aps", cors(h.requireCondorScope(http.HandlerFunc(h.handleAPs))))

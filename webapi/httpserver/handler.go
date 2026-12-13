@@ -52,6 +52,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/reservation"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/sandboxfs"
+	"github.com/htcondor/golang-htcondor/webapi/scim"
 	"github.com/htcondor/golang-htcondor/webapi/sftpjobs"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 	"github.com/htcondor/golang-htcondor/webapi/siteapps"
@@ -656,6 +657,12 @@ type Handler struct {
 	// htcondordb mirror when one is current (handlers_dbroute.go). It
 	// shares its freshness policy with the MCP tools via webapi/dbmirror.
 	dbMirror *dbmirror.Locator
+
+	// scimConfig is HTTP_API_SCIM_*; setupRoutes mounts /scim/v2/ when
+	// it is enabled (scim_mount.go).
+	scimConfig SCIMConfig
+	// scimDir is the single-AP SCIM directory, for its heartbeat watcher.
+	scimDir *scim.APDirectory
 	// jobWatch stores registered watches and jobWatchEval runs them; see
 	// startJobWatchEvaluator.
 	jobWatch     *jobwatch.Store
@@ -1068,6 +1075,9 @@ type HandlerConfig struct {
 	DBMirrorName     string // HTTP_API_DBMIRROR_NAME: pin routing to this mirror
 	DBMirrorAddress  string // HTTP_API_DBMIRROR_ADDRESS: dial this sinful instead of the advertised one
 	DBMirrorRequired bool   // HTTP_API_DBMIRROR_REQUIRED: fail rather than fall back to the schedd
+
+	// SCIM is HTTP_API_SCIM_*: SCIM 2.0 at /scim/v2/ (scim_mount.go).
+	SCIM SCIMConfig
 
 	JobQueueLogPath string // schedd job_queue.log to mirror for /api/v1/jobs/watch (optional)
 	EnableMetrics   bool   // Enable /metrics endpoint (default: true if Collector is set)
@@ -1957,6 +1967,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		htcondorConfig:       cfg.HTCondorConfig,
 		clientConfig:         cfg.ClientConfig,
 		dbMirror:             singleAPMirror(cfg, schedd),
+		scimConfig:           cfg.SCIM,
 		token:                cfg.Token,
 		apPolicy:             appolicy.NewCache(),
 	}
@@ -3623,6 +3634,7 @@ func (h *Handler) background(fn func()) {
 func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) error {
 	// Set up all HTTP routes
 	h.setupRoutes()
+	h.startSCIMHeartbeat(ctx)
 
 	// Background work counts its reads as such (read_stats.go).
 	ctx = withReadState(ctx, &readState{metrics: h.httpMetricsState, route: routeBackground})

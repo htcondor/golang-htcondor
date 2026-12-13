@@ -214,6 +214,13 @@
           "order": 100
         },
         {
+          "path": "operator/scim.md",
+          "url": "/docs/operator/scim",
+          "title": "SCIM",
+          "audience": "operator",
+          "order": 105
+        },
+        {
           "path": "operator/reservations.md",
           "url": "/docs/operator/reservations",
           "title": "Reservations",

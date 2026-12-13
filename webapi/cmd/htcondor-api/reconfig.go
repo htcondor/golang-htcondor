@@ -765,6 +765,16 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.PlacementdName.Knob),
 	{name: "PLACEMENTD_HOST"},
 
+	// SCIM, mounted at startup.
+	fromKnob(knobs.ScimEnable.Knob),
+	fromKnob(knobs.ScimUidDomain.Knob),
+	fromKnob(knobs.ScimMaxResults.Knob),
+	fromKnob(knobs.ScimGroups.Knob),
+	fromKnob(knobs.ScimMirror.Knob),
+	fromKnob(knobs.ScimMirrorMaxStaleness.Knob),
+	fromKnob(knobs.ScimAPIKeyMaxLifetime.Knob),
+	fromKnob(knobs.ScimProtectedUsers.Knob),
+
 	// Mirror routing, resolved into a discovery locator at startup.
 	fromKnob(knobs.DBMirrorName.Knob),
 	fromKnob(knobs.DBMirrorAddress.Knob),
