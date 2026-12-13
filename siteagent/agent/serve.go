@@ -72,6 +72,11 @@ type ServeOptions struct {
 	// server's.
 	Sessions map[string]string
 
+	// WaitEnrolled waits, while no server is enrolled, for one to be,
+	// rather than failing: an agent in a pod is enrolled with kubectl
+	// exec once it runs.
+	WaitEnrolled bool
+
 	// poll and minConflictWait override storePoll and minConflictWait.
 	// Only tests set them.
 	poll            time.Duration
@@ -334,7 +339,10 @@ func newSupervisor(cfg Config, opts ServeOptions) (*supervisor, error) {
 	if err := s.readEntries(); err != nil {
 		return nil, err
 	}
-	if len(s.entries) == 0 {
+	if len(s.entries) == 0 && opts.WaitEnrolled && opts.Only == "" {
+		s.log.Info("the agent is enrolled with no server yet; waiting. Enroll it with: " + commandName +
+			" enroll --server URL")
+	} else if len(s.entries) == 0 {
 		if opts.Only != "" {
 			return nil, fmt.Errorf("%w (%s); run: %s enroll --server %s", ErrNotEnrolled, opts.Only, commandName, opts.Only)
 		}
@@ -372,7 +380,7 @@ func (s *supervisor) run(ctx context.Context) error {
 				s.writeStatus()
 				return nil
 			}
-			if !s.waiting() {
+			if !s.waiting() && (!s.opts.WaitEnrolled || len(s.entries) > 0) {
 				s.writeStatus()
 				return s.result()
 			}

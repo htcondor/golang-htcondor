@@ -512,6 +512,16 @@ func (s *Spec) batch(ad *classad.ClassAd) error {
 	if rt := integer(ad, "BatchRuntime"); rt > 0 { // seconds
 		b.WalltimeMinutes = int((rt + 59) / 60)
 	}
+	// For a cluster that runs jobs as Kubernetes pods, as k8s-gahp reads
+	// them: k8s_image (+remote_k8s_image), else ContainerImage, and
+	// RequestDisk (KiB). Other batch systems ignore both.
+	b.Image = strings.TrimPrefix(strings.TrimSpace(str(ad, "k8s_image")), "docker://")
+	if b.Image == "" {
+		b.Image = strings.TrimPrefix(strings.TrimSpace(str(ad, "ContainerImage")), "docker://")
+	}
+	if kb := integer(ad, "RequestDisk"); kb > 0 {
+		b.DiskMB = (kb + 1023) / 1024
+	}
 	extra, lines, err := ExtraSubmit(str(ad, "BatchExtraSubmitArgs"))
 	if err != nil {
 		return err

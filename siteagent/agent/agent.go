@@ -79,6 +79,9 @@ type Config struct {
 	// Executable is the agent's own program, which a self-update
 	// replaces; the running executable, symlinks resolved, when empty.
 	Executable string
+	// Kube configures the kubernetes batch system, for an agent that
+	// runs jobs as pods; nil otherwise.
+	Kube *KubeConfig
 	// Logger logs operations, to stderr in the command.
 	Logger *slog.Logger
 	// Out is where messages for the person go: the enrollment code.

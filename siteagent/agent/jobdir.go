@@ -214,21 +214,51 @@ func checkJobPath(name string) error {
 	return nil
 }
 
+// errNotRegular is a file that is not a regular file: a directory, a
+// FIFO, a device or a socket, which is never read as an output.
+var errNotRegular = errors.New("not a regular file")
+
+// openRegular opens name in root for reading, refusing anything but a
+// regular file: opening a FIFO for reading would block until a writer
+// comes.
+func openRegular(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	st, err := root.Stat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%s: %w", name, errNotRegular)
+	}
+	return openNoWait(root, name)
+}
+
+// openNoWait opens name without waiting on it, as a FIFO would make an
+// open wait, and refuses what it opened unless it is a regular file:
+// the file may have been replaced since it was looked at.
+func openNoWait(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|oNonblock, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		_ = f.Close()
+		if err == nil {
+			err = fmt.Errorf("%s: %w", name, errNotRegular)
+		}
+		return nil, nil, err
+	}
+	return f, st, nil
+}
+
 // fileDigest returns the size and SHA-256 of name in root. It refuses
 // anything but a regular file.
 func fileDigest(root *os.Root, name string) (int64, string, error) {
-	f, err := root.Open(name)
+	f, _, err := openRegular(root, name)
 	if err != nil {
 		return 0, "", err
 	}
 	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return 0, "", err
-	}
-	if !st.Mode().IsRegular() {
-		return 0, "", fmt.Errorf("%s is not a regular file", name)
-	}
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	if err != nil {
@@ -308,10 +338,12 @@ func readExitStatus(root *os.Root) *int {
 
 // listOutputs lists the files to bring back from a finished job, in
 // order: stdout, stderr, the declared files, then the new top-level
-// files. missing are declared files that are not regular files in the
-// job's directory; a missing stdout or stderr is not counted, as
-// HTCondor's starter lets those slide.
-func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out []siteagent.OutputFile, missing []string, err error) {
+// files. missing are declared files that are not in the job's
+// directory; a missing stdout or stderr is not counted, as HTCondor's
+// starter lets those slide. unreadable are outputs, stdout and stderr
+// included, that are there but are not regular files, each with why.
+func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out []siteagent.OutputFile, missing, unreadable []string,
+	err error) {
 	seen := map[string]bool{}
 	add := func(name string, required bool) {
 		if name == "" || seen[name] {
@@ -323,9 +355,18 @@ func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out
 		if err == nil {
 			size, sum, err = fileDigest(root, name)
 		}
-		if err != nil {
-			// A bad name, an absent file or one that is not regular is
-			// a missing output, not a failure to list.
+		switch {
+		case errors.Is(err, errNotRegular):
+			unreadable = append(unreadable, name+" (not a regular file)")
+			return
+		case errors.Is(err, fs.ErrPermission):
+			// There, but not to be read by the agent: the job made it
+			// private to another user. Never dropped in silence.
+			unreadable = append(unreadable, name+" (permission denied)")
+			return
+		case err != nil:
+			// A bad name or an absent file is a missing output, not a
+			// failure to list.
 			if required {
 				missing = append(missing, name)
 			}
@@ -346,12 +387,12 @@ func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out
 		}
 		dir, err := root.Open(".")
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		ents, err := dir.ReadDir(-1)
 		_ = dir.Close()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		names := make([]string, 0, len(ents))
 		for _, e := range ents {
@@ -366,7 +407,7 @@ func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out
 			add(n, false)
 		}
 	}
-	return out, missing, nil
+	return out, missing, unreadable, nil
 }
 
 // openOutput opens an output to send, checking it is still the file
@@ -375,17 +416,13 @@ func openOutput(root *os.Root, o siteagent.OutputFile) (io.ReadCloser, error) {
 	if err := checkJobPath(o.Name); err != nil {
 		return nil, err
 	}
-	f, err := root.Open(o.Name)
+	f, st, err := openRegular(root, o.Name)
 	if err != nil {
 		return nil, fmt.Errorf("opening output %q: %w", o.Name, err)
 	}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != o.Size {
+	if st.Size() != o.Size {
 		_ = f.Close()
-		if err == nil {
-			err = fmt.Errorf("output %q changed after the job ended (now %d bytes, listed as %d)", o.Name, st.Size(), o.Size)
-		}
-		return nil, err
+		return nil, fmt.Errorf("output %q changed after the job ended (now %d bytes, listed as %d)", o.Name, st.Size(), o.Size)
 	}
 	return f, nil
 }

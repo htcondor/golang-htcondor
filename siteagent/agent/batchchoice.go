@@ -41,7 +41,8 @@ const batchChoiceFile = "batch-system"
 const batchAuto = "auto"
 
 // batchChoices are what --batch-system takes.
-var batchChoices = []string{siteagent.BatchSystemSlurm, siteagent.BatchSystemHTCondor, siteagent.BatchSystemLocal, batchAuto}
+var batchChoices = []string{siteagent.BatchSystemSlurm, siteagent.BatchSystemHTCondor, siteagent.BatchSystemLocal,
+	siteagent.BatchSystemKubernetes, batchAuto}
 
 // loadBatchChoice is the batch system chosen at enrollment; "" when
 // none was, or the file says something the agent does not know.

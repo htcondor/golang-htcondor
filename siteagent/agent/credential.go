@@ -89,6 +89,7 @@ func credentialDue(issued, expires, now time.Time) bool {
 func (m *jobManager) credentialLoop(ctx context.Context) {
 	for {
 		m.renewCredentials(ctx, time.Now())
+		m.renewTransferTokens(ctx, time.Now())
 		if siteagent.Sleep(ctx, credentialCheck) != nil {
 			return
 		}
@@ -142,6 +143,9 @@ func credentialRefused(err error) bool {
 
 // renewCredential replaces one job's credential when it is due.
 func (m *jobManager) renewCredential(ctx context.Context, key, file string, generation int, now time.Time) error {
+	if pb := m.pods(); pb != nil {
+		return m.renewPodCredential(ctx, pb, key, generation, now)
+	}
 	_, unlock := m.lockKey(key, true)
 	defer unlock()
 	root, err := m.dirs.open(key, false)

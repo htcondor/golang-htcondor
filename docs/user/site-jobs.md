@@ -56,6 +56,19 @@ htcondor-site-agent servers                  # each access point, cluster and se
 htcondor-site-agent remove --server URL      # stop serving one
 ```
 
+In a Kubernetes namespace you can use, the agent runs there instead, and
+each job runs as a pod. Print the manifests, apply them, and enroll the
+agent from inside its pod:
+
+```
+htcondor-site-agent kubernetes manifest --server https://ap.example.edu --default-image python:3.13 > agent.yaml
+kubectl apply -f agent.yaml
+kubectl exec -it deploy/htcondor-site-agent -- /htcondor-site-agent enroll --server https://ap.example.edu
+```
+
+Job pods must be able to reach this access point over HTTPS: each pod
+fetches its own inputs and sends its own outputs.
+
 ## Submit a job
 
 ```
@@ -144,6 +157,29 @@ environment, not the login node's; `getenv = PATH, HOME` in the extra
 lines brings those along. A job held by the pool is held here with the
 pool's reason and code.
 
+### On a Kubernetes namespace
+
+When the agent runs jobs as Kubernetes pods, each job is one pod in the
+agent's namespace:
+
+| Submit command | In the pod |
+|---|---|
+| `+remote_k8s_image` | The image the job runs in (`python:3.13`); else `container_image` passed as `+remote_ContainerImage`, else the agent's default. It needs `sh`. |
+| `+remote_RequestCpus` | A CPU request. |
+| `request_memory` | A memory request and limit: past it, the job is held with code 34. |
+| `request_gpus` | GPUs (`nvidia.com/gpu`). |
+| `+remote_RequestDisk` | KiB of scratch space for the job's directory, as ephemeral storage. |
+| `batch_runtime` | Walltime: past it, the pod is ended and the job held with code 47. |
+| `batch_queue`, `batch_project`, `batch_extra_submit_args`, more than one node | Not used, or refused. |
+
+The job runs in its own directory, `/htcondor/job`, as the image's
+user. Leave its outputs readable by other users: an output the agent
+cannot read holds the job, unless the agent was set up to run jobs as
+its own user (`--job-user`). A job whose pod goes before its outputs are
+fetched is held; `condor_release` runs it again. A job held by Kubernetes (an image that cannot be pulled, an
+eviction, inputs that could not be fetched) is held here with the
+reason; `condor_release` makes a new pod.
+
 ### A token for the access point
 
 A job that talks to the access point, such as a glidein, can have the
@@ -163,7 +199,9 @@ running. It goes when the job ends, and never comes back as an output.
   for you with those levels. If it does not, the job is held with the
   reason; with `+remote_SiteCredentialOptional = true`, it runs without
   one instead.
-- Not on a cluster that sends jobs to an HTCondor pool.
+- Not on a cluster that sends jobs to an HTCondor pool. On one that
+  runs jobs as Kubernetes pods, `ap.token` is a link to a file the pod
+  mounts, which is replaced in place.
 - The name may be one of your inputs; the token replaces it.
 - No new token comes once the job ends, or once the access point has not
   asked for the job's status for 15 minutes.

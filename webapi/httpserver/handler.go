@@ -805,6 +805,11 @@ type Handler struct {
 	// credential is issued.
 	siteJobCredentialLimitOnce sync.Once
 	siteJobCredentialLimit     *LoginRateLimiter
+	// siteJobTransferLimit bounds how often one remote job's transfer
+	// token is issued, and siteJobPodLimit the requests made with them.
+	siteJobTransferLimitOnce sync.Once
+	siteJobTransferLimit     *LoginRateLimiter
+	siteJobPodLimit          *LoginRateLimiter
 	// jobSetCache holds one workflow's jobs at a time for paging.
 	jobSetCacheOnce sync.Once
 	jobSetCacheVal  *jobSetCache

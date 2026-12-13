@@ -528,6 +528,10 @@ type Accounting struct {
 	// Reason is why the job ended, where the batch system says
 	// (HTCondor's RemoveReason).
 	Reason string
+	// ExitStatus is the job's own exit status, where the batch system
+	// carries the wrapper's record of it (Kubernetes: the job
+	// container's termination message).
+	ExitStatus *int
 }
 
 const sacctFields = "JobID,State,ExitCode,Elapsed,UserCPU,SystemCPU,MaxRSS,AllocCPUS,ReqMem,NodeList"

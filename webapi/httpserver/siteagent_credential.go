@@ -68,9 +68,11 @@ var siteJobCredentialStates = []string{siteagent.JobSubmitting, siteagent.JobQue
 
 // siteJobGrant is a job's granted credential.
 type siteJobGrant struct {
-	Subject    string
-	Levels     []string
-	GrantedAt  time.Time
+	Subject   string
+	Levels    []string
+	GrantedAt time.Time
+	// GAHPSeenAt is when the access point last asked after the job
+	// (site_jobs.gahp_seen_at, or the job's creation).
 	GAHPSeenAt time.Time
 }
 
@@ -117,11 +119,15 @@ func (h *Handler) siteJobCredentialLifetime() time.Duration {
 	return min(siteJobCredentialLifetime, h.jobIDTokenMaxLifetimeOrDefault())
 }
 
-// insertJobGrantTx records job id's grant.
+// insertJobGrantTx records job id's grant. The GAHP asking for it is
+// the GAHP asking after the job.
 func insertJobGrantTx(ctx context.Context, tx *sql.Tx, id int64, g *siteJobGrant, now time.Time) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO site_job_credentials (site_job_id, subject, levels, granted_at, gahp_seen_at) VALUES (?, ?, ?, ?, ?)`,
-		id, g.Subject, strings.Join(g.Levels, " "), dbTime(now), dbTime(now))
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO site_job_credentials (site_job_id, subject, levels, granted_at) VALUES (?, ?, ?, ?)`,
+		id, g.Subject, strings.Join(g.Levels, " "), dbTime(now)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ? WHERE id = ?`, dbTime(now), id)
 	return err
 }
 
@@ -135,12 +141,15 @@ func (s *siteAgentStore) jobGrant(ctx context.Context, id int64) (*siteJobGrant,
 		levels string
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, levels, granted_at, gahp_seen_at FROM site_job_credentials WHERE site_job_id = ?`, id).
-		Scan(&g.Subject, &levels, &g.GrantedAt, &g.GAHPSeenAt)
+		`SELECT subject, levels, granted_at FROM site_job_credentials WHERE site_job_id = ?`, id).
+		Scan(&g.Subject, &levels, &g.GrantedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if g.GAHPSeenAt, err = s.gahpSeen(ctx, id); err != nil {
 		return nil, err
 	}
 	g.Levels = strings.Fields(levels)
@@ -161,8 +170,8 @@ func (s *siteAgentStore) gahpSaw(ctx context.Context, ids []int64, now time.Time
 			args = append(args, id)
 		}
 		//nolint:gosec // G202: the concatenated text is "?" placeholders, one per id
-		if _, err := s.db.ExecContext(ctx, `UPDATE site_job_credentials SET gahp_seen_at = ?
-			WHERE gahp_seen_at < ? AND site_job_id IN (`+strings.Join(marks, ",")+`)`, args...); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ?
+			WHERE (gahp_seen_at IS NULL OR gahp_seen_at < ?) AND id IN (`+strings.Join(marks, ",")+`)`, args...); err != nil {
 			return err
 		}
 	}
@@ -207,7 +216,7 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	form := r.PostForm
-	key, gen, status, code, msg := parseSiteJobExchange(form)
+	key, gen, transfer, status, code, msg := parseSiteJobExchange(form)
 	if status != 0 {
 		h.writeOAuthError(w, status, code, msg)
 		return
@@ -239,6 +248,15 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	j, err := store.clusterJob(ctx, c.ID, key)
+	if transfer {
+		if err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Reading a remote job failed", "cluster", c.Name, "job", key, "error", err)
+			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not read the job")
+			return
+		}
+		h.issueSiteJobTransferToken(w, r, c, j, gen, now)
+		return
+	}
 	var g *siteJobGrant
 	if err == nil && j != nil {
 		g, err = store.jobGrant(ctx, j.ID)
@@ -306,22 +324,29 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 // parseSiteJobExchange reads a site job exchange's subject, refusing a
 // request that is not one an agent makes: with the status, OAuth error
 // code and description to answer with.
-func parseSiteJobExchange(form url.Values) (key string, gen, status int, code, msg string) {
+// transfer says the agent asks for the job's transfer token
+// (siteagent.SiteJobTransferTokenType) rather than its credential.
+func parseSiteJobExchange(form url.Values) (key string, gen int, transfer bool, status int, code, msg string) {
 	if id := form.Get("client_id"); id != "" && id != siteagent.ClientID {
-		return "", 0, http.StatusUnauthorized, "invalid_client", "a job's credential is exchanged by the site agent's client"
+		return "", 0, false, http.StatusUnauthorized, "invalid_client", "a job's credential is exchanged by the site agent's client"
 	}
 	if form.Get("actor_token") == "" || form.Get("actor_token_type") != siteagent.TokenTypeAccessToken {
-		return "", 0, http.StatusBadRequest, "invalid_request",
+		return "", 0, false, http.StatusBadRequest, "invalid_request",
 			"actor_token must be the agent's access token, with actor_token_type " + siteagent.TokenTypeAccessToken
 	}
-	if rt := form.Get("requested_token_type"); rt != "" && rt != siteagent.TokenTypeJWT {
-		return "", 0, http.StatusBadRequest, "invalid_request", "a job's credential is a JWT; request " + siteagent.TokenTypeJWT
+	switch rt := form.Get("requested_token_type"); rt {
+	case "", siteagent.TokenTypeJWT:
+	case siteagent.SiteJobTransferTokenType:
+		transfer = true
+	default:
+		return "", 0, false, http.StatusBadRequest, "invalid_request", "a job's credential is a JWT; request " +
+			siteagent.TokenTypeJWT + ", or " + siteagent.SiteJobTransferTokenType + " for its transfer token"
 	}
 	key, gen, ok := siteagent.ParseCredentialSubject(form.Get("subject_token"))
 	if !ok {
-		return "", 0, http.StatusBadRequest, "invalid_request", "subject_token must be <job key>.<generation>"
+		return "", 0, false, http.StatusBadRequest, "invalid_request", "subject_token must be <job key>.<generation>"
 	}
-	return key, gen, 0, "", ""
+	return key, gen, transfer, 0, "", ""
 }
 
 // siteJobExchangeRefusal says why generation gen of job j, on cluster

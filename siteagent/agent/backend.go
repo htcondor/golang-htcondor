@@ -146,6 +146,18 @@ func (m *jobManager) useBatchSystem(name string) {
 		m.local.run()
 		m.batch = localBackend{h: m.local}
 		return
+	case name == siteagent.BatchSystemKubernetes && m.kube != nil:
+		// A pod's end is read from the pod; there is no accounting to
+		// ask after it.
+		m.noAccounting.Store(true)
+		m.batch = m.kube
+		// Each server's backend lists only that server's pods, so its
+		// listing serves no other runner, and the runners share no
+		// squeue: each paces its own listing, and pauses of Slurm do
+		// not touch it.
+		m.queue = nil
+		m.limiter = newLimiter(m.limiter.Limits())
+		return
 	}
 	m.batch = slurmBackend{s: m.slurm, memoryUnrecorded: m.memoryUnrecorded}
 }

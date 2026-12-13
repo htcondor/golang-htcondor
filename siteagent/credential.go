@@ -131,6 +131,17 @@ type JobCredential struct {
 // must hold the cluster's lease. A 401 refreshes the agent's token once
 // and tries again, as agent calls do.
 func (c *Client) ExchangeJobCredential(ctx context.Context, session, key string, gen int) (*JobCredential, error) {
+	return c.exchangeForJob(ctx, session, key, gen, TokenTypeJWT)
+}
+
+// ExchangeTransferToken obtains a transfer token for generation gen of
+// job key (SiteJobTransferTokenType): the credential the job's pod moves
+// its own files with. session must hold the cluster's lease.
+func (c *Client) ExchangeTransferToken(ctx context.Context, session, key string, gen int) (*JobCredential, error) {
+	return c.exchangeForJob(ctx, session, key, gen, SiteJobTransferTokenType)
+}
+
+func (c *Client) exchangeForJob(ctx context.Context, session, key string, gen int, requested string) (*JobCredential, error) {
 	if c.Tokens == nil {
 		return nil, errors.New("the client has no token source")
 	}
@@ -150,7 +161,7 @@ func (c *Client) ExchangeJobCredential(ctx context.Context, session, key string,
 		form.Set("subject_token_type", SiteJobTokenType)
 		form.Set("actor_token", tok)
 		form.Set("actor_token_type", TokenTypeAccessToken)
-		form.Set("requested_token_type", TokenTypeJWT)
+		form.Set("requested_token_type", requested)
 		form.Set(ExchangeSessionParam, session)
 		var tr tokenResponse
 		err = c.postForm(ctx, md.TokenEndpoint, form, &tr)

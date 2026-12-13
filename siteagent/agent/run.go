@@ -170,6 +170,9 @@ func Run(ctx context.Context, cfg Config, sessionID string) error {
 	r.jobs.dirs.legacy = cfg.LegacyJobsDir
 	r.jobs.queue = cfg.squeue
 	r.jobs.local = cfg.localHostFor(ctx, r.platformReport, r.log)
+	if r.jobs.kube, err = cfg.kubeBackend(r.platformReport, r.log); err != nil {
+		return err
+	}
 	r.jobs.useBatchSystem(r.platformReport.BatchSystem)
 	cacheDir := cfg.CacheDir
 	switch {

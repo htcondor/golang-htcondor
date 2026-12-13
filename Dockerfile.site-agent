@@ -1,0 +1,37 @@
+# The site agent's image, for running it in a Kubernetes namespace
+# (htcondor-site-agent kubernetes manifest). The same image runs each
+# job pod's stage-in and stage-out containers. A static binary on a
+# minimal base, running as a non-root user.
+#
+# Building by hand, from the repository root:
+#   docker build --build-arg GO_VERSION=$(cat .go-version) -f Dockerfile.site-agent -t site-agent .
+ARG GO_VERSION
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+# .dockerignore excludes .git, so the version is passed in.
+ARG VERSION=dev
+
+WORKDIR /build
+
+# The siteagent module builds standalone through its replace of the
+# root module.
+COPY go.mod go.sum ./
+COPY siteagent/go.mod siteagent/go.sum ./siteagent/
+RUN cd siteagent && GOWORK=off go mod download
+
+COPY . .
+RUN cd siteagent && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOWORK=off go build -trimpath \
+      -ldflags "-s -w -X github.com/htcondor/golang-htcondor/siteagent/agent.Version=${VERSION}" \
+      -o /out/htcondor-site-agent ./cmd/htcondor-site-agent
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /out/htcondor-site-agent /htcondor-site-agent
+
+USER 65532:65532
+
+ENTRYPOINT ["/htcondor-site-agent"]
+CMD ["run", "--batch-system", "kubernetes"]
