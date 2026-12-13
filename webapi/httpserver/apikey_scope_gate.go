@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 )
 
@@ -44,14 +45,17 @@ func condorScopeForMethod(method string) string {
 // websocket -- and the Jupyter proxy never consults the schedd at all,
 // so nothing downstream would refuse a read-only credential there.
 //
-// And except for the bulk runtime-estimate read, a POST only because its
-// list of job ids does not fit in a URL.
+// And except for the bulk runtime-estimate and remote-job status reads,
+// each a POST only because its list of job ids does not fit in a URL.
 func condorScopeForRequest(r *http.Request) string {
 	if reachesIntoJob(r.URL.Path) {
 		return condorScopeWrite
 	}
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/jobs/runtime-estimates" {
-		return condorScopeRead
+	if r.Method == http.MethodPost {
+		switch r.URL.Path {
+		case "/api/v1/jobs/runtime-estimates", siteagent.PathClusterJobsStatus:
+			return condorScopeRead
+		}
 	}
 	return condorScopeForMethod(r.Method)
 }
@@ -81,21 +85,12 @@ func reachesIntoJob(p string) bool {
 // grantAdmitsCondor reports whether a scoped credential's scopes admit
 // want (condorScopeRead or condorScopeWrite).
 //
-// Decided the way the credential's minted IDTOKEN is limited, so this
-// refuses what the schedd would: condor:/* scopes when there are any,
-// mapped one to one; otherwise an OAuth2 grant's mcp:* scopes, mcp:write
-// admitting both and mcp:read only READ. A credential with neither --
-// a metrics-only API key, a grant approved for nothing -- admits nothing.
+// Decided by grantCondorAuthz, which also limits the credential's minted
+// IDTOKEN, so this refuses what the schedd would. A credential with
+// neither condor:/* nor mcp:* scopes -- a metrics-only API key, a grant
+// of openid alone -- admits nothing.
 func grantAdmitsCondor(scopes []string, want string) bool {
-	level := strings.TrimPrefix(want, "condor:/")
-	if hasCondorScopes(scopes) {
-		return slices.Contains(mapCondorScopesToAuthz(scopes), level)
-	}
-	write := slices.Contains(scopes, "mcp:write")
-	if level == "WRITE" {
-		return write
-	}
-	return write || slices.Contains(scopes, "mcp:read")
+	return slices.Contains(grantCondorAuthz(scopes), strings.TrimPrefix(want, "condor:/"))
 }
 
 // bearerGrantScopes reports the scopes of the OAuth2 grant behind a

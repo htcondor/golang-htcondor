@@ -97,7 +97,7 @@ func TestSSHGatewayDiagnoseIsConfinedToTheCaller(t *testing.T) {
 	h := f.s.Handler
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	actx, err := h.sshGatewayCredential(ctx, "alice", nil)
+	actx, err := h.sshGatewayCredential(ctx, "alice", sshGatewayScopes)
 	if err != nil {
 		t.Fatalf("sshGatewayCredential: %v", err)
 	}

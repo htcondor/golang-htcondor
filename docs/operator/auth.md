@@ -32,7 +32,9 @@ Three authentication channels, in precedence order:
    `condor:/WRITE` for writes, or, on a grant with no `condor:/*`
    scope, `mcp:read` / `mcp:write`. The job and Jupyter proxies, job
    SSH and `/warm` run code in the job and need WRITE whatever the
-   method. A token granted none of these is refused.
+   method. A token granted none of these is refused there, and on
+   `/api/v1/version`, the SSH certificate routes, `/api/v1/clusters`
+   and `/api/v1/annexes` too.
 3. **Schedd JWT / pool token** — for `condor_*`-tool–style clients
    that already hold a valid HTCondor token.
 
