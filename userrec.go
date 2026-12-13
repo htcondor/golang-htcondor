@@ -379,9 +379,10 @@ const (
 )
 
 // UserRecordAttrs are attributes to merge into a user or project record.
-// A value may be a string, a bool, any integer type, or nil. Nil deletes
-// the attribute: it is sent as the bare reference `delete`, which
-// UpdateUserRecAttributes reads as a request to remove it.
+// A value may be a string, a bool, any integer type, a []string (sent as a
+// ClassAd list of strings), or nil. Nil deletes the attribute: it is sent
+// as the bare reference `delete`, which UpdateUserRecAttributes reads as a
+// request to remove it.
 //
 // The schedd ignores the record's key (User, Owner, Name, NTDomain),
 // Enabled, the live counters, and anything starting with _userrec_opt_.
@@ -501,11 +502,128 @@ func userRecordCommandAd(kind UserRecordKind, name string, attrs UserRecordAttrs
 			ad.InsertAttr(attr, int64(val))
 		case int64:
 			ad.InsertAttr(attr, val)
+		case []string:
+			list, err := classad.ParseExpr(stringListLiteral(val))
+			if err != nil {
+				return nil, fmt.Errorf("attribute %s: %w", attr, err)
+			}
+			ad.InsertExpr(attr, list)
 		default:
 			return nil, fmt.Errorf("attribute %s: unsupported value type %T", attr, v)
 		}
 	}
 	return ad, nil
+}
+
+// stringListLiteral renders values as a ClassAd list of string literals.
+func stringListLiteral(values []string) string {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = QuoteClassAdString(v)
+	}
+	return "{" + strings.Join(quoted, ", ") + "}"
+}
+
+// EditUserRecordIf is EditUserRecord applied only when the record named
+// name also satisfies requirements, a ClassAd expression over the record
+// with every record attribute written TARGET.<attr>. The schedd selects
+// records by the command's Requirements (IsAConstraintMatch) instead of by
+// name when one is present, and a Requirements that matches nothing is not
+// an error: NumAds is then 0. That makes this a compare-and-set:
+//
+//	EditUserRecordIf(ctx, UserRecordProject, "physics",
+//		"TARGET._htc_MembersVersion =?= 7",
+//		UserRecordAttrs{"_htc_Members": members, "_htc_MembersVersion": 8})
+//
+// applies only while the record is still at version 7. TARGET. is required:
+// an unscoped name resolves in the command ad first, and the command ad
+// carries the new values.
+func (s *Schedd) EditUserRecordIf(ctx context.Context, kind UserRecordKind, name, requirements string, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	if len(attrs) == 0 {
+		return nil, fmt.Errorf("no attributes to edit")
+	}
+	ad, err := conditionalUserRecordAd(kind, name, requirements, attrs)
+	if err != nil {
+		return nil, err
+	}
+	return s.sendUserRecordCommand(ctx, commands.EDIT_USERREC, ad)
+}
+
+// UpdateUserRecordIf is UpdateUserRecord applied only when the record named
+// name also satisfies requirements; see EditUserRecordIf. NumAds is 0 when
+// it does not.
+func (s *Schedd) UpdateUserRecordIf(ctx context.Context, kind UserRecordKind, name, requirements string, enabled *bool, attrs UserRecordAttrs) (*UserRecordActionResult, error) {
+	ad, err := conditionalUserRecordAd(kind, name, requirements, attrs)
+	if err != nil {
+		return nil, err
+	}
+	ad.InsertAttrBool(userRecOptUpdate, true)
+	if enabled != nil {
+		ad.InsertAttrBool("Enabled", *enabled)
+	}
+	return s.sendUserRecordCommand(ctx, commands.ENABLE_USERREC, ad)
+}
+
+// conditionalUserRecordAd is userRecordCommandAd with a Requirements that
+// selects the record named name, and only when requirements holds for it.
+func conditionalUserRecordAd(kind UserRecordKind, name, requirements string, attrs UserRecordAttrs) (*classad.ClassAd, error) {
+	ad, err := userRecordCommandAd(kind, name, attrs)
+	if err != nil {
+		return nil, err
+	}
+	key := "TARGET.User"
+	if kind == UserRecordProject {
+		key = "TARGET.Name"
+	}
+	expr := key + " == " + QuoteClassAdString(name)
+	if strings.TrimSpace(requirements) != "" {
+		expr += " && (" + requirements + ")"
+	}
+	req, err := classad.ParseExpr(expr)
+	if err != nil {
+		return nil, fmt.Errorf("requirements do not parse: %w", err)
+	}
+	ad.InsertExpr("Requirements", req)
+	return ad, nil
+}
+
+// StringList reads attr from the record as a list of strings: a ClassAd
+// list (its string members, in order) or a comma- or space-separated
+// string. ok is false when the record does not carry the attribute.
+func (u *UserRecord) StringList(attr string) (values []string, ok bool) {
+	if u == nil || u.Ad == nil {
+		return nil, false
+	}
+	return ClassAdStringList(u.Ad, attr)
+}
+
+// ClassAdStringList reads attr from ad as a list of strings; see
+// UserRecord.StringList.
+func ClassAdStringList(ad *classad.ClassAd, attr string) ([]string, bool) {
+	if ad == nil {
+		return nil, false
+	}
+	if _, present := ad.Lookup(attr); !present {
+		return nil, false
+	}
+	if s, isString := ad.EvaluateAttrString(attr); isString {
+		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }), true
+	}
+	v := ad.EvaluateAttr(attr)
+	if !v.IsList() {
+		return nil, true
+	}
+	items, err := v.ListValue()
+	if err != nil {
+		return nil, true
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, err := item.StringValue(); err == nil {
+			out = append(out, s)
+		}
+	}
+	return out, true
 }
 
 // checkUserRecordAttrName refuses an attribute name that would change what
