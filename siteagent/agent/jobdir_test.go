@@ -95,7 +95,7 @@ func TestJobPathConfinement(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "input.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a file appeared outside: %v", err)
 	}
-	outs, missing, err := listOutputs(root, siteagent.OutputSpec{Files: []string{"data/secret"}}, nil)
+	outs, missing, _, err := listOutputs(root, siteagent.OutputSpec{Files: []string{"data/secret"}}, nil)
 	if err != nil || len(outs) != 0 || len(missing) != 1 {
 		t.Fatalf("an output through a symlink: %+v %v %v", outs, missing, err)
 	}
@@ -168,7 +168,7 @@ func TestListOutputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	outs, missing, err := listOutputs(root, siteagent.OutputSpec{Stdout: "_condor_stdout", Stderr: "_condor_stderr",
+	outs, missing, _, err := listOutputs(root, siteagent.OutputSpec{Stdout: "_condor_stdout", Stderr: "_condor_stderr",
 		Files: []string{"result.txt", "absent.txt", "sub/deep.txt"}, NewFiles: true}, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
