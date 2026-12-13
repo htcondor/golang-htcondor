@@ -74,3 +74,33 @@ func TestListOutputsRefusesFIFOs(t *testing.T) {
 		t.Fatalf("opening a FIFO as an output: %v", err)
 	}
 }
+
+// The open itself does not wait on a FIFO, so one put in a file's place
+// after it was looked at is refused too.
+func TestOpenNoWaitRefusesFIFO(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "swapped"), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	done := make(chan error, 1)
+	go func() {
+		f, _, err := openNoWait(root, "swapped")
+		if f != nil {
+			_ = f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errNotRegular) {
+			t.Fatalf("opening a FIFO: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("opening a FIFO waited for a writer")
+	}
+}

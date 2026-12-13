@@ -219,8 +219,8 @@ func checkJobPath(name string) error {
 var errNotRegular = errors.New("not a regular file")
 
 // openRegular opens name in root for reading, refusing anything but a
-// regular file before opening it: opening a FIFO for reading blocks
-// until a writer comes.
+// regular file: opening a FIFO for reading would block until a writer
+// comes.
 func openRegular(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	st, err := root.Stat(name)
 	if err != nil {
@@ -229,11 +229,19 @@ func openRegular(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if !st.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: %w", name, errNotRegular)
 	}
-	f, err := root.Open(name)
+	return openNoWait(root, name)
+}
+
+// openNoWait opens name without waiting on it, as a FIFO would make an
+// open wait, and refuses what it opened unless it is a regular file:
+// the file may have been replaced since it was looked at.
+func openNoWait(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|oNonblock, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
 		_ = f.Close()
 		if err == nil {
 			err = fmt.Errorf("%s: %w", name, errNotRegular)
