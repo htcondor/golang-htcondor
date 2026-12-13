@@ -128,3 +128,23 @@ func TestRefusalIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// The schedd reads an edit's value in old ClassAd syntax, where a backslash
+// is an ordinary character: a string holding one is written so the job ad
+// holds exactly that string, not a doubled backslash.
+func TestStringWithBackslashIsStoredAsGiven(t *testing.T) {
+	attrs, _, err := classAdValues(map[string]interface{}{"MyPath": `C:\temp\"x"\`}, nil)
+	if err != nil {
+		t.Fatalf("classAdValues: %v", err)
+	}
+	if got, want := attrs["MyPath"], `"C:\temp\\"x\"\"`; got != want {
+		t.Errorf("MyPath = %s, want %s", got, want)
+	}
+	back, err := classad.ParseExprOld(attrs["MyPath"])
+	if err != nil {
+		t.Fatalf("ParseExprOld: %v", err)
+	}
+	if s, _ := back.Eval(nil).StringValue(); s != `C:\temp\"x"\` {
+		t.Errorf("the schedd would store %q", s)
+	}
+}

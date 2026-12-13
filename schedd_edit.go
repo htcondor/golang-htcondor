@@ -101,7 +101,12 @@ func ValidateAttributeForEdit(attrName string, opts *EditJobOptions) error {
 }
 
 // EditJob edits attributes of an existing job
-// This opens a QMGMT connection, edits the specified attributes, and commits the changes
+// This opens a QMGMT connection, edits the specified attributes, and commits the changes.
+//
+// Each value is ClassAd expression text in the old syntax, as condor_qedit
+// takes it, and is sent unchanged: in a string literal a backslash is an
+// ordinary character unless a double quote follows it, so `"C:\temp"` sets
+// the string C:\temp. QuoteSetAttributeString writes a string value this way.
 func (s *Schedd) EditJob(ctx context.Context, clusterID, procID int, attributes map[string]string, opts *EditJobOptions) error {
 	if opts == nil {
 		opts = &EditJobOptions{}
@@ -165,7 +170,8 @@ func (s *Schedd) EditJobByID(ctx context.Context, jobID string, attributes map[s
 }
 
 // EditJobs edits attributes for multiple jobs matching a constraint
-// This is more efficient than calling EditJob multiple times as it uses a single transaction
+// This is more efficient than calling EditJob multiple times as it uses a single transaction.
+// Attribute values are old-syntax ClassAd text, as for EditJob.
 func (s *Schedd) EditJobs(ctx context.Context, constraint string, attributes map[string]string, opts *EditJobOptions) (int, error) {
 	if opts == nil {
 		opts = &EditJobOptions{}
@@ -258,19 +264,21 @@ func (s *Schedd) EditJobAttributes(ctx context.Context, clusterID, procID int, a
 		// Get the value and convert to string representation
 		val := attributes.EvaluateAttr(attrName)
 
-		// Convert value to ClassAd string representation
+		// Convert the value to SetAttribute text: old ClassAd syntax.
 		var valueStr string
 		//nolint:gocritic // if-else chain is clearer than switch for type checking
 		if val.IsString() {
 			str, _ := val.StringValue()
-			// Quote string values
-			valueStr = fmt.Sprintf("%q", str)
+			valueStr = QuoteSetAttributeString(str)
 		} else if val.IsInteger() {
 			i, _ := val.IntValue()
 			valueStr = fmt.Sprintf("%d", i)
 		} else if val.IsReal() {
 			r, _ := val.RealValue()
-			valueStr = fmt.Sprintf("%f", r)
+			lit := classad.New()
+			lit.InsertAttrFloat("v", r)
+			expr, _ := lit.Lookup("v")
+			valueStr = setAttributeText(expr)
 		} else if val.IsBool() {
 			b, _ := val.BoolValue()
 			valueStr = fmt.Sprintf("%t", b)

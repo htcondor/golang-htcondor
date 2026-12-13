@@ -2194,7 +2194,7 @@ func classAdValues(
 				}
 			}
 			if !numericNow {
-				attributes[key] = fmt.Sprintf("%q", v)
+				attributes[key] = htcondor.QuoteSetAttributeString(v)
 				continue
 			}
 			trimmed := strings.TrimSpace(v)

@@ -3,16 +3,18 @@ package httpserver
 import (
 	"strings"
 	"testing"
+
+	"github.com/PelicanPlatform/classad/classad"
 )
 
 // TestEncodeJobAttributeValue locks the JSON-shape → ClassAd-expression
 // mapping for the PATCH /api/v1/jobs[/{id}] handler. The cases that
 // matter most are:
 //
-//   - String escaping. We rely on classad.Quote (= fmt.Sprintf("%q", v))
-//     for backslash/quote/newline/tab handling. A regression that goes
-//     back to a hand-rolled "replace \\ then \"" loop would reintroduce
-//     the silent-corruption-on-newlines bug the SPA edit row tripped on.
+//   - String escaping. The schedd reads an edit's value in old ClassAd
+//     syntax, so a typed string goes through htcondor.QuoteSetAttributeString:
+//     only a quote is escaped, and a newline (which would corrupt the
+//     edit) is written as \n.
 //
 //   - Bare-value pass-through for the chat-tool API surface — strings
 //     are assumed to be pre-encoded ClassAd, numbers/bools/null take
@@ -62,36 +64,31 @@ func TestEncodeJobAttributeValue(t *testing.T) {
 
 	t.Run("TypedStringQuotesViaLibrary", func(t *testing.T) {
 		// The SPA path: user typed raw text including quotes,
-		// backslashes, and newlines. The library has to escape them
-		// all. This is the case my hand-rolled JS encoder got wrong.
+		// backslashes, tabs and newlines. The schedd reads an edit in
+		// old ClassAd syntax, where only a quote is escaped; the job ad
+		// must end up holding what the user typed. A newline has no
+		// old-syntax spelling and is written as \n.
 		input := map[string]any{
 			"type":  "string",
-			"value": "line1\nline2\twith \"quotes\" and \\back",
+			"value": "line1\nline2\twith \"quotes\" and C:\\back",
 		}
 		got, err := encodeJobAttributeValue("X", input)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Surrounding quotes
-		if !strings.HasPrefix(got, `"`) || !strings.HasSuffix(got, `"`) {
-			t.Errorf("missing surrounding quotes: %q", got)
+		want := "\"line1\\nline2\twith \\\"quotes\\\" and C:\\back\""
+		if got != want {
+			t.Errorf("encoded = %s, want %s", got, want)
 		}
-		// Escapes for each special char. Don't pin the EXACT byte
-		// sequence (the library could legitimately emit \x0A vs \n)
-		// — just verify no raw newline / tab leaked through.
 		if strings.ContainsRune(got, '\n') {
 			t.Errorf("raw newline leaked into encoded string: %q", got)
 		}
-		if strings.ContainsRune(got, '\t') {
-			t.Errorf("raw tab leaked into encoded string: %q", got)
+		back, err := classad.ParseExprOld(got)
+		if err != nil {
+			t.Fatalf("ParseExprOld(%s): %v", got, err)
 		}
-		// Inner quote got escaped.
-		if !strings.Contains(got, `\"`) {
-			t.Errorf("inner quote not escaped: %q", got)
-		}
-		// Inner backslash got escaped.
-		if !strings.Contains(got, `\\`) {
-			t.Errorf("inner backslash not escaped: %q", got)
+		if s, _ := back.Eval(nil).StringValue(); s != "line1\\nline2\twith \"quotes\" and C:\\back" {
+			t.Errorf("schedd would store %q", s)
 		}
 	})
 
