@@ -188,6 +188,10 @@ the approval's write moves, to records.
   `placementd`: today's behaviour, unchanged. It decides where directory
   writes go (SCIM, the user and project pages, access approvals) and
   where SCIM Groups and project membership are read from.
+- **Placement turned off.** With `HTTP_API_PLACEMENT_DISABLE = true` and
+  `HTTP_API_ACCOUNT_DIRECTORY` at `placementd`, set or by default, the
+  server refuses to start. The message names both knobs and says to set
+  `HTTP_API_ACCOUNT_DIRECTORY = records`.
 - **Identity mapping stays an ordered list.** `HTTP_API_IDENTITY_MAP`
   gains `userrec` next to `gecos`, `username` and `placementd`. Both
   `placementd` and `userrec` may be listed; the first strategy that
