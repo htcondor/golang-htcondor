@@ -16,7 +16,7 @@
       "bearerAuth": []
     },
     {
-      "oauth2": ["openid", "profile", "email"]
+      "oauth2": ["openid", "profile", "email", "condor:/READ", "condor:/WRITE"]
     }
   ],
   "tags": [
@@ -59,7 +59,9 @@
             "scopes": {
               "openid": "OpenID Connect",
               "profile": "User Profile",
-              "email": "User Email"
+              "email": "User Email",
+              "condor:/READ": "Read your jobs and the pool",
+              "condor:/WRITE": "Submit and change your jobs"
             }
           }
         }

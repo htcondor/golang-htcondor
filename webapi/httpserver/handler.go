@@ -4871,7 +4871,6 @@ func (h *Handler) initializeIDP(ln net.Listener, protocol string) error {
 	}
 
 	// Create Swagger UI client (public client)
-	swaggerClientID := "swagger-client"
 	swaggerRedirectURIs := []string{issuer + "/docs/oauth2-redirect"}
 
 	// Add localhost/127.0.0.1 variants if issuer uses wildcard or unspecified address
@@ -4909,25 +4908,7 @@ func (h *Handler) initializeIDP(ln net.Listener, protocol string) error {
 	// Also ensure the client exists in the OAuth2 provider if enabled
 	// This is required because Swagger UI is configured to use the MCP OAuth2 endpoints
 	if h.oauth2Provider != nil {
-		_, err = h.oauth2Provider.GetStorage().GetClient(ctx, swaggerClientID)
-		if err != nil {
-			client := &fosite.DefaultClient{
-				ID:            swaggerClientID,
-				Secret:        nil, // Public client has no secret
-				RedirectURIs:  swaggerRedirectURIs,
-				ResponseTypes: []string{"code"},
-				GrantTypes:    []string{"authorization_code"},
-				Scopes:        []string{"openid", "profile", "email"},
-				Public:        true,
-			}
-
-			if err := h.oauth2Provider.GetStorage().CreateClient(ctx, client); err != nil {
-				h.logger.Error(logging.DestinationHTTP, "Failed to create Swagger OAuth2 client", "error", err)
-			} else {
-				h.markSeededClient(ctx, swaggerClientID, "Swagger UI")
-				h.logger.Info(logging.DestinationHTTP, "Created Swagger OAuth2 client", "client_id", swaggerClientID)
-			}
-		}
+		h.seedSwaggerClient(ctx, swaggerRedirectURIs)
 	}
 
 	// Configure h.oauth2Config to use the internal IDP
@@ -4966,7 +4947,6 @@ func (h *Handler) initializeOAuth2(ln net.Listener, protocol string) {
 	// Create Swagger UI client (public client) if not already present
 	// This ensures Swagger UI can authenticate via OAuth2 in normal mode (MCP enabled without IDP)
 	ctx := context.Background()
-	swaggerClientID := "swagger-client"
 	swaggerRedirectURIs := []string{issuer + "/docs/oauth2-redirect"}
 
 	// Add localhost/127.0.0.1 variants if issuer uses wildcard or unspecified address
@@ -4986,27 +4966,51 @@ func (h *Handler) initializeOAuth2(ln net.Listener, protocol string) {
 		}
 	}
 
-	// Check if client exists
-	_, err = h.oauth2Provider.GetStorage().GetClient(ctx, swaggerClientID)
-	if err != nil {
-		// Create client if not found (or error)
-		client := &fosite.DefaultClient{
-			ID:            swaggerClientID,
-			Secret:        nil, // Public client has no secret
-			RedirectURIs:  swaggerRedirectURIs,
-			ResponseTypes: []string{"code"},
-			GrantTypes:    []string{"authorization_code"},
-			Scopes:        []string{"openid", "profile", "email"},
-			Public:        true,
-		}
+	h.seedSwaggerClient(ctx, swaggerRedirectURIs)
+}
 
-		if err := h.oauth2Provider.GetStorage().CreateClient(ctx, client); err != nil {
-			h.logger.Error(logging.DestinationHTTP, "Failed to create Swagger OAuth2 client", "error", err)
-		} else {
-			h.markSeededClient(ctx, swaggerClientID, "Swagger UI")
-			h.logger.Info(logging.DestinationHTTP, "Created Swagger OAuth2 client", "client_id", swaggerClientID, "redirect_uris", swaggerRedirectURIs)
+// swaggerClientID is the public client Swagger UI signs in as.
+const swaggerClientID = "swagger-client"
+
+// swaggerClientScopes are the scopes Swagger UI's client may hold: the
+// identity scopes, and the HTCondor levels the REST routes require.
+var swaggerClientScopes = []string{"openid", "profile", "email", condorScopeRead, condorScopeWrite}
+
+// seedSwaggerClient makes sure swagger-client exists in the OAuth2
+// provider and may hold swaggerClientScopes. One an earlier start stored
+// with fewer is given them, as seedPlacementClient resets its client.
+func (h *Handler) seedSwaggerClient(ctx context.Context, redirectURIs []string) {
+	storage := h.oauth2Provider.GetStorage()
+	if c, err := storage.GetClient(ctx, swaggerClientID); err == nil {
+		have := c.GetScopes()
+		if !slices.ContainsFunc(swaggerClientScopes, func(s string) bool { return !have.Has(s) }) {
+			return
 		}
+		scopes, _ := json.Marshal(swaggerClientScopes)
+		if _, err := storage.db.ExecContext(ctx,
+			`UPDATE oauth2_clients SET scopes = ? WHERE id = ?`, string(scopes), swaggerClientID); err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Failed to update the Swagger OAuth2 client's scopes", "error", err)
+			return
+		}
+		h.logger.Info(logging.DestinationHTTP, "Updated the Swagger OAuth2 client's scopes",
+			"client_id", swaggerClientID, "had", have, "now", swaggerClientScopes)
+		return
 	}
+	client := &fosite.DefaultClient{
+		ID:            swaggerClientID,
+		Secret:        nil, // Public client has no secret
+		RedirectURIs:  redirectURIs,
+		ResponseTypes: []string{"code"},
+		GrantTypes:    []string{"authorization_code"},
+		Scopes:        slices.Clone(swaggerClientScopes),
+		Public:        true,
+	}
+	if err := storage.CreateClient(ctx, client); err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Failed to create Swagger OAuth2 client", "error", err)
+		return
+	}
+	h.markSeededClient(ctx, swaggerClientID, "Swagger UI")
+	h.logger.Info(logging.DestinationHTTP, "Created Swagger OAuth2 client", "client_id", swaggerClientID, "redirect_uris", redirectURIs)
 }
 
 // demoCredential is one seeded IDP account, as written to the demo

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ory/fosite"
+
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -343,5 +345,53 @@ func TestSwaggerClientNotDuplicatedWhenAlreadyExists(t *testing.T) {
 
 	if swaggerClient.GetID() != "swagger-client" {
 		t.Errorf("Client ID = %v, want swagger-client", swaggerClient.GetID())
+	}
+}
+
+// TestSwaggerClientHoldsCondorLevels: the REST routes Swagger UI exercises
+// need an HTCondor level, so its client may hold condor:/READ and
+// condor:/WRITE, including a client an earlier release stored without them.
+func TestSwaggerClientHoldsCondorLevels(t *testing.T) {
+	server, err := NewServer(Config{
+		ListenAddr:   "127.0.0.1:0",
+		ScheddName:   "test-schedd",
+		ScheddAddr:   "127.0.0.1:9618",
+		Logger:       newTestLogger(t),
+		OAuth2DBPath: filepath.Join(t.TempDir(), "swagger.db"),
+		EnableMCP:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = server.oauth2Provider.Close() })
+	ctx := context.Background()
+	storage := server.oauth2Provider.GetStorage()
+	if err := storage.CreateClient(ctx, &fosite.DefaultClient{
+		ID:            swaggerClientID,
+		RedirectURIs:  []string{"http://localhost/docs/oauth2-redirect"},
+		ResponseTypes: []string{"code"},
+		GrantTypes:    []string{"authorization_code"},
+		Scopes:        []string{"openid", "profile", "email"},
+		Public:        true,
+	}); err != nil {
+		t.Fatalf("CreateClient: %v", err)
+	}
+
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	server.initializeOAuth2(ln, "http")
+
+	c, err := storage.GetClient(ctx, swaggerClientID)
+	if err != nil {
+		t.Fatalf("GetClient: %v", err)
+	}
+	for _, s := range []string{"openid", condorScopeRead, condorScopeWrite} {
+		if !c.GetScopes().Has(s) {
+			t.Errorf("swagger-client scopes %v lack %s", c.GetScopes(), s)
+		}
 	}
 }
