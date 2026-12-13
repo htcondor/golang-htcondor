@@ -5,8 +5,8 @@
 // htcondordb mirror of the records when it is fresh; writes go to the schedd
 // and the placementd, and answer from a fresh read of them.
 //
-// htcondor-api mounts a Handler at /scim/v2/; htcondor-scim runs one on its
-// own. Both supply a Directory and an Authorizer.
+// htcondor-api mounts a Handler at /scim/v2/, supplying a Directory and an
+// Authorizer.
 package scim
 
 import (
@@ -37,11 +37,9 @@ const contentType = "application/scim+json"
 // Caller is an authorized SCIM client on one request.
 type Caller struct {
 	// Holder is the person or service the credential acts for: an API
-	// key's creator, an OAuth2 token's subject, a standalone client's
-	// name.
+	// key's creator or an OAuth2 token's subject.
 	Holder string
-	// Credential names the credential: "apikey:<id>", "oauth2:<client>",
-	// "client:<name>".
+	// Credential names the credential: "apikey:<id>" or "oauth2:<client>".
 	Credential string
 	// Read and Write are the scopes it holds; Write includes Read.
 	Read, Write bool
