@@ -206,12 +206,16 @@ hourly; pending ones are kept. Nothing is sent by email.
 
 | Endpoint | Who |
 | --- | --- |
-| `GET`, `POST`, `DELETE /api/v1/placement/me/request` | The signed-in person, for their own identity. `POST` and `DELETE` require `X-Requested-With`. |
-| `GET /api/v1/placement/admin/requests?status=pending\|approving\|approved\|denied\|withdrawn\|all` | Admins. |
-| `GET /api/v1/placement/admin/requests/count` | Admins. |
-| `POST /api/v1/placement/admin/requests/{id}/approve` | Admins. `{account, attach_to_existing, authorizations, projects, default_project, expires_at, display_name, comment}`; `?dry_run=1` checks only. |
-| `POST /api/v1/placement/admin/requests/{id}/deny` | Admins. `{reason}`. |
-| `POST /api/v1/placement/admin/requests/{id}/resolve` | Admins. `{comment}`. |
+| `GET`, `POST`, `DELETE /api/v1/me/access` | The signed-in person, for their own identity. `POST` and `DELETE` require `X-Requested-With`. |
+| `GET /api/v1/admin/access-requests?status=pending\|approving\|approved\|denied\|withdrawn\|all` | Admins. |
+| `GET /api/v1/admin/access-requests/count` | Admins. |
+| `POST /api/v1/admin/access-requests/{id}/approve` | Admins. `{account, attach_to_existing, authorizations, projects, default_project, expires_at, display_name, comment}`; `?dry_run=1` checks only. |
+| `POST /api/v1/admin/access-requests/{id}/deny` | Admins. `{reason}`. |
+| `POST /api/v1/admin/access-requests/{id}/resolve` | Admins. `{comment}`. |
+
+The paths these replaced, `/api/v1/placement/me/request` and
+`/api/v1/placement/admin/requests[...]`, are deprecated aliases; see
+[Deprecated paths](#deprecated-paths).
 
 | Knob | Purpose |
 | --- | --- |
@@ -273,13 +277,17 @@ off for accounts the records map, too.
 - `POST /api/v1/placement/login` — mint an IDToken. The response is the
   only time the token exists in retrievable form.
 
-- `GET /api/v1/placement/records/projects` — every project the map file
-  names, with its schedd project record's state
-- `GET /api/v1/placement/records/{accounts|projects}/{name}` — the schedd
-  record behind a placement account or project, with its job counters
-- `POST /api/v1/placement/records/{accounts|projects}/{name}/{suspend|unsuspend}`
-  — `DISABLE_USERREC` / `ENABLE_USERREC` on the schedd; the reason is
-  `suspended by <admin> via web UI`. Only names the placementd hands out.
+- `GET /api/v1/admin/users/{account}`, `POST
+  /api/v1/admin/users/{account}/{suspend|unsuspend}` — the schedd record
+  behind a placement account, with its job counters, and
+  `DISABLE_USERREC` / `ENABLE_USERREC` on it; the reason is `suspended by
+  <admin> via web UI`. Only names the placementd hands out. (Deprecated
+  aliases: `/api/v1/placement/records/accounts/{name}[...]`.)
+- `GET /api/v1/placement/records/projects`,
+  `/api/v1/placement/records/projects/{name}[...]` — the projects the
+  map file names, with their schedd project records. Deprecated; with
+  `HTTP_API_ACCOUNT_DIRECTORY = records`, `/api/v1/projects` manages
+  project records.
 
 These are admin-only on purpose: the placementd registers its commands
 at ADMINISTRATOR and this server talks to it as the AP's own identity,
@@ -299,8 +307,9 @@ bearer token for anyone in the map file.
   a device request. Both spend the device verification page's budget of
   20 code attempts a minute per session and per client address; past it
   they answer 429.
-- `POST /api/v1/placement/me/project` -- `{project}`; selects the project
-  of a session signed in through the `placementd` identity mapping
+- `POST /api/v1/me/project` -- `{project}`; selects the project of a
+  session signed in through the `placementd` or `userrec` identity
+  mapping (deprecated alias: `/api/v1/placement/me/project`)
 - `GET /api/v1/placement/me` and `POST /api/v1/placement/me/token` also
   accept a bearer access token holding the `placement` scope
 - `POST /auth/device_authorization`, `GET /auth/code`,
@@ -348,3 +357,31 @@ The same flag works for the MCP binary:
 ```bash
 ./htcondor-mcp -demo
 ```
+
+## Deprecated paths
+
+The user and group management paths that carried "placement" in their
+names are deprecated. Each keeps working, with the same behaviour, as an
+alias of its successor:
+
+| Deprecated | Successor |
+|---|---|
+| `/api/v1/placement/me/request` | `/api/v1/me/access` |
+| `/api/v1/placement/me/project` | `/api/v1/me/project` |
+| `/api/v1/placement/admin/requests[...]` | `/api/v1/admin/access-requests[...]` |
+| `/api/v1/placement/records/accounts/{name}[/suspend\|/unsuspend]` | `/api/v1/admin/users/{name}[/suspend\|/unsuspend]` |
+| `/api/v1/placement/records/projects[...]`, `/api/v1/placement/admin/projects[...]` | `/api/v1/projects[...]` |
+
+Every answer from a deprecated path carries `Deprecation: @1797206400`
+(RFC 9745; 2026-12-14, when the successors shipped) and `Link:
+<successor>; rel="successor-version"`. No `Sunset` header is sent: no
+removal date is set. Each use is logged at most once an hour per path and
+client, and counted in `htcondor_api_http_deprecated_requests_total`
+(labels `route` and `successor`), so operators can see who still uses
+them. The OpenAPI document marks them `deprecated: true`.
+
+Placement-token issuance (`/placement`, `/placement/device`,
+`/api/v1/placement/me`, `/me/token`, `/me/device/*`, the pdwebapp device
+shim) and the placementd's own directory (`/api/v1/placement/admin/`
+identities, accounts, authorizations, batch, adopt, history,
+mapfile-status) are not deprecated.

@@ -150,6 +150,9 @@ type Handler struct {
 	// projectMemberMax is HTTP_API_PROJECT_MEMBER_MAX_DURATION: how far
 	// ahead a lead may set a member's expiry.
 	projectMemberMax time.Duration
+	// deprecations remembers when each deprecated path and client was
+	// last logged (deprecation.go).
+	deprecations deprecationLog
 	// genericOS is the generic OS account pool (generic_os_users.go).
 	genericOS genericPool
 	// access is the database access groups (HTTP_API_GROUP_SOURCE = db)

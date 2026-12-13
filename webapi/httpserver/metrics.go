@@ -42,6 +42,8 @@ type httpMetrics struct {
 	// storeReads counts job and history reads by the store that answered
 	// them; see read_stats.go.
 	storeReads *prometheus.CounterVec
+	// deprecated counts requests to deprecated paths; see deprecation.go.
+	deprecated *prometheus.CounterVec
 }
 
 // newHTTPMetrics constructs a fresh metrics state. Each Handler owns
@@ -119,6 +121,7 @@ func newHTTPMetrics() *httpMetrics {
 
 		mirror:     newMirrorMetrics(),
 		storeReads: newStoreReadsCounter(),
+		deprecated: newDeprecatedCounter(),
 
 		authFailuresTotal: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
@@ -142,6 +145,7 @@ func newHTTPMetrics() *httpMetrics {
 		m.mirror.decisions,
 		m.mirror.readDecisions,
 		m.storeReads,
+		m.deprecated,
 		// The standard Go runtime + process collectors give us GC,
 		// goroutines, FD count, RSS — table stakes for any Go service.
 		collectors.NewGoCollector(),

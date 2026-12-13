@@ -8012,10 +8012,11 @@
       "get": {
         "summary": "Propose an approval on the records",
         "operationId": "proposePlacementAccessRequest",
+        "deprecated": true,
         "tags": [
           "access"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: what the approval form offers for a pending request -- the person's own account when the local identity strategies find one, the AP account proposed, the OS account proposed, the generic account pool, and the provisional expiry default and maximum.",
+        "description": "Deprecated alias: use /admin/access-requests/{id}/proposal, which behaves the same. With HTTP_API_ACCOUNT_DIRECTORY = records: what the approval form offers for a pending request -- the person's own account when the local identity strategies find one, the AP account proposed, the OS account proposed, the generic account pool, and the provisional expiry default and maximum.",
         "parameters": [
           {
             "name": "id",
@@ -9846,6 +9847,1096 @@
         }
       }
     },
+    "/me/access": {
+      "get": {
+        "summary": "Your access request",
+        "description": "Your latest access request, or null, with the identity, name and email a new request would record. For a session whose placement identity the placementd does not map.",
+        "operationId": "getMyAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementMeRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session has no placement identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Request access",
+        "description": "Files a request for the session's own identity; the body names none, and any field not listed is refused. Only for an identity the placementd does not map, one pending request at a time, and rate-limited per identity and per address. Requires the X-Requested-With header.",
+        "operationId": "requestAccess",
+        "tags": [
+          "access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projects": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "At most 2048 bytes."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Filed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementMeRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or over a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No placement identity, or the X-Requested-With header is missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request is already open, the identity already has access, or its access has expired (an administrator extends it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Withdraw your pending access request",
+        "operationId": "withdrawAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdrawn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementMeRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request is being approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No pending request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/project": {
+      "post": {
+        "summary": "Select your project",
+        "description": "For a session signed in through the placementd identity mapping: the project its tokens name. Requires the X-Requested-With header.",
+        "operationId": "selectMyProject",
+        "tags": [
+          "projects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "project"
+                ],
+                "properties": {
+                  "project": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Selected"
+          },
+          "400": {
+            "description": "Not one of the account's projects",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session has no placementd account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests": {
+      "get": {
+        "summary": "List access requests",
+        "description": "Requests from people whose identity the placementd does not map, newest first (at most 500). Requires membership in the web UI admin group. Display names, emails and notes are what the requester's provider and the requester gave.",
+        "operationId": "listAccessRequests",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approving",
+                "approved",
+                "denied",
+                "withdrawn",
+                "all"
+              ],
+              "default": "pending"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlacementAccessRequest"
+                      }
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "description": "Every pending request, whatever the filter."
+                    },
+                    "can_approve": {
+                      "type": "boolean",
+                      "description": "Whether the placementd serves the directory edits an approval needs."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/count": {
+      "get": {
+        "summary": "Count pending access requests",
+        "operationId": "countAccessRequests",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pending": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}": {
+      "get": {
+        "summary": "One access request",
+        "operationId": "getAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementAccessRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/approve": {
+      "post": {
+        "summary": "Approve an access request",
+        "description": "One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything.",
+        "operationId": "approveAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "account"
+                ],
+                "properties": {
+                  "account": {
+                    "type": "string",
+                    "description": "user@domain. The user part may not be root, condor, condor_pool or a QUEUE_SUPER_USERS name."
+                  },
+                  "attach_to_existing": {
+                    "type": "boolean",
+                    "description": "Confirms mapping the identity to an account that already exists. The account is never changed: authorizations, projects and default_project are then not used."
+                  },
+                  "os_user": {
+                    "type": "string",
+                    "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members."
+                  },
+                  "authorizations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "default_project": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "When the identity's mapping stops being honored; absent or null for never. Must be in the future."
+                  },
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "comment": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved, or validated on a dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PlacementEditResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "request": {
+                          "$ref": "#/components/schemas/PlacementAccessRequest"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or the placementd refused a field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementAdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request is not pending; the identity is already in the directory (identity_exists); or the account exists and attach_to_existing was not set (account_exists, with the account: its identities and grants)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The placementd does not support directory management",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The placementd could not be reached or returned an unexpected error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No placementd is available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/deny": {
+      "post": {
+        "summary": "Deny an access request",
+        "description": "The reason is shown to the requester.",
+        "operationId": "denyAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementAccessRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason, or an invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request is not pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/resolve": {
+      "post": {
+        "summary": "Mark an access request resolved",
+        "description": "Marks the request approved without changing the directory, for an identity given access some other way. Refused unless the placementd maps the identity now.",
+        "operationId": "resolveAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "comment": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementAccessRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request is not pending, or the identity does not have access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No placementd is available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/proposal": {
+      "get": {
+        "summary": "Propose an approval on the records",
+        "operationId": "proposeAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: what the approval form offers for a pending request -- the person's own account when the local identity strategies find one, the AP account proposed, the OS account proposed, the generic account pool, and the provisional expiry default and maximum.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "site_account": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "string"
+                    },
+                    "os_user": {
+                      "type": "string"
+                    },
+                    "existing_account": {
+                      "type": "boolean"
+                    },
+                    "pool": {
+                      "type": "object",
+                      "properties": {
+                        "size": {
+                          "type": "integer"
+                        },
+                        "free": {
+                          "type": "integer"
+                        },
+                        "free_names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The free accounts, at most the first 200."
+                        },
+                        "quarantined": {
+                          "type": "integer"
+                        },
+                        "overlap": {
+                          "type": "integer",
+                          "description": "Pool names left out because the schedd's AP_GENERIC_OS_USERS holds them."
+                        }
+                      }
+                    },
+                    "pool_error": {
+                      "type": "string"
+                    },
+                    "provisional_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "provisional_max_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "provisional_group": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such pending request, or approvals do not write the records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "summary": "List users",
+        "operationId": "listUsers",
+        "tags": [
+          "users"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: every owner record (SCIM-deleted ones left out), with its state, OS account, sign-in identities, default project, provisional expiry, and whether its OS account is a generic one. Administrators only.",
+        "responses": {
+          "200": {
+            "description": "Users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "found": {
+                            "type": "boolean"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "disable_reason": {
+                            "type": "string"
+                          },
+                          "stats": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "integer"
+                            }
+                          },
+                          "os_user": {
+                            "type": "string"
+                          },
+                          "identities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "default_project": {
+                            "type": "string"
+                          },
+                          "provisional_expires": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "generic": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Users are not listed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users/{account}": {
+      "get": {
+        "summary": "Read a user",
+        "operationId": "getUser",
+        "tags": [
+          "users"
+        ],
+        "description": "The user's record: on the records directly, or with HTTP_API_ACCOUNT_DIRECTORY = placementd, as the placementd's record view (the account must be one the placementd maps). Administrators only.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user"
+          },
+          "404": {
+            "description": "No record, or not an account the placementd maps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users/{account}/{action}": {
+      "post": {
+        "summary": "Suspend or unsuspend a user",
+        "operationId": "setUserSuspended",
+        "tags": [
+          "users"
+        ],
+        "description": "suspend disables the user's record (DISABLE_USERREC) with a reason naming the administrator; unsuspend enables it. Reserved accounts are refused. Administrators only.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "suspend",
+                "unsuspend"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user"
+          },
+          "400": {
+            "description": "A reserved account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/placement/status": {
       "get": {
         "summary": "Placement feature status",
@@ -10139,8 +11230,9 @@
     "/placement/admin/requests": {
       "get": {
         "summary": "List access requests",
-        "description": "Requests from people whose identity the placementd does not map, newest first (at most 500). Requires membership in the web UI admin group. Display names, emails and notes are what the requester's provider and the requester gave.",
+        "description": "Deprecated alias: use /admin/access-requests, which behaves the same. Requests from people whose identity the placementd does not map, newest first (at most 500). Requires membership in the web UI admin group. Display names, emails and notes are what the requester's provider and the requester gave.",
         "operationId": "listPlacementAccessRequests",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [
           {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["pending", "approving", "approved", "denied", "withdrawn", "all"], "default": "pending"}}
@@ -10157,6 +11249,8 @@
       "get": {
         "summary": "Count pending access requests",
         "operationId": "countPlacementAccessRequests",
+        "description": "Deprecated alias: use /admin/access-requests/count, which behaves the same.",
+        "deprecated": true,
         "tags": ["placement"],
         "responses": {
           "200": {"description": "Count", "content": {"application/json": {"schema": {"type": "object", "properties": {"pending": {"type": "integer"}}}}}},
@@ -10169,6 +11263,8 @@
       "get": {
         "summary": "One access request",
         "operationId": "getPlacementAccessRequest",
+        "description": "Deprecated alias: use /admin/access-requests/{id}, which behaves the same.",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
         "responses": {
@@ -10181,8 +11277,9 @@
     "/placement/admin/requests/{id}/approve": {
       "post": {
         "summary": "Approve an access request",
-        "description": "One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything.",
+        "description": "Deprecated alias: use /admin/access-requests/{id}/approve, which behaves the same. One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything.",
         "operationId": "approvePlacementAccessRequest",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["account"], "properties": {
@@ -10212,8 +11309,9 @@
     "/placement/admin/requests/{id}/deny": {
       "post": {
         "summary": "Deny an access request",
-        "description": "The reason is shown to the requester.",
+        "description": "Deprecated alias: use /admin/access-requests/{id}/deny, which behaves the same. The reason is shown to the requester.",
         "operationId": "denyPlacementAccessRequest",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string", "maxLength": 2048}}}}}},
@@ -10229,8 +11327,9 @@
     "/placement/admin/requests/{id}/resolve": {
       "post": {
         "summary": "Mark an access request resolved",
-        "description": "Marks the request approved without changing the directory, for an identity given access some other way. Refused unless the placementd maps the identity now.",
+        "description": "Deprecated alias: use /admin/access-requests/{id}/resolve, which behaves the same. Marks the request approved without changing the directory, for an identity given access some other way. Refused unless the placementd maps the identity now.",
         "operationId": "resolvePlacementAccessRequest",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
         "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object", "properties": {"comment": {"type": "string", "maxLength": 2048}}}}}},
@@ -10292,8 +11391,9 @@
     "/placement/me/request": {
       "get": {
         "summary": "Your access request",
-        "description": "Your latest access request, or null, with the identity, name and email a new request would record. For a session whose placement identity the placementd does not map.",
+        "description": "Deprecated alias: use /me/access, which behaves the same. Your latest access request, or null, with the identity, name and email a new request would record. For a session whose placement identity the placementd does not map.",
         "operationId": "placementMeRequest",
+        "deprecated": true,
         "tags": ["placement"],
         "responses": {
           "200": {"description": "Request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PlacementMeRequest"}}}},
@@ -10302,8 +11402,9 @@
       },
       "post": {
         "summary": "Request access",
-        "description": "Files a request for the session's own identity; the body names none, and any field not listed is refused. Only for an identity the placementd does not map, one pending request at a time, and rate-limited per identity and per address. Requires the X-Requested-With header.",
+        "description": "Deprecated alias: use /me/access, which behaves the same. Files a request for the session's own identity; the body names none, and any field not listed is refused. Only for an identity the placementd does not map, one pending request at a time, and rate-limited per identity and per address. Requires the X-Requested-With header.",
         "operationId": "placementMeRequestCreate",
+        "deprecated": true,
         "tags": ["placement"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {
           "projects": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 64}},
@@ -10320,6 +11421,8 @@
       "delete": {
         "summary": "Withdraw your pending access request",
         "operationId": "placementMeRequestWithdraw",
+        "description": "Deprecated alias: use /me/access, which behaves the same.",
+        "deprecated": true,
         "tags": ["placement"],
         "responses": {
           "200": {"description": "Withdrawn", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PlacementMeRequest"}}}},
@@ -10331,8 +11434,9 @@
     "/placement/me/project": {
       "post": {
         "summary": "Select your project",
-        "description": "For a session signed in through the placementd identity mapping: the project its tokens name. Requires the X-Requested-With header.",
+        "description": "Deprecated alias: use /me/project, which behaves the same. For a session signed in through the placementd identity mapping: the project its tokens name. Requires the X-Requested-With header.",
         "operationId": "placementMeProject",
+        "deprecated": true,
         "tags": ["placement"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["project"], "properties": {"project": {"type": "string"}}}}}},
         "responses": {
@@ -10372,8 +11476,9 @@
     "/placement/records/projects": {
       "get": {
         "summary": "List placement projects",
-        "description": "Every project on a placementd map file line, with its schedd record's state. Requires membership in the web UI admin group.",
+        "description": "Deprecated alias: use /projects, which behaves the same. Every project on a placementd map file line, with its schedd record's state. Requires membership in the web UI admin group.",
         "operationId": "listPlacementProjects",
+        "deprecated": true,
         "tags": ["placement"],
         "responses": {
           "200": {"description": "Projects"}
@@ -10383,8 +11488,9 @@
     "/placement/records/{kind}/{name}": {
       "get": {
         "summary": "A placement account's or project's schedd record",
-        "description": "The record, its job counters and who it belongs to. Only names the placementd hands out. Requires membership in the web UI admin group.",
+        "description": "Deprecated alias: use /admin/users/{account} for kind accounts, /projects/{project} for kind projects, which behaves the same. The record, its job counters and who it belongs to. Only names the placementd hands out. Requires membership in the web UI admin group.",
         "operationId": "getPlacementRecord",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [
           {"name": "kind", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "projects"]}},
@@ -10399,8 +11505,9 @@
     "/placement/records/{kind}/{name}/{action}": {
       "post": {
         "summary": "Suspend or unsuspend a placement account or project",
-        "description": "DISABLE_USERREC or ENABLE_USERREC on the schedd. A suspension's reason is \"suspended by <admin> via web UI\". Requires membership in the web UI admin group.",
+        "description": "Deprecated alias: use /admin/users/{account}/{action} for kind accounts, which behaves the same. DISABLE_USERREC or ENABLE_USERREC on the schedd. A suspension's reason is \"suspended by <admin> via web UI\". Requires membership in the web UI admin group.",
         "operationId": "setPlacementRecordSuspended",
+        "deprecated": true,
         "tags": ["placement"],
         "parameters": [
           {"name": "kind", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "projects"]}},

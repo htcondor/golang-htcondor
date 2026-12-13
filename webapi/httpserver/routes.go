@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent"
@@ -214,9 +215,22 @@ func (h *Handler) setupRoutes() {
 	// Placement endpoints (condor_placementd). Catch-all under the
 	// prefix so handlePlacementPath can route on the last segment; all
 	// of them are admin-gated inside the handlers.
-	mux.Handle("/api/v1/placement/", cors(http.HandlerFunc(h.handlePlacementPath)))
+	// The user and group management paths among them are deprecated
+	// aliases of the paths below (deprecation.go).
+	mux.Handle("/api/v1/placement/", cors(h.withDeprecation(http.HandlerFunc(h.handlePlacementPath))))
 	// Directory CRUD (handlers_placement_admin.go); admin-gated inside.
-	mux.Handle(placementAdminPrefix+"/", cors(http.HandlerFunc(h.handlePlacementAdmin)))
+	mux.Handle(placementAdminPrefix+"/", cors(h.withDeprecation(http.HandlerFunc(h.handlePlacementAdmin))))
+
+	// The successors of the deprecated placement-named paths: a session's
+	// own access request and project, and the administrators' requests.
+	mux.Handle("/api/v1/me/access", cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.handlePlacementMePath(w, r, "request")
+	})))
+	mux.Handle("/api/v1/me/project", cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.handlePlacementMePath(w, r, "project")
+	})))
+	mux.Handle(accessRequestsAdminPath, cors(http.HandlerFunc(h.handleAccessRequestsAdmin)))
+	mux.Handle(accessRequestsAdminPath+"/", cors(http.HandlerFunc(h.handleAccessRequestsAdmin)))
 
 	// placement-webapp's device flow, at its own paths, for
 	// placement-client (placement_device.go). No CORS: these are for
@@ -369,6 +383,7 @@ func (h *Handler) setupRoutes() {
 	mux.Handle(projectsPath, cors(http.HandlerFunc(h.handleProjects)))
 	mux.Handle(projectsPath+"/", cors(http.HandlerFunc(h.handleProjects)))
 	// Retiring accounts and the generic account pool (generic_os_users.go).
+	mux.Handle(strings.TrimSuffix(adminUsersPath, "/"), cors(http.HandlerFunc(h.handleAdminUsersPath)))
 	mux.Handle(adminUsersPath, cors(http.HandlerFunc(h.handleAdminUsersPath)))
 	mux.Handle(adminGenericAccountsPath, cors(http.HandlerFunc(h.handleAdminGenericAccounts)))
 	mux.Handle(adminGenericAccountsPath+"/", cors(http.HandlerFunc(h.handleAdminGenericAccounts)))

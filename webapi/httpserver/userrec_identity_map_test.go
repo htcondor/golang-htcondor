@@ -110,12 +110,14 @@ func (f *recordsFake) QueryProjectRecords(_ context.Context, opts *htcondor.User
 	return f.query(f.projects, opts)
 }
 
-func (f *recordsFake) EnableUserRecord(context.Context, htcondor.UserRecordKind, string) (*htcondor.UserRecordActionResult, error) {
-	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+func (f *recordsFake) EnableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string) (*htcondor.UserRecordActionResult, error) {
+	on := true
+	return f.UpdateUserRecordIf(ctx, kind, name, "", &on, nil)
 }
 
-func (f *recordsFake) DisableUserRecord(context.Context, htcondor.UserRecordKind, string, string) (*htcondor.UserRecordActionResult, error) {
-	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+func (f *recordsFake) DisableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
+	off := false
+	return f.UpdateUserRecordIf(ctx, kind, name, "", &off, htcondor.UserRecordAttrs{"DisableReason": reason})
 }
 
 func (f *recordsFake) record(kind htcondor.UserRecordKind, name string) *classad.ClassAd {

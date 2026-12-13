@@ -169,11 +169,12 @@ SCIM writes memberships through the User extension's `access` attribute.
 
 With `HTTP_API_ACCOUNT_DIRECTORY = records`, onboarding needs no
 placementd: somebody whose sign-in maps to no account gets an onboarding
-session and files an access request, which an administrator approves on
-the admin page's Requests tab or with
-`POST /api/v1/placement/admin/requests/{id}/approve`.
+session, lands on `/access`, and files an access request there
+(`/api/v1/me/access`). An administrator approves it on the Users page's
+Requests tab (`/admin/users`) or with
+`POST /api/v1/admin/access-requests/{id}/approve`.
 
-`GET /api/v1/placement/admin/requests/{id}/proposal` is what the form
+`GET /api/v1/admin/access-requests/{id}/proposal` is what the form
 proposes: the person's own account when the local identity strategies
 (`gecos`, `username`) find one for the sign-in, else an account name
 suggested from the identity

@@ -25,7 +25,9 @@ func placementOnlyExpectedAllowed(path string) bool {
 		// links in it have to work. A session that may reach almost
 		// nothing may still read the terms it is being held to.
 		"/privacy", "/terms",
-		"/placement", "/placement/", "/placement/device", "/placement/device/":
+		"/placement", "/placement/", "/placement/device", "/placement/device/",
+		// The onboarding page and its request.
+		"/access", "/access/", "/api/v1/me/access":
 		return true
 	}
 	if strings.HasPrefix(path, "/branding/") {
@@ -110,7 +112,7 @@ func TestPlacementOnlySessionIsRefusedEverywhereElse(t *testing.T) {
 			}()
 			cancel()
 			refused++
-			redirected := rec.Code == http.StatusFound && rec.Header().Get("Location") == "/placement"
+			redirected := rec.Code == http.StatusFound && rec.Header().Get("Location") == "/access"
 			if rec.Code != http.StatusForbidden && !redirected {
 				t.Errorf("%s %s = %d (Location %q); a placement-only session must be refused",
 					method, path, rec.Code, rec.Header().Get("Location"))
