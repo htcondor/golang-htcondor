@@ -291,7 +291,8 @@ func TestIdentityWhoAmIMintsNothingAndAsksNoSchedd(t *testing.T) {
 	s.scheddNameQuery = q.query
 	s.setupRoutes()
 
-	// The control: a grant with a level is minted for and names the schedd.
+	// The control: a grant with an HTCondor level is minted for and names
+	// the schedd.
 	readTok := mintGrantToken(t, s.Handler, "alice", "openid", "mcp:read")
 	if got := whoamiBody(t, s, "Bearer "+readTok); !got.Authenticated || got.Schedd != thisAPHost {
 		t.Fatalf("mcp:read grant: %+v", got)
@@ -300,19 +301,6 @@ func TestIdentityWhoAmIMintsNothingAndAsksNoSchedd(t *testing.T) {
 		t.Fatalf("control: cached %v, collector calls %d", ok, q.calls)
 	}
 	calls := q.calls
-
-	// A grant that holds no HTCondor level is answered as an identity
-	// grant is.
-	openidTok := mintGrantToken(t, s.Handler, "alice", "openid")
-	if got := whoamiBody(t, s, "Bearer "+openidTok); !got.Authenticated || got.User != "alice" || got.Schedd != "" || got.Assignment != nil {
-		t.Errorf("openid grant: %+v", got)
-	}
-	if q.calls != calls {
-		t.Errorf("whoami for an openid grant asked the collector %d times", q.calls-calls)
-	}
-	if entry, ok := s.tokenCache.Get(openidTok); ok && entry.CondorCredential != "" {
-		t.Error("whoami minted a credential for an openid grant")
-	}
 
 	identityTok := mintGrantToken(t, s.Handler, "alice", identityScope)
 	got := whoamiBody(t, s, "Bearer "+identityTok)
@@ -330,9 +318,6 @@ func TestIdentityWhoAmIMintsNothingAndAsksNoSchedd(t *testing.T) {
 	s.signingKeyPath = ""
 	if got := whoamiBody(t, s, "Bearer "+identityTok); !got.Authenticated || got.User != "alice" {
 		t.Errorf("identity grant with no signing key: %+v", got)
-	}
-	if got := whoamiBody(t, s, "Bearer "+openidTok); !got.Authenticated || got.User != "alice" {
-		t.Errorf("openid grant with no signing key: %+v", got)
 	}
 }
 

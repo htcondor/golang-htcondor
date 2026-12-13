@@ -116,20 +116,11 @@ func TestEmptyOAuth2GrantIsRefusedOnREST(t *testing.T) {
 				t.Errorf("first request: status %d, want the gate's 403: %s", rec.Code, rec.Body.String())
 			}
 
-			// Such a grant gets no HTCondor credential, so no request
-			// leaves its bearer in the token cache. Put it there as an
-			// earlier request would have, with the grant's scopes, so the
-			// cached path is exercised too.
+			// An identity-only route caches the bearer, as any first
+			// request to one would.
 			restAs(t, s, http.MethodGet, "/api/v1/whoami", tok)
-			if _, ok := s.tokenCache.Get(tok); ok {
-				t.Error("the bearer of a grant with no HTCondor level was cached")
-			}
-			if _, err := s.tokenCache.AddValidated(tok, "alice", time.Now().Add(time.Hour)); err != nil {
-				t.Fatalf("AddValidated: %v", err)
-			}
-			s.tokenCache.SetCondorCredential(tok, "", grant)
-			if entry, ok := s.tokenCache.Get(tok); !ok || !entry.Scoped {
-				t.Fatal("precondition: the bearer was not cached as scoped")
+			if _, ok := s.tokenCache.Get(tok); !ok {
+				t.Fatal("precondition: the bearer was not cached")
 			}
 			if rec := restAs(t, s, http.MethodGet, "/api/v1/jobs", tok); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), gateRefusal) {
 				t.Errorf("cached request: status %d, want the gate's 403: %s", rec.Code, rec.Body.String())
