@@ -12,7 +12,9 @@ to accounts, and takes access requests. Part of the
 [HTTP API + MCP server](index.md) documentation.
 
 Which placementd is used, and what happens when there is none, is under
-[Finding the placementd](#finding-the-placementd) below.
+[Finding the placementd](#finding-the-placementd) below. To turn all of
+this off while a placementd runs, see
+[Turning placement off](#turning-placement-off).
 
 ## Placement onboarding
 
@@ -127,6 +129,7 @@ every other caller.
 
 | Knob | Purpose |
 | --- | --- |
+| [`HTTP_API_PLACEMENT_ENABLE`](config.md#http_api_placement_enable) | `false` turns every placement feature off; see [Turning placement off](#turning-placement-off). Default `true`. A value that is not a boolean refuses to start. Read at startup. |
 | [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims) | Userinfo claims, in order, the placement identity is taken from. Default `sub`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`](config.md#http_api_placement_display_name_claims) | Claims, in order, the person is greeted by. Default `name`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DEVICE_CLIENTS`](config.md#http_api_placement_device_clients) | Comma-separated `client_id`s the device flow accepts. Default `placement_client,curl,` -- the trailing comma is deliberate: that empty entry admits a client sending no `client_id`, which is what `curl` does. Set empty to accept none. Read at startup. |
@@ -231,6 +234,25 @@ looks again, by the same rule, when a connection fails (a restarted
 placementd has a new address) and when the feature is next asked for,
 so a placementd started or upgraded later is picked up without
 restarting this server.
+
+## Turning placement off
+
+Set `HTTP_API_PLACEMENT_ENABLE = false` and restart. The server then
+behaves as if no placementd existed, whether or not one is running:
+
+- No placementd is looked for: no address file, no collector query.
+- `GET /api/v1/placement/status` answers `available: false`,
+  `disabled: true` and a reason naming the knob; every other
+  `/api/v1/placement/*` endpoint answers 503. The admin Placement page
+  leaves the navigation, and `/placement` is not offered to anyone.
+- A sign-in that maps to no local account is refused, as it is with no
+  placementd; no placement-only session is created.
+- The device flow refuses the `placement` scope, and a pending placement
+  device request can no longer be approved. A placement token issued
+  earlier reaches nothing.
+
+`HTTP_API_IDENTITY_MAP` naming `placementd` with the knob `false`
+refuses to start.
 
 ## API endpoints
 

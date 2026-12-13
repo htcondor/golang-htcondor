@@ -582,8 +582,8 @@ func (s *Handler) writeIdentityExists(w http.ResponseWriter, identity string) {
 
 func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
 	if !s.placementdReady(r.Context()) {
-		s.writeError(w, http.StatusServiceUnavailable,
-			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool.")
+		s.writeError(w, http.StatusServiceUnavailable, s.placementUnavailable(
+			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool."))
 		return
 	}
 	if v := s.placementAPIVersion(r.Context()); v < htcondor.PlacementdAPIVersionDirectory {
@@ -897,8 +897,8 @@ func (s *Handler) denyPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 // checks the placementd: the identity must have access now.
 func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
 	if !s.placementdReady(r.Context()) {
-		s.writeError(w, http.StatusServiceUnavailable,
-			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool.")
+		s.writeError(w, http.StatusServiceUnavailable, s.placementUnavailable(
+			"No condor_placementd is available. Set PLACEMENTD_ADDRESS_FILE or run one in the pool."))
 		return
 	}
 	setBodyLimit(w, r, 1<<14)

@@ -3146,6 +3146,24 @@ knobs:
       bad file is reported by the server that needs it rather than
       here.
 
+  # Read strictly, as HTTP_API_RESERVATIONS is: a value that is not a
+  # boolean refuses to start.
+  - name: HTTP_API_PLACEMENT_ENABLE
+    type: bool
+    default: "true"
+    scope: startup
+    see:
+      - text: Placement
+        url: placement.md#turning-placement-off
+    doc: >
+      Use a placementd when one is found. Set it to false to turn every
+      placement feature off whether or not one is running: no
+      placementd is looked for, the placement endpoints answer as they
+      do with none, an unmapped sign-in is refused, the device flow
+      grants no placement scope, and the admin Placement page is not
+      offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start
+      with this false. A value that is not a boolean refuses to start.
+
   # The placement flow: which placementd answers, what the generated
   # user_config says, who may use the device flow, and how long a
   # decided access request is kept. All five are read at startup

@@ -220,6 +220,9 @@ export interface Session {
   // This server runs the reservation subsystem, so the admin page for
   // it is offered. Advisory: the endpoints refuse regardless when off.
   reservations?: boolean;
+  // HTTP_API_PLACEMENT_ENABLE is false: the admin Placement page is not
+  // offered. Advisory: the endpoints refuse regardless.
+  placement_disabled?: boolean;
   // The built-in interactive applications this access point offers, in
   // the order the Interactive page shows them. An EMPTY list means none,
   // and the Interactive item leaves the navigation with them; ABSENT
@@ -588,6 +591,9 @@ export interface PlacementStatus {
   available: boolean;
   address?: string;
   reason?: string;
+  // Placement is turned off by configuration, rather than no placementd
+  // having been found.
+  disabled?: boolean;
   // The daemon's PlacementdApiVersion; 2+ serves the directory endpoints
   // (lib/placementAdmin.ts).
   api_version?: number;

@@ -101,7 +101,9 @@ export default function AdminPlacementPage() {
       {status.data && !available && (
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <h2 className="text-sm font-semibold text-gray-900">
-            No placementd is available
+            {status.data.disabled
+              ? 'Placement is turned off'
+              : 'No placementd is available'}
           </h2>
           <p className="mt-1 text-sm text-gray-600">
             {status.data.reason ??

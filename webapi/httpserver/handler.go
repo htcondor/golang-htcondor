@@ -128,6 +128,9 @@ type Handler struct {
 	// admin UI page that uses them, and is not a startup failure.
 	placementd          htcondor.PlacementdClient
 	placementdAvailable atomic.Bool
+	// placementDisabled is HTTP_API_PLACEMENT_ENABLE = false: placementd
+	// stays nil whatever is running.
+	placementDisabled bool
 	// placementdLocator found placementd and is its resolver; nil when
 	// the client was supplied rather than discovered.
 	placementdLocator *placementdLocator
@@ -1724,6 +1727,11 @@ type HandlerConfig struct {
 	// "discover one", and a failed discovery simply leaves the
 	// placement endpoints disabled. Tests inject a fake here.
 	Placementd htcondor.PlacementdClient
+	// PlacementDisabled turns every placement feature off
+	// (HTTP_API_PLACEMENT_ENABLE = false): no placementd is looked for and
+	// Placementd is ignored, so the server behaves as one with no
+	// placementd, and the placement endpoints say why.
+	PlacementDisabled bool
 	// PlacementIdentityClaims are the userinfo claims, in order, that a
 	// session's placement identity is taken from
 	// (HTTP_API_PLACEMENT_IDENTITY_CLAIMS). Empty means "sub".
@@ -1840,6 +1848,10 @@ func (c HandlerConfig) MCPOAuth2Enabled() bool {
 //
 //nolint:gocyclo // Initialization logic with sequential checks is acceptable
 func NewHandler(cfg HandlerConfig) (*Handler, error) {
+	if err := checkPlacementConfig(cfg); err != nil {
+		return nil, err
+	}
+
 	// Initialize logger if not provided
 	logger := cfg.Logger
 	if logger == nil {
@@ -1936,6 +1948,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		jobMirror:                 jobMirror,
 		credd:                     cfg.Credd,
 		placementd:                cfg.Placementd,
+		placementDisabled:         cfg.PlacementDisabled,
 		dbMirrorTokenSubject:      cfg.DBMirrorTokenSubject,
 		trustDomain:               cfg.TrustDomain,
 		uidDomain:                 cfg.UIDDomain,
@@ -2323,7 +2336,12 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// Discover the placementd. It is optional, so a failure here is
 	// logged at info: most pools run no placementd at all, and a warning
 	// would be noise in every one of them.
-	if h.placementd == nil {
+	switch {
+	case h.placementDisabled:
+		h.placementd = nil
+		logger.Info(logging.DestinationHTTP, "Placement is turned off; not looking for a placementd",
+			"knob", knobs.PlacementEnable.Name())
+	case h.placementd == nil:
 		// The resolver also runs later: when a connection to the
 		// discovered address fails (a restarted placementd has a new
 		// one), and when one is wanted but none was found here.
@@ -2352,7 +2370,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 			h.placementdAvailable.Store(true)
 		}
 		h.placementd = htcondor.NewPlacementd(placementAddr).WithConfig(h.clientConfig).WithResolver(resolve)
-	} else {
+	default:
 		h.placementdAvailable.Store(true)
 	}
 

@@ -2141,6 +2141,10 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 			"The placement scope cannot be combined with other scopes")
 		return
 	}
+	if h.placementDisabled && isPlacementGrant(scopes) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", placementOffReason)
+		return
+	}
 	if identityScopeMixError(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The "+identityScope+" scope can be combined only with openid")
@@ -2419,6 +2423,10 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 
 		// A placement request is approved by identity.
 		if placementOnlyScopes(request.GetRequestedScopes()) {
+			if h.placementDisabled {
+				h.writeHTMLError(w, placementOffReason)
+				return
+			}
 			if !hasApprover {
 				h.writeHTMLError(w, "This request needs a sign-in the placement service knows")
 				return
@@ -2564,6 +2572,10 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 	// A placement request is approved by identity, with the
 	// form's token bound to that identity.
 	if placementOnlyScopes(request.GetRequestedScopes()) {
+		if h.placementDisabled {
+			h.writeHTMLError(w, placementOffReason)
+			return
+		}
 		if !hasApprover {
 			h.writeHTMLError(w, "This request needs a sign-in the placement service knows")
 			return

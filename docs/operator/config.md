@@ -1688,6 +1688,20 @@ answers wins.
 
 See [Placement](placement.md).
 
+### `HTTP_API_PLACEMENT_ENABLE`
+
+**Boolean.** Default `true`. Changing it needs a restart.
+
+Use a placementd when one is found. Set it to false to turn every
+placement feature off whether or not one is running: no placementd is
+looked for, the placement endpoints answer as they do with none, an
+unmapped sign-in is refused, the device flow grants no placement
+scope, and the admin Placement page is not offered.
+`HTTP_API_IDENTITY_MAP` naming placementd refuses to start with this
+false. A value that is not a boolean refuses to start.
+
+See [Placement](placement.md#turning-placement-off).
+
 ### `HTTP_API_PLACEMENT_IDENTITY_CLAIMS`
 
 **List, separated by commas or spaces.** Unset takes the identity from sub. Changing it needs a restart.

@@ -577,6 +577,8 @@ type Config struct {
 	// Placementd is an optional condor_placementd client; nil means
 	// "discover one". See HandlerConfig.
 	Placementd htcondor.PlacementdClient
+	// PlacementDisabled turns placement off; see HandlerConfig.
+	PlacementDisabled bool
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -807,6 +809,7 @@ func NewServer(cfg Config) (*Server, error) {
 		Token:                       cfg.Token,
 		Credd:                       cfg.Credd,
 		Placementd:                  cfg.Placementd,
+		PlacementDisabled:           cfg.PlacementDisabled,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,

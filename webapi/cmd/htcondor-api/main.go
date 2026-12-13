@@ -1687,6 +1687,21 @@ func reservationsEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// placementEnabled reads HTTP_API_PLACEMENT_ENABLE, true when unset; a
+// value that is not a boolean is fatal, as HTTP_API_RESERVATIONS's is.
+func placementEnabled(cfg *config.Config) bool {
+	key := knobs.PlacementEnable.Name()
+	raw, ok := cfg.Get(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return true
+	}
+	v, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		log.Fatalf("invalid %s=%q: must be a boolean", key, raw)
+	}
+	return v
+}
+
 // annexEnabled reads HTTP_API_ANNEX; a value that is not a boolean is
 // fatal, as HTTP_API_SITE_AGENT's is.
 func annexEnabled(cfg *config.Config) bool {
@@ -2923,7 +2938,11 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	if creddAddress != "" {
 		logger.Info(logging.DestinationHTTP, "HTTP_API_CREDD_ADDRESS configured", "address", creddAddress)
 	}
-	placementdName := loadPlacementdName(cfg, logger)
+	placementOn := placementEnabled(cfg)
+	placementdName := ""
+	if placementOn {
+		placementdName = loadPlacementdName(cfg, logger)
+	}
 
 	server, err := httpserver.NewServer(httpserver.Config{
 		ListenAddr:               listenAddrFromConfig,
@@ -2986,6 +3005,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementPrefillDomains:    knobs.PlacementPrefillDomains.Get(cfg),
 		PlacementRequestRetention:  configDurationSetting(cfg, knobs.PlacementRequestRetention.Name(), logger),
 		PlacementdName:             placementdName,
+		PlacementDisabled:          !placementOn,
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
 		IdentityMapStrategies:      mcpCfg.identityMapStrategies,

@@ -93,6 +93,10 @@ type AuthMeResponse struct {
 	// Advisory, for rendering only. The restriction is enforced on every
 	// collector read regardless of what the SPA does with this.
 	PoolIdentityRestricted bool `json:"pool_identity_restricted,omitempty"`
+	// PlacementDisabled reports HTTP_API_PLACEMENT_ENABLE = false, so the
+	// SPA leaves the admin Placement page out of its navigation.
+	// Advisory: the endpoints refuse regardless.
+	PlacementDisabled bool `json:"placement_disabled,omitempty"`
 	// Reservations reports that this server runs the reservation
 	// subsystem, so the SPA offers the admin page for it. Advisory: the
 	// endpoints refuse regardless when it is off.
@@ -243,6 +247,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	// the same policy the collector reads go through, so the page and
 	// the data it renders cannot disagree about what is withheld.
 	resp.Reservations = s.reservationsEnabled
+	resp.PlacementDisabled = s.placementDisabled
 	resp.Annexes = resp.Authenticated && !resp.PlacementOnly && s.annexEnabled && s.multi == nil
 	resp.Interactive = s.interactive.offered()
 	resp.SSHToJob = s.sshToJobEnabled()
