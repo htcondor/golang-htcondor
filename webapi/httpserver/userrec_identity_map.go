@@ -192,6 +192,11 @@ func (h *Handler) userrecProjects(ctx context.Context, records placementRecordCl
 			continue
 		}
 		name, _ := p.Ad.EvaluateAttrString("Name")
+		if h.expiredProjectMember(ctx, name, rec.User) {
+			// Past the member's expiry: no token names it, whether or
+			// not the sweeper has taken them out yet.
+			continue
+		}
 		if name != "" && !slices.Contains(out, name) {
 			out = append(out, name)
 		}

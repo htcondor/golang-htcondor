@@ -190,12 +190,21 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ctx := r.Context()
-	admin := h.sessionAdmin(r)
 	a, msg := h.recordsApprovalFrom(ctx, body, in)
 	if msg != "" {
 		h.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	h.executeRecordsApproval(w, r, id, req, a, accessActor{Name: h.sessionAdmin(r), Role: "admin"}, comment,
+		body.DryRun || placementDryRun(r))
+}
+
+// executeRecordsApproval writes an approval a checked: by an administrator
+// (approveRecordsAccessRequest) or a project lead (handlers_projects.go).
+func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request, id int64, req *placementAccessRequest,
+	a recordsApproval, by accessActor, comment string, dryRun bool) {
+	ctx := r.Context()
+	admin := by.Name
 
 	// The identity must not be mapped already: onboarded some other way,
 	// the administrator marks the request resolved instead.
@@ -221,7 +230,7 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		})
 		return
 	}
-	if body.DryRun || placementDryRun(r) {
+	if dryRun {
 		h.writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "committed": false,
 			"proposal": h.recordsProposalFor(ctx, req), "attach": existing != nil})
 		return
@@ -259,10 +268,10 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		fail(status, fmt.Sprintf("Could not write the owner record: %v", err), created)
 		return
 	}
-	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record", map[string]any{"OsUser": osUser, "Attached": existing != nil})
+	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record", map[string]any{"OsUser": osUser, "Attached": existing != nil, "Role": by.Role})
 
 	if h.access.enabled {
-		if _, err := h.grantAccess(ctx, accessActor{Name: admin, Role: "admin"}, h.access.provisionalGroup, a.account, a.expires,
+		if _, err := h.grantAccess(ctx, by, h.access.provisionalGroup, a.account, a.expires,
 			fmt.Sprint(id)); err != nil {
 			fail(http.StatusBadGateway, fmt.Sprintf("Could not grant provisional access: %v", err), created)
 			return
@@ -275,7 +284,7 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if len(a.projects) > 0 {
-		h.auditApprovalStep(r, admin, id, req.Identity, a.account, "projects", map[string]any{"Projects": a.projects})
+		h.auditApprovalStep(r, admin, id, req.Identity, a.account, "projects", map[string]any{"Projects": a.projects, "Role": by.Role})
 	}
 	decided, err := store.finishApproval(context.WithoutCancel(ctx), id, placementAccessDecision{By: admin, Note: comment, Account: a.account})
 	if err != nil {

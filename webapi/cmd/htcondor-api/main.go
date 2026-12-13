@@ -3020,6 +3020,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementDisabled:          placementOff,
 		AccountDirectory:           accountDirectory(cfg),
 		PlacementTokenLifetime:     configDurationSetting(cfg, knobs.PlacementTokenLifetime.Name(), logger),
+		ProjectMemberMaxDuration:   configDurationSetting(cfg, knobs.ProjectMemberMaxDuration.Name(), logger),
 		GenericOSUsers:             knobs.GenericOsUsers.Get(cfg),
 		GenericOSUsersKnob:         knobs.GenericOsUsersKnob.Get(cfg),
 		GenericOSUserQuarantine:    configDurationSetting(cfg, knobs.GenericOsUserQuarantine.Name(), logger),

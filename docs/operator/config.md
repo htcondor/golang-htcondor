@@ -1882,6 +1882,16 @@ groups-and-users pair.
 
 See [Project leads](auth.md#project-leads).
 
+### `HTTP_API_PROJECT_MEMBER_MAX_DURATION`
+
+**Duration.** Default `8760h`. Changing it needs a restart.
+
+How far ahead a project lead may set a member's expiry, on the project
+pages. Administrators may set any expiry, or none. A value without a
+unit refuses to start.
+
+See [Projects](accounts.md#projects).
+
 ### `HTTP_API_PROVISIONAL_DEFAULT_DURATION`
 
 **Duration.** Default `720h`. Changing it needs a restart.

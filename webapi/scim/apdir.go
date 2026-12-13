@@ -53,6 +53,16 @@ type APDirectoryConfig struct {
 	AsDaemon func(ctx context.Context, purpose string) context.Context
 	// Now is the clock the mirror's freshness is judged on.
 	Now func() time.Time
+	// RecordGroups serves Groups from the project records (and, with
+	// AccessGroups, the database access groups) instead of the
+	// placementd; see recgroups.go.
+	RecordGroups bool
+	// AccessGroups is the database access groups, served as Groups of
+	// type access with RecordGroups.
+	AccessGroups AccessGroupDirectory
+	// MemberDetails is each project member's role and expiry, served in
+	// the Group extension's memberDetails with RecordGroups.
+	MemberDetails ProjectMemberDetails
 	// Access is htcondor-api's database access groups, served as the
 	// User extension's access; nil serves none.
 	Access AccessGroups
@@ -79,6 +89,8 @@ type APDirectory struct {
 	groupsServed func(ctx context.Context) bool
 	assignOsUser OsUserAssigner
 	access       AccessGroups
+	// rg is set when Groups are the records' (recgroups.go).
+	rg *recordGroups
 }
 
 var _ Directory = (*APDirectory)(nil)
@@ -105,11 +117,22 @@ func NewAPDirectory(cfg APDirectoryConfig) *APDirectory {
 		groupsServed: cfg.GroupsServed,
 		assignOsUser: cfg.AssignOsUser,
 		access:       cfg.Access,
+		rg:           recordGroupsFor(cfg),
 	}
+}
+
+func recordGroupsFor(cfg APDirectoryConfig) *recordGroups {
+	if !cfg.RecordGroups {
+		return nil
+	}
+	return &recordGroups{access: cfg.AccessGroups, details: cfg.MemberDetails}
 }
 
 // GroupsServed implements Directory.
 func (d *APDirectory) GroupsServed(ctx context.Context) bool {
+	if d.rg != nil {
+		return true
+	}
 	if d.placement == nil {
 		return false
 	}
@@ -135,7 +158,7 @@ func (d *APDirectory) GetUser(ctx context.Context, id string, opt ReadOptions) (
 		return nil, info, errNotFound("User", id)
 	}
 	if d.GroupsServed(ctx) {
-		groups, err := d.accountProjects(ctx, []string{id})
+		groups, err := d.userGroups(ctx, []string{id})
 		if err != nil {
 			return nil, info, err
 		}
@@ -204,7 +227,7 @@ func (d *APDirectory) ListUsers(ctx context.Context, q Query, opt ReadOptions) (
 		out = append(out, u)
 	}
 	if d.GroupsServed(ctx) && len(out) > 0 {
-		groups, err := d.accountProjects(ctx, nil)
+		groups, err := d.userGroups(ctx, nil)
 		if err != nil {
 			return nil, info, err
 		}
@@ -252,7 +275,7 @@ func disableReason(requested string, curActive bool, curReason string) string {
 // owned by the mapfile: its state is the mapfile's to set, as its projects
 // are.
 func (d *APDirectory) refuseMapfileAccount(ctx context.Context, id string) error {
-	if !d.GroupsServed(ctx) {
+	if d.rg != nil || !d.GroupsServed(ctx) {
 		return nil
 	}
 	accts, err := d.readAccounts(ctx, []string{id})
@@ -339,7 +362,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 			}
 		}
 	}
-	if d.GroupsServed(ctx) {
+	if d.rg == nil && d.GroupsServed(ctx) {
 		if err := d.ensureAccount(ctx, w.ID); err != nil {
 			return res, err
 		}
@@ -430,6 +453,15 @@ func (d *APDirectory) DeleteUser(ctx context.Context, cur *User, reason string) 
 		htcondor.UserRecordOwner, d.b.fullUser(cur.ID), &off,
 		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason})
 	return WriteResult{}, err
+}
+
+// userGroups is each user's groups: from the records, or the placementd
+// accounts' projects.
+func (d *APDirectory) userGroups(ctx context.Context, ids []string) (map[string][]string, error) {
+	if d.rg != nil {
+		return d.recordUserGroups(ctx)
+	}
+	return d.accountProjects(ctx, ids)
 }
 
 // accountProjects reads the placementd accounts for ids (all accounts when
@@ -524,6 +556,10 @@ func (d *APDirectory) groupFromProject(p *htcondor.PlacementProject) *Group {
 
 // GetGroup implements Directory.
 func (d *APDirectory) GetGroup(ctx context.Context, id string, opt ReadOptions) (*Group, ReadInfo, error) {
+	if d.rg != nil {
+		g, err := d.getRecordGroup(ctx, id)
+		return g, ReadInfo{}, err
+	}
 	if err := d.requireGroups(ctx); err != nil {
 		return nil, ReadInfo{}, err
 	}
@@ -568,6 +604,10 @@ func pickProject(ads []*classad.ClassAd, name string) *classad.ClassAd {
 // A constraint is evaluated by the mirror, on records as stored, so a
 // project with no record never matches one.
 func (d *APDirectory) ListGroups(ctx context.Context, q Query, opt ReadOptions) ([]*Group, ReadInfo, error) {
+	if d.rg != nil {
+		gs, err := d.listRecordGroups(ctx, q)
+		return gs, ReadInfo{}, err
+	}
 	if err := d.requireGroups(ctx); err != nil {
 		return nil, ReadInfo{}, err
 	}
@@ -630,6 +670,9 @@ func (d *APDirectory) ListGroups(ctx context.Context, q Query, opt ReadOptions) 
 // user, never re-enabled here. An enabled one is taken up with the
 // request's state.
 func (d *APDirectory) CreateGroup(ctx context.Context, w GroupWrite) (WriteResult, error) {
+	if d.rg != nil {
+		return d.createRecordGroup(ctx, w)
+	}
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
 	}
@@ -727,6 +770,9 @@ func mapfileProject(id string) *Error {
 
 // UpdateGroup implements Directory.
 func (d *APDirectory) UpdateGroup(ctx context.Context, cur *Group, w GroupWrite, conditional bool) (WriteResult, error) {
+	if d.rg != nil {
+		return d.updateRecordGroup(ctx, cur, w, conditional)
+	}
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
 	}
@@ -909,6 +955,9 @@ func (d *APDirectory) membershipAccounts(ctx context.Context, added, removed []s
 // grant of it (Cascade); the schedd project record, which the schedd will not
 // delete while jobs name it, is disabled.
 func (d *APDirectory) DeleteGroup(ctx context.Context, cur *Group, conditional bool) (WriteResult, error) {
+	if d.rg != nil {
+		return d.deleteRecordGroup(ctx, cur)
+	}
 	if err := d.requireGroups(ctx); err != nil {
 		return WriteResult{}, err
 	}

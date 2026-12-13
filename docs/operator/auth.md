@@ -726,6 +726,12 @@ Physics       alice, bob
 CS101         %cs101-tas carol
 ```
 
+A `%access:` group is skipped (database access groups never make anyone a
+lead), and the server refuses to start with one in the file. With
+`HTTP_API_ACCOUNT_DIRECTORY = records`, administrators also appoint leads
+on the project page, a third source; there, leads also manage their
+projects' members (see [Projects](accounts.md#leads)).
+
 With `HTTP_API_PROJECT_LEADS_GROUP = {project}-leads`, members of
 `Physics-leads` lead `Physics`, with no file entry needed. Both sources can be
 used together; a session leads the union. The pattern needs fixed text around

@@ -205,6 +205,36 @@ func (f *fakeSchedd) UpdateUserRecord(_ context.Context, kind htcondor.UserRecor
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
+// EditUserRecordIf applies attrs only while requirements (TARGET. read as
+// the record) holds, as the schedd's Requirements selection does.
+func (f *fakeSchedd) EditUserRecordIf(_ context.Context, kind htcondor.UserRecordKind, name, requirements string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return nil, errScheddDown
+	}
+	f.commands++
+	m := f.owners
+	if kind == htcondor.UserRecordProject {
+		m = f.projects
+	}
+	ad, ok := m[name]
+	if !ok {
+		return &htcondor.UserRecordActionResult{}, nil
+	}
+	if requirements != "" {
+		e, err := classad.ParseExpr(strings.ReplaceAll(requirements, "TARGET.", ""))
+		if err != nil {
+			return nil, err
+		}
+		if b, err := e.Eval(ad).BoolValue(); err != nil || !b {
+			return &htcondor.UserRecordActionResult{}, nil
+		}
+	}
+	applyAttrs(ad, attrs, recordEnabled(ad))
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
 func (f *fakeSchedd) DeleteUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, _ string) (*htcondor.UserRecordActionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

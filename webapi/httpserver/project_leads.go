@@ -73,6 +73,10 @@ type projectLeads struct {
 	// lastErr is the most recent load failure, kept so a file that stays
 	// broken is logged once rather than on every check.
 	lastErr string
+	// dbLeads, when set, is the third source: the projects a user was
+	// appointed lead of on the project pages (projects.go). It is read
+	// on every call, as the other two are re-checked.
+	dbLeads func(username string) []string
 }
 
 // newProjectLeads builds the lead sources. A bad pattern or an unreadable
@@ -94,7 +98,7 @@ func (p *projectLeads) configured() bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.path != "" || p.pattern != ""
+	return p.path != "" || p.pattern != "" || p.dbLeads != nil
 }
 
 // SetFile installs a leads file path and re-reads it immediately. Called at
@@ -411,6 +415,11 @@ func (p *projectLeads) LedProjects(username string, groups []string) []string {
 			if project := projectFromGroup(p.pattern, g); project != "" {
 				add(project)
 			}
+		}
+	}
+	if p.dbLeads != nil {
+		for _, project := range p.dbLeads(username) {
+			add(project)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })

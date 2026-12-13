@@ -238,6 +238,74 @@ pending, with the error shown.
   once its files are dealt with. A SCIM `DELETE` is a deactivation and
   releases nothing.
 
+## Projects
+
+With `HTTP_API_ACCOUNT_DIRECTORY = records`, projects are the schedd's
+project records (`PERSISTENT_PROJECT_RECORDS = true` on the schedd), and
+the `/projects` page and `/api/v1/projects` manage them.
+
+- **The record holds what the schedd enforces**: `_htc_Members` (full
+  `User` values), `_htc_Description`, `Enabled`, `DisableReason`, and
+  `_htc_MembersVersion`, which every membership write bumps by
+  compare-and-set: a write whose version moved is retried on a fresh
+  read. A token names a project only when its record is enabled and
+  lists the account.
+- **This server's database holds the rest**: each member's role
+  (`member` or `lead`), expiry, and who added them. A member listed with
+  no row (added by `condor_qusers` or a SCIM client) is a plain member
+  with no expiry. At a member's expiry, no token names the project from
+  then on, and within 30 seconds the sweeper removes the member from
+  `_htc_Members`; the owner record is not touched.
+- New project names are letters, digits, `_` and `-`, at most 64, so no
+  project can be named like an access group. A record a job created with
+  an `access:` name is flagged on the page and grants nothing.
+
+| Setting | Meaning |
+|---|---|
+| [`HTTP_API_PROJECT_MEMBER_MAX_DURATION`](config.md#http_api_project_member_max_duration) | How far ahead a lead may set a member's expiry. Default `8760h`. Administrators may set any expiry, or none. Read at startup. |
+
+### Leads
+
+A session leads the union of three sources: `HTTP_API_PROJECT_LEADS_FILE`,
+`HTTP_API_PROJECT_LEADS_GROUP` (see [Project leads](auth.md#project-leads)),
+and leads an administrator appoints on the project page (`db`). Leadership
+is re-checked at every action. Database access groups never make anyone a
+lead.
+
+| Action | Admin | Lead (own project) | Member |
+|---|---|---|---|
+| Create, delete (a project jobs still name is disabled) | yes | — | — |
+| Edit description | yes | yes | — |
+| Disable or enable | yes | — | — |
+| Add or remove members (existing users) | yes | yes, not leads | — |
+| Set or extend a member's expiry | yes | yes, within the maximum | — |
+| Appoint or remove leads | yes | — | — |
+| Approve requests naming the project | yes | yes | — |
+| Extend provisional access of the project's members | yes | yes, within the maximum | — |
+| Read members | yes | yes | the list only |
+
+A lead may never grant administrator, superuser or anyuser powers; grant
+an access group other than provisional access, and that only by
+approving a request naming their project (or renewing it for a member
+who held it); promote; appoint leads; create, delete or disable projects;
+attach an identity to an existing account, choose an account name or an
+OS account; or disable, enable or delete a user record. A lead's approval
+uses the proposed account and an automatically assigned OS account, and
+adds the person to that project only. Every lead action is audited with
+the role `lead:<project>`, refused attempts included.
+
+### SCIM Groups
+
+With the records as the directory, SCIM Groups are the project records and
+the database access groups, in one namespace, typed by the extension's
+`type`: `access:<name>` is an access group, anything else a project.
+`filter=urn:htcondor:params:scim:schemas:extension:access-point:2.0:Group:type eq "project"`
+selects one type. Project members come from `_htc_Members` (membership
+writes are a compare-and-set; an `If-Match` write that lost the race is
+`412`), with each member's `role` and `expires` in `memberDetails`. An
+access group's members are its memberships; adding a member grants it
+(provisional access with the default expiry), removing one ends it.
+
 ## Placement tokens
 
 For an identity the records map, `/api/v1/placement/me` and

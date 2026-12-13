@@ -226,6 +226,12 @@
 //     "system"), OldExpires and NewExpires (epoch seconds, 0 for none)
 //     and RequestID where a request led to it. A refused attempt is
 //     recorded with Outcome "denied" and the reason.
+//   - app.project, app.project.member: a project on the schedd's records
+//     created, edited, disabled, enabled or deleted (Details.Op), and a
+//     member or lead added, changed, removed or expired, with the
+//     project, the actor's role ("admin", "lead:<project>", "scim",
+//     "system") and the expiry. Leads' refused attempts are recorded with
+//     Outcome "denied" and the reason.
 //   - app.siteagent.enrollment, app.siteagent.session,
 //     app.siteagent.cluster_removed, app.siteagent.job: site-agent
 //     enrollment decisions, agent sessions, removed clusters, and remote

@@ -125,6 +125,15 @@ type Group struct {
 	Enabled       bool
 	DisableReason string
 	APs           []APState
+	// Type is "project" or "access" where the records serve Groups; ""
+	// for the placementd's.
+	Type string
+	// MemberDetails are each member's role and expiry, where known.
+	MemberDetails []MemberDetail
+	// membersVersion is the project record's _htc_MembersVersion when the
+	// group was read; hasVersion says it carried one.
+	membersVersion int64
+	hasVersion     bool
 
 	// projectID and projectVersion are the placementd project's uuid and
 	// Version when the group was read.
@@ -238,8 +247,33 @@ func groupRepresentation(g *Group) map[string]any {
 	if g.APs != nil {
 		ext["aps"] = apsRepresentation(g.APs)
 	}
+	if g.Type != "" {
+		ext["type"] = g.Type
+	}
+	if len(g.MemberDetails) > 0 {
+		list := make([]any, 0, len(g.MemberDetails))
+		for _, d := range g.MemberDetails {
+			e := map[string]any{"value": d.Value}
+			if d.Role != "" {
+				e["role"] = d.Role
+			}
+			if !d.Expires.IsZero() {
+				e["expires"] = d.Expires.UTC().Format(time.RFC3339)
+			}
+			list = append(list, e)
+		}
+		ext["memberDetails"] = list
+	}
 	m[SchemaGroupExtension] = ext
 	return m
+}
+
+// MemberDetail is a group member's role and expiry.
+type MemberDetail struct {
+	// Value is the member's id.
+	Value   string
+	Role    string
+	Expires time.Time
 }
 
 func apsRepresentation(aps []APState) []any {

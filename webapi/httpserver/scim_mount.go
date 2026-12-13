@@ -99,16 +99,28 @@ func (h *Handler) newSCIMHandler() http.Handler {
 				return os, scimPoolError(err)
 			}
 		}
+		records := h.accountDirectory == AccountDirectoryRecords
+		var accessGroups scim.AccessGroupDirectory
+		if records && h.access.enabled {
+			accessGroups = scimAccess{h: h}
+		}
+		var details scim.ProjectMemberDetails
+		if records {
+			details = scimProjectDetails{h: h}
+		}
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
-			AssignOsUser: assign,
-			Access:       access,
-			Records:      scimRecords{h: h},
-			Mirror:       mirror,
-			Domain:       domain,
-			MaxStaleness: cfg.MaxStaleness,
-			Placement:    placement,
-			GroupsServed: groupsServed,
-			AsDaemon:     asDaemon,
+			RecordGroups:  records && !strings.EqualFold(cfg.Groups, "false"),
+			AccessGroups:  accessGroups,
+			MemberDetails: details,
+			AssignOsUser:  assign,
+			Access:        access,
+			Records:       scimRecords{h: h},
+			Mirror:        mirror,
+			Domain:        domain,
+			MaxStaleness:  cfg.MaxStaleness,
+			Placement:     placement,
+			GroupsServed:  groupsServed,
+			AsDaemon:      asDaemon,
 		})
 		h.scimDir = apDir
 		dir = apDir
@@ -221,6 +233,14 @@ func (s scimRecords) DeleteUserRecord(ctx context.Context, kind htcondor.UserRec
 		return nil, err
 	}
 	return sc.DeleteUserRecord(ctx, kind, name, reason)
+}
+
+func (s scimRecords) EditUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	sc, err := s.schedd()
+	if err != nil {
+		return nil, err
+	}
+	return sc.EditUserRecordIf(ctx, kind, name, requirements, attrs)
 }
 
 // scimMirror opens read sessions on the mirror job reads use, through the

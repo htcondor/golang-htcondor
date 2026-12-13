@@ -72,6 +72,12 @@ const (
 	AppAccessExpire  = "app.access.expire"
 	AppAccessRevoke  = "app.access.revoke"
 
+	// Projects on the schedd's records: a project created, edited,
+	// disabled, enabled or deleted, and a member or lead added, changed
+	// or removed.
+	AppProject       = "app.project"
+	AppProjectMember = "app.project.member"
+
 	AppSiteAgentEnrollment     = "app.siteagent.enrollment"
 	AppSiteAgentSession        = "app.siteagent.session"
 	AppSiteAgentClusterRemoved = "app.siteagent.cluster_removed"

@@ -602,6 +602,7 @@ func (h *Handler) runAccessSweeper(ctx context.Context) {
 	for {
 		h.sweepAccess(ctx)
 		h.retryRetirements(ctx)
+		h.sweepProjectMembers(ctx)
 		select {
 		case <-ctx.Done():
 			return
