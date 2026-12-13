@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
@@ -99,10 +97,6 @@ func userrecUnanswered(err error) bool {
 	return err != nil && !errors.Is(err, errNoUserrecAccount) && !userrecStops(err)
 }
 
-// userrecLookups coalesces concurrent reads of one identity's record: every
-// mint reads it, and a page load mints for several requests at once.
-var userrecLookups singleflight.Group
-
 // lookupUserrecAccount reads the owner record listing identity and returns
 // the account it maps to. The error is errNoUserrecAccount when no record
 // lists it, errUserrecAmbiguous or a *userrecRefusal when a record answers
@@ -116,7 +110,7 @@ func (h *Handler) lookupUserrecAccount(ctx context.Context, identity string) (*P
 	if records == nil {
 		return nil, errNoSchedd
 	}
-	v, err, _ := userrecLookups.Do(identity, func() (any, error) {
+	v, err, _ := h.userrecLookups.Do(identity, func() (any, error) {
 		return h.readUserrecAccount(context.WithoutCancel(ctx), records, identity)
 	})
 	if err != nil {

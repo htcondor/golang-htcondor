@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/collections/crypt"
 	"github.com/htcondor/cedar/security"
@@ -138,6 +140,10 @@ type Handler struct {
 	// identityStepsCfg is HTTP_API_IDENTITY_MAP as stages
 	// (identitySteps); nil when it is unset.
 	identityStepsCfg []identityStep
+	// userrecLookups coalesces concurrent reads of one identity's owner
+	// record: every mint reads it, and a page load mints for several
+	// requests at once (userrec_identity_map.go).
+	userrecLookups singleflight.Group
 	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
 	// long a placement token minted here (for a userrec account) lives.
 	placementTokenLifetime time.Duration
