@@ -123,7 +123,7 @@ func TestAuditJournalBesideUnwritableDB(t *testing.T) {
 	if err := os.Mkdir(ro, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // G302: a directory needs its search bit to be removed
 	cfg := config.NewEmpty()
 	cfg.Set("LOG", filepath.Join(root, "missing"))
 	if _, err := auditJournalBesideDB(cfg, "HTTP_API", filepath.Join(ro, "htcondor-api.db")); err == nil {
