@@ -129,6 +129,9 @@ type KubeConfig struct {
 	// GPUResource is the resource a GPU request asks for
 	// (nvidia.com/gpu when empty).
 	GPUResource string
+	// PodServer is the server's URL as the job pods reach it; the
+	// agent's own when empty.
+	PodServer string
 }
 
 // fatalWaiting are container waiting reasons that will not fix
@@ -147,11 +150,11 @@ var kubePodName = regexp.MustCompile(`^htcondor-job-[0-9a-f]{20}-[1-9][0-9]{0,9}
 type kubeBackend struct {
 	cl  *kube.Client
 	cfg KubeConfig
-	// server is the API server's URL, written in each manifest for the
-	// pod to call; serverTag labels this server's jobs.
-	server, serverTag string
-	log               *slog.Logger
-	now               func() time.Time
+	// server is the API server's URL; podServer the one written in each
+	// manifest for the pod to call. serverTag labels this server's jobs.
+	server, podServer, serverTag string
+	log                          *slog.Logger
+	now                          func() time.Time
 
 	mu sync.Mutex
 	// ended holds what the last listing showed of ended pods, by name,
@@ -183,7 +186,11 @@ func newKubeBackend(cfg KubeConfig, server string, log *slog.Logger) (*kubeBacke
 		cfg.GPUResource = "nvidia.com/gpu"
 	}
 	sum := sha256.Sum256([]byte(server))
-	return &kubeBackend{cl: cl, cfg: cfg, server: server, serverTag: hex.EncodeToString(sum[:])[:16], log: log,
+	podServer := cfg.PodServer
+	if podServer == "" {
+		podServer = server
+	}
+	return &kubeBackend{cl: cl, cfg: cfg, server: server, podServer: podServer, serverTag: hex.EncodeToString(sum[:])[:16], log: log,
 		now: time.Now, ended: map[string]Accounting{}, stageOutDown: map[string]string{}, transferAfter: map[string]time.Time{}}, nil
 }
 
@@ -531,7 +538,7 @@ func (b *kubeBackend) removeOther(ctx context.Context, key string, keep int) err
 func (b *kubeBackend) create(ctx context.Context, key string, gen int, d *siteagent.JobDescription,
 	transfer, credential *siteagent.JobCredential, now time.Time) (string, error) {
 	name := b.podName(key, gen)
-	man := podManifest{Server: b.server, Key: key, Generation: gen, Wrapper: d.Wrapper, Inputs: d.Inputs, Outputs: d.Outputs}
+	man := podManifest{Server: b.podServer, Key: key, Generation: gen, Wrapper: d.Wrapper, Inputs: d.Inputs, Outputs: d.Outputs}
 	if d.Credential != nil {
 		man.Credential = d.Credential.Name
 	}

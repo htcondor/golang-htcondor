@@ -267,3 +267,135 @@ func TestSiteAgentKubernetesEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+// The same story on a real cluster, when one is given: k3s in Docker,
+// set up by hack/site-agent-k3s.sh, which prints the variables. The
+// agent runs outside the cluster with its ServiceAccount's token, and
+// the pods reach this test's server through SITE_AGENT_K3S_POD_HOST.
+func TestSiteAgentKubernetesOnK3s(t *testing.T) { //nolint:gocyclo // one story, step by step
+	env := func(name string) string {
+		v := os.Getenv(name)
+		if v == "" {
+			t.Skipf("%s is not set; hack/site-agent-k3s.sh sets up a cluster", name)
+		}
+		return v
+	}
+	api, tokenFile, caFile := env("SITE_AGENT_K3S_API"), env("SITE_AGENT_K3S_TOKEN_FILE"), env("SITE_AGENT_K3S_CA_FILE")
+	ns, stager, image, podHost := env("SITE_AGENT_K3S_NAMESPACE"), env("SITE_AGENT_K3S_STAGER_IMAGE"),
+		env("SITE_AGENT_K3S_JOB_IMAGE"), env("SITE_AGENT_K3S_POD_HOST")
+
+	f := newSiteAgentFixtureWith(t, func(c *SiteAgentConfig) {
+		c.ClaimWait = time.Second
+		c.Lease = 5 * time.Second
+	}, func(c *Config) {
+		c.JobIDTokenScopes = []string{"READ"}
+		c.JobIDTokenGroups = "*"
+	}, nil)
+	e := newJobsE2EFor(t, "alice", f)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	cl, err := kube.New(kube.Config{Server: api, TokenFile: tokenFile, CAFile: caFile, Namespace: ns})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := strings.Cut(strings.TrimPrefix(f.ts.URL, "http://"), ":")
+	cfg := e.agentConfig(t, "agent-0.jobs.svc")
+	cfg.Prober.BatchSystem = siteagent.BatchSystemKubernetes
+	cfg.Kube = &agent.KubeConfig{Client: cl, StagerImage: stager, DefaultImage: image,
+		PodServer: "http://" + podHost + ":" + port}
+	res := e.enroll(ctx, t, cfg)
+	e.run(ctx, t, cfg, res.SessionID)
+	gctx, stopGAHP := context.WithCancel(ctx)
+	var gahpDone sync.WaitGroup
+	gahpDone.Add(1)
+	go func() {
+		defer gahpDone.Done()
+		e.serveInputs(gctx, t)
+	}()
+	defer gahpDone.Wait()
+	defer stopGAHP()
+	podLog := func(name, container string) string {
+		cmd := exec.CommandContext(ctx, "kubectl", "--server", api, "--token", readToken(t, tokenFile), //nolint:gosec // the test's own cluster
+			"--certificate-authority", caFile, "-n", ns, "logs", name, "-c", container)
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("inputs in, outputs out, with a credential", func(t *testing.T) {
+		script := []byte("#!/bin/sh\necho \"hello from a pod with $1\"\ntr a-z A-Z < data/input.txt > output.txt\n" +
+			"head -c 3 ap.token > token-start.txt\nid -u > uid.txt\nexit 3\n")
+		input := []byte("some input\n")
+		desc := e.describe("k3s-job-0001", wrapperFor("./hello.sh 'an argument'"),
+			[]siteagent.InputFile{{Name: "hello.sh", Mode: 0o755}, {Name: "data/input.txt"}},
+			[][]byte{script, input},
+			siteagent.OutputSpec{Stdout: "_condor_stdout", Stderr: "_condor_stderr", Files: []string{"output.txt", "token-start.txt"}},
+			siteagent.BatchDirectives{CPUsPerNode: 1, MemoryMB: 64, WalltimeMinutes: 10})
+		desc.Credential = &siteagent.CredentialRequest{Name: "ap.token", Levels: []string{"READ"}}
+		v, err := e.gahp.CreateJob(ctx, "anvil", "k3s-job-0001", desc, 30*time.Second)
+		if err != nil {
+			t.Fatalf("create: %v\nlog:\n%s", err, e.logs.String())
+		}
+		pod := v.Ad.BatchJobID
+		v = e.waitForLong(ctx, t, "k3s-job-0001", "finished", inState(siteagent.JobFinished, siteagent.JobHeld), 4*time.Minute)
+		if v.State != siteagent.JobFinished {
+			t.Fatalf("job %+v\nstage-in:\n%s\nstage-out:\n%s\nagent:\n%s", v, podLog(pod, "stage-in"), podLog(pod, "stage-out"), e.logs.String())
+		}
+		got := e.fetchOutputs(ctx, t, v)
+		if got["output.txt"] != "SOME INPUT\n" || got["_condor_stdout"] != "hello from a pod with an argument\n" ||
+			got["token-start.txt"] != "eyJ" {
+			t.Fatalf("outputs %q", got)
+		}
+		v = e.waitFor(ctx, t, "k3s-job-0001", "completed", inState(siteagent.JobCompleted))
+		if v.Ad.ExitCode == nil || *v.Ad.ExitCode != 3 {
+			t.Fatalf("completed ad %+v", v.Ad)
+		}
+		if _, err := e.gahp.DeleteJob(ctx, "anvil", "k3s-job-0001", 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		e.waitFor(ctx, t, "k3s-job-0001", "cleaned", inState(siteagent.JobCleaned))
+		if p, err := cl.GetPod(ctx, pod); err == nil && p.Metadata.DeletionTimestamp == nil {
+			t.Fatal("the pod is still there after the clean-up")
+		}
+	})
+
+	t.Run("out of memory", func(t *testing.T) {
+		desc := e.describe("k3s-job-0002", wrapperFor("sh -c 'x=a; while :; do x=$x$x; done'"), nil, nil,
+			siteagent.OutputSpec{Stdout: "_condor_stdout"}, siteagent.BatchDirectives{MemoryMB: 16})
+		if _, err := e.gahp.CreateJob(ctx, "anvil", "k3s-job-0002", desc, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		v := e.waitForLong(ctx, t, "k3s-job-0002", "held", inState(siteagent.JobHeld, siteagent.JobFinished), 4*time.Minute)
+		if v.State != siteagent.JobHeld || v.Ad.HoldReasonCode != siteagent.HoldCodeJobOutOfResources {
+			t.Fatalf("out of memory: %+v", v.Ad)
+		}
+		_, _ = e.gahp.DeleteJob(ctx, "anvil", "k3s-job-0002", 10*time.Second)
+	})
+}
+
+func readToken(t *testing.T, path string) string {
+	raw, err := os.ReadFile(path) //nolint:gosec // the test's own token file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// waitForLong is waitFor with a longer wait, for a real cluster.
+func (e *jobsE2E) waitForLong(ctx context.Context, t *testing.T, key, what string, cond func(*siteagent.JobView) bool,
+	limit time.Duration) *siteagent.JobView {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		v, err := e.gahp.Job(ctx, "anvil", key)
+		if err != nil {
+			t.Fatalf("read job %s: %v", key, err)
+		}
+		if cond(v) {
+			return v
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %s is not %s after %s: %+v\nagent log:\n%s", key, what, limit, v, e.logs.String())
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}

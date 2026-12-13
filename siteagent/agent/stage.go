@@ -214,7 +214,8 @@ func openUp(root *os.Root) error {
 			return err
 		}
 		switch {
-		case d.Type()&fs.ModeSymlink != 0:
+		case p == ".", d.Type()&fs.ModeSymlink != 0:
+			// The directory itself is the kubelet's, open to all.
 			return nil
 		case d.IsDir():
 			return root.Chmod(p, 0o777)
