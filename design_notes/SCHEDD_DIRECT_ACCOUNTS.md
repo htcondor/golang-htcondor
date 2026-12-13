@@ -1,4 +1,4 @@
-# Accounts and projects on the schedd's records, without condor_placementd
+# Accounts and projects on the schedd's records, alongside condor_placementd
 
 ## Status
 
@@ -12,14 +12,24 @@ command. The directory commands htcondor-api's admin pages, access
 requests and SCIM Groups use (`PLACEMENT_QUERY`, `PLACEMENT_EDIT`,
 `PlacementdApiVersion` 2) exist only in
 [htcondor/htcondor#4942](https://github.com/htcondor/htcondor/pull/4942),
-which is open, unreviewed and conflicting with main.
+which is open.
 
-This note moves all four onto the schedd's owner and project records,
-with htcondor-api (and its SCIM façade) as the only writer besides
-`condor_qusers`. Everything in the recommended path works against
-HTCondor main as it is. The HTCondor changes listed at the end make it
-better; none blocks it, except one for sites that pre-create records
-and let the schedd pick generic OS accounts.
+This note adds a second back-end for all four: the schedd's owner and
+project records, written by htcondor-api (its SCIM façade, admin pages,
+project pages and access approvals) and `condor_qusers`. The placementd
+integration stays as it is and remains selectable; nothing here removes
+it. The records back-end works against HTCondor main as it is.
+
+It also adds what the records back-end makes possible:
+
+- provisional web access for people outside the site's login groups,
+  with expiry, renewal and promotion;
+- access approvals for people with no Unix account, who get a generic
+  OS account from a pool htcondor-api manages;
+- project management in the browser, with members, roles, per-member
+  expiry and project leads who manage their own projects;
+- SCIM for all of it, and user and project pages whose names no longer
+  say "placement".
 
 References are to HTCondor `origin/main` at `08e104eecb` and
 golang-htcondor `main` at `c3daf4c4`.
@@ -67,8 +77,8 @@ golang-htcondor `main` at `c3daf4c4`.
   `EditUserRecord`, `DeleteUserRecord`), and SCIM Users are built on
   them.
 
-Schedd-direct today: yes for users. For projects, yes for the record;
-membership is missing (see (d) of the matrix and Projects below).
+Records back-end today: yes for users. For projects, yes for the record;
+membership is missing (see Projects).
 
 ### (b) Identity to account
 
@@ -81,7 +91,7 @@ membership is missing (see (d) of the matrix and Projects below).
   (`placement_identity_map.go:306-352`).
 - schedd: nothing. Records carry no identity.
 
-Schedd-direct today: no. Needs a record attribute and an
+Records back-end today: no. Needs a record attribute and an
 htcondor-api strategy that reads it (golang-htcondor only).
 
 ### (c) Token minting
@@ -108,7 +118,7 @@ htcondor-api strategy that reads it (golang-htcondor only).
   shim behind it (`placement_device.go`), and the admin mint
   (`handlers_placement.go:309`).
 
-Schedd-direct today: yes, the minting code exists. Missing: project
+Records back-end today: yes, the minting code exists. Missing: project
 selection for non-placementd grants, and re-pointing the three
 placementd login callers at the local mint.
 
@@ -123,7 +133,7 @@ placementd login callers at the local mint.
   (`placementJobLevels`, `placement_identity_map.go:45`).
 - schedd: nothing per account beyond `Enabled`.
 
-Schedd-direct today: an enabled record means READ and WRITE. Narrowing
+Records back-end today: an enabled record means READ and WRITE. Narrowing
 needs an optional record attribute read by htcondor-api.
 
 ### (e) OS account
@@ -137,7 +147,7 @@ needs an optional record attribute read by htcondor-api.
   `OsUser` (`qusers.py:163-167`); that flow does not use it.
 - schedd: see Unix accounts below.
 
-Schedd-direct today: yes, the same as with placementd.
+Records back-end today: yes, the same as with placementd.
 
 ### (f) Access requests
 
@@ -146,31 +156,173 @@ Schedd-direct today: yes, the same as with placementd.
   `handlers_placement_access_requests.go:583-725`). It needs
   `PlacementdApiVersion` 2, i.e. #4942.
 
-Schedd-direct today: the request store is htcondor-api's already. Only
+Records back-end today: the request store is htcondor-api's already. Only
 the approval's write moves, to records.
 
 ## Capability matrix
 
-| PlacementD feature | Schedd-direct equivalent | Gap | Owner |
+| PlacementD feature | Records back-end equivalent | Gap | Owner |
 |---|---|---|---|
-| Create/enable/disable account record at login | SCIM Users / `CreateUserRecord`, `UpdateUserRecord` | none | done (golang-htcondor) |
-| Refuse token for disabled account or project | htcondor-api checks the records at mint | check at every mint, not only at refresh | golang-htcondor |
-| Mapfile identity → account | owner-record attribute `SignInIdentities`; `HTTP_API_IDENTITY_MAP=userrec` | attribute + strategy + uniqueness check | golang-htcondor |
-| Mapping expiry | optional `AccessExpires` on the owner record, or the provisioner disables | decide (open question 6) | golang-htcondor |
-| Account grants READ/WRITE | enabled record = READ+WRITE; optional `TokenLevels` narrows | read it at mint | golang-htcondor |
-| Display-only grants (INSTRUCTOR, label, colour) | dropped; admin comes from `HTTP_API_WEBUI_ADMIN_GROUP` | none, unless wanted (open question 8) | — |
-| Project directory (name, description) | project record `Name`, `Description` | `PERSISTENT_PROJECT_RECORDS = true` | site config |
-| Project membership | project-record attribute `Members` | attribute, CAS writes, SCIM Groups over it | golang-htcondor |
-| Default project | owner-record attribute `DefaultProject` | read it at mint | golang-htcondor |
-| Membership enforced on jobs | token `project` claim (as placementd does) | none for token users; FS/local logins unconstrained (as today) | optional HTCondor |
-| IDTOKEN for `~/.condor` (`condor_login`) | `htcondor:idtoken` grants via `token fetch --idtoken`; placement endpoints minting locally | project scope for grants; re-point `/placement/me/token` and the device shim | golang-htcondor |
-| Token log (`placementd_tokens`) | audit journal `app.token.issued` with jti (already written) | a "my tokens" listing reads the journal | golang-htcondor |
-| Token revocation | none in placementd; here: short lifetimes, refresh oracles, mint-time record check | immediate revocation of issued tokens | optional HTCondor |
-| OS account assignment | schedd `AP_GENERIC_OS_USERS`, or explicit `OsUser` at create | write-back for pre-created records (path a), or one assigner in htcondor-api (path b) | HTCondor (a) / golang-htcondor (b) |
-| Access-request approval | records write instead of `PLACEMENT_EDIT` | port the approval | golang-htcondor |
-| Admin directory CRUD (`/placement/admin/*`) | the SCIM `Directory` code | port the pages | golang-htcondor |
+| (a) Create/enable/disable account record | SCIM Users / `CreateUserRecord` etc. (already merged) | none | done |
+| Refuse a token for a disabled user or project | htcondor-api checks the records when it mints | check at every mint, not only at refresh | golang-htcondor |
+| (b) Mapfile identity → account | `SignInIdentities` on the owner record, read by a new `HTTP_API_IDENTITY_MAP` strategy `userrec` | attribute, strategy, uniqueness check | golang-htcondor |
+| Mapping expiry | provisional access with expiry (below) | new | golang-htcondor |
+| (d) READ/WRITE grants | enabled record = READ+WRITE; optional `TokenLevels` narrows | read it at mint | golang-htcondor |
+| INSTRUCTOR, labels, colours | not carried over; project leads (below) cover the delegation INSTRUCTOR was for | — | — |
+| Projects | project records (need `PERSISTENT_PROJECT_RECORDS = true`, default false and undocumented) | site config | site |
+| Membership | `Members` on the project record; role and expiry in htcondor-api's database | attribute, CAS writes, member metadata | golang-htcondor |
+| Membership enforced on jobs | token `project` claim (as placementd does) | local/FS logins unconstrained (as today) | optional HTCondor |
+| (c) IDTOKEN for `~/.condor` | `htcondor:idtoken` + `token fetch --idtoken`; placement endpoints mint locally | project scope for grants; re-point `/placement/me/token` and the device shim | golang-htcondor |
+| Token log | audit journal `AppTokenIssued` with jti (already written) | a listing | golang-htcondor |
+| Token revocation | none in placementd; here: short lifetimes, refresh oracles, mint-time checks, record disabled at expiry | immediate revocation of issued tokens | optional HTCondor |
+| (e) OS account | own Unix account, or a generic account htcondor-api assigns at approval (explicit `OsUser`) | pool knob, assigner, quarantine | golang-htcondor |
+| (f) Access-request approval | records write instead of `PLACEMENT_EDIT`; admins and leads | port it, lead scope | golang-htcondor |
+| Admin directory CRUD (`/placement/admin/*`) | user and project pages over the SCIM `Directory` code | new pages | golang-htcondor |
+| Web access for people outside login groups | `db` group source, `access:provisional` | new | golang-htcondor |
 | Multi-AP | placementd serves one AP; AP choice is `apassign` | Groups in SCIM multi-AP | golang-htcondor |
-| Project list for IRI allocations | SCIM Groups (`IRI_ACCOUNT_DIRECTORY = scim`) | none beyond SCIM Groups | htcondor-iri |
+| Project list for IRI allocations | SCIM Groups of type project (`IRI_ACCOUNT_DIRECTORY = scim`) | ignore access groups | htcondor-iri |
+
+## Two back-ends
+
+- **`HTTP_API_ACCOUNT_DIRECTORY = placementd | records`**, default
+  `placementd`: today's behaviour, unchanged. It decides where directory
+  writes go (SCIM, the user and project pages, access approvals) and
+  where SCIM Groups and project membership are read from.
+- **Identity mapping stays an ordered list.** `HTTP_API_IDENTITY_MAP`
+  gains `userrec` next to `gecos`, `username` and `placementd`. Both
+  `placementd` and `userrec` may be listed; the first strategy that
+  answers wins, and an ambiguous answer stops the chain, as today.
+  Listing `userrec` does not require `records`, and the reverse.
+- **A session keeps the back-end that mapped it.** A placementd-mapped
+  session mints within the placementd's bounds and calls the
+  placementd's login for `/placement/me/token`, exactly as now. A
+  `userrec`-mapped session mints within its record's bounds and mints
+  placement tokens locally.
+- **When both are configured** (`records` plus a placementd that
+  htcondor-api finds): directory writes go to the records only;
+  placementd's directory is read-only from htcondor-api (its admin
+  tab stays, under its own name); placement login and the placementd
+  identity strategy keep working for the identities its mapfile or
+  database holds. The import tool reports identities both back-ends map
+  and the account each names; at sign-in the order of
+  `HTTP_API_IDENTITY_MAP` decides.
+- **Nothing in the placementd paths changes**: its client, the
+  `/api/v1/placement/*` routes, the device shim, placement-only
+  sessions, and the version-2 directory code for when #4942 merges.
+
+## Onboarding and provisional access
+
+### Who this is for
+
+A person who signs in with an identity the site accepts
+(`HTTP_API_OAUTH2_REQUIREMENTS`) but who is in none of
+`HTTP_API_WEBUI_ACCESS_GROUPS` / `HTTP_API_MCP_ACCESS_GROUPS`. Today
+they get the access-denied page, or a placement-only session when
+`HTTP_API_IDENTITY_MAP` names `placementd`. With this design they get an
+onboarding session (today's placement-only session, renamed in the UI),
+file an access request, and once approved hold provisional access.
+
+### Database-managed access groups
+
+- **A new group source, `db`**, listed in `HTTP_API_GROUP_SOURCE`
+  (`token, db` or `system, db`). It contributes the access groups
+  htcondor-api keeps in its own database, with each membership's expiry.
+- **Reserved namespace `access:`.** Every database-managed group's name
+  is `access:<name>`; the provisional group is `access:provisional`
+  (`HTTP_API_PROVISIONAL_GROUP`, default `access:provisional`).
+- **Kept apart from site groups.** A session holds two group sets: site
+  groups (`token`, `system`, `file:`) and database groups (`db`). A knob
+  entry starting with `access:` matches database groups only; any other
+  entry matches site groups only. A site group whose name happens to
+  start with `access:` (COmanage-style names contain `:`) therefore
+  never matches an `access:` entry, cannot be named in these knobs, and
+  is logged once when seen. This is also why `db` combines with `token`
+  as well as with local sources: the set it fills is separate, so it
+  cannot add anyone to a site group.
+- **Access only.** Database groups are matched by
+  `HTTP_API_WEBUI_ACCESS_GROUPS` and `HTTP_API_MCP_ACCESS_GROUPS` and by
+  nothing else. htcondor-api refuses to start (and a reconfigure is
+  refused) when an `access:` entry appears in
+  `HTTP_API_WEBUI_ADMIN_GROUP`, `HTTP_API_SUPERUSER_GROUP`, the
+  `HTTP_API_ANYUSER_*` entitlement knobs, `HTTP_API_PROJECT_LEADS_GROUP`
+  or a `%group` in `HTTP_API_PROJECT_LEADS_FILE`.
+- **Granting access is a config decision.** `access:provisional` admits
+  someone to the web UI only if the operator lists it:
+  `HTTP_API_WEBUI_ACCESS_GROUPS = ap2001-login, access:provisional`.
+- **Projects never confer groups.** Project membership is never a
+  session group from any source, so a project named like an access
+  group grants nothing.
+
+### Why `:` and why the namespace cannot be a project
+
+- The schedd accepts any `ProjectName` that is a string with no `"`
+  (`qmgmt.cpp:5428-5434`), so no character is excluded there.
+- Projects created through htcondor-api (SCIM, the project pages,
+  approvals) use the placement token path's character set: Unicode word
+  characters, `_` and `-`, at most 64 (`sanitizePlacementProject`,
+  `handlers_placement_me.go:470`; placement-webapp's rule). `:` is not
+  in it, and every `access:` name contains it. SCIM Group create and the
+  project pages refuse other names with `400 invalidValue`.
+- A job can still create a project record with any name
+  (`AddImplicitProjectRecords`, `qmgmt.cpp:7147`). Such a record named
+  `access:...` is left out of SCIM Groups, flagged on the project pages,
+  and grants nothing: access groups are read from htcondor-api's
+  database, never from project records.
+- `:` is valid where these names appear: in a SCIM `id`, in a URL path
+  segment (RFC 3986 `pchar`), in a comma-separated group knob, and in
+  JSON audit records. It is not the knob list separator (`,`), the leads
+  file's group marker (`%`) or comment (`#`), or a ClassAd quote.
+
+### Provisional membership
+
+- **Expiry per membership**, required for `access:provisional`. Default
+  `HTTP_API_PROVISIONAL_DEFAULT_DURATION` (30 days) from approval, at
+  most `HTTP_API_PROVISIONAL_MAX_DURATION` (90 days) ahead at any time.
+- **Where the state lives.**
+  - htcondor-api's database is authoritative for access-group
+    membership and its expiry: it decides web and MCP access and token
+    minting.
+  - The owner record is authoritative for suspension: `Enabled` and
+    `DisableReason`, which the schedd and htcondor-iri read. It also
+    carries `ProvisionalExpires` (epoch seconds), written with each
+    grant and renewal, for `condor_qusers` and SCIM readers. It is
+    informational; nothing enforces it.
+- **At expiry**, within a minute (a sweeper, plus a check at every
+  session lookup and mint):
+  - the membership ends, and with it the web and MCP sessions whose
+    access rested on it;
+  - htcondor-api stops minting for the account; tokens already issued
+    to a provisional account are never longer-lived than its expiry
+    (the lifetime is capped, as placementd caps at mapping expiry);
+  - the owner record is disabled with `DisableReason = "Provisional
+    access expired"` and `ProvisionalDisabled = true`, so submits, and
+    htcondor-iri, stop as well. Running jobs keep running, as with any
+    disable.
+- **Reconciling.** The sweeper retries a disable the schedd did not
+  take. It re-enables a record only if it disabled it
+  (`ProvisionalDisabled` present): a record an administrator disabled
+  for another reason stays disabled through a renewal. A record
+  disabled by hand while provisional keeps the membership (the
+  membership still expires on time).
+- **Extension and renewal.** An administrator, or a lead of a project
+  the person is a member of, sets a new expiry within the maximum. A
+  renewal of an expired membership re-enables the record as above.
+- **Promotion** (administrators only): the membership moves to a
+  standing access group (`access:<name>` with no required expiry), or
+  ends once the person is in a site login group; `ProvisionalExpires`
+  is removed. Moving a generic-account user to a personal Unix account
+  is a separate account change (open question 9).
+- **Notifications.** The user's pages show the expiry from 14 days
+  before it, and the access page explains an expired one. Admins and
+  leads see pending requests and memberships expiring within 14 days as
+  counts on their pages. Every change is an audit event a site can
+  forward. htcondor-api sends no email today; adding it is open question
+  10.
+- **Audit.** `app.access.grant`, `app.access.extend`,
+  `app.access.promote`, `app.access.expire`, `app.access.revoke`, with
+  the actor, the actor's role (`admin` or `lead:<project>`), the target
+  account and identity, old and new expiry, and the request id.
+  Refused attempts are audited with the reason.
 
 ## Unix accounts
 
@@ -187,275 +339,387 @@ the approval's write moves, to records.
   carrying `OsUser = "x"` stores `x`: `MakeUserRec` writes the default
   and `UpdateUserRecAttributes` overwrites it in the same transaction
   (`qmgmt.cpp:7051-7058`). ADMINISTRATOR, like every record write. The
-  account is not checked at that point, only at submit.
-  `EDIT_USERREC` changes `OsUser` in the job queue, but the schedd's
-  in-memory value is filled only when empty (`qmgmt.cpp:1941`), so it
-  takes effect at the next restart.
+  account is checked only at submit. `EDIT_USERREC` changes `OsUser` in
+  the job queue, but the schedd's in-memory value is filled only when
+  empty (`qmgmt.cpp:1941`), so it takes effect at the next restart.
 
 ### Path (a): the schedd assigns from `AP_GENERIC_OS_USERS`
 
-htcondor-api or SCIM sends `ENABLE_USERREC` with create and no
-`OsUser`; it needs to know nothing about the accounts.
+htcondor-api sends `ENABLE_USERREC` with create and no `OsUser`.
 
 - **Configuration.** A comma/space list of account names
   (`configGenericOsUsers`, `schedd.cpp:17717-17736`). Undocumented and
-  not in `param_info.in`. No range syntax; HTCondor config has no range
-  expansion, though `include command : seq -f 'gen%04g' 1 500 | paste
-  -sd,` can generate the list.
+  not in `param_info.in`. No range syntax; `include command : seq -f
+  'gen%04g' 1 500 | paste -sd,` can generate the list.
 - **When.** Records created after the job queue is loaded get the
   placeholder `<tmp_ap_user>` (`qmgmt.cpp:7049-7051`,
   `schedd.cpp:5237-5239`). The account is chosen at the user's first
-  `NewCluster` (`solidify_os_user`, `schedd.cpp:5252-5296`), not at
-  `ENABLE_USERREC`. Until then `condor_qusers`, the htcondordb mirror
-  and SCIM show the placeholder.
-- **Which.** The first open name of a `std::set`: lexical order, not
-  random.
-- **Persistence.** When the first submit also creates the record, the
+  `NewCluster` (`solidify_os_user`, `schedd.cpp:5252-5296`). Until then
+  `condor_qusers`, the htcondordb mirror and SCIM show the placeholder.
+- **Which.** The first open name of a `std::set`: lexical, not random.
+- **Write-back.** When the first submit also creates the record, the
   chosen account is written with it (`MakeUserRec(owni)`,
   `qmgmt.cpp:6872-6879`). For a record created beforehand with
-  `ENABLE_USERREC`, writing the assignment back to the record is one of
-  the HTCondor changes below.
-- **Release.** Never on `DELETE_USERREC` or disable. The claimed set is
-  recomputed from the records at startup and reconfig, so a deleted
-  record's account is free again only then. Pending creations that
-  abort release theirs (`schedd.cpp:5158-5162`). An account handed out
-  again is handed out as it was left.
+  `ENABLE_USERREC`, the account chosen at first submit is not written to
+  the record, which keeps the placeholder. Path (b) does not depend on
+  this.
+- **Release.** Never on `DELETE_USERREC` or disable; the claimed set is
+  recomputed from the records at startup and reconfig. Aborted pending
+  creations release theirs (`schedd.cpp:5158-5162`).
 - **Exhaustion.** `NewCluster` fails with "No OS user available for AP
   user ..." (ENOSPC).
-- **Several schedds.** Each keeps its own sets. Schedds sharing account
-  names hand the same account to different users, and one user gets a
+- **Several schedds** keep separate sets: schedds sharing account names
+  hand the same account to different users, and one user gets a
   different account on each AP.
 
-### Path (b): htcondor-api assigns
+### Path (b): htcondor-api assigns at approval
 
-htcondor-api reads the account pool, picks a free account, and creates
-the record with an explicit `OsUser`.
+The records back-end uses this path for anyone without their own Unix
+account.
 
-- **Pool source.** A dedicated knob read from the AP's own config over
-  `DC_CONFIG_VAL` (READ, `daemon_core_main.cpp:4346`), as
-  placement-webapp reads `AP_GENERIC_OS_USERS`; or an htcondor-api knob.
-  It must not be `AP_GENERIC_OS_USERS` itself: the schedd would also
-  assign from it, and its claimed set does not see explicit assignments
-  until reconfig. htcondor-api can accept a range syntax in its own
-  knob (`gen%04d:1-500`).
-- **Free list.** Pool minus every record's `OsUser`
-  (`QUERY_USERREC_ADS`, READ). In multi-AP mode, minus every member's,
-  so a user gets the same account everywhere.
-- **Races.** The schedd has no create-only command, so two writers can
-  pick one account. htcondor-api serializes assignments (one lock in its
-  database, which also covers several replicas), re-reads after the
-  write, and on a duplicate disables and retries the later record. A
-  `condor_qusers -add` with an explicit `OsUser` bypasses the lock;
-  admins should not do that on a path-(b) AP.
-- **Schedd settings.** `AP_GENERIC_OS_USERS` unset and
-  `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true`, so the schedd never
-  assigns and every submitter was provisioned.
-- **What it gives.** The assignment is in the record from creation:
-  persisted, mirrored, shown by `condor_qusers` and returned by the SCIM
-  write. Release and reuse are htcondor-api's policy (for example: an
-  account returns to the pool only after its record is deleted and an
-  admin confirms cleanup).
+- **Pool.** `HTTP_API_GENERIC_OS_USERS` in htcondor-api's config, or
+  `HTTP_API_GENERIC_OS_USERS_KNOB = <name>` to read that knob from the
+  AP's config over `DC_CONFIG_VAL` (READ, `daemon_core_main.cpp:4346`),
+  as placement-webapp reads `AP_GENERIC_OS_USERS`. Either takes names
+  and ranges (`gen%04d:1-500`).
+  It must not overlap the schedd's `AP_GENERIC_OS_USERS`: htcondor-api
+  reads that knob from the AP at startup and refuses to assign from
+  overlapping names.
+- **Free list, owned by htcondor-api.** Pool minus every record's
+  `OsUser` (`QUERY_USERREC_ADS`; in multi-AP mode, every member's) minus
+  quarantined accounts. The record holds the assignment; htcondor-api's
+  database holds only the quarantine.
+- **Assignment** happens in the approval's write: the owner record is
+  created with an explicit `OsUser`, so the assignment is persisted,
+  mirrored and visible to `condor_qusers` and SCIM at once.
+- **Collisions.** Assignments are serialized by one lock in
+  htcondor-api's database (covering several replicas). After the write,
+  htcondor-api re-reads records with that `OsUser`; on a duplicate it
+  disables the newer record, picks again and audits the retry.
+  `condor_qusers -add` with an explicit `OsUser` bypasses the lock, so
+  admins use the pages or SCIM on these APs.
+- **Release.** Expiry and disable do not release: the record keeps its
+  account, so a renewal finds the user's files where they were. An
+  administrator retires an account (user page: Retire), which deletes
+  the record (`DELETE_USERREC`; the schedd disables instead while jobs
+  refer to it, and htcondor-api retries the delete) and puts the OS
+  account in quarantine until an administrator marks it cleaned
+  (`HTTP_API_GENERIC_OS_USER_QUARANTINE`, default: until marked). SCIM
+  `DELETE` is a deactivation and does not release.
+- **Exhaustion.** Approval answers 409 with the pool size, and the
+  approval form shows how many accounts are free.
+- **Schedd settings** for these APs: `AP_GENERIC_OS_USERS` unset or
+  disjoint, and `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true` so every
+  submitter was provisioned.
 
 ### Sites with per-user Unix accounts (SSSD, LDAP)
 
-`OsUser` is the user's own login. The AP account name should be the
-login (CHTC: `bbockelm`, not the eppn's `bockelman`); the sign-in
-identity mapping bridges the two, as the GECOS strategy does today.
-Where names differ for other reasons, set `OsUser` at creation.
-Creating the Unix account and its uid belongs to the site's directory
-(COmanage → LDAP); htcondor-api does not write uid or gid. SCIM may show
-`osUser` read-only, and uid/gid looked up through NSS as an
-informational extension (open question 4).
+`OsUser` is the user's own login. The AP account name is the login
+(CHTC: `bbockelm`, not the eppn's `bockelman`); the sign-in identity
+mapping bridges the two. Creating the Unix account and its uid belongs
+to the site's directory. htcondor-api does not write uid or gid; SCIM
+shows `osUser`, and may show uid/gid looked up through NSS (open
+question 4).
 
-### Recommendation
+## Access requests and approval
 
-- SSSD/LDAP sites (CHTC ap2001, ap2002): no assignment; the default
-  `OsUser`, or an explicit one at creation.
-- Generic-account sites: path (b) now. It needs no HTCondor change,
-  survives restarts, is consistent across APs and is visible to SCIM.
-- Path (a) remains right for an AP whose users arrive by first submit
-  (no pre-created records). For pre-created records it needs the
-  write-back change below.
+- **Filing** is unchanged: an onboarding session files a request naming
+  projects and a note (`/api/v1/me/access`, alias of
+  `/api/v1/placement/me/request`).
+- **Who approves.** An administrator, any request. A lead, a request
+  that names one of their projects; the approval adds the person to
+  that project only.
+- **The account.** The approval form proposes, in order:
+  1. **Site account**: the account `gecos` or `username` finds for the
+     identity (the strategies already configured). Shown to admins and
+     leads; only admins may change it.
+  2. **Generic account** when there is none. The AP account name
+     (`User`) is suggested from the identity (`suggestedPlacementAccount`,
+     with `HTTP_API_PLACEMENT_PREFILL_DOMAINS`) and editable by admins;
+     `OsUser` is auto-assigned from the pool by default. Admins may pick
+     a specific free account from a list; leads get auto-assignment
+     only.
+  3. **Attach to an existing account**: admins only, chosen explicitly;
+     the identity is added to that record's `SignInIdentities`.
+  Reserved accounts (root, condor, `QUEUE_SUPER_USERS`, service
+  subjects, `HTTP_API_SCIM_PROTECTED_USERS`) are refused in every case.
+- **The write**, in order, each step audited:
+  1. owner record created (refused if the record exists, unless
+     attaching), with `SignInIdentities`, `OsUser`, `DefaultProject`,
+     `ProvisionalExpires`;
+  2. `access:provisional` membership with its expiry;
+  3. project memberships (`Members` compare-and-set, plus the member's
+     metadata).
+  The request is approved when all three committed. A failure after
+  step 1 leaves a disabled record and the request back in pending, with
+  the error shown.
+- **Unmapped users** take path 2 and are approved like anyone else; the
+  record's `User` is the suggested name and `OsUser` the pool account.
 
-## Token issuance without placementd
+## Tokens
 
-- **Request tokens** (htcondor-api's own schedd calls): as today, the
-  session's account as subject. Levels are READ and WRITE, narrowed by
-  `TokenLevels` when present. The `project` claim is the session's
-  selected project when the user is a member and the project record is
-  enabled.
+- **Request tokens** (htcondor-api's own schedd calls): the session's
+  account as subject; READ and WRITE, narrowed by `TokenLevels` when
+  present; the `project` claim is the session's selected project when
+  the user is a current member and the project record is enabled.
 - **User tokens for `~/.condor`.** `htcondor-api token fetch --idtoken`
-  is the replacement for `condor_login`. To match placementd, a grant
-  needs a project: a `project:<name>` scope (not advertised), checked
-  against membership at approval and at every mint and refresh, and put
-  in the token's `project` claim. Without one, the token carries
-  `DefaultProject`, or no claim.
-- **placement-client compatibility.** `/api/v1/placement/me/token` and
-  the pdwebapp device shim keep their wire format and mint locally:
-  same subject, levels and claim, lifetime
-  `HTTP_API_PLACEMENT_TOKEN_LIFETIME` (default 24 h, placementd's
-  value).
-- **Checks at every mint.** Owner record present and enabled; project
-  record present and enabled; user in `Members`; `AccessExpires` not
-  passed. Today the record is checked at refresh, by the revocation
-  oracle (`oauth2_oracles.go:28-128`); placement mints add it at mint.
-  With records provisioned up front, set the oracle to
-  `schedd-userrec-strict` (`oauth2_oracles.go:371`), so a missing record
-  is a revocation.
-- **Token log.** placementd's `placementd_tokens` is an inventory
-  (`PLACEMENT_QUERY_TOKENS`); no daemon consults it when a token is
-  presented. htcondor-api already journals each issue with its jti
-  (`AppTokenIssued`, `handlers_placement_me.go:453-462`). A per-user
-  listing reads that.
-- **The user record as revocation point.** Disabling a record stops new
-  tokens at once and makes the schedd refuse `NewCluster`
-  (`qmgmt.cpp:3857-3871`). Tokens already issued keep authenticating for
-  everything else until they expire: queries, edits, removes, other
-  daemons. That is placementd's behaviour too. The levers are short
-  lifetimes (1 h for `htcondor:idtoken`) and, for more, an HTCondor
-  change (below) or `SEC_TOKEN_REVOCATION_EXPR`.
+  replaces `condor_login`. A grant names a project with a
+  `project:<name>` scope (not advertised), checked at approval and at
+  every mint and refresh and put in the `project` claim. Without one,
+  the token carries `DefaultProject`, or no claim.
+- **Placement tokens.** `/api/v1/placement/me/token` and the
+  pdwebapp device shim keep their names and wire format. For a
+  `userrec`-mapped session they mint locally: same subject, levels and
+  claim, lifetime `HTTP_API_PLACEMENT_TOKEN_LIFETIME` (default 24 h,
+  placementd's value), capped at provisional expiry.
+- **Checks at every mint**: owner record present and enabled; access
+  membership current (for a provisional account); project record
+  enabled; user a current member. With records provisioned up front,
+  set the refresh oracle to `schedd-userrec-strict`
+  (`oauth2_oracles.go:371`).
+- **Token log.** placementd's `placementd_tokens` is an inventory; no
+  daemon consults it when a token is presented. htcondor-api journals
+  each issue with its jti (`AppTokenIssued`,
+  `handlers_placement_me.go:453-462`).
+- **Revocation.** A disabled record stops new tokens at once and makes
+  the schedd refuse `NewCluster` (`qmgmt.cpp:3857-3871`). Tokens already
+  issued keep authenticating for everything else until they expire,
+  with or without placementd. The levers are short lifetimes, the
+  expiry cap above, and optionally an HTCondor change (below).
 
-## Projects and membership
+## Projects
+
+### Records
 
 - The schedd keeps no membership. `ProjectName` on a job is the user's
   choice, except that a token with a `project` claim sets it
   (`AddSessionAttributes`, `qmgmt.cpp:7286-7288`) and refuses a
-  different one (`qmgmt.cpp:5444-5456`). A job naming an unknown project
-  creates its record (`AddImplicitProjectRecords`, `qmgmt.cpp:7147`).
-  Submit requirements see the schedd ad and the job, not the user's or
-  project's record (`checkSubmitRequirements`, `schedd.cpp:21604`).
-- So membership is enforced where placementd enforces it: when a token
-  is minted. Users who reach the schedd another way (FS, SSH to the AP)
-  are not constrained, as today.
-- **Proposed: membership on the project record.** `Members = {
-  "alice@chtc.wisc.edu", ... }` (full `User` values), `Description`, and
-  `MembersVersion` for compare-and-set. Owner record ≈ passwd entry,
-  project record ≈ group entry. A Group write is one record; a user's
-  projects are `member(User, Members)` over project records. Both are
-  in the htcondordb mirror's `users` table, so Groups read mirror-first
-  and `members`/`groups` become filterable (AP_SCIM open questions 10
-  and 11 go away).
-- The alternative, `Projects` on the owner record (AP_SCIM open
-  question 5), spreads a Group write over its members (one command,
-  one transaction, but one compare-and-set per member) and makes a
-  future in-schedd check look up two records. Open question 1.
-- **SCIM Groups** come from project records, with no placementd:
-  `members` ↔ `Members`, extension `description`, `enabled`,
-  `disableReason`. `PATCH`/`PUT` use the compare-and-set above;
-  `If-Match` maps to the version. `DELETE` disables the record and
-  clears `Members`. Groups are served when the schedd keeps project
-  records.
-- The same compare-and-set closes the race AP_SCIM describes for
-  conditional writes to Users: the preconditions go into `Requirements`
-  over the attributes the ETag covers. The `_userrec_opt_require`
-  change AP_SCIM proposes is not needed.
+  different one (`qmgmt.cpp:5444-5456`). Submit requirements see the
+  schedd ad and the job, not records (`checkSubmitRequirements`,
+  `schedd.cpp:21604`). So membership is enforced where placementd
+  enforces it: when a token is minted.
+- **What the schedd enforces lives in the record**: `Members = {
+  "alice@chtc.wisc.edu", ... }` (full `User` values), `Description`,
+  `Enabled`, `DisableReason`, and `MembersVersion` for compare-and-set.
+  Owner record ≈ passwd entry, project record ≈ group entry. Both are in
+  the htcondordb mirror's `users` table, so project reads go mirror-first
+  and membership is filterable.
+- **What only htcondor-api uses lives in its database**: per member,
+  role (`member` or `lead`), expiry, who added them and when. A member
+  in `Members` with no row is a plain member with no expiry (added by
+  `condor_qusers` or a SCIM client that sets no extension); a row whose
+  member is no longer in `Members` is removed by the sweeper.
+- **Compare-and-set.** A record ad can select its record with
+  `Requirements` instead of naming it (`schedd.cpp:3357-3378`), and a
+  `Requirements` that matches nothing gives `NumAds = 0`, not an error.
+  `Requirements = TARGET.Name == "physics" && TARGET.MembersVersion =?=
+  7` plus `MembersVersion = 8` applies only if the record is still at
+  version 7. `TARGET.` is required because unscoped names resolve in the
+  command ad first. One command carrying several ads is one transaction
+  (`command_act_on_user_ads`, `schedd.cpp:3296`). (Read from the code;
+  tested before anything depends on it.) The same mechanism gives SCIM
+  conditional writes on Users without the `_userrec_opt_require` change
+  AP_SCIM proposes.
+- **Member expiry.** The sweeper removes an expired member from
+  `Members` (compare-and-set) and ends their tokens' use of the project
+  at the next mint. The owner record is not touched.
+
+### Project pages
+
+- **`/projects`** (admins: every project; leads: theirs; members:
+  theirs, read-only). Search by name, description, member or lead;
+  filters for enabled, disabled, and expiring members. Columns: name,
+  description, members, leads, state, running and idle jobs (from the
+  record's live counters).
+- **`/projects/<name>`**: description and state; Members tab with role,
+  expiry, added by, and the member's account state (enabled, disabled,
+  provisional until ...); Requests tab (pending requests naming the
+  project); History tab (the audit events for the project).
+- **Actions by role:**
+
+  | Action | Admin | Lead (own project) | Member |
+  |---|---|---|---|
+  | Create, delete | yes (delete disables a project in use) | — | — |
+  | Edit description | yes | yes | — |
+  | Disable / enable project | yes | — | — |
+  | Add / remove member (existing users) | yes | yes | — |
+  | Set or extend member expiry | yes | yes, within `HTTP_API_PROJECT_MEMBER_MAX_DURATION` | — |
+  | Appoint / remove leads | yes | — | — |
+  | Approve / deny requests naming the project | yes | yes | — |
+  | Extend provisional access of the project's members | yes | yes, within the maximum | — |
+  | Promote provisional → standing | yes | — | — |
+  | Assign generic account at approval | choose or auto | auto only | — |
+  | Read members and history | yes | yes | members list only |
+
+- **The same `Directory` code serves SCIM Groups**, so a project page
+  and `GET /scim/v2/Groups/<name>` always agree; the page adds the
+  database metadata (roles, expiry), which SCIM shows in the Group
+  extension.
+
+### Project leads
+
+**Today** (`webapi/httpserver/project_leads.go`, `docs/operator/auth.md`
+"Project leads"): two sources, used together, a session leading the
+union:
+
+- `HTTP_API_PROJECT_LEADS_FILE`: one project per line, then its leads,
+  separated by whitespace or commas; `%name` is a group (sudoers'
+  convention); `#` starts a comment. Re-read within 5 s of a change.
+- `HTTP_API_PROJECT_LEADS_GROUP`: a pattern containing `{project}`
+  (fixed text required around it); members of the group it names for P
+  lead P.
+- Users compare case-insensitively; a bare name matches that name in any
+  domain, a qualified one only that identity. Groups are the session's,
+  from `HTTP_API_GROUP_SOURCE`, as of login. Leadership is re-checked on
+  every action.
+- What a lead can do today: superuser mode confined to jobs whose
+  `ProjectName` is theirs (hold, release, remove, tail, ssh), and list
+  their projects' jobs.
+
+**Added:** a third source, `db`: leads appointed on the project page
+(role `lead` in htcondor-api's database). A session leads the union of
+all three. The page shows each lead's source; only `db` leads can be
+removed there. `access:` groups never make anyone a lead (the startup
+check above).
+
+**What a lead may do with membership**, in addition to today's job
+powers: the Lead column of the table above, for their own projects
+only. A lead may never:
+
+- grant administrator, superuser or any `HTTP_API_ANYUSER_*` power;
+- grant any access group other than `access:provisional`, and only by
+  approving a request naming their project;
+- promote, appoint leads, create, delete or disable projects;
+- attach an identity to an existing account, choose an AP account name
+  or `OsUser`, or touch a reserved account;
+- disable, enable or delete a user record (removing a member from their
+  project is the most they can do).
+
+Every lead action is audited with `lead:<project>` as the role and
+re-checks leadership at the time of the action.
+
+## SCIM
+
+- **Users**: as merged, plus the extension
+  `urn:htcondor:params:scim:schemas:extension:access-point:2.0:User`
+  gaining:
+  - `identities` (multi-valued string; read-write, admin): the record's
+    `SignInIdentities`;
+  - `osUser` (string): written at create only (an explicit account, or
+    `"pool"` to have one assigned); read-only after;
+  - `defaultProject` (string);
+  - `levels` (multi-valued; READ, WRITE);
+  - `access` (multi-valued complex: `group`, `expires`): the person's
+    database access groups; writing `{"group":
+    "access:provisional", "expires": ...}` grants or extends
+    provisional access;
+  - `provisional` (boolean, read-only), `provisionalExpires` (dateTime,
+    read-only).
+- **Groups**: one namespace with two types, told apart by the reserved
+  prefix and an extension
+  `urn:htcondor:params:scim:schemas:extension:access-point:2.0:Group`
+  with `type` (`project` or `access`, read-only, set from the id).
+  - Projects: `id` and `displayName` are the project name; `members`
+    from `Members`; extension `description`, `enabled`, `disableReason`,
+    and per-member `role` and `expires` in a `memberDetails` list.
+  - Access groups: `id` and `displayName` are `access:<name>`;
+    `members` from htcondor-api's database, each with `expires`.
+  - `POST /Groups` decides the type from the name: `access:...` creates
+    an access group, anything else a project, which must be a valid
+    project name.
+  - `filter=urn:...:Group:type eq "project"` (or `"access"`) selects one
+    type; htcondor-iri reads projects with it.
+- **Why one namespace with a prefix rather than a separate resource
+  type:** off-the-shelf provisioning clients manage `/Groups` only, and
+  granting provisional access is something they should be able to push.
+  The prefix makes the two types disjoint by name (no project can be
+  called `access:...`, above), so neither can shadow the other, and the
+  extension states the type for clients that read it.
+- Writes to access groups need `scim:write` and the per-request admin
+  check, like every SCIM write.
+
+## Browser naming
+
+User and group management stops saying "placement". Placement keeps its
+name only where it issues placement tokens (`condor_login`, `~/.condor`)
+and for the placementd's own directory.
+
+| Today | Becomes | Notes |
+|---|---|---|
+| Page `/placement` (token, access request) | `/access` (onboarding: request status, provisional expiry) and `/placement` (Placement token, unchanged) | onboarding sessions land on `/access` |
+| Page `/placement/device` | unchanged | token issuance |
+| Admin page `/admin/placement`, nav label "Placement" | `/admin/users` ("Users": accounts, Requests tab), `/projects` ("Projects"), `/admin/placement` ("Placement tokens": tokens, authorizations, placementd directory; shown only with a placementd) | |
+| Sidebar "Placement token" | unchanged | |
+| "Placement-only session" (UI text) | "Onboarding session" | the code and logs keep their names |
+| `PlacementRecordDrawer`, "account record" labels | "User" drawer | |
+| `/api/v1/placement/me/request` | `/api/v1/me/access` | old path kept as an alias |
+| `/api/v1/placement/me/project` | `/api/v1/me/project` | alias kept |
+| `/api/v1/placement/admin/requests[...]` | `/api/v1/admin/access-requests[...]` | alias kept |
+| `/api/v1/placement/records/accounts/{name}[/suspend\|/unsuspend]` | `/api/v1/admin/users/{name}[/suspend\|/unsuspend]` | alias kept |
+| `/api/v1/placement/records/projects[...]`, `/api/v1/placement/admin/projects[...]` | `/api/v1/projects[...]` (members, leads, requests) | aliases kept |
+| — | `/api/v1/admin/access-groups[...]` | new |
+| `/api/v1/placement/me`, `/me/token`, `/me/device/*`, `status`, `users`, `tokens`, `authorizations`, `login`, `admin/{identities,accounts,authorizations,batch,adopt,adopt-all,history,mapfile-status}` | unchanged | placement tokens and the placementd directory |
+| OpenAPI tag `placement` | `access` (onboarding, requests, access groups), `users`, `projects`; `placement` keeps token issuance and the placementd directory | old paths documented as aliases under the new tags |
+
+Every old path stays as an alias: it is in the published OpenAPI
+document and placement-client and site scripts may use it.
 
 ## Multi-AP
 
-- placementd does not choose an AP. It serves the one it runs on (it
-  locates the local schedd, and htcondor-api looks for the placementd
-  belonging to its own AP, `placementd_discovery.go`). Choosing an AP is
+- placementd serves the AP it runs on; choosing an AP is
   golang-htcondor's `apassign`, which is unaffected.
-- With schedd-direct, each AP's records are its own. SCIM multi-AP
-  already fans Users out to every member (`webapi/scim/multiap.go`);
-  Groups do not yet (`multiap.go:168-169`) and would fan out the same
-  way.
-- CHTC now: ap2001 and ap2002 each run a schedd with their own
-  htcondor-api; the multi-AP server is not deployed. Per-AP directories
-  are enough. Generic accounts shared across APs (not CHTC's case) are
-  where path (b)'s single assigner matters.
+- One htcondor-api fronts the set and holds one database: access groups,
+  provisional expiry, member metadata, leads and the generic-account
+  quarantine are set-wide.
+- Record writes (owner records, `Enabled` at expiry, `OsUser`,
+  `Members`) fan out to every member, as SCIM writes do; the sweeper
+  retries members that missed one. A generic account is chosen free on
+  every member, so a user has the same `OsUser` everywhere.
+- Project records exist per AP; SCIM Groups in multi-AP mode (not served
+  yet, `webapi/scim/multiap.go:168-169`) merge them by name.
+- CHTC now: ap2001 and ap2002 each run their own htcondor-api; per-AP
+  directories are enough.
 
-## Recommended architecture
+## Plan
 
-```
- COmanage / admin UI ──SCIM──▶ htcondor-api ──ENABLE/EDIT/DISABLE_USERREC──▶ schedd records
-                                   │   ▲                                         │
- browser / CLI ──OIDC / device──▶  │   └──── mirror-first reads ◀── htcondordb ◀─┘
-                                   │
-                                   └──mints IDTOKENs (pool key) for the record's account
-```
+Each step ships behind `HTTP_API_ACCOUNT_DIRECTORY = records`; the
+default stays `placementd` and no placementd code is removed.
 
-- **Records are the directory.** Owner record: `User`, `Enabled`,
-  `DisableReason`, `OsUser`, `SignInIdentities`, `DefaultProject`,
-  optional `TokenLevels`, `AccessExpires`, and SCIM's `ScimExternalId`,
-  `ScimDeleted`. Project record: `Name`, `Enabled`, `DisableReason`,
-  `Description`, `Members`, `MembersVersion`. Attribute names to be
-  agreed with HTCondor (open question 2).
-- **htcondor-api is the writer**, through one `Directory` (the SCIM
-  code) used by SCIM, the admin pages and access approvals. Every write
-  uses the daemon credential, as SCIM does today.
-- **Sign-in.** `HTTP_API_IDENTITY_MAP=userrec`: compute the sign-in
-  identity with the existing placement-identity rules
-  (`placement_identity.go`, so existing mapfile lines carry over), find
-  the one enabled owner record whose `SignInIdentities` holds it
-  (authoritative read at sign-in, mirror for later revalidation), and
-  sign in as that account. None: an onboarding session (today's
-  placement-only session). Several: refuse, as for ambiguous GECOS.
-  Revalidate every 5 minutes, as now.
-- **Tokens** as in the section above, all minted by htcondor-api.
-- **Site settings.** `PERSISTENT_PROJECT_RECORDS = true`;
-  `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true` where every user is
-  provisioned; on generic-account sites, path (b)'s settings.
-
-## Migration off placementd
-
-Each step ships behind `HTTP_API_ACCOUNT_DIRECTORY = records |
-placementd` (default `placementd` until step 6), so CHTC switches when
-ready.
-
-1. **Records Directory.** Groups over project records with
-   compare-and-set; SCIM extension attributes `identities`, `osUser`
-   (write at create, read after), `defaultProject`, `levels`;
-   path-(b) assigner. Tests against the harness schedd, including the
-   `Requirements` compare-and-set.
-2. **`userrec` identity strategy** next to `gecos`, `username`,
-   `placementd`; same session handling, `placement_owner_scope.go`
-   unneeded for UID_DOMAIN accounts.
-3. **Local mint for the placement endpoints.** `/placement/me`,
-   `/placement/me/token`, `/placement/me/project`, the device shim and
-   the fosite device flow with the `placement` scope read records and
-   mint locally. Placement-only sessions and their gate stay; they are
-   renamed onboarding sessions in the UI only.
-4. **Access-request approval** writes records: create the owner record
-   (refusing one that exists, unless the admin chose to attach to that
-   account), with `SignInIdentities` and `OsUser` per site policy, then
-   the project records' `Members` with compare-and-set. The request
-   becomes approved when both committed.
-5. **Import.** `htcondor-api directory import` reads a placementd
-   mapfile (and, where #4942's database exists, its tables) and writes
-   records: identities, default project, projects and memberships.
-   Dry run by default; reports conflicts (an identity on two accounts,
-   an account in another domain).
-6. **Switch CHTC**, then make `records` the default. `HTTP_API_IDENTITY_MAP
-   = placementd`, the placementd client and the `/placement/admin/*`
-   directory routes are deprecated for a release and removed.
+1. **Records Directory**: project records with `Members` and
+   compare-and-set, member metadata, SCIM Group types and User extension
+   attributes; tests against the harness schedd.
+2. **`userrec` identity strategy** and local minting for
+   `userrec`-mapped sessions, including the placement token endpoints.
+3. **`db` group source**, `access:` groups, provisional membership with
+   the sweeper.
+4. **Approvals on records**, generic-account pool and quarantine, lead
+   approvals.
+5. **Pages**: `/access`, `/admin/users`, `/projects`; route aliases and
+   OpenAPI tags; leads' `db` source.
+6. **Import**: `htcondor-api directory import` from a placementd mapfile
+   or #4942's database into records (identities, default project,
+   projects, memberships); dry run by default, reporting identities both
+   back-ends would map.
 
 ## HTCondor changes
 
-None is needed for the recommended path. In order of value:
+None is needed for this design. In order of value:
 
-1. **Generic accounts for pre-created records** (needed only for path
-   (a) with `ENABLE_USERREC`-created records): write the account chosen
-   at first submit into the record; release an account when its record
-   is deleted; refresh the in-memory `OsUser` and the claimed set when
-   `EDIT_USERREC` changes `OsUser`; document `AP_GENERIC_OS_USERS`.
-   Optional with it: assign at `ENABLE_USERREC` (an option) and return
-   the account in the reply; random rather than lexical selection.
-2. **Create-only** for `ENABLE_USERREC` (`_userrec_opt_create_only`:
-   fail if the record exists). Today create on an existing record
-   enables it.
+1. **Generic accounts for pre-created records**: write the account
+   chosen at first submit into the record; release an account when its
+   record is deleted; refresh the in-memory `OsUser` and the claimed set
+   when `EDIT_USERREC` changes `OsUser`; document `AP_GENERIC_OS_USERS`.
+   Optional with it: assign at `ENABLE_USERREC` and return the account in
+   the reply; random selection.
+2. **Create-only** for `ENABLE_USERREC`: today create on an existing
+   record enables it.
 3. **Membership at submit** (optional): when a project record has
    `Members`, refuse a `ProjectName` whose record does not list the
-   job's `User`, next to the existing disabled-project check
-   (`qmgmt.cpp:5463-5479`). Covers FS and local logins.
+   job's `User`, next to the disabled-project check
+   (`qmgmt.cpp:5463-5479`).
 4. **Disabled users** (optional): a knob to refuse a disabled user's
    commands beyond `NewCluster`.
 5. **Document `PERSISTENT_PROJECT_RECORDS`.**
-
-Each is small. #4942 adds 8,385 lines (a SQLite directory, mapfile
-reconcile, two commands, bindings and tests). Its capability-token
-change in `daemon_command.cpp` is independent of the placementd and
-can go upstream on its own.
 
 ## Risks
 
@@ -466,35 +730,40 @@ can go upstream on its own.
 - **htcondor-api holds ADMINISTRATOR at the schedd** for record writes,
   as SCIM already requires.
 - **Two writers.** `condor_qusers` can change any attribute; a hand edit
-  of `Members` or `SignInIdentities` bypasses htcondor-api's checks and
-  its compare-and-set.
+  of `Members`, `SignInIdentities` or `OsUser` bypasses htcondor-api's
+  checks, compare-and-set and pool lock.
+- **Two back-ends** can map one identity to different accounts; the
+  identity-map order decides and the import tool reports the overlap.
+- **Lead powers rest on the lead sources.** The pattern source trusts
+  whoever names groups at the identity provider (as documented today);
+  with membership and approval powers added, that trust covers more.
 - **Attribute names** could collide with ones HTCondor adds later;
   agreeing names (or a prefix) avoids it.
 - **The `Requirements` compare-and-set is read from the code**, not yet
-  exercised; step 1 tests it before anything depends on it.
-- **Membership is enforced only at token issuance**, as with
-  placementd, until HTCondor change 3.
-- **Path (b) depends on one assigner.** A second tool assigning accounts
-  on the same AP breaks the free list.
-- **Divergence from upstream placementd.** HTCondor may develop
-  placementd further; placement-client keeps working through the
-  compatibility endpoints either way.
+  exercised.
+- **Provisional expiry depends on the sweeper** reaching the schedd;
+  web access and minting stop on time regardless, the record disable
+  follows when the schedd answers.
 
 ## Open questions for Brian
 
 1. Membership on the project record (proposed) or on the owner record?
-2. Attribute names: bare (`Members`, `DefaultProject`) or prefixed, and
-   should they be proposed to HTCondor first?
-3. After migration, keep placementd as an optional backend or remove
-   the integration?
-4. Generic accounts: path (b) as the default? Pool knob read from the
-   AP's config or kept in htcondor-api's? Show uid/gid in SCIM?
-5. User-token lifetime: 1 h refreshable (`htcondor:idtoken`) for new
-   clients, 24 h only on the placement-client endpoints?
-6. Mapping expiry: an `AccessExpires` attribute, or leave expiry to the
-   provisioning system disabling users?
-7. #4942: close it, or cut it down to the capability-token change?
-8. Drop the display-only authorizations (INSTRUCTOR, labels, colours)?
-9. Make sign-in identities provisionable through SCIM (AP_SCIM open
-   question 7)? This design assumes yes.
-10. Which HTCondor changes to file now: 1 and 2, or also 3 and 4?
+2. Attribute names: bare (`Members`, `SignInIdentities`,
+   `ProvisionalExpires`) or prefixed, and proposed to HTCondor first?
+3. Should leads from the file and the pattern get the new membership and
+   approval powers, or only `db` leads (with file and pattern keeping
+   today's job powers)?
+4. Pool knob in htcondor-api's config or read from the AP's? Show
+   uid/gid in SCIM?
+5. User-token lifetime: 1 h refreshable for new clients, 24 h only on
+   the placement token endpoints?
+6. Default and maximum provisional durations (30 and 90 days proposed)?
+7. Should a lead's extension of provisional access be capped lower than
+   an admin's?
+8. Drop the display-only authorizations (INSTRUCTOR, labels, colours) in
+   the records back-end?
+9. Promotion of a generic-account user to a personal Unix account:
+   rename the AP account, or a new account with history kept apart?
+10. Email notifications for expiry and decisions: worth adding a mail
+    sender to htcondor-api?
+11. Which HTCondor changes to file now: 1 and 2, or also 3 and 4?
