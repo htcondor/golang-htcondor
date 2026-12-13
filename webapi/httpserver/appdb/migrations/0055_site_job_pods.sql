@@ -25,11 +25,16 @@ CREATE TABLE site_job_transfer_tokens (
 
 CREATE INDEX site_job_transfer_tokens_job ON site_job_transfer_tokens (site_job_id);
 
+-- When the access point last asked after a job; a transfer token is
+-- issued only while that is recent. NULL is the job's creation.
+ALTER TABLE site_jobs ADD COLUMN gahp_seen_at TIMESTAMP;
+
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 
+ALTER TABLE site_jobs DROP COLUMN gahp_seen_at;
 DROP TABLE site_job_transfer_tokens;
 DROP TABLE site_job_pods;
 

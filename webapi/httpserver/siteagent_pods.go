@@ -123,7 +123,21 @@ func (h *Handler) issueSiteJobTransferToken(w http.ResponseWriter, r *http.Reque
 	if j != nil {
 		key = j.Key
 	}
-	if why := siteJobTransferRefusal(c, j, gen); why != "" {
+	why := siteJobTransferRefusal(c, j, gen)
+	if why == "" {
+		// As for the job's credential: the access point must be asking
+		// after the job.
+		seen, err := h.siteAgents().gahpSeen(r.Context(), j.ID)
+		if err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Reading a remote job failed", "job", j.Key, "error", err)
+			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not read the job")
+			return
+		}
+		if now.Sub(seen) > siteJobGAHPLease {
+			why = "the access point has not asked after this job since " + seen.UTC().Format(time.RFC3339)
+		}
+	}
+	if why != "" {
 		h.logger.Info(logging.DestinationSecurity, "Refused a remote job's transfer token", "cluster", c.Name, "job", key,
 			"generation", gen, "reason", why)
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", why)
@@ -152,6 +166,24 @@ func (h *Handler) issueSiteJobTransferToken(w http.ResponseWriter, r *http.Reque
 		"token_type":        "Bearer",
 		"expires_in":        int64(siteagent.TransferTokenLifetime / time.Second),
 	})
+}
+
+// gahpSeen is when the access point last asked after job id: its
+// creation, unless it has asked since.
+func (s *siteAgentStore) gahpSeen(ctx context.Context, id int64) (time.Time, error) {
+	if err := s.ok(); err != nil {
+		return time.Time{}, err
+	}
+	var seen sql.NullTime
+	var created time.Time
+	err := s.db.QueryRowContext(ctx, `SELECT gahp_seen_at, created_at FROM site_jobs WHERE id = ?`, id).Scan(&seen, &created)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if seen.Valid && seen.Time.After(created) {
+		return seen.Time, nil
+	}
+	return created, nil
 }
 
 // addTransferToken records a token issued for generation gen of job id,

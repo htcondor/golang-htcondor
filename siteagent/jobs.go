@@ -727,6 +727,10 @@ type AgentJobUpdate struct {
 	// lists its outputs itself (PodOutputs): the server takes the list
 	// from there, and holds the update back (Waiting) until it has it.
 	OutputsFromPod bool `json:"outputs_from_pod,omitempty"`
+	// OutputsLost, with State BatchStopped, says a finished job's pod,
+	// which held its outputs, is gone before they were all fetched: the
+	// server holds the finished job with the update's reason.
+	OutputsLost bool `json:"outputs_lost,omitempty"`
 }
 
 // JobStatusReport is the agent's report of its jobs' changes, up to

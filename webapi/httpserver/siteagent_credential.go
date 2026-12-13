@@ -165,6 +165,11 @@ func (s *siteAgentStore) gahpSaw(ctx context.Context, ids []int64, now time.Time
 			WHERE gahp_seen_at < ? AND site_job_id IN (`+strings.Join(marks, ",")+`)`, args...); err != nil {
 			return err
 		}
+		//nolint:gosec // G202: the concatenated text is "?" placeholders, one per id
+		if _, err := s.db.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ?
+			WHERE (gahp_seen_at IS NULL OR gahp_seen_at < ?) AND id IN (`+strings.Join(marks, ",")+`)`, args...); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -287,6 +287,11 @@ func saveJobTx(ctx context.Context, tx *sql.Tx, j *siteJobRow) error {
 		  WHERE id = ?`,
 		j.State, j.HoldKind, j.HeldFrom, j.Generation, j.BatchJobID, marshalString(j.Ad), outs,
 		j.Error, dbTime(j.UpdatedAt), reported, j.ID)
+	if err != nil || !slices.Contains(siteJobDone, j.State) {
+		return err
+	}
+	// A job done for good has no use for its transfer tokens.
+	_, err = tx.ExecContext(ctx, `DELETE FROM site_job_transfer_tokens WHERE site_job_id = ?`, j.ID)
 	return err
 }
 
@@ -705,6 +710,19 @@ func (s *siteAgentStore) applyReport(ctx context.Context, clusterID int64, updat
 		if err != nil {
 			return accepted, forget, waiting, changed, err
 		}
+		if j != nil && u.OutputsLost {
+			moved, err := s.applyOutputsLost(ctx, j, u, now)
+			if err != nil {
+				return accepted, forget, waiting, changed, err
+			}
+			if moved {
+				accepted++
+				changed = append(changed, j.ID)
+			} else {
+				forget = append(forget, u.Key)
+			}
+			continue
+		}
 		if j == nil || !slices.Contains(siteJobAgentStates, j.State) ||
 			(j.State == siteagent.JobHeld && j.HoldKind != siteHoldBatch) {
 			forget = append(forget, u.Key)
@@ -738,6 +756,32 @@ func (s *siteAgentStore) applyReport(ctx context.Context, clusterID int64, updat
 		}
 	}
 	return accepted, forget, waiting, changed, nil
+}
+
+// applyOutputsLost holds a finished job whose pod, holding its outputs,
+// is gone before they were all fetched, with the agent's reason. A job
+// in any other state, or of another generation, is left as it is.
+func (s *siteAgentStore) applyOutputsLost(ctx context.Context, j *siteJobRow, u siteagent.AgentJobUpdate, now time.Time) (bool, error) {
+	if u.State != siteagent.BatchStopped || u.Generation != j.Generation {
+		return false, nil
+	}
+	moved := false
+	_, err := s.jobTx(ctx, j.ID, now, func(_ *sql.Tx, j *siteJobRow) (bool, error) {
+		if j.State != siteagent.JobFinished || j.Generation != u.Generation {
+			return false, nil
+		}
+		reason := clean(u.Ad.HoldReason, 4096)
+		if reason == "" {
+			reason = "The job finished, but its pod and the outputs in it are gone before they were all fetched."
+		}
+		j.State, j.HoldKind, j.Outputs = siteagent.JobHeld, siteHoldEnded, nil
+		j.Ad.JobStatus = siteagent.StatusHeld
+		j.Ad.HoldReason, j.Ad.HoldReasonCode, j.Ad.HoldReasonSubCode = reason, siteagent.HoldCodeTransferOutputError, 0
+		j.ReportedAt = &now
+		moved = true
+		return true, nil
+	})
+	return moved, err
 }
 
 // applyUpdate moves a job by one agent update. A job being cancelled

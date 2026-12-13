@@ -355,9 +355,12 @@ func TestSitePodSendsOutputs(t *testing.T) {
 		t.Fatalf("the agent was given %+v", tasks)
 	}
 	waitForSiteJob(t, f, "job-key-001", func(j *siteJobRow) bool { return j.State == siteagent.JobCompleted })
-	// The job is done: its token no longer works.
-	if _, err := pod.WantedOutputs(ctx, "job-key-001", 0); statusOf(err) != http.StatusForbidden {
+	// The job is done: its tokens are gone.
+	if _, err := pod.WantedOutputs(ctx, "job-key-001", 0); statusOf(err) != http.StatusUnauthorized {
 		t.Fatalf("after completion: %v", err)
+	}
+	if n := transferTokens(t, f); n != 0 {
+		t.Fatalf("%d transfer tokens kept after completion", n)
 	}
 }
 
@@ -435,5 +438,133 @@ func TestSitePodSendsOnlyItsOwnOutputs(t *testing.T) {
 	}
 	if err := <-got; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func transferTokens(t *testing.T, f *siteAgentFixture) int {
+	t.Helper()
+	var n int
+	if err := f.server.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM site_job_transfer_tokens`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// As for a job's credential, a transfer token is issued only while the
+// access point asks after the job; asking again brings it back.
+func TestSiteJobTransferFollowsTheGAHP(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	a, _ := podJob(t, f, simpleJob([]byte("x")))
+	old := dbTime(time.Now().Add(-siteJobGAHPLease - time.Minute))
+	if _, err := f.server.db.ExecContext(t.Context(), `UPDATE site_jobs SET created_at = ?, gahp_seen_at = ?`, old, old); err != nil {
+		t.Fatal(err)
+	}
+	status, body := a.exchange(t, "job-key-001", 1, transferType)
+	if status != http.StatusBadRequest || !strings.Contains(answerText(body), "has not asked after this job") {
+		t.Fatalf("with the access point away: %d %v", status, body)
+	}
+	// The GAHP's status query.
+	if _, err := f.user(t, "alice").JobsStatus(t.Context(), []string{siteagent.JobID("anvil", "job-key-001")}); err != nil {
+		t.Fatal(err)
+	}
+	a.transferToken(t, "job-key-001")
+}
+
+// A removed job's transfer tokens are deleted, not only refused.
+func TestSiteJobTransferTokensGoWithTheJob(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	a, tok := podJob(t, f, simpleJob([]byte("x")))
+	if n := transferTokens(t, f); n != 1 {
+		t.Fatalf("%d tokens", n)
+	}
+	if _, err := f.user(t, "alice").DeleteJob(t.Context(), "anvil", "job-key-001", 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := transferTokens(t, f); n != 1 {
+		t.Fatalf("%d tokens while the cancel is under way", n)
+	}
+	if status, _ := f.podRequest(t, tok, http.MethodGet, siteagent.PathAgentJobs+"/job-key-001/outputs/wanted?wait=0", nil); status != http.StatusForbidden {
+		t.Fatalf("a cancelled job's token: %d", status)
+	}
+	a.result(t, a.claimOne(t, siteagent.TaskJobCancel), true, "", nil)
+	if n := transferTokens(t, f); n != 0 {
+		t.Fatalf("%d tokens once the job is cancelled", n)
+	}
+}
+
+// A finished job whose pod is gone before its outputs were fetched is
+// held with the agent's reason; the access point's next fetch is
+// refused rather than left waiting for the pod.
+func TestSitePodOutputsLost(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	a, tok := podJob(t, f, simpleJob([]byte("x")))
+	body := []byte("out\n")
+	if err := podClient(f, tok).PostOutputs(t.Context(), "job-key-001", siteagent.PodOutputs{Generation: 1,
+		Outputs: []siteagent.OutputFile{{N: 0, Name: "out", Size: int64(len(body)), SHA256: sha(body)}}}); err != nil {
+		t.Fatal(err)
+	}
+	end := siteagent.AgentJobUpdate{Key: "job-key-001", Generation: 1, State: siteagent.BatchFinished,
+		Ad: siteagent.StatusAd{JobStatus: 4, ExitCode: ptrInt(0)}, OutputsFromPod: true}
+	if rep := a.report(t, end); rep.Accepted != 1 {
+		t.Fatalf("end: %+v", rep)
+	}
+	lost := siteagent.AgentJobUpdate{Key: "job-key-001", Generation: 1, State: siteagent.BatchStopped, OutputsLost: true,
+		Ad: siteagent.StatusAd{JobStatus: 5, HoldReason: "The job finished, but its pod and the outputs in it are gone (the pod is gone)."}}
+	// Another generation's loss is not this job's.
+	other := lost
+	other.Generation = 2
+	if rep := a.report(t, other); rep.Accepted != 0 {
+		t.Fatalf("another generation's loss: %+v", rep)
+	}
+	if rep := a.report(t, lost); rep.Accepted != 1 {
+		t.Fatalf("loss: %+v", rep)
+	}
+	v, _ := f.user(t, "alice").Job(t.Context(), "anvil", "job-key-001")
+	if v.State != siteagent.JobHeld || v.Ad.HoldReasonCode != siteagent.HoldCodeTransferOutputError ||
+		!strings.Contains(v.Ad.HoldReason, "its pod and the outputs in it are gone") {
+		t.Fatalf("after the loss: %+v", v)
+	}
+	if _, _, err := f.user(t, "alice").FetchOutput(t.Context(), "anvil", "job-key-001", 0); statusOf(err) != http.StatusConflict {
+		t.Fatalf("fetch after the loss: %v", err)
+	}
+	// Reported again, the held job is the agent's to forget.
+	if rep := a.report(t, lost); rep.Accepted != 0 || len(rep.Forget) != 1 {
+		t.Fatalf("loss again: %+v", rep)
+	}
+	// Released, it runs again.
+	if _, err := f.user(t, "alice").Release(t.Context(), "anvil", "job-key-001", 0); err != nil {
+		t.Fatal(err)
+	}
+	a.claimOne(t, siteagent.TaskJobSubmit)
+}
+
+// The output list is taken only once the job has run: not while it is
+// being submitted. And a pod gets no input once its job has finished.
+func TestSitePodStateChecks(t *testing.T) {
+	f := newSiteAgentFixture(t, nil)
+	a := f.enrollAs(t, "alice", "anvil", sessionA)
+	alice := f.user(t, "alice")
+	if _, err := alice.CreateJob(t.Context(), "anvil", "job-key-001", simpleJob([]byte("x")), 0); err != nil {
+		t.Fatal(err)
+	}
+	task := a.claimOne(t, siteagent.TaskJobSubmit)
+	tok := a.transferToken(t, "job-key-001")
+	pod := podClient(f, tok)
+	list := siteagent.PodOutputs{Generation: 1, Outputs: []siteagent.OutputFile{}}
+	if err := pod.PostOutputs(t.Context(), "job-key-001", list); statusOf(err) != http.StatusConflict {
+		t.Fatalf("a list while submitting: %v", err)
+	}
+	a.result(t, task, true, "", siteagent.JobSubmitResult{BatchJobID: "htcondor-job-1", Generation: 1})
+	body := []byte("out\n")
+	list.Outputs = []siteagent.OutputFile{{N: 0, Name: "out", Size: int64(len(body)), SHA256: sha(body)}}
+	if err := pod.PostOutputs(t.Context(), "job-key-001", list); err != nil {
+		t.Fatal(err)
+	}
+	if rep := a.report(t, siteagent.AgentJobUpdate{Key: "job-key-001", Generation: 1, State: siteagent.BatchFinished,
+		Ad: siteagent.StatusAd{JobStatus: 4, ExitCode: ptrInt(0)}, OutputsFromPod: true}); rep.Accepted != 1 {
+		t.Fatalf("end: %+v", rep)
+	}
+	if _, _, err := pod.FetchInput(t.Context(), "job-key-001", 0); statusOf(err) != http.StatusConflict {
+		t.Fatalf("an input for a finished job: %v", err)
 	}
 }
