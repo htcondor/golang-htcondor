@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,14 +87,18 @@ func TestClientInstallScripts(t *testing.T) {
 	}
 	shellcheck(t, script)
 	home := t.TempDir()
-	if ran := runInstall(t, script, home); ran != "token\nfetch\n"+f.ts.URL+"\n" {
+	// The fixture mints IDTOKENs, so install.sh asks for one: the token
+	// it saves then serves the HTCondor tools as well as the API.
+	if ran := runInstall(t, script, home); ran != "token\nfetch\n"+f.ts.URL+"\n--idtoken\n" {
 		t.Errorf("install.sh ran the client with %q", ran)
 	}
 	if info, err := os.Stat(filepath.Join(home, ".local", "bin", "htcondor-api")); err != nil || info.Mode().Perm() != 0o755 {
 		t.Fatalf("installed client: %v %v", info, err)
 	}
-	if ran := runInstall(t, script, home, "--idtoken"); ran != "token\nfetch\n"+f.ts.URL+"\n--idtoken\n" {
-		t.Errorf("install.sh with options ran %q", ran)
+	// Words after `sh -s --` are not passed on: the script's name is
+	// all there is to what it does.
+	if ran := runInstall(t, script, home, "--scopes", "READ"); ran != "token\nfetch\n"+f.ts.URL+"\n--idtoken\n" {
+		t.Errorf("install.sh with arguments ran %q", ran)
 	}
 	if left, _ := filepath.Glob(filepath.Join(home, ".local", "bin", ".htcondor-install.*")); len(left) != 0 {
 		t.Errorf("temporary files left behind: %v", left)
@@ -118,8 +123,65 @@ func TestClientInstallScripts(t *testing.T) {
 		t.Fatalf("install-ssh.sh: %d %s", status, script)
 	}
 	shellcheck(t, script)
-	if ran := runInstall(t, script, t.TempDir(), "--name", "ap"); ran != "ssh\nadd\n"+f.ts.URL+"\n--name\nap\n" {
+	if ran := runInstall(t, script, t.TempDir(), "--name", "ap"); ran != "ssh\nadd\n"+f.ts.URL+"\n" {
 		t.Errorf("install-ssh.sh ran the client with %q", ran)
+	}
+
+	// Where this server cannot mint IDTOKENs, install.sh does not ask
+	// for one, which would fail the sign-in.
+	f.server.signingKeyPath = ""
+	status, script = get(PathClientInstall)
+	if status != http.StatusOK {
+		t.Fatalf("install.sh: %d %s", status, script)
+	}
+	shellcheck(t, script)
+	if ran := runInstall(t, script, t.TempDir()); ran != "token\nfetch\n"+f.ts.URL+"\n" {
+		t.Errorf("install.sh without IDTOKENs ran %q", ran)
+	}
+}
+
+// The session gives the Connectors page each install line this server
+// serves, and no other.
+func TestClientInstallSessionAdvertisement(t *testing.T) {
+	f := newSiteAgentFixtureWith(t, func(c *SiteAgentConfig) { c.Enabled = false }, nil, nil)
+	me := func() AuthMeResponse {
+		t.Helper()
+		status, body := f.asUser(t, "alice", http.MethodGet, "/api/v1/auth/me", nil)
+		if status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", status, body)
+		}
+		var resp AuthMeResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("auth/me: %v", err)
+		}
+		return resp
+	}
+	resp := me()
+	if resp.ClientInstallURL != "http://localhost:8080"+PathClientInstall {
+		t.Errorf("install URL: %q", resp.ClientInstallURL)
+	}
+	if resp.ClientInstallSSHURL != "" {
+		t.Errorf("SSH install URL with no certificate authority: %q", resp.ClientInstallSSHURL)
+	}
+	if !resp.ClientIDToken {
+		t.Error("client_idtoken not set where IDTOKENs are minted")
+	}
+
+	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server.sshCASigner = signer
+	if got := me().ClientInstallSSHURL; got != "http://localhost:8080"+PathClientInstallSSH {
+		t.Errorf("SSH install URL: %q", got)
+	}
+	f.server.sshToJobOff.Store(true)
+	if got := me().ClientInstallSSHURL; got != "" {
+		t.Errorf("SSH install URL with SSH to jobs off: %q", got)
 	}
 }
 
@@ -149,7 +211,7 @@ func TestClientInstallKeepsTheAgentsBinary(t *testing.T) {
 	home := t.TempDir()
 	full := "#!/bin/sh\ncase \"$1\" in site-agent|ssh) exit 0 ;; esac\nprintf 'full %s\\n' \"$*\" > \"$HOME/ran-with\"\n"
 	writeExecutable(t, filepath.Join(home, ".local", "bin", "htcondor-api"), full)
-	if ran := runInstall(t, script, home); ran != "full token fetch "+f.ts.URL+"\n" {
+	if ran := runInstall(t, script, home); ran != "full token fetch "+f.ts.URL+" --idtoken\n" {
 		t.Errorf("ran %q; want the agent's htcondor-api kept and run", ran)
 	}
 	if data, _ := os.ReadFile(filepath.Join(home, ".local", "bin", "htcondor-api")); string(data) != full { //nolint:gosec // G304: this test's file

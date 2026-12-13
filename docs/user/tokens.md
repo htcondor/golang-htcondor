@@ -42,13 +42,15 @@ curl -fsSL https://ap.example.edu/install.sh | sh
 ```
 
 installs `htcondor-api` in `~/.local/bin` and signs you in, as
-`htcondor-api token fetch` below does. It is the client build: the
-`token` and `ssh` commands without the server, for Linux and macOS.
-Words after `sh -s --` go to `token fetch`:
+`htcondor-api token fetch` below does. Where the access point issues
+IDTOKENs it asks for one, so the token also works with `condor_q` and
+the other HTCondor tools ([below](#for-condor_q-and-the-other-htcondor-tools)).
+It is the client build: the `token` and `ssh` commands without the
+server, for Linux and macOS. The web UI's **Connectors** page shows this
+line for your access point.
 
-```bash
-curl -fsSL https://ap.example.edu/install.sh | sh -s -- --idtoken
-```
+For other options, such as narrower `--scopes`, run `token fetch`
+yourself once `htcondor-api` is installed.
 
 To read the script before running it:
 

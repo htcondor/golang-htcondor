@@ -126,9 +126,8 @@ func (h *Handler) serveClientInstall(w http.ResponseWriter, r *http.Request, wit
 			return
 		}
 	}
-	// The client signs in to the OAuth2 issuer, as the agent does.
-	server := h.siteAgentServerURL()
-	if !scriptSafeURL(server) {
+	server := h.clientServerURL()
+	if server == "" {
 		h.writeError(w, http.StatusServiceUnavailable, "This server does not know the URL clients reach it at")
 		return
 	}
@@ -145,19 +144,51 @@ func (h *Handler) serveClientInstall(w http.ResponseWriter, r *http.Request, wit
 	// to ask for the passphrase that protects the token store.
 	if withSSH {
 		p.what = "Installs htcondor-api from @SERVER@, signs you in, and sets up its SSH gateway."
-		p.usage = "# Usage: curl -fsSL @SERVER@" + PathClientInstallSSH + " | sh\n" +
-			"#    or: curl -fsSL @SERVER@" + PathClientInstallSSH + " | sh -s -- [ssh add options, such as --name NAME]"
-		p.run = clientRun(`ssh add "$server" "$@"`)
+		p.usage = "# Usage: curl -fsSL @SERVER@" + PathClientInstallSSH + " | sh"
+		p.run = clientRun(`ssh add "$server"`)
 	} else {
 		p.what = "Installs htcondor-api from @SERVER@ and signs you in."
-		p.usage = "# Usage: curl -fsSL @SERVER@" + PathClientInstall + " | sh\n" +
-			"#    or: curl -fsSL @SERVER@" + PathClientInstall + " | sh -s -- [token fetch options, such as --idtoken]"
-		p.run = clientRun(`token fetch "$server" "$@"`)
+		p.usage = "# Usage: curl -fsSL @SERVER@" + PathClientInstall + " | sh"
+		// An IDTOKEN wherever this server mints them: it serves the
+		// HTCondor tools as well as the API.
+		fetch := `token fetch "$server"`
+		if h.grantIDTokensAvailable() {
+			fetch += " --idtoken"
+		}
+		p.run = clientRun(fetch)
 	}
 	p.keep = clientKeep(p.run)
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(installScript(p)))
+}
+
+// clientServerURL is the URL the client signs in to: the OAuth2 issuer,
+// as for the site agent. Empty when this server has none a script can
+// carry.
+func (h *Handler) clientServerURL() string {
+	server := h.siteAgentServerURL()
+	if !scriptSafeURL(server) {
+		return ""
+	}
+	return server
+}
+
+// clientInstallURL is the URL of the client's install script, or of the
+// one that also sets up the SSH gateway: empty when this server would
+// refuse to serve it.
+func (h *Handler) clientInstallURL(withSSH bool) string {
+	server := h.clientServerURL()
+	if h.oauth2Provider == nil || server == "" {
+		return ""
+	}
+	if !withSSH {
+		return server + PathClientInstall
+	}
+	if !h.sshToJobEnabled() || h.sshCASigner == nil {
+		return ""
+	}
+	return server + PathClientInstallSSH
 }
 
 // clientKeep keeps an htcondor-api that runs the site agent: it is the

@@ -32,15 +32,19 @@ signs you in, and runs `htcondor-api ssh add`, which:
 - the first time, adds `Include htcondor/*/config` at the top of
   `~/.ssh/config`.
 
+The web UI's **Connectors** page shows this line for your access point.
+
 `<name>` is the first part of the access point's host name, `ap` for
-`ap.example.edu`, unless you give `--name`:
+`ap.example.edu`. A name that is already a host you can reach gets
+`-gw` added, and one your `~/.ssh/config` already uses is refused. To
+choose the name, run `ssh add` yourself once `htcondor-api` is
+installed:
 
 ```bash
-curl -fsSL https://ap.example.edu/install-ssh.sh | sh -s -- --name ap-ssh
+htcondor-api ssh add https://ap.example.edu --name ap-ssh
 ```
 
-A name that is already a host you can reach gets `-gw` added, and one
-your `~/.ssh/config` already uses is refused. Then:
+Then:
 
 ```bash
 ssh ap               # your default session

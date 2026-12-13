@@ -247,6 +247,13 @@ export interface Session {
   // site agents and this session may enroll one. Its origin is the one
   // agents reach the server at, which need not be the browser's.
   site_agent_install_url?: string;
+  // The command-line client's install script, and the one that also sets
+  // up the SSH gateway: each present when this server serves it.
+  client_install_url?: string;
+  client_install_ssh_url?: string;
+  // Signing in with client_install_url yields a token the HTCondor tools
+  // accept.
+  client_idtoken?: boolean;
 }
 
 // The built-in interactive applications, as /auth/me names them.
