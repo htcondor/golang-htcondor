@@ -46,6 +46,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
 	"github.com/htcondor/golang-htcondor/webapi/sharedportrouter"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
+	"github.com/htcondor/golang-htcondor/webapi/usercli"
 )
 
 // defaultDemoCredentialsFile is where -demo writes the passwords it
@@ -112,6 +113,13 @@ func main() {
 		os.Exit(agent.Main(os.Args[1:]))
 	}
 
+	// The commands a person runs on their own machine (token, ssh) need
+	// none of the server's setup. They are dispatched before it, which
+	// also keeps them fast: "ssh refresh" runs on every ssh connection.
+	if len(os.Args) > 1 && usercli.IsCommand(os.Args[1]) {
+		os.Exit(usercli.Run(os.Args[1], os.Args[2:]))
+	}
+
 	// Capture every stdlib log.* line emitted before the structured
 	// logger is built. The buffer tees writes to stderr (preserving
 	// the operator-visible startup trace) and accumulates an in-
@@ -136,17 +144,7 @@ func main() {
 	// Check for subcommands
 	args := flag.Args()
 	if len(args) > 0 {
-		switch args[0] {
-		case "token":
-			if err := runTokenCommand(args[1:]); err != nil {
-				fmt.Fprintf(os.Stderr, "htcondor-api token: %v\n", err)
-				os.Exit(1)
-			}
-			return
-		default:
-			log.Fatalf("Unknown command: %s", args[0])
-		}
-		return
+		log.Fatalf("Unknown command: %s", args[0])
 	}
 
 	// Default behavior: run as server
@@ -1713,6 +1711,18 @@ func siteAgentDir(cfg *config.Config) string {
 	return packagedSiteAgentDir
 }
 
+// loadClientDistConfig reads HTTP_API_CLIENT_DIR, or where this build's
+// package installs the client builds.
+func loadClientDistConfig(cfg *config.Config) httpserver.ClientDistConfig {
+	dir := knobs.ClientDir.Get(cfg)
+	if dir == "" {
+		dir = packagedClientDir
+	}
+	// This binary runs the client's commands (usercli), so it can be
+	// served as the client for its own platform.
+	return httpserver.ClientDistConfig{Dir: dir, SelfBuild: true}
+}
+
 // loadSiteAgentConfig reads HTTP_API_SITE_AGENT*. Like
 // HTTP_API_RESERVATIONS, a value of HTTP_API_SITE_AGENT that is not a
 // boolean is fatal: the two ways to misread it are "offered" and "not
@@ -3104,6 +3114,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
 		SiteAgent:                   loadSiteAgentConfig(cfg),
+		Client:                      loadClientDistConfig(cfg),
 		Annex:                       annexEnabled(cfg),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
@@ -3585,6 +3596,7 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
 		SiteAgent:              loadSiteAgentConfig(cfg),
+		Client:                 loadClientDistConfig(cfg),
 		Annex:                  annexEnabled(cfg),
 		SSHGatewayAddress:      demoGatewayAddr,
 		SSHGatewayPublicHost:   demoGatewayHost,

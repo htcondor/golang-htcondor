@@ -226,6 +226,12 @@ func (h *Handler) setupRoutes() {
 	// The install script, manifest and builds are for a shell on a
 	// login node, and the agent endpoints for the agent; neither is a
 	// browser, so neither gets CORS.
+	// The command-line client (client_dist.go), for a shell on a
+	// person's own machine; no CORS, for the same reason.
+	mux.HandleFunc(PathClientInstall, h.handleClientInstall)
+	mux.HandleFunc(PathClientInstallSSH, h.handleClientInstallSSH)
+	mux.HandleFunc(PathClientManifest, h.handleClientManifest)
+	mux.HandleFunc(PathClientDownload, h.handleClientDownload)
 	mux.HandleFunc(siteagent.PathInstallScript, h.handleSiteAgentInstallScript)
 	mux.HandleFunc(siteagent.PathManifest, h.handleSiteAgentManifest)
 	mux.HandleFunc(siteagent.PathDownload, h.handleSiteAgentDownload)

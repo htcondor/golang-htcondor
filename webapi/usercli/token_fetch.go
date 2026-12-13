@@ -1,5 +1,4 @@
-// Package main provides token management functionality for the htcondor-api client
-package main
+package usercli
 
 import (
 	"bytes"
@@ -375,7 +374,7 @@ func discoverOAuth2Endpoints(issuer string) oauth2Endpoints {
 		deviceAuthorize: base + "/mcp/oauth2/device/authorize",
 		token:           base + "/mcp/oauth2/token",
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/oauth-authorization-server", nil)
 	if err != nil {
@@ -694,12 +693,9 @@ func saveAccessToken(tokenInfo *TokenInfo) error {
 	if err != nil {
 		return err
 	}
-	tokensDir := filepath.Dir(tokenPath)
-	if err := os.MkdirAll(tokensDir, 0700); err != nil {
-		return err
-	}
-
-	return os.WriteFile(tokenPath, []byte(tokenInfo.AccessToken), 0600)
+	// Atomically: "token refresh" rewrites this file while HTCondor tools
+	// may be reading it.
+	return writeFileAtomic(tokenPath, []byte(tokenInfo.AccessToken))
 }
 
 // checkExistingToken checks if there's a valid token in tokens.d for the specific trust domain that won't expire for at least 5 minutes
@@ -919,7 +915,11 @@ func getHTTPClient() *http.Client {
 		TLSClientConfig: tlsConfig,
 	}
 	return &http.Client{
-		Timeout:   30 * time.Second,
+		Timeout:   httpTimeout,
 		Transport: transport,
 	}
 }
+
+// httpTimeout bounds each request. The unattended commands shorten it:
+// "ssh refresh" holds up an ssh connection while it runs.
+var httpTimeout = 30 * time.Second

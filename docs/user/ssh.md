@@ -15,6 +15,56 @@ Your site has to have switched it on — what that involves is
 and writing files, and submitting work, is
 [Files and jobs over SFTP](files.md).
 
+## Setting it up
+
+```bash
+curl -fsSL https://ap.example.edu/install-ssh.sh | sh
+```
+
+installs `htcondor-api` ([Installing htcondor-api](tokens.md#installing-htcondor-api)),
+signs you in, and runs `htcondor-api ssh add`, which:
+
+- makes a key for this gateway alone and gets a week-long certificate
+  for it;
+- writes `~/.ssh/htcondor/<name>/`: the key, the certificate, the
+  gateway's CA in a `known_hosts` of its own, and a `config` with a
+  `Host <name>` block;
+- the first time, adds `Include htcondor/*/config` at the top of
+  `~/.ssh/config`.
+
+`<name>` is the first part of the access point's host name, `ap` for
+`ap.example.edu`, unless you give `--name`:
+
+```bash
+curl -fsSL https://ap.example.edu/install-ssh.sh | sh -s -- --name ap-ssh
+```
+
+A name that is already a host you can reach gets `-gw` added, and one
+your `~/.ssh/config` already uses is refused. Then:
+
+```bash
+ssh ap               # your default session
+ssh +work@ap         # your session called "work"
+ssh 12345.0@ap       # job 12345.0
+```
+
+`ssh` renews the certificate itself: the gateway's `config` runs
+`htcondor-api ssh refresh` before each connection, which renews it in
+the last quarter of its life through your stored refresh token. When it
+cannot, because you have not signed in for longer than the refresh
+token lasts, the gateway asks you to sign in through a browser instead,
+and `htcondor-api ssh add https://ap.example.edu` renews it.
+
+Each access point is set up the same way, under a name of its own:
+
+```bash
+htcondor-api ssh list
+htcondor-api ssh remove ap
+```
+
+`remove` deletes the gateway's directory. Its certificate keeps working
+until it expires unless you revoke it on the **Connectors** page.
+
 ## Before you start
 
 Paste this into a bash or zsh shell. It is the same on every page,
@@ -95,28 +145,57 @@ the device flow at all — and nobody wants a browser prompt per connection
 either. A certificate is obtained once and then works until it expires, or
 until its owner withdraws it.
 
-```bash
-# The CA, so your client trusts the gateway's host key.
-apcurl "$AP/api/v1/ssh/ca" | jq -er '.known_hosts_line // empty' >> ~/.ssh/known_hosts
+[Setting it up](#setting-it-up) does all of this. Without the
+installer, the same files by hand, from the block in
+[Before you start](#before-you-start):
 
-# A certificate for a key you already have. lifetime_seconds is
-# optional, defaults to 12 hours, and is clamped to the 7-day cap
-# rather than refused.
-RESPONSE=$(apcurl -X POST \
-     -d "$(jq -n --arg key "$(cat ~/.ssh/id_ed25519.pub)" \
+```bash
+NAME=ap
+DIR=~/.ssh/htcondor/$NAME
+mkdir -p -m 700 ~/.ssh/htcondor "$DIR"
+ssh-keygen -t ed25519 -N '' -C "htcondor $NAME" -f "$DIR/id_ed25519"
+
+# The gateway's address and CA. The CA goes in a known_hosts of the
+# gateway's own, trusted for the gateway's name alone.
+CA=$(apcurl "$AP/api/v1/ssh/ca")
+GATEWAY=$(jq -er '.gateway_host' <<<"$CA")
+GATEWAY_PORT=$(jq -r '.gateway_port // 22' <<<"$CA")
+printf '@cert-authority %s,[%s]:* %s\n' "$GATEWAY" "$GATEWAY" \
+  "$(jq -r .public_key <<<"$CA")" > "$DIR/known_hosts"
+
+# A certificate. lifetime_seconds is optional, defaults to 12 hours,
+# and is clamped to the 7-day cap rather than refused.
+apcurl -X POST \
+     -d "$(jq -n --arg key "$(cat "$DIR/id_ed25519.pub")" \
             '{public_key: $key, lifetime_seconds: 604800}')" \
-     "$AP/api/v1/ssh/certificate")
-echo "$RESPONSE"
-jq -er '.certificate // empty' <<<"$RESPONSE" > ~/.ssh/id_ed25519-cert.pub.new &&
-  mv ~/.ssh/id_ed25519-cert.pub.new ~/.ssh/id_ed25519-cert.pub
+     "$AP/api/v1/ssh/certificate" |
+  jq -er '.certificate' > "$DIR/id_ed25519-cert.pub.new" &&
+  mv "$DIR/id_ed25519-cert.pub.new" "$DIR/id_ed25519-cert.pub"
+
+cat > "$DIR/config" <<EOF
+Host $NAME
+    HostName $GATEWAY
+    Port $GATEWAY_PORT
+    IdentityFile $DIR/id_ed25519
+    CertificateFile $DIR/id_ed25519-cert.pub
+    IdentitiesOnly yes
+    UserKnownHostsFile $DIR/known_hosts
+EOF
 ```
 
-The certificate goes beside the private key, as `~/.ssh/id_ed25519-cert.pub`;
-`ssh` finds it there on its own. With the `known_hosts_line` in
-`~/.ssh/known_hosts` the gateway's host key verifies without pinning it by
-hand: the gateway presents a host certificate signed by the same CA, so
-trusting the CA is enough.
+and once, at the top of `~/.ssh/config`, before any `Host` or `Match`
+line:
 
+```text
+Include htcondor/*/config
+```
+
+Run the `POST` again to renew the certificate. A later
+`htcondor-api ssh add --name ap` takes these files over, key included,
+and renews from then on.
+
+The gateway presents a host certificate signed by the same CA, so
+trusting the CA verifies it without pinning its host key by hand.
 Certificates last 12 hours by default and never more than 7 days.
 
 **Every issued certificate is now recorded, and its owner can withdraw it.** The
