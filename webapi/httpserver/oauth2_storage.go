@@ -309,6 +309,31 @@ func (s *OAuth2Storage) InvalidateAuthorizeCodeSession(ctx context.Context, sign
 	return deactivateOnce(ctx, s.db, "oauth2_authorization_codes", signature, fosite.ErrInvalidatedAuthorizeCode)
 }
 
+// SetAuthorizeCodeGrantedScopes replaces the granted scopes of an unused
+// authorization code. fosite grants the scopes stored with the code when
+// it mints the code's tokens, so narrowing the exchange's request alone
+// is undone there.
+func (s *OAuth2Storage) SetAuthorizeCodeGrantedScopes(ctx context.Context, signature string, granted []string) error {
+	scopes, err := json.Marshal(granted)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE oauth2_authorization_codes SET granted_scopes = ? WHERE signature = ? AND active = 1`,
+		string(scopes), signature)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fosite.ErrNotFound.WithDebug("no unused authorization code to narrow")
+	}
+	return nil
+}
+
 // CreatePKCERequestSession stores a PKCE request session
 func (s *OAuth2Storage) CreatePKCERequestSession(ctx context.Context, signature string, request fosite.Requester) error {
 	return s.createTokenSession(ctx, "oauth2_pkce_requests", signature, request)

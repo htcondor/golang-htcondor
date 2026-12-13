@@ -1305,25 +1305,27 @@ var OAuth2Requirements = config.DefineString("HTTP_API_OAUTH2_REQUIREMENTS", "",
 
 // OAuth2RevocationOracles is HTTP_API_OAUTH2_REVOCATION_ORACLES.
 //
-// Which oracles are consulted to decide whether a refresh grant is
-// still good, as a comma-separated list. The names this setting
-// accepts are schedd-userrec, which honours condor_qusers -disable by
-// reading the schedd's per-user record; schedd-userrec-strict, which
-// is the same but treats a missing record as a denial rather than as
-// no opinion; and schedd-acl, which probes the schedd's ALLOW_READ and
-// ALLOW_WRITE and strips what they refuse. Only schedd-userrec runs by
-// default: it costs one indexed lookup, it fires only on an explicit
-// administrative decision, and it cannot misfire on a pool that has
-// never used user records. The ACL probe is opt-in because it costs
-// extra round trips per refresh and tells you nothing in a pool whose
-// ACLs are wildcards. The literal "none" disables all of them, and
-// exists because a configuration file cannot otherwise express "empty"
-// as distinct from "unset"; mixing it with a real name honours the
-// real one and logs the contradiction. An unrecognised name is logged
-// and skipped rather than refusing to start, since an oracle is
-// defence in depth and a typo should not stop the server serving.
+// Which oracles are consulted to decide whether a grant is still good,
+// when an authorization code or device code is exchanged for its first
+// tokens and on every refresh, as a comma-separated list. The names
+// this setting accepts are schedd-userrec, which honours condor_qusers
+// -disable by reading the schedd's per-user record;
+// schedd-userrec-strict, which is the same but treats a missing record
+// as a denial rather than as no opinion; and schedd-acl, which probes
+// the schedd's ALLOW_READ and ALLOW_WRITE and strips what they refuse.
+// Only schedd-userrec runs by default: it costs one indexed lookup, it
+// fires only on an explicit administrative decision, and it cannot
+// misfire on a pool that has never used user records. The ACL probe is
+// opt-in because it costs extra round trips per refresh and tells you
+// nothing in a pool whose ACLs are wildcards. The literal "none"
+// disables all of them, and exists because a configuration file cannot
+// otherwise express "empty" as distinct from "unset"; mixing it with a
+// real name honours the real one and logs the contradiction. An
+// unrecognised name is logged and skipped rather than refusing to
+// start, since an oracle is defence in depth and a typo should not
+// stop the server serving.
 var OAuth2RevocationOracles = config.DefineString("HTTP_API_OAUTH2_REVOCATION_ORACLES", "", config.Startup,
-	"Which oracles are consulted to decide whether a refresh grant is still good, as a comma-separated list. The names this setting accepts are schedd-userrec, which honours condor_qusers -disable by reading the schedd's per-user record; schedd-userrec-strict, which is the same but treats a missing record as a denial rather than as no opinion; and schedd-acl, which probes the schedd's ALLOW_READ and ALLOW_WRITE and strips what they refuse. Only schedd-userrec runs by default: it costs one indexed lookup, it fires only on an explicit administrative decision, and it cannot misfire on a pool that has never used user records. The ACL probe is opt-in because it costs extra round trips per refresh and tells you nothing in a pool whose ACLs are wildcards. The literal \"none\" disables all of them, and exists because a configuration file cannot otherwise express \"empty\" as distinct from \"unset\"; mixing it with a real name honours the real one and logs the contradiction. An unrecognised name is logged and skipped rather than refusing to start, since an oracle is defence in depth and a typo should not stop the server serving.")
+	"Which oracles are consulted to decide whether a grant is still good, when an authorization code or device code is exchanged for its first tokens and on every refresh, as a comma-separated list. The names this setting accepts are schedd-userrec, which honours condor_qusers -disable by reading the schedd's per-user record; schedd-userrec-strict, which is the same but treats a missing record as a denial rather than as no opinion; and schedd-acl, which probes the schedd's ALLOW_READ and ALLOW_WRITE and strips what they refuse. Only schedd-userrec runs by default: it costs one indexed lookup, it fires only on an explicit administrative decision, and it cannot misfire on a pool that has never used user records. The ACL probe is opt-in because it costs extra round trips per refresh and tells you nothing in a pool whose ACLs are wildcards. The literal \"none\" disables all of them, and exists because a configuration file cannot otherwise express \"empty\" as distinct from \"unset\"; mixing it with a real name honours the real one and logs the contradiction. An unrecognised name is logged and skipped rather than refusing to start, since an oracle is defence in depth and a typo should not stop the server serving.")
 
 // OAuth2Scopes is HTTP_API_OAUTH2_SCOPES.
 //

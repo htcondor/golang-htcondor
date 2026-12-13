@@ -2491,8 +2491,10 @@ knobs:
     scope: startup
     default_doc: Unset consults schedd-userrec, and nothing else.
     doc: >
-      Which oracles are consulted to decide whether a refresh grant is
-      still good, as a comma-separated list. The names this setting
+      Which oracles are consulted to decide whether a grant is still
+      good, when an authorization code or device code is exchanged for
+      its first tokens and on every refresh, as a comma-separated list.
+      The names this setting
       accepts are schedd-userrec, which honours condor_qusers -disable
       by reading the schedd's per-user record; schedd-userrec-strict,
       which is the same but treats a missing record as a denial rather

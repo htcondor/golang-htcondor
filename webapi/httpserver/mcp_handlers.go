@@ -1272,10 +1272,17 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 	// Re-run the authorization decision before minting anything. fosite's
 	// refresh handler has by now replayed the stored grant verbatim — same
 	// session, same scopes — having checked only that the *client* is still
-	// allowed them. This is the one point where the user is re-examined.
-	if grantType == "refresh_token" {
-		if err := h.reauthorizeRefreshGrant(ctx, accessRequest); err != nil {
-			h.logger.Info(logging.DestinationHTTP, "Refresh grant denied on reauthorization",
+	// allowed them. The code exchange mints a grant's first tokens, so the
+	// user records and the other oracles are consulted there too, rather
+	// than first at the grant's first refresh.
+	if grantType == "refresh_token" || grantType == authorizationCodeGrant {
+		reauthorize := h.reauthorizeRefreshGrant
+		if grantType == authorizationCodeGrant {
+			reauthorize = h.reauthorizeCodeGrant
+		}
+		if err := reauthorize(ctx, accessRequest); err != nil {
+			h.logger.Info(logging.DestinationHTTP, "Grant denied on reauthorization",
+				"grant_type", grantType,
 				"client_id", accessRequest.GetClient().GetID(),
 				"username", accessRequest.GetSession().GetSubject(),
 				"error", err)
@@ -1408,6 +1415,14 @@ func (h *Handler) handleDeviceCodeTokenRequest(w http.ResponseWriter, r *http.Re
 			"issued_to", issuedID, "presented_by", presentedClientID)
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
 			"this device code was not issued to this client")
+		return
+	}
+
+	// The checks the code exchange and every refresh make: the user
+	// records and the other oracles, the group policy and, for a
+	// placement grant, the placementd. Before any token exists, so a
+	// refusal leaves nothing issued.
+	if !h.reauthorizeDeviceGrant(ctx, w, request) {
 		return
 	}
 

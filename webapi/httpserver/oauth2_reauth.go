@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ory/fosite"
@@ -142,6 +144,92 @@ func (h *Handler) reauthorizeRefreshGrant(ctx context.Context, ar fosite.AccessR
 	}
 
 	return nil
+}
+
+// reauthorizeCodeGrant is reauthorizeRefreshGrant for the authorization
+// code exchange.
+//
+// fosite grants the code's scopes only when it mints the tokens, from the
+// copy stored with the code, so they are read from there to be checked,
+// and narrowed scopes are written back to it as well as to the request; a
+// code that cannot be narrowed is refused.
+func (h *Handler) reauthorizeCodeGrant(ctx context.Context, ar fosite.AccessRequester) error {
+	username := ar.GetSession().GetSubject()
+	storage := h.oauth2Provider.GetStorage()
+	signature := h.oauth2Provider.GetStrategy().AuthorizeCodeSignature(ctx, ar.GetRequestForm().Get("code"))
+	stored, err := storage.GetAuthorizeCodeSession(ctx, signature, newEmptySession())
+	if err != nil {
+		// NewAccessRequest has just read the same code.
+		return fosite.ErrInvalidGrant.WithWrap(err).WithDebug(err.Error())
+	}
+	req, ok := ar.(*fosite.AccessRequest)
+	if !ok {
+		h.logger.Error(logging.DestinationHTTP,
+			"Cannot reauthorize the code exchange: unexpected AccessRequester type",
+			"username", username, "request_id", ar.GetID(), "type", fmt.Sprintf("%T", ar))
+		return grantRevokedError("unable to apply current authorization policy to this grant")
+	}
+	req.GrantedScope = slices.Clone(stored.GetGrantedScopes())
+
+	granted, err := h.reauthorizeGrant(ctx, ar)
+	if err != nil {
+		return err
+	}
+	if len(granted) == len(req.GrantedScope) {
+		return nil
+	}
+	req.GrantedScope = fosite.Arguments(granted)
+	if err := storage.SetAuthorizeCodeGrantedScopes(ctx, signature, granted); err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Cannot narrow the authorization code's grant",
+			"username", username, "request_id", ar.GetID(), "error", err)
+		reason := "unable to apply current authorization policy to this grant"
+		h.revokeGrant(ctx, ar.GetID(), username, reason)
+		return grantRevokedError(reason)
+	}
+	return nil
+}
+
+// reauthorizeDeviceGrant is reauthorizeRefreshGrant for the device-code
+// exchange, which mints outside fosite's pipeline. It answers the request
+// itself when the grant may not have its tokens, and reports whether the
+// exchange may go on.
+//
+// Narrowed scopes are applied to the stored request, which is a
+// *fosite.Request; one of any other type cannot be narrowed, and the
+// exchange is refused rather than issued what it held.
+func (h *Handler) reauthorizeDeviceGrant(ctx context.Context, w http.ResponseWriter, request fosite.Requester) bool {
+	clientID := ""
+	if c := request.GetClient(); c != nil {
+		clientID = c.GetID()
+	}
+	refuse := func(err error) bool {
+		description := "The grant is no longer valid; re-authorization is required."
+		var rfc *fosite.RFC6749Error
+		if errors.As(err, &rfc) && rfc.DescriptionField != "" {
+			description = rfc.DescriptionField
+		}
+		h.logger.Info(logging.DestinationHTTP, "Grant denied on reauthorization",
+			"grant_type", deviceCodeGrant, "client_id", clientID, "error", err)
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", description)
+		return false
+	}
+	if request.GetSession() == nil {
+		return refuse(errors.New("the device code carries no session"))
+	}
+	granted, err := h.reauthorizeGrant(ctx, request)
+	if err != nil {
+		return refuse(err)
+	}
+	if len(granted) != len(request.GetGrantedScopes()) {
+		req, ok := request.(*fosite.Request)
+		if !ok {
+			reason := "unable to apply current authorization policy to this grant"
+			h.revokeGrant(ctx, request.GetID(), request.GetSession().GetSubject(), reason)
+			return refuse(fmt.Errorf("%s: unexpected Requester type %T", reason, request))
+		}
+		req.GrantedScope = fosite.Arguments(granted)
+	}
+	return true
 }
 
 // reauthorizeGrant runs the checks reauthorizeRefreshGrant describes against
