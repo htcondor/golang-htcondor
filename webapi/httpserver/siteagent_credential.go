@@ -68,9 +68,11 @@ var siteJobCredentialStates = []string{siteagent.JobSubmitting, siteagent.JobQue
 
 // siteJobGrant is a job's granted credential.
 type siteJobGrant struct {
-	Subject    string
-	Levels     []string
-	GrantedAt  time.Time
+	Subject   string
+	Levels    []string
+	GrantedAt time.Time
+	// GAHPSeenAt is when the access point last asked after the job
+	// (site_jobs.gahp_seen_at, or the job's creation).
 	GAHPSeenAt time.Time
 }
 
@@ -117,11 +119,15 @@ func (h *Handler) siteJobCredentialLifetime() time.Duration {
 	return min(siteJobCredentialLifetime, h.jobIDTokenMaxLifetimeOrDefault())
 }
 
-// insertJobGrantTx records job id's grant.
+// insertJobGrantTx records job id's grant. The GAHP asking for it is
+// the GAHP asking after the job.
 func insertJobGrantTx(ctx context.Context, tx *sql.Tx, id int64, g *siteJobGrant, now time.Time) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO site_job_credentials (site_job_id, subject, levels, granted_at, gahp_seen_at) VALUES (?, ?, ?, ?, ?)`,
-		id, g.Subject, strings.Join(g.Levels, " "), dbTime(now), dbTime(now))
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO site_job_credentials (site_job_id, subject, levels, granted_at) VALUES (?, ?, ?, ?)`,
+		id, g.Subject, strings.Join(g.Levels, " "), dbTime(now)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ? WHERE id = ?`, dbTime(now), id)
 	return err
 }
 
@@ -135,12 +141,15 @@ func (s *siteAgentStore) jobGrant(ctx context.Context, id int64) (*siteJobGrant,
 		levels string
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, levels, granted_at, gahp_seen_at FROM site_job_credentials WHERE site_job_id = ?`, id).
-		Scan(&g.Subject, &levels, &g.GrantedAt, &g.GAHPSeenAt)
+		`SELECT subject, levels, granted_at FROM site_job_credentials WHERE site_job_id = ?`, id).
+		Scan(&g.Subject, &levels, &g.GrantedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if g.GAHPSeenAt, err = s.gahpSeen(ctx, id); err != nil {
 		return nil, err
 	}
 	g.Levels = strings.Fields(levels)
@@ -159,11 +168,6 @@ func (s *siteAgentStore) gahpSaw(ctx context.Context, ids []int64, now time.Time
 		for i, id := range chunk {
 			marks[i] = "?"
 			args = append(args, id)
-		}
-		//nolint:gosec // G202: the concatenated text is "?" placeholders, one per id
-		if _, err := s.db.ExecContext(ctx, `UPDATE site_job_credentials SET gahp_seen_at = ?
-			WHERE gahp_seen_at < ? AND site_job_id IN (`+strings.Join(marks, ",")+`)`, args...); err != nil {
-			return err
 		}
 		//nolint:gosec // G202: the concatenated text is "?" placeholders, one per id
 		if _, err := s.db.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ?

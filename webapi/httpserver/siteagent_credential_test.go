@@ -193,8 +193,8 @@ func TestSiteJobCredentialRefusals(t *testing.T) {
 func TestSiteJobCredentialFollowsTheGAHP(t *testing.T) {
 	f := credentialFixture(t, "*", "READ", "ADVERTISE_STARTD")
 	a := queuedCredentialJob(t, f, "READ", "ADVERTISE_STARTD")
-	if _, err := f.server.db.ExecContext(t.Context(), `UPDATE site_job_credentials SET gahp_seen_at = ?`,
-		dbTime(time.Now().Add(-siteJobGAHPLease-time.Minute))); err != nil {
+	old := dbTime(time.Now().Add(-siteJobGAHPLease - time.Minute))
+	if _, err := f.server.db.ExecContext(t.Context(), `UPDATE site_jobs SET gahp_seen_at = ?, created_at = ?`, old, old); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest ||
