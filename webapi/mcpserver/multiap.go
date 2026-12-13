@@ -33,11 +33,13 @@ var multiAPReadTools = map[string]bool{
 // multiAPPassthroughTools need no schedd and are served as in single-AP
 // mode.
 var multiAPPassthroughTools = map[string]bool{
-	"whoami":      true,
-	"get_version": true,
-	"doc_guide":   true,
-	"skills_list": true,
-	"skills_get":  true,
+	"whoami":                true,
+	"get_version":           true,
+	"doc_guide":             true,
+	"doc_page":              true,
+	"get_access_point_info": true,
+	"skills_list":           true,
+	"skills_get":            true,
 }
 
 // multiAPToolAllowed reports whether multi-AP mode serves a tool.

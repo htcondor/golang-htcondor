@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -19,15 +20,23 @@ const instructionsBudget = 2000
 // always included, regardless of per-deployment configuration. The
 // scheddName (access point hostname) is inserted when available.
 func defaultInstructions(scheddName string) string {
-	return identityInstructions(scheddName) + genericInstructions(condordocs.IsEmbedded())
+	return identityInstructions(scheddName, "") + genericInstructions(condordocs.IsEmbedded())
 }
 
-// identityInstructions names the access point.
-func identityInstructions(scheddName string) string {
+// identityInstructions names the access point and, when known, the URL
+// its web console and REST API are served at.
+func identityInstructions(scheddName, url string) string {
+	var b strings.Builder
 	if scheddName != "" {
-		return fmt.Sprintf("This is the HTCondor access point %q. Jobs submitted here run on remote machines.\n\n", scheddName)
+		fmt.Fprintf(&b, "This is the HTCondor access point %q. Jobs submitted here run on remote machines.", scheddName)
+	} else {
+		b.WriteString("This is an HTCondor access point. Jobs submitted here run on remote machines.")
 	}
-	return "This is an HTCondor access point. Jobs submitted here run on remote machines.\n\n"
+	if url != "" {
+		fmt.Fprintf(&b, " Its web console and REST API are at %s.", url)
+	}
+	b.WriteString("\n\n")
+	return b.String()
 }
 
 // genericInstructions is the guidance every deployment serves: the
@@ -72,8 +81,8 @@ func genericInstructions(docsEmbedded bool) string {
 // API. Nothing else in the instructions or the tool list says the API
 // exists, and an agent asked to write a web portal has no reason to call
 // doc_guide on a hunch.
-const restAPIInstruction = "Writing your own client, script or web portal? This host also serves a REST API " +
-	"(OpenAPI at /openapi.json): doc_guide(\"rest_api\").\n"
+const restAPIInstruction = "Writing a client, script, CI job or web portal, or setting up SSH or a token? " +
+	"doc_guide(\"access\") and doc_guide(\"rest_api\"); doc_page reads this access point's user guide.\n"
 
 // buildInstructions assembles the initialize text: which access point this
 // is, then what is specific to this site (the operator's MCP_INSTRUCTIONS and
@@ -85,9 +94,9 @@ const restAPIInstruction = "Writing your own client, script or web portal? This 
 // credential never saw the note telling it to store one. Of the three, the
 // generic guidance is the part an agent can best do without: doc_guide and
 // the tool descriptions carry it too.
-func buildInstructions(scheddName, customInstructions, skillsSection string) string {
+func buildInstructions(scheddName, url, customInstructions, skillsSection string) string {
 	var b strings.Builder
-	b.WriteString(identityInstructions(scheddName))
+	b.WriteString(identityInstructions(scheddName, url))
 	if custom := strings.TrimSpace(customInstructions); custom != "" {
 		b.WriteString("## Deployment-specific notes\n\n")
 		b.WriteString(custom)
@@ -154,7 +163,7 @@ func (s *Server) rebuildInstructions() {
 		if sc := s.getSchedd(); sc != nil {
 			name = sc.Name()
 		}
-		built = buildInstructions(name, custom, skillsInstructions(s.skillsLibrary()))
+		built = buildInstructions(name, s.publicURL(), custom, skillsInstructions(s.skillsLibrary()))
 	}
 	s.instructions.Store(&built)
 	// The SDK transport bakes this text, and the catalogue it is built
@@ -162,6 +171,15 @@ func (s *Server) rebuildInstructions() {
 	// is what makes those caches notice; without it a reconfigure would
 	// change the text every other surface serves and not this one.
 	s.catalogGen.Add(1)
+}
+
+// publicURL is where this access point's web console and REST API are,
+// or empty when this server does not know.
+func (s *Server) publicURL() string {
+	if u := s.accessPointInfo(context.Background()).URL; u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return strings.TrimRight(strings.TrimSpace(s.httpBaseURL), "/")
 }
 
 // InvalidateCatalog tells the cached per-scope SDK servers that what a

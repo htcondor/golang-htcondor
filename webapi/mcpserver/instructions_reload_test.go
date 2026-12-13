@@ -83,7 +83,7 @@ func TestSetInstructionsChangesInitializeResponse(t *testing.T) {
 // the generic guidance, which follows them.
 func TestSiteInstructionsPrecedeGenericGuidance(t *testing.T) {
 	const note = "Store a scitokens credential before submitting."
-	text := buildInstructions("ap.example.org", note, "## Site skills\n\n- `gpus` -- GPUs\n")
+	text := buildInstructions("ap.example.org", "", note, "## Site skills\n\n- `gpus` -- GPUs\n")
 
 	generic := strings.Index(text, "## Submitting")
 	if generic < 0 {

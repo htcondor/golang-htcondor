@@ -542,6 +542,8 @@ func emptyCases(t *testing.T) []emptyCase {
 		{"doc_config_variables", docEmpty()},
 		{"doc_guide", map[string]interface{}{"topic": "", "content": "", "topics": []interface{}(nil)}},
 		{"skills_list", map[string]interface{}{"skills": []interface{}(nil), "count": 0}},
+		{"doc_page", map[string]interface{}{"query": "q", "total": 0, "matches": []map[string]interface{}(nil)}},
+		{"get_access_point_info", AccessPointInfo{}},
 		{"skills_get", map[string]interface{}{"name": "n", "description": "", "content": ""}},
 
 		{"watch_jobs", map[string]interface{}{

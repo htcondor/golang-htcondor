@@ -1909,7 +1909,18 @@ func (h *Handler) handleOAuth2Metadata(w http.ResponseWriter, _ *http.Request) {
 		h.writeError(w, http.StatusNotFound, "OAuth2 not configured")
 		return
 	}
+	metadata := h.oauth2Metadata()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(metadata); err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Failed to encode metadata", "error", err)
+	}
+}
 
+// oauth2Metadata is the RFC 8414 discovery document. The MCP
+// get_access_point_info tool reports from it too, so the two cannot
+// disagree. Only called with an OAuth2 provider.
+func (h *Handler) oauth2Metadata() map[string]interface{} {
 	// Get the issuer URL from the OAuth2 provider config
 	issuer := h.oauth2Provider.config.AccessTokenIssuer
 
@@ -1985,12 +1996,7 @@ func (h *Handler) handleOAuth2Metadata(w http.ResponseWriter, _ *http.Request) {
 	if h.mcpCIMDEnabled {
 		metadata["client_id_metadata_document_supported"] = true
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(metadata); err != nil {
-		h.logger.Error(logging.DestinationHTTP, "Failed to encode metadata", "error", err)
-	}
+	return metadata
 }
 
 // protectedResourceIdentifier turns the path of an RFC 9728 metadata

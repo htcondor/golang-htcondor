@@ -84,7 +84,7 @@ func TestRESTAPITopicCarriesTheSharedGuide(t *testing.T) {
 // exists.
 func TestInstructionsPointAtTheRESTAPI(t *testing.T) {
 	for name, text := range map[string]string{
-		"single-AP": buildInstructions("ap.example", "", ""),
+		"single-AP": buildInstructions("ap.example", "", "", ""),
 		"multi-AP":  buildMultiAPInstructions("true", "", ""),
 	} {
 		if !strings.Contains(text, `doc_guide("rest_api")`) {

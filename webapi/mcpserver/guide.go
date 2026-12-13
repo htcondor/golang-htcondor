@@ -55,6 +55,7 @@ var guideTopics = []guideTopic{
 	{"interactive", "interactive sessions, and one command in a running job", []string{"interactive_session_start", "exec_in_job"}},
 	{"containers", "building Apptainer images with build_container", []string{"build_container"}},
 	{"rest_api", "the REST API: writing your own client, script or web portal for this access point", nil},
+	{"access", "signing in from outside: the command-line client, SSH, CI jobs, web apps, site agents, annexes, connected accounts", []string{"get_access_point_info", "doc_page"}},
 	{"tools", "every tool, grouped by task", nil},
 }
 
@@ -79,6 +80,9 @@ var guideAppendix = map[string]func() string{
 	"submit_files": agentguide.SubmitOutput,
 	"rest_api":     agentguide.RESTAPI,
 }
+
+// guideHostPlaceholder is how the guide names this access point's URL.
+const guideHostPlaceholder = "https://<host>"
 
 func guideText(topic string) (string, bool) {
 	for _, t := range guideTopics {
@@ -162,6 +166,10 @@ func (s *Server) toolDocGuide(ctx context.Context, args map[string]interface{}) 
 	text, ok := guideTextFor(topic, offered)
 	if !ok {
 		return nil, fmt.Errorf("no guide topic %q; topics are: %s", topic, strings.Join(topicNames(shown), ", "))
+	}
+	// The guide names this access point as https://<host>; say which.
+	if base := s.publicURL(); base != "" {
+		text = strings.ReplaceAll(text, guideHostPlaceholder, base)
 	}
 	return structuredTextResult(text, map[string]interface{}{"topic": topic, "content": text}), nil
 }

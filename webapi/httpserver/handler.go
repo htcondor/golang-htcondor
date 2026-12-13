@@ -3108,7 +3108,10 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		SpoolMaxUploadBytes: h.spoolMaxUploadBytes,
 		UIDDomain:           h.uidDomain,
 		HTTPBaseURL:         h.httpBaseURL,
-		Logger:              h.logger,
+		// get_access_point_info and doc_page: this server's addresses
+		// and what it offers, read per call so a reconfigure shows.
+		AccessPointInfo: h.mcpAccessPointInfo,
+		Logger:          h.logger,
 		// Behind HTTP every call is on behalf of somebody else, so an
 		// owner-scoped tool that cannot identify its caller must refuse
 		// rather than fall back to whoever this daemon authenticates as.

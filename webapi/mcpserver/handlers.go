@@ -202,6 +202,9 @@ var readOnlyMCPTools = map[string]bool{
 	// get_version reports only this binary's build identity.
 	"get_version": true,
 	"whoami":      true,
+	// Reference reads: this server's addresses and its guides.
+	"get_access_point_info": true,
+	"doc_page":              true,
 	// list_data lists public collections in a federation.
 	"list_data": true,
 	// Retrieving a finished job's output reads its sandbox and changes
@@ -772,6 +775,15 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 	// filtered against exists.
 	tools = append(tools, docGuideTool(guideTopics))
 
+	// The user, operator and developer guides are compiled in too.
+	tools = append(tools, docPageTool())
+
+	// Where this access point is and how to reach it, which only the
+	// HTTP side knows.
+	if s.accessPointInfoFn != nil {
+		tools = append(tools, accessPointInfoTool())
+	}
+
 	// Add HTCondor documentation tools if the docs are embedded.
 	// These are read-only, side-effect-free reference lookups; we
 	// register them under the read-only OAuth2 allowlist.
@@ -1221,6 +1233,10 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (interfac
 		result, err = s.toolGetVersion(ctx, request.Arguments)
 	case "whoami":
 		result, err = s.toolWhoami(ctx, request.Arguments)
+	case "get_access_point_info":
+		result, err = s.toolGetAccessPointInfo(ctx, request.Arguments)
+	case "doc_page":
+		result, err = s.toolDocPage(ctx, request.Arguments)
 	case "list_data":
 		result, err = s.toolListData(ctx, request.Arguments)
 	case "tail_job_output":

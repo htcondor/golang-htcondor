@@ -141,10 +141,12 @@ type Server struct {
 	// in the REST daemon that will redeem it -- which is the whole point
 	// when this server is the standalone stdio one with no listener.
 	// nil when no signing key is configured.
-	shareSigner        *shareurl.Signer
-	trustDomain        string
-	uidDomain          string
-	httpBaseURL        string // Base URL for HTTP API (e.g., "http://localhost:8080") for file download links
+	shareSigner *shareurl.Signer
+	trustDomain string
+	uidDomain   string
+	httpBaseURL string // Base URL for HTTP API (e.g., "http://localhost:8080") for file download links
+	// accessPointInfoFn answers get_access_point_info; nil withholds it.
+	accessPointInfoFn  func(ctx context.Context) AccessPointInfo
 	logger             *logging.Logger
 	metricsRegistry    *metricsd.Registry
 	prometheusExporter *metricsd.PrometheusExporter
@@ -360,12 +362,18 @@ type Config struct {
 	// restarts comes back on a different shared-port socket, and a
 	// handle captured once then points at nothing.
 	ScheddProvider func() *htcondor.Schedd
-	SigningKeyPath string               // Path to token signing key (optional, for token generation)
-	TrustDomain    string               // Trust domain for token issuer (optional)
-	UIDDomain      string               // UID domain for generated token username (optional)
-	HTTPBaseURL    string               // Base URL for HTTP API (e.g., "http://localhost:8080") for file download links
-	Collector      *htcondor.Collector  // Collector for metrics and discovery (optional)
-	Credd          htcondor.CreddClient // Optional credd client for credential management
+	SigningKeyPath string // Path to token signing key (optional, for token generation)
+	TrustDomain    string // Trust domain for token issuer (optional)
+	UIDDomain      string // UID domain for generated token username (optional)
+	HTTPBaseURL    string // Base URL for HTTP API (e.g., "http://localhost:8080") for file download links
+	// AccessPointInfo reports this access point's public URLs, sign-in
+	// options, SSH gateway, installers and the caller's connectors, for
+	// get_access_point_info and doc_page. Called per request with the
+	// caller's context. Nil withholds get_access_point_info: the stdio
+	// server has no HTTP side to describe.
+	AccessPointInfo func(ctx context.Context) AccessPointInfo
+	Collector       *htcondor.Collector  // Collector for metrics and discovery (optional)
+	Credd           htcondor.CreddClient // Optional credd client for credential management
 	// CreddProvider returns the credd to use for each call. Prefer it
 	// over Credd whenever the credd can appear or move after this server
 	// is built: an access point often discovers its credd after startup,
@@ -697,6 +705,7 @@ func NewServer(cfg Config) (*Server, error) {
 		uidDomain:           cfg.UIDDomain,
 		signingKeyPath:      cfg.SigningKeyPath,
 		httpBaseURL:         cfg.HTTPBaseURL,
+		accessPointInfoFn:   cfg.AccessPointInfo,
 		logger:              logger,
 		stdin:               stdin,
 		stdout:              stdout,

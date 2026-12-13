@@ -70,6 +70,9 @@ manager, a job history database, site skills, embedded documentation).
 
 ## Reference
 - doc_guide -- these topics.
+- doc_page -- this access point's user, operator and developer guides: how
+  to get a token, SSH, site agents, annexes, connected accounts, the REST
+  API. Lists the pages, reads one or one section, or searches them.
 - doc_search -- full-text search over the HTCondor reference pages.
 - doc_job_attributes / doc_machine_attributes / doc_submit_syntax /
   doc_config_variables -- one reference page each.
@@ -77,6 +80,9 @@ manager, a job history database, site skills, embedded documentation).
 
 ## Server
 - get_version -- this server's build.
+- get_access_point_info -- this access point's URLs (web console, REST API,
+  OAuth2 issuer), how to sign in from outside, the SSH gateway's address,
+  install scripts, IDTOKENs, site agents, annexes and connectable accounts.
 - list_access_points -- where one server fronts several access points: each
   one, and how fresh its data is.
 - whoami -- who you are authenticated as and what you can see; where one

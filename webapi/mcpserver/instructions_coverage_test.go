@@ -54,7 +54,8 @@ func TestInstructionsNameEveryGuideTopic(t *testing.T) {
 // instructionsBudget, measured with the manual lookups offered (the longer
 // variant) and a long access point name.
 func TestInstructionsFitTheBudget(t *testing.T) {
-	text := identityInstructions("login-node-04.cluster.example-university.edu") + genericInstructions(true)
+	text := identityInstructions("login-node-04.cluster.example-university.edu",
+		"https://login-node-04.cluster.example-university.edu:8443") + genericInstructions(true)
 	if len(text) > instructionsBudget {
 		t.Errorf("built-in instructions are %d bytes, over the %d-byte budget; move detail into a guide topic",
 			len(text), instructionsBudget)
