@@ -44,6 +44,10 @@ interface SidebarProps {
   // This server offers the Annexes page to this session: it launches
   // annexes, or it offers site agents, whose codes are approved there.
   annexes?: boolean;
+  // Accounts and projects live on the schedd's records
+  // (HTTP_API_ACCOUNT_DIRECTORY = records), so the Projects page is
+  // offered.
+  recordsDirectory?: boolean;
   // This session can request a placement token.
   placement?: boolean;
   // A placement-assigned account's projects and the selected one.
@@ -103,6 +107,9 @@ function navActive(pathname: string, href: string): boolean {
 // placement identity.
 const PLACEMENT_NAV = [{ href: '/placement', label: 'Placement token' }];
 
+// Offered when projects live on the records.
+const PROJECTS_NAV = [{ href: '/projects', label: 'Projects' }];
+
 const ADMIN_NAV = [
   { href: '/admin/placement', label: 'Placement' },
   { href: '/admin/reservations', label: 'Reservations' },
@@ -133,6 +140,7 @@ export function Sidebar({
   expertActive,
   annexes,
   placement,
+  recordsDirectory,
   placementProjects,
   placementProject,
   open,
@@ -202,7 +210,11 @@ export function Sidebar({
               console in its navigation unless it asked for it. The
               pages still exist and still work if typed. */}
           {(!appOnly || expertActive) &&
-            [...(multiAP ? MULTI_AP_NAV : NAV), ...(placement ? PLACEMENT_NAV : [])]
+            [
+              ...(multiAP ? MULTI_AP_NAV : NAV),
+              ...(recordsDirectory && !multiAP ? PROJECTS_NAV : []),
+              ...(placement ? PLACEMENT_NAV : []),
+            ]
               // Undefined is a session answered by a server too old to
               // say so, or one still loading: offer the item, which is
               // what happened before this was published.

@@ -1,0 +1,99 @@
+// The projects API (/api/v1/projects): projects on the schedd's project
+// records, with members, leads and the access requests naming them.
+
+import { ApiError } from "./api";
+
+export interface ProjectMember {
+  account: string;
+  role: "member" | "lead";
+  expires_at?: string;
+  added_by?: string;
+  added_at?: string;
+  account_state?: "enabled" | "disabled" | "missing" | "";
+  provisional_expires?: string;
+  // Whether the record's _htc_Members lists the account.
+  listed: boolean;
+}
+
+export interface Project {
+  name: string;
+  description?: string;
+  enabled: boolean;
+  disable_reason?: string;
+  members: number;
+  leads: string[];
+  running: number;
+  idle: number;
+  expiring: number;
+  member_list?: ProjectMember[];
+  invalid_name?: boolean;
+  role: "admin" | "lead" | "member";
+}
+
+export interface ProjectRequest {
+  id: number;
+  identity: string;
+  display_name?: string;
+  email?: string;
+  projects: string[];
+  note?: string;
+  created_at: string;
+  suggested_account?: string;
+}
+
+const BASE = "/api/v1/projects";
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", ...init?.headers },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.message || body.error || res.statusText);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json();
+}
+
+const p = (name: string) => `${BASE}/${encodeURIComponent(name)}`;
+
+export const projectsApi = {
+  list: (): Promise<{ projects: Project[]; admin: boolean }> => request(BASE),
+  get: (name: string): Promise<Project> => request(p(name)),
+  create: (name: string, description: string): Promise<Project> =>
+    request(BASE, { method: "POST", body: JSON.stringify({ name, description }) }),
+  update: (name: string, change: { description?: string; enabled?: boolean; disable_reason?: string }): Promise<Project> =>
+    request(p(name), { method: "PATCH", body: JSON.stringify(change) }),
+  remove: (name: string): Promise<void> => request(p(name), { method: "DELETE" }),
+  addMember: (name: string, account: string, expiresAt?: string): Promise<void> =>
+    request(`${p(name)}/members`, {
+      method: "POST",
+      body: JSON.stringify(expiresAt ? { account, expires_at: expiresAt } : { account }),
+    }),
+  setMemberExpiry: (name: string, account: string, expiresAt?: string): Promise<void> =>
+    request(`${p(name)}/members/${encodeURIComponent(account)}`, {
+      method: "PUT",
+      body: JSON.stringify(expiresAt ? { expires_at: expiresAt } : {}),
+    }),
+  removeMember: (name: string, account: string): Promise<void> =>
+    request(`${p(name)}/members/${encodeURIComponent(account)}`, { method: "DELETE" }),
+  extendAccess: (name: string, account: string, days: number): Promise<void> =>
+    request(`${p(name)}/members/${encodeURIComponent(account)}/access`, { method: "POST", body: JSON.stringify({ days }) }),
+  appointLead: (name: string, account: string): Promise<void> =>
+    request(`${p(name)}/leads`, { method: "POST", body: JSON.stringify({ account }) }),
+  removeLead: (name: string, account: string): Promise<void> =>
+    request(`${p(name)}/leads/${encodeURIComponent(account)}`, { method: "DELETE" }),
+  requests: async (name: string): Promise<ProjectRequest[]> =>
+    (await request<{ requests: ProjectRequest[] }>(`${p(name)}/requests`)).requests,
+  approve: (name: string, id: number): Promise<void> =>
+    request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
+};
+
+// soon reports whether iso is within days from now.
+export function within(iso: string | undefined, days: number, now = Date.now()): boolean {
+  if (!iso) return false;
+  const t = Date.parse(iso);
+  return t > now && t - now <= days * 24 * 60 * 60 * 1000;
+}

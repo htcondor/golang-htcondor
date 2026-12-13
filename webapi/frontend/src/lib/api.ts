@@ -223,6 +223,8 @@ export interface Session {
   // HTTP_API_PLACEMENT_DISABLE is true: the admin Placement page is not
   // offered. Advisory: the endpoints refuse regardless.
   placement_disabled?: boolean;
+  // HTTP_API_ACCOUNT_DIRECTORY: "placementd" or "records".
+  account_directory?: "placementd" | "records";
   // The built-in interactive applications this access point offers, in
   // the order the Interactive page shows them. An EMPTY list means none,
   // and the Interactive item leaves the navigation with them; ABSENT
