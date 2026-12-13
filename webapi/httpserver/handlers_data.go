@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
@@ -13,9 +17,9 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/pelican"
 )
 
-// The data API over HTTP: GET /api/v1/data and
-// GET /api/v1/data/{source}/list. The listing itself is dataapi's, which
-// the list_data MCP tool answers from too.
+// The data API over HTTP: GET /api/v1/data, and for one source
+// GET /api/v1/data/{source}/list, .../object and .../archive. What they
+// answer is dataapi's, which the list_data MCP tool answers from too.
 
 // newDataService is the data API for this server's configuration.
 func (s *Handler) newDataService() *dataapi.Service {
@@ -56,6 +60,8 @@ func dataStatus(err error) int {
 		return http.StatusServiceUnavailable
 	case errors.Is(err, dataapi.ErrBadPath):
 		return http.StatusBadRequest
+	case errors.Is(err, dataapi.ErrTooLarge):
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusBadGateway
 	}
@@ -80,12 +86,13 @@ func (s *Handler) handleDataSources(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// handleDataItem answers GET /api/v1/data/{source}/list?path=..., one
-// collection's contents.
+// handleDataItem answers GET /api/v1/data/{source}/{verb}?path=...:
+// list for one collection's contents, object for one object's content,
+// archive for every object under a collection, as a zip.
 func (s *Handler) handleDataItem(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/data/")
 	name, verb, _ := strings.Cut(rest, "/")
-	if verb != "list" || name == "" {
+	if name == "" || (verb != "list" && verb != "object" && verb != "archive") {
 		http.NotFound(w, r)
 		return
 	}
@@ -97,22 +104,120 @@ func (s *Handler) handleDataItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := s.data.List(ctx, name, r.URL.Query().Get("path"))
-	if err != nil {
-		status := dataStatus(err)
-		if status == http.StatusBadGateway {
-			s.logger.Info(logging.DestinationHTTP, "a data source could not list a collection",
-				"source", name, "path", r.URL.Query().Get("path"), "error", err)
-		}
-		if errors.Is(err, dataapi.ErrReconnect) {
-			s.writeReconnect(w, status, name, err)
+	objectPath := r.URL.Query().Get("path")
+	switch verb {
+	case "object":
+		s.serveDataObject(ctx, w, name, objectPath)
+	case "archive":
+		s.serveDataArchive(ctx, w, name, objectPath)
+	default:
+		out, err := s.data.List(ctx, name, objectPath)
+		if err != nil {
+			s.writeDataError(w, name, objectPath, "list a collection", err)
 			return
 		}
-		s.writeError(w, status, err.Error())
+		w.Header().Set("Cache-Control", "no-store")
+		s.writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// writeDataError answers a data API request the source refused, or
+// failed to do.
+func (s *Handler) writeDataError(w http.ResponseWriter, name, objectPath, doing string, err error) {
+	status := dataStatus(err)
+	if status == http.StatusBadGateway {
+		s.logger.Info(logging.DestinationHTTP, "a data source could not "+doing,
+			"source", name, "path", objectPath, "error", err)
+	}
+	if errors.Is(err, dataapi.ErrReconnect) {
+		s.writeReconnect(w, status, name, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	s.writeJSON(w, http.StatusOK, out)
+	s.writeError(w, status, err.Error())
+}
+
+// setDownloadHeaders makes a response a download of filename that a
+// browser saves and never renders: an object's content is the user's,
+// and rendered here it would run with this server's origin.
+func setDownloadHeaders(w http.ResponseWriter, contentType, filename string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	h.Set("Content-Disposition", disposition)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "no-store")
+}
+
+// downloadStall is how long a download may go without writing before
+// the connection is dropped.
+const downloadStall = 2 * time.Minute
+
+// progressWriter moves the response's write deadline on with every
+// write, so a download outlasts the server's write timeout for as long
+// as it is making progress and no longer.
+type progressWriter struct {
+	w  http.ResponseWriter
+	rc *http.ResponseController
+}
+
+func newProgressWriter(w http.ResponseWriter) *progressWriter {
+	p := &progressWriter{w: w, rc: http.NewResponseController(w)}
+	p.extend()
+	return p
+}
+
+func (p *progressWriter) extend() { _ = p.rc.SetWriteDeadline(time.Now().Add(downloadStall)) }
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	p.extend()
+	return p.w.Write(b)
+}
+
+// serveDataObject answers GET /api/v1/data/{source}/object?path=...
+func (s *Handler) serveDataObject(ctx context.Context, w http.ResponseWriter, name, objectPath string) {
+	obj, err := s.data.Open(ctx, name, objectPath)
+	if err != nil {
+		s.writeDataError(w, name, objectPath, "read an object", err)
+		return
+	}
+	defer func() { _ = obj.Body.Close() }()
+	setDownloadHeaders(w, "application/octet-stream", obj.Name)
+	if obj.Size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
+	}
+	if !obj.Modified.IsZero() {
+		w.Header().Set("Last-Modified", obj.Modified.UTC().Format(http.TimeFormat))
+	}
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(newProgressWriter(w), obj.Body); err != nil {
+		s.logger.Info(logging.DestinationHTTP, "a data object download ended early",
+			"source", name, "path", obj.Path, "error", err)
+		// The status is sent; ending the connection is how the browser
+		// learns the download is not whole.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// serveDataArchive answers GET /api/v1/data/{source}/archive?path=...
+func (s *Handler) serveDataArchive(ctx context.Context, w http.ResponseWriter, name, objectPath string) {
+	// Moves the deadline on while the collection is walked, too.
+	pw := newProgressWriter(w)
+	ar, err := s.data.Archive(ctx, name, objectPath)
+	if err != nil {
+		s.writeDataError(w, name, objectPath, "list a collection to archive", err)
+		return
+	}
+	setDownloadHeaders(w, "application/zip", ar.Name+".zip")
+	w.WriteHeader(http.StatusOK)
+	if err := ar.WriteZip(ctx, pw); err != nil {
+		s.logger.Info(logging.DestinationHTTP, "a data archive download ended early",
+			"source", name, "path", ar.Path, "error", err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // dataReconnect is a listing refused because the caller's grant has to

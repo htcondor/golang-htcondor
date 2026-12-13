@@ -40,6 +40,7 @@ import { DagGraphPanel } from '@/components/DagGraphPanel';
 import { statusPillCls } from '@/lib/statusPill';
 import { useNowTick } from '@/lib/useNowTick';
 import { AttributesTable } from '@/components/AttributesTable';
+import { PelicanOutputPanel } from '@/components/PelicanOutputPanel';
 
 // xterm.js touches `window` at import time; load it client-only so the static
 // export doesn't try to render a terminal during build.
@@ -659,6 +660,9 @@ function JobDetail({
       <ResourceUsagePanel jobID={jobID} status={status} job={job} multiAP={multiAP} />
 
       <OutputFilesPanel jobID={jobID} status={status} job={job} />
+
+      {/* Data sources are not served in multi-AP mode. */}
+      {!multiAP && <PelicanOutputPanel job={job} status={status} />}
 
       <WorkflowLogPanel jobID={jobID} job={job} />
 

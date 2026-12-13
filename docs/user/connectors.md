@@ -173,6 +173,12 @@ A batch can write its output files under a prefix or send its results
 to a spreadsheet, not both: with a prefix, the results file is written
 there.
 
+Each job's page lists what it wrote under its prefix, under **Output
+files in Pelican**, with a download for each file and **Download all as
+zip** for the whole prefix. The listing and the downloads use your
+connected account, so connect it if the page asks. The page shows this
+after the job has left the queue too, since the files stay in Pelican.
+
 ## When a connector is not offered to you
 
 Each account a site offers can be restricted to particular groups. If
