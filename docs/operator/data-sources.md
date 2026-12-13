@@ -9,7 +9,8 @@ order: 79
 A **data source** is a collection in a Pelican federation, such as the
 OSDF, that this server lists for its users. A user or an agent can see
 what is there and get each object's `pelican://` URL for a submit file,
-without submitting a job to run `ls`.
+without submitting a job to run `ls`, and a user can download objects
+from it.
 
 ## Configuring one
 
@@ -78,19 +79,23 @@ turned off or is not `oauth2` makes the source answer 503.
 |---------|--------|
 | `GET /api/v1/data` | The sources the caller can list, each with the caller's root |
 | `GET /api/v1/data/<name>/list?path=...` | One collection's entries, each with its `pelican://` URL; `path` defaults to the root |
+| `GET /api/v1/data/<name>/object?path=...` | One object's content, as an attachment |
+| `GET /api/v1/data/<name>/archive?path=...` | Every object under a collection, as a zip of at most 5000; with `format=tar.gz`, as a tar.gz of any number |
 
 `path` may be a path in the federation, a path relative to the root, or
 a `pelican://` URL in the source's federation, such as an entry's `url`;
 for the OSDF, `osdf:///` and `stash:///` URLs too. It must stay under
-the root.
+the root. A download is read with the same token a listing would be, so
+a connector's scopes need `storage.read` for it. A job page uses these
+to list and download what the job wrote under its `output_destination`.
 
-Both take a bearer token or API key as well as a browser session. A
+Each takes a bearer token or API key as well as a browser session. A
 grant made in a browser serves the same account's bearer and API key
 callers. An
 entry's URL goes into `transfer_input_files` as it is, and the execute
 point fetches it with the Pelican transfer plugin.
 
-The MCP tool `list_data` answers the same two questions. It is offered
+The MCP tool `list_data` answers the first two. It is offered
 while at least one data source is configured, and is allowed on a
 read-only token.
 

@@ -290,9 +290,42 @@ func (s *Service) token(ctx context.Context, actor string, d connectors.DataSour
 // under it, so a source cannot be used to browse the rest of the
 // federation.
 func (s *Service) List(ctx context.Context, name, objectPath string) (Listing, error) {
-	actor, err := caller(ctx)
+	a, err := s.access(ctx, name, objectPath)
 	if err != nil {
 		return Listing{}, err
+	}
+	token, err := a.token(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	entries, err := s.lister().ListWithToken(ctx, a.source.Federation, a.path, token)
+	if err != nil {
+		return Listing{}, a.refused(err, "list")
+	}
+	out := Listing{Source: name, Path: a.path, Entries: make([]Entry, 0, len(entries))}
+	for _, e := range entries {
+		out.Entries = append(out.Entries, Entry{Entry: e, URL: a.source.URL(e.Path)})
+	}
+	return out, nil
+}
+
+// access is a caller's use of one path in one source.
+type access struct {
+	s      *Service
+	actor  string
+	name   string
+	source connectors.DataSource
+	root   string
+	path   string
+}
+
+// access checks that ctx's caller may use objectPath in the source
+// called name: a path under the caller's root there, which an empty
+// objectPath is.
+func (s *Service) access(ctx context.Context, name, objectPath string) (*access, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var source connectors.DataSource
 	found := false
@@ -303,41 +336,45 @@ func (s *Service) List(ctx context.Context, name, objectPath string) (Listing, e
 		}
 	}
 	if !found {
-		return Listing{}, &refusal{ErrNoSource, fmt.Sprintf("no data source named %q", name)}
+		return nil, &refusal{ErrNoSource, fmt.Sprintf("no data source named %q", name)}
 	}
 	root, err := s.Root(ctx, actor, source)
 	if err != nil {
-		return Listing{}, err
+		return nil, err
 	}
-	objectPath, ok := resolvePath(source.Federation, root, objectPath)
-	if !ok || !pelican.CleanPath(objectPath) || !pelican.Within(root, objectPath) {
-		return Listing{}, &refusal{ErrBadPath, fmt.Sprintf(
-			"path must be a collection under %s: a path in the federation, one relative to %s, "+
+	resolved, ok := resolvePath(source.Federation, root, objectPath)
+	if !ok || !pelican.CleanPath(resolved) || !pelican.Within(root, resolved) {
+		return nil, &refusal{ErrBadPath, fmt.Sprintf(
+			"path must be under %s: a path in the federation, one relative to %s, "+
 				"or a %s URL, written without '.', '..' or empty segments",
 			root, root, source.ReferencePrefix())}
 	}
+	return &access{s: s, actor: actor, name: name, source: source, root: root, path: resolved}, nil
+}
 
-	token, err := s.token(ctx, actor, source)
-	if err != nil {
-		return Listing{}, err
-	}
-	entries, err := s.lister().ListWithToken(ctx, source.Federation, objectPath, token)
+// token is the caller's token for the source, asked for each time, so
+// a long download goes on with a renewed one.
+func (a *access) token(ctx context.Context) (string, error) {
+	return a.s.token(ctx, a.actor, a.source)
+}
+
+// refused words what the federation refused when asked to verb a.path:
+// "list" or "read".
+func (a *access) refused(err error, verb string) error {
+	return a.refusedAt(err, verb, a.path)
+}
+
+func (a *access) refusedAt(err error, verb, objectPath string) error {
 	switch {
 	case errors.Is(err, pelican.ErrNotFound):
-		return Listing{}, &refusal{err, fmt.Sprintf("%s does not exist in %s", objectPath, source.Federation)}
+		return &refusal{err, fmt.Sprintf("%s does not exist in %s", objectPath, a.source.Federation)}
 	case errors.Is(err, pelican.ErrNotPublic):
-		return Listing{}, &refusal{err, fmt.Sprintf(
-			"%s is not public; the data source %q lists only collections anybody may read", objectPath, name)}
+		return &refusal{err, fmt.Sprintf(
+			"%s is not public; the data source %q reads only what anybody may read", objectPath, a.name)}
 	case errors.Is(err, pelican.ErrDenied):
-		return Listing{}, &refusal{err, fmt.Sprintf(
-			"your %s account does not allow listing %s", source.Connector, objectPath)}
-	case err != nil:
-		return Listing{}, fmt.Errorf("could not list %s: %w", objectPath, err)
+		return &refusal{err, fmt.Sprintf(
+			"your %s account does not allow you to %s %s", a.source.Connector, verb, objectPath)}
+	default:
+		return fmt.Errorf("could not %s %s: %w", verb, objectPath, err)
 	}
-
-	out := Listing{Source: name, Path: objectPath, Entries: make([]Entry, 0, len(entries))}
-	for _, e := range entries {
-		out.Entries = append(out.Entries, Entry{Entry: e, URL: source.URL(e.Path)})
-	}
-	return out, nil
 }

@@ -109,11 +109,19 @@ async function placeholderRoute(page: Page, route: 'jobs' | 'archive', id: strin
   });
 }
 
-export async function openArchivedRestartedJob(page: Page) {
+export async function openArchivedRestartedJob(page: Page, job: ClassAd = archivedRestartedJob) {
   await placeholderRoute(page, 'archive', '9301.0');
-  await page.route('**/api/v1/jobs/archive**', (r) => r.fulfill({ json: { ads: [archivedRestartedJob] } }));
+  await page.route('**/api/v1/jobs/archive**', (r) => r.fulfill({ json: { ads: [job] } }));
   await page.route('**/api/v1/metrics/job_metrics?**', (r) => r.fulfill({ json: restartedJobMetrics() }));
   await page.goto('/archive/9301.0');
+}
+
+/** Opens the live page of a job in the queue with the given ad. */
+export async function openQueuedJob(page: Page, job: ClassAd) {
+  const id = `${job.ClusterId}.${job.ProcId}`;
+  await placeholderRoute(page, 'jobs', id);
+  await page.route(`**/api/v1/jobs/${id}`, (r) => r.fulfill({ json: job }));
+  await page.goto(`/jobs/${id}`);
 }
 
 export async function openRunningNoGpuJob(page: Page) {

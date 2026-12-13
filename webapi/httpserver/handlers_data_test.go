@@ -32,6 +32,9 @@ type testFederation struct {
 	origin func(w http.ResponseWriter, objectPath string)
 	// listings by object path, as an origin would return them.
 	listings map[string]string
+	// objects by object path: what a GET reads, and a PROPFIND with
+	// Depth: 0 describes.
+	objects map[string]string
 	// client trusts the federation's certificate, which its token
 	// endpoint shares.
 	client *http.Client
@@ -65,6 +68,10 @@ func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
 			[2]string{"/pub/private/alice/", "collection"},
 			[2]string{"/pub/private/alice/secret.csv", ""},
 		),
+	}, objects: map[string]string{
+		"/pub/data/a.txt":               "alpha\n",
+		"/pub/data/runs/1.out":          "one\n",
+		"/pub/private/alice/secret.csv": "x,y\n",
 	}, accessToken: "tok-alice"}
 	var self string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +96,20 @@ func newTestFederation(t *testing.T) (*testFederation, *pelican.Lister) {
 			}
 			if tf.origin != nil {
 				tf.origin(w, objectPath)
+				return
+			}
+			if content, ok := tf.objects[objectPath]; ok {
+				if r.Method == http.MethodGet {
+					_, _ = w.Write([]byte(content))
+					return
+				}
+				w.WriteHeader(http.StatusMultiStatus)
+				_, _ = w.Write([]byte(objectStatOf(objectPath, len(content))))
+				return
+			}
+			if r.Method == http.MethodGet && tf.listings[objectPath] != "" {
+				// An origin answers a read of a collection with a page.
+				_, _ = w.Write([]byte("<html>a collection</html>"))
 				return
 			}
 			body, ok := tf.listings[objectPath]
@@ -126,6 +147,14 @@ func multistatusOf(entries ...[2]string) string {
 	}
 	b.WriteString(`</D:multistatus>`)
 	return b.String()
+}
+
+func objectStatOf(objectPath string, size int) string {
+	return fmt.Sprintf(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">`+
+		`<D:response><D:href>%s</D:href><D:propstat><D:prop>`+
+		`<D:getcontentlength>%d</D:getcontentlength>`+
+		`<D:getlastmodified>Wed, 20 May 2026 17:48:34 GMT</D:getlastmodified><D:resourcetype/></D:prop>`+
+		`<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`, objectPath, size)
 }
 
 // newDataServer is a server with three data sources over the test

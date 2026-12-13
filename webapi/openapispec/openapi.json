@@ -8148,6 +8148,236 @@
         }
       }
     },
+    "/data/{source}/object": {
+      "get": {
+        "summary": "Download an object from a data source",
+        "description": "One object's content, as an attachment, read with the same rules as a listing: the path must be under your root in the source, and a source with a connector is read with your own token from it.",
+        "operationId": "downloadDataObject",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The data source's name, from GET /data"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The object to download, under the source's root: a path in the federation, a path relative to the root, or a pelican:// URL in the source's federation (osdf:/// for the OSDF), without '.', '..' or empty segments."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The object's content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The path is not under the source's root, or is a collection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The object is not public, your connected account does not allow reading it, you have not connected the source's account, your connected account has to be connected again (needs_consent is true and connect_url says where), or the source is per-user and you have no area in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such data source, or no such object in the federation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The federation could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data/{source}/archive": {
+      "get": {
+        "summary": "Download a collection from a data source as a zip or a tar.gz",
+        "description": "Every object under a collection, at any depth, in one archive whose entries are under the collection's name. The collection is listed before anything is sent, so one that cannot be is refused with a status. A zip is walked whole before it is sent and is refused past 5000 objects or 500 collections; a tar.gz lists each collection as it reaches it, carries the collections as directories, and has no bound. A failure after the status is sent ends the connection, leaving the download incomplete.",
+        "operationId": "downloadDataArchive",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The data source's name, from GET /data"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The collection to download, under the source's root: a path in the federation, a path relative to the root, or a pelican:// URL in the source's federation (osdf:/// for the OSDF), without '.', '..' or empty segments."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zip",
+                "tar.gz"
+              ],
+              "default": "zip"
+            },
+            "description": "The archive's format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collection's objects, as a zip or a tar.gz",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The path is not a collection path under the source's root, or format is not zip or tar.gz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The object is not public, your connected account does not allow reading it, you have not connected the source's account, your connected account has to be connected again (needs_consent is true and connect_url says where), or the source is per-user and you have no area in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such data source, or no such collection in the federation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The collection holds too many objects or collections for one zip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The federation could not be listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jobs": {
       "get": {
         "summary": "List jobs",

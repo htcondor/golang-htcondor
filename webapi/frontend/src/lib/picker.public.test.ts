@@ -219,7 +219,7 @@ describe('publicLister', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     for (const path of ['/pub/../etc', '/pub/%2e%2e', '/pub/%252e%252e/x', '/pub/..;x', '/pub/a\\..']) {
-      await expect(publicLister(osdf)(path)).rejects.toThrow("has a '.' or '..' folder");
+      await expect(publicLister(osdf)(path)).rejects.toThrow("has a '.' or '..' segment");
     }
     expect(fetch).not.toHaveBeenCalled();
   });
