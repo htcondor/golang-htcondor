@@ -1124,9 +1124,9 @@ Give htcondor-iri the id and put the secret in the file its
   service and its host rather than the software.
 
 On a server that predates `htcondor:identity`, register the same client
-with `"scopes": ["openid"]`. `whoami` answers an `openid`-only token, and
-every route that reaches the schedd, the collector or the mirror refuses
-it. `htcondor:identity` also keeps the token off every other route.
+with `"scopes": ["openid"]`. `whoami` answers an `openid`-only token from
+its grant, as it answers `htcondor:identity`, and every route that reaches
+the schedd, the collector or the mirror refuses it. `htcondor:identity` also keeps the token off every other route.
 
 ### What a user sees
 

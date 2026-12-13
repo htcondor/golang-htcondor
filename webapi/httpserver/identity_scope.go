@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 )
 
 // The identity scope: a grant holding htcondor:identity answers "who is
@@ -20,7 +21,8 @@ import (
 //   - the consent page shows it as a fixed line naming the account, with no
 //     checkbox (identityConsentLineHTML);
 //   - handleWhoAmI answers it from the grant alone (identityWhoAmI), with no
-//     HTCondor token minted and no schedd contacted;
+//     HTCondor token minted and no schedd contacted, as it answers a grant
+//     that holds no HTCondor level;
 //   - OAuth2Provider.IntrospectAccessToken refuses it, so every handler that
 //     authenticates a bearer through it does; whoami uses
 //     IntrospectIdentityToken instead;
@@ -76,10 +78,11 @@ func identityConsentLineHTML(username string) string {
 }
 
 // identityWhoAmI answers GET /api/v1/whoami for a bearer holding the
-// identity scope, from the grant alone: no HTCondor token is minted, no
-// schedd or collector is asked, and no assignment is looked up. It reports
-// whether the request was such a bearer; when it was not, whoami proceeds as
-// for any other caller.
+// identity scope, or for an access token of this server whose grant holds
+// no HTCondor level (openid and the profile scopes, say), from the grant
+// alone: no HTCondor token is minted, no schedd or collector is asked, and
+// no assignment is looked up. It reports whether the request was such a
+// bearer; when it was not, whoami proceeds as for any other caller.
 func (s *Handler) identityWhoAmI(r *http.Request) (WhoAmIResponse, bool) {
 	if s.oauth2Provider == nil {
 		return WhoAmIResponse{}, false
@@ -95,7 +98,7 @@ func (s *Handler) identityWhoAmI(r *http.Request) (WhoAmIResponse, bool) {
 		return WhoAmIResponse{Authenticated: false}, true
 	}
 	if !set.holds(identityScope) {
-		return WhoAmIResponse{}, false
+		return s.noLevelWhoAmI(r, bearer)
 	}
 	ar, err := s.oauth2Provider.IntrospectIdentityToken(r.Context(), bearer)
 	if err != nil {
@@ -111,6 +114,36 @@ func (s *Handler) identityWhoAmI(r *http.Request) (WhoAmIResponse, bool) {
 	noteRESTActor(r.Context(), user)
 	noteRESTClient(r.Context(), oauthClientLabel(ar))
 	return WhoAmIResponse{Authenticated: true, User: user}, true
+}
+
+// noLevelWhoAmI is identityWhoAmI for an access token of this server whose
+// grant holds no HTCondor level. No HTCondor token can be minted for such a
+// grant, so the usual path has nothing to name the caller with.
+func (s *Handler) noLevelWhoAmI(r *http.Request, bearer string) (WhoAmIResponse, bool) {
+	if apikey.LooksLikeKey(bearer) {
+		return WhoAmIResponse{}, false
+	}
+	scopes, scoped := s.bearerGrantScopes(r, bearer)
+	if !scoped || grantHoldsCondorLevel(scopes) {
+		return WhoAmIResponse{}, false
+	}
+	ar, err := s.oauth2Provider.IntrospectAccessToken(r.Context(), bearer)
+	if err != nil {
+		return WhoAmIResponse{}, false
+	}
+	user := s.extractUsernameFromToken(ar)
+	if user == "" {
+		return WhoAmIResponse{Authenticated: false}, true
+	}
+	noteRESTActor(r.Context(), user)
+	noteRESTClient(r.Context(), oauthClientLabel(ar))
+	return WhoAmIResponse{Authenticated: true, User: user}, true
+}
+
+// grantHoldsCondorLevel reports whether a grant's scopes hold an HTCondor
+// level, READ or WRITE.
+func grantHoldsCondorLevel(scopes []string) bool {
+	return grantAdmitsCondor(scopes, condorScopeRead) || grantAdmitsCondor(scopes, condorScopeWrite)
 }
 
 // identityOnlyConsent reports whether a consent page offers the identity
