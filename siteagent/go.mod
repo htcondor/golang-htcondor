@@ -6,7 +6,7 @@ require (
 	github.com/PelicanPlatform/classad v0.47.2
 	github.com/bbockelm/golang-gahp v0.2.0
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
-	github.com/klauspost/compress v1.20.1
+	github.com/klauspost/compress v1.20.2
 	golang.org/x/sys v0.50.0
 )
 
