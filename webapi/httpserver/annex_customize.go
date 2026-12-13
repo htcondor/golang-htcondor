@@ -196,9 +196,9 @@ func customizeTarget(r *http.Request, owner string) (kind, cluster, annexName st
 	q := r.URL.Query()
 	cluster = strings.TrimSpace(q.Get("cluster"))
 	kind, name := annex.ParseClusterID(cluster)
-	if (kind != annex.KindAgent && kind != annex.KindTapis) || !annex.ValidClusterName(name) {
+	if (kind != annex.KindAgent && kind != annex.KindTapis && kind != annex.KindCE) || !annex.ValidClusterName(name) {
 		return "", "", "", annexRefusal(http.StatusBadRequest,
-			"Name the cluster by its id (cluster=agent:<name> or tapis:<name>), as GET %s lists them", annexClustersPath)
+			"Name the cluster by its id (cluster=agent:<name>, tapis:<name> or ce:<name>), as GET %s lists them", annexClustersPath)
 	}
 	annexName = strings.TrimSpace(q.Get("annex"))
 	if annexName == "" {

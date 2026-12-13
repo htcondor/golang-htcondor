@@ -552,6 +552,44 @@ describe('customizing at launch', () => {
     return screen.findByRole('form', { name: 'Launch an annex' });
   }
 
+  it('customizes an annex on an HTCondor-CE: what is saved, without batch options or an allocation', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters.push({
+      id: 'ce:osg',
+      kind: 'ce',
+      name: 'osg',
+      title: 'OSG CE',
+      ready: true,
+      queues: [{ name: 'default', max_hours: 96, max_nodes: 32, cores: 1, max_cores: 4096, default: true }],
+      default_queue: 'default',
+      default_annex_name: 'osg-e2e',
+      ce: { schedd: 'ce.example.org', collector: 'ce.example.org:9619' },
+    });
+    m.clusters.mockResolvedValue(list);
+    m.customization.mockImplementation((cluster: string, annex: string) =>
+      Promise.resolve({ cluster, annex_name: annex, job_attributes: { ProjectName: '"PATh"' }, batch_args: '', execute_config: '' }),
+    );
+    m.launch.mockResolvedValue({ ...launched, cluster: 'ce:osg', annex_name: 'osg-e2e', queue: 'default', cores: 1 });
+    const f = await form();
+    fireEvent.change(within(f).getByLabelText('Cluster'), { target: { value: 'ce:osg' } });
+    const attrs = within(f).getByLabelText('Glidein job attributes');
+    await waitFor(() => expect(attrs).toHaveValue('ProjectName = "PATh"'));
+    expect(m.customization).toHaveBeenCalledWith('ce:osg', 'osg-e2e');
+    expect(attrs).toBeEnabled();
+    expect(within(f).getByLabelText('Execute-point configuration')).toBeEnabled();
+    expect(within(f).queryByLabelText('Extra sbatch options')).toBeNull();
+    expect(within(f).queryByLabelText('Allocation')).toBeNull();
+    expect(within(f).queryByText(/Could not read what is saved/)).toBeNull();
+    fireEvent.change(within(f).getByLabelText('Execute-point configuration'), { target: { value: 'A = 1' } });
+    fireEvent.click(within(f).getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(m.launch).toHaveBeenCalled());
+    expect(m.launch.mock.calls[0][0]).toMatchObject({
+      cluster: 'ce:osg',
+      customize: { job_attributes: { ProjectName: '"PATh"' }, batch_args: '', execute_config: 'A = 1' },
+    });
+    expect(m.launch.mock.calls[0][0]).not.toHaveProperty('project');
+  });
+
   it("fills Customize with what is saved for the annex, and sends nothing of it unchanged", async () => {
     m.customization.mockImplementation((cluster: string, annex: string) =>
       Promise.resolve({
@@ -745,6 +783,31 @@ describe('customizing an annex', () => {
       batch_args: '',
       execute_config: '',
     });
+  });
+
+  it('edits an annex on an HTCondor-CE without batch options', async () => {
+    const glideins = annexGlideinsFixture(NOW);
+    glideins.glideins.push({
+      job_id: '1260.0',
+      annex_name: 'osg-e2e',
+      cluster: 'ce:osg',
+      kind: 'ce',
+      title: 'OSG CE',
+      submitted_at: new Date((NOW - 600) * 1000).toISOString(),
+      job_status: 1,
+      message: 'In OSG CE’s queue',
+      launcher: 'server',
+    });
+    m.list.mockResolvedValue(glideins);
+    await renderPage();
+    const row = await screen.findByTestId('customize-osg-e2e');
+    expect(row).toHaveTextContent('osg-e2e on osg');
+    fireEvent.click(within(row).getByRole('button', { name: 'Customize annex osg-e2e' }));
+    const editor = within(row).getByRole('form', { name: 'Customize annex osg-e2e' });
+    await waitFor(() => expect(within(editor).getByLabelText('Glidein job attributes')).toBeEnabled());
+    expect(m.customization).toHaveBeenCalledWith('ce:osg', 'osg-e2e');
+    expect(within(editor).queryByLabelText('Extra sbatch options')).toBeNull();
+    expect(within(editor).getByLabelText('Execute-point configuration')).toBeEnabled();
   });
 
   it("shows the server's refusal at the field it names", async () => {

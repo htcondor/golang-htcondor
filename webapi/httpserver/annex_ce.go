@@ -146,17 +146,61 @@ func (h *Handler) ceTargets(c *annexCaller) ([]*annexTarget, []AnnexNote) {
 	if _, refusal := h.ceIssuer(); refusal != nil {
 		return nil, []AnnexNote{{AnnexNoteCENeedsIssuer, "HTCondor-CEs are not offered: " + refusal.msg + "."}}
 	}
+	queues := annex.CEQueues()
+	for i := range queues {
+		queues[i].MaxHours = h.ceMaxHours()
+	}
 	out := make([]*annexTarget, 0, len(allowed))
 	for i := range allowed {
 		ce := allowed[i]
 		out = append(out, &annexTarget{ce: &ce, view: AnnexCluster{
 			ID: annex.ClusterID(annex.KindCE, ce.Name), Kind: annex.KindCE, Name: ce.Name, Title: ce.Label,
-			Ready: true, Queues: annex.CEQueues(), DefaultQueue: annex.CEQueue,
+			Ready: true, Queues: slices.Clone(queues), DefaultQueue: annex.CEQueue,
 			DefaultAnnexName: annex.DefaultAnnexName(ce.Name, c.owner),
 			CE:               &AnnexCEStatus{Schedd: ce.Schedd, Collector: ce.Collector},
 		}})
 	}
 	return out, nil
+}
+
+// ceMaxHours is the most hours a CE glidein may run: its SciToken,
+// which is not renewed, has to cover them and the queue allowance
+// (annex.QueueWaitSeconds) within HTTP_API_JOB_IDTOKEN_MAX_LIFETIME.
+func (h *Handler) ceMaxHours() int {
+	left := int64(h.jobIDTokenMaxLifetimeOrDefault()/time.Second) - annex.QueueWaitSeconds
+	return max(0, min(annex.MaxHours, int(left/3600)))
+}
+
+// ceLifetimeRefusal refuses a CE launch of hours its token cannot
+// cover with the queue allowance, or nil.
+func (h *Handler) ceLifetimeRefusal(hours int) *annexError {
+	most := h.ceMaxHours()
+	if hours <= most {
+		return nil
+	}
+	ask := fmt.Sprintf("ask for at most %d hours", most)
+	if most == 0 {
+		ask = "no CE launch fits in it"
+	}
+	return annexRefusal(http.StatusBadRequest,
+		"A glidein on an HTCondor-CE of %d hours needs a SciToken valid for %d seconds, its hours and %d hours "+
+			"in the CE's queue, which is not renewed; this access point's limit is %d seconds (%s): %s",
+		hours, int64(hours)*3600+annex.QueueWaitSeconds, annex.QueueWaitSeconds/3600,
+		int64(h.jobIDTokenMaxLifetimeOrDefault()/time.Second), knobs.JobIDTokenMaxLifetime.Name(), ask)
+}
+
+// ceLaunchRefusal refuses a launch on a CE whose SciToken, which is not
+// renewed, cannot outlast the glidein's queue allowance and hours; nil
+// for any other launch.
+func (h *Handler) ceLaunchRefusal(t *annexTarget, req AnnexLaunchRequest) *annexError {
+	if t.ce == nil || req.Indefinite {
+		return nil
+	}
+	hours := req.Hours
+	if hours == 0 {
+		hours = annex.DefaultHours
+	}
+	return h.ceLifetimeRefusal(hours)
 }
 
 // ceTitle is the label of the CE named name, or name.

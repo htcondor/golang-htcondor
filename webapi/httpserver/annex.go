@@ -1326,6 +1326,10 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 		h.writeError(w, refusal.status, refusal.msg)
 		return
 	}
+	if refusal := h.ceLaunchRefusal(target, req); refusal != nil {
+		h.writeError(w, refusal.status, refusal.msg)
+		return
+	}
 	launch, refusal := planLaunch(target, req, c.owner)
 	if refusal != nil {
 		h.writeError(w, refusal.status, refusal.msg)

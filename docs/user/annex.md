@@ -31,8 +31,14 @@ cores (one by default), 2 GB of memory a core, and hours, and for no
 allocation or GPUs. The CE has to know you: ask its administrator to map
 your account on this access point to one of theirs. Each glidein carries
 a SciToken for you, issued by this access point, valid for the glidein's
-hours and its time in the queue; it is not renewed, and the CE is not
-sent it.
+hours plus three days in the CE's queue; the CE is not sent it.
+
+The SciToken is not renewed, so a launch on a CE is limited to the hours
+it can cover: 96 with this access point's default limit. If a glidein
+is still in the CE's queue when its token expires, this access point
+can no longer see it, bring back its logs or remove it at the CE, and
+if it starts it cannot join your schedd. Remove it here with
+`condor_rm`, adding `-forcex` if it stays in the removed state.
 
 ## Before you start
 

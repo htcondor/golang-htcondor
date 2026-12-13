@@ -52,7 +52,7 @@ export function CustomizeSection({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
                     <code className="font-mono text-gray-900">{c.name}</code>{' '}
-                    <span className="text-gray-500">on {c.cluster.replace(/^(agent|tapis):/, '')}</span>
+                    <span className="text-gray-500">on {c.cluster.replace(/^(agent|tapis|ce):/, '')}</span>
                   </span>
                   <button
                     type="button"

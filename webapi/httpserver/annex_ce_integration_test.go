@@ -39,6 +39,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/annex"
 )
@@ -243,46 +245,82 @@ COLLECTOR_DEBUG = D_SECURITY
 	cacheIssuerKeys(t, cacheHome, issuer, jwks)
 
 	status, raw := f.asUser(t, owner, http.MethodPost, annexPath, AnnexLaunchRequest{
-		Cluster: "ce:testce", Hours: 1, IdleMinutes: 5, TarballURL: "http://127.0.0.1:1/condor.tar.gz",
+		Cluster: "ce:testce", Nodes: 2, Hours: 1, IdleMinutes: 5, TarballURL: "http://127.0.0.1:1/condor.tar.gz",
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("launch: %d %s", status, raw)
 	}
 	var launched AnnexLaunchResponse
-	if err := json.Unmarshal(raw, &launched); err != nil || len(launched.JobIDs) != 1 {
+	if err := json.Unmarshal(raw, &launched); err != nil || len(launched.JobIDs) != 2 {
 		t.Fatalf("launch: %s %v", raw, err)
 	}
-	job := launched.JobIDs[0]
 
-	// The CE accepts the glidein: the gridmanager records its job id
-	// there, and the list says it is in the CE's queue.
-	var glidein AnnexGlidein
+	// The CE accepts both glideins: the gridmanager records their job
+	// ids there, and the list says they are in the CE's queue.
 	for deadline := time.Now().Add(time.Minute); ; {
 		status, raw = f.asUser(t, owner, http.MethodGet, annexPath, nil)
 		var list AnnexGlideinList
 		_ = json.Unmarshal(raw, &list)
+		queued, held := 0, false
 		for _, g := range list.Glideins {
-			if g.JobID == job {
-				glidein = g
+			if g.Message == "In Test CE’s queue" {
+				queued++
 			}
+			held = held || (g.JobStatus == 5 && g.Message != "Uploading the glidein")
 		}
-		held := glidein.JobStatus == 5 && glidein.Message != "Uploading the glidein"
-		if glidein.Message == "In Test CE’s queue" || held {
+		if queued == 2 {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the glidein never reached the CE: %d %s", status, raw)
+		if held || time.Now().After(deadline) {
+			t.Fatalf("the glideins did not both reach the CE: %d %s", status, raw)
 		}
 		time.Sleep(time.Second)
 	}
-	if glidein.Message != "In Test CE’s queue" {
-		t.Fatalf("the glidein: %+v", glidein)
-	}
 
-	// The job the CE has came in over SCITOKENS, with this server's token.
+	// Each glidein's ScitokensFile is the SciToken in its own spool
+	// directory; jti tells the tokens apart.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	schedd := htcondor.NewSchedd(h.GetScheddName(), scheddAddr)
+	local, _, err := schedd.QueryWithOptions(ctx, annex.MarkerKind+` == "ce" && JobUniverse == 9`, &htcondor.QueryOptions{
+		Projection: []string{"ClusterId", "ProcId", "Iwd", "ScitokensFile", "GlobalJobId"}, Limit: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(local) != 2 {
+		t.Fatalf("%d CE glidein jobs in the queue, want 2", len(local))
+	}
+	jtiOf := map[string]string{}
+	for _, ad := range local {
+		iwd, _ := ad.EvaluateAttrString("Iwd")
+		file, _ := ad.EvaluateAttrString("ScitokensFile")
+		global, _ := ad.EvaluateAttrString("GlobalJobId")
+		if iwd == "" || file != filepath.Join(iwd, annex.CETokenFile) {
+			t.Errorf("job %s: ScitokensFile %q, Iwd %q", global, file, iwd)
+			continue
+		}
+		data, err := os.ReadFile(file) //nolint:gosec // the job's own spool
+		if err != nil {
+			t.Fatalf("job %s's SciToken: %v", global, err)
+		}
+		claims := jwt.MapClaims{}
+		if _, _, err := jwt.NewParser().ParseUnverified(strings.TrimSpace(string(data)), claims); err != nil {
+			t.Fatalf("job %s's SciToken does not parse: %v", global, err)
+		}
+		jti, _ := claims["jti"].(string)
+		jtiOf[global] = jti
+	}
+	distinct := map[string]bool{}
+	for _, jti := range jtiOf {
+		distinct[jti] = true
+	}
+	if len(jtiOf) != 2 || len(distinct) != 2 {
+		t.Fatalf("the glideins' tokens: %d jobs, %d distinct jtis; want 2 and 2", len(jtiOf), len(distinct))
+	}
+
+	// The jobs the CE has came in over SCITOKENS, each with its own
+	// glidein's token, and carry neither the token nor its path.
 	ads, _, err := schedd.QueryWithOptions(ctx, "AuthTokenIssuer == "+classadString(issuer), &htcondor.QueryOptions{
 		Projection: []string{"ClusterId", "ProcId", "AuthTokenIssuer", "AuthTokenSubject", "AuthTokenScopes", "AuthTokenId",
 			"SubmitterGlobalJobId", "TransferInput", "ScitokensFile", "xcount", "maxWallTime"},
@@ -291,28 +329,33 @@ COLLECTOR_DEBUG = D_SECURITY
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ads) != 1 {
-		t.Fatalf("%d jobs submitted with this server's SciToken, want the glidein's one", len(ads))
+	if len(ads) != 2 {
+		t.Fatalf("%d jobs submitted with this server's SciToken, want the two glideins'", len(ads))
 	}
-	ad := ads[0]
-	str := func(n string) string { v, _ := ad.EvaluateAttrString(n); return v }
-	num := func(n string) int64 { v, _ := ad.EvaluateAttrInt(n); return v }
-	if str("AuthTokenIssuer") != issuer || str("AuthTokenSubject") != owner || str("AuthTokenId") == "" ||
-		!strings.Contains(str("AuthTokenScopes"), "compute.create") {
-		t.Errorf("the CE's job came with token issuer %q subject %q id %q scopes %q", str("AuthTokenIssuer"),
-			str("AuthTokenSubject"), str("AuthTokenId"), str("AuthTokenScopes"))
-	}
-	if strings.Contains(str("TransferInput"), annex.CETokenFile) {
-		t.Errorf("the CE was sent the SciToken: TransferInput %q", str("TransferInput"))
-	}
-	if _, ok := ad.Lookup("ScitokensFile"); ok && str("ScitokensFile") != "" {
-		t.Errorf("the CE was given a token path: %q", str("ScitokensFile"))
-	}
-	if num("xcount") != 1 || num("maxWallTime") != 60 {
-		t.Errorf("the CE was asked for xcount %d, maxWallTime %d", num("xcount"), num("maxWallTime"))
+	for _, ad := range ads {
+		str := func(n string) string { v, _ := ad.EvaluateAttrString(n); return v }
+		num := func(n string) int64 { v, _ := ad.EvaluateAttrInt(n); return v }
+		from := str("SubmitterGlobalJobId")
+		if want, ok := jtiOf[from]; !ok || want == "" || str("AuthTokenId") != want {
+			t.Errorf("the CE's job from %q came with token id %q; that glidein's token has %q", from, str("AuthTokenId"), want)
+		}
+		if str("AuthTokenSubject") != owner || !strings.Contains(str("AuthTokenScopes"), "compute.create") {
+			t.Errorf("the CE's job from %q came with token subject %q scopes %q", from, str("AuthTokenSubject"), str("AuthTokenScopes"))
+		}
+		if strings.Contains(str("TransferInput"), annex.CETokenFile) {
+			t.Errorf("the CE was sent the SciToken: TransferInput %q", str("TransferInput"))
+		}
+		if _, ok := ad.Lookup("ScitokensFile"); ok && str("ScitokensFile") != "" {
+			t.Errorf("the CE was given a token path: %q", str("ScitokensFile"))
+		}
+		if num("xcount") != 1 || num("maxWallTime") != 60 {
+			t.Errorf("the CE was asked for xcount %d, maxWallTime %d", num("xcount"), num("maxWallTime"))
+		}
 	}
 
-	if status, raw := f.asUser(t, owner, http.MethodDelete, annexPath+"/"+job, nil); status != http.StatusNoContent {
-		t.Fatalf("remove: %d %s", status, raw)
+	for _, job := range launched.JobIDs {
+		if status, raw := f.asUser(t, owner, http.MethodDelete, annexPath+"/"+job, nil); status != http.StatusNoContent {
+			t.Fatalf("remove %s: %d %s", job, status, raw)
+		}
 	}
 }

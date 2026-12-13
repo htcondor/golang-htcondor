@@ -185,11 +185,21 @@ CE must be able to reach both over https.
 
 **The token.** Per glidein: `sub` is the user's account on this access
 point, `aud` the CE's audience, `scope` `compute.create compute.read
-compute.modify compute.cancel`, `wlcg.ver` `1.0`. It is valid as long
-as the glidein's IDTOKEN, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`,
-and is not renewed. It is spooled as `ce.scitoken`, readable by the
-user alone, and the job's `ScitokensFile` names it in the job's spool
-directory. The CE is sent neither the token nor its path.
+compute.modify compute.cancel`, `wlcg.ver` `1.0`. It is valid for the
+glidein's hours plus three days of queue wait, as the glidein's IDTOKEN
+is. It is spooled as `ce.scitoken`, readable by the user alone, and the
+job's `ScitokensFile` names it in the job's spool directory. The CE is
+sent neither the token nor its path.
+
+**The token is not renewed.** A CE launch whose hours plus three days
+are more than `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` is refused, naming
+that setting: with the default seven days, at most 96 hours. Once the
+token expires the gridmanager can no longer authenticate to the CE for
+that glidein, so it cannot see its state, bring back its logs or
+remove it there. A glidein still queued at the CE then stays in the
+CE's hands, and if it starts it cannot join, because its IDTOKEN has
+expired too. Removing it from the user's queue may then need
+`condor_rm -forcex`.
 
 **What the CE is asked for.** `xcount` (the cores asked, one by
 default), `maxMemory` (2048 MB a core) and `maxWallTime` (the hours, in
