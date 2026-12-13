@@ -118,7 +118,8 @@ func TestReservedCoversTheSubmitFile(t *testing.T) {
 			baseline[strings.ToLower(n)] = e.String()
 		}
 	}
-	full := []Launch{agentLaunch(), tapisLaunch()}
+	full := []Launch{agentLaunch(), tapisLaunch(), ceLaunch()}
+	full[2].Customize = Customization{ExecuteConfig: "X = 1\n"}
 	full[0].GPUs = 2
 	full[0].RequireTarget = true
 	full[0].RenewedLevels = []string{"READ", "ADVERTISE_STARTD"}

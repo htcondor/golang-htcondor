@@ -626,7 +626,11 @@ func (h *Handler) setupRoutes() {
 		mux.HandleFunc("/idp/authorize", h.handleIDPAuthorize)
 		mux.HandleFunc("/idp/token", h.handleIDPToken)
 		mux.HandleFunc("/idp/userinfo", h.handleIDPUserInfo)
-		mux.HandleFunc("/idp/.well-known/jwks.json", h.handleIDPJWKS)
+		mux.HandleFunc(idpJWKSPath, h.handleIDPJWKS)
+		// The issuer of the SciTokens HTCondor-CE annexes are sent with.
+		if h.annexEnabled && len(h.annexCEs) > 0 {
+			mux.HandleFunc(ceDiscoveryPath, h.handleCEIssuerMetadata)
+		}
 
 		h.logger.Info(logging.DestinationHTTP, "IDP endpoints enabled", "path_prefix", "/idp")
 	}

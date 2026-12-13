@@ -178,13 +178,14 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "agent:<name> or tapis:<name>; what a launch names"
+            "description": "agent:<name>, tapis:<name> or ce:<name>; what a launch names"
           },
           "kind": {
             "type": "string",
             "enum": [
               "agent",
-              "tapis"
+              "tapis",
+              "ce"
             ]
           },
           "name": {
@@ -299,6 +300,19 @@
                 "$ref": "#/components/schemas/AnnexAccountLookup"
               }
             }
+          },
+          "ce": {
+            "type": "object",
+            "description": "An HTCondor-CE the operator configured: where its glideins are sent (grid_resource = condor <schedd> <collector>)",
+            "properties": {
+              "schedd": {
+                "type": "string"
+              },
+              "collector": {
+                "type": "string",
+                "description": "host:port"
+              }
+            }
           }
         }
       },
@@ -318,7 +332,7 @@
               "type": "object",
               "required": ["code", "text"],
               "properties": {
-                "code": {"type": "string", "enum": ["site_agents_off", "tapis_needs_browser", "tapis_connector_unknown", "no_tapis_connector"], "description": "Stable, for a program to act on"},
+                "code": {"type": "string", "enum": ["site_agents_off", "tapis_needs_browser", "tapis_connector_unknown", "no_tapis_connector", "ce_needs_issuer", "ce_token_lifetime"], "description": "Stable, for a program to act on"},
                 "text": {"type": "string", "description": "For a person"}
               }
             }

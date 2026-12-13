@@ -118,6 +118,9 @@ func init() {
 		"Queue", "HostNumber", "NodeNumber", "SMPGranularity", "HostSMPSize", "GPUNumber", "RequestCpus",
 		"RequestGPUs", "RequestMemory", "RequestDisk", "SiteCluster", "JobDirectory", "StageCmd",
 		"TapisBaseUrl", "TapisCreddService", "TapisSetupFrom", "TapisSetupRoot",
+		// What a CE glidein sets: its SciToken, and what HTCondor-CE's
+		// job router reads.
+		"ScitokensFile", "xcount", "maxMemory", "maxWallTime",
 	} {
 		reservedAttrs[strings.ToLower(n)] = why
 	}
@@ -306,6 +309,8 @@ func checkBatchArgs(raw, kind string) (string, error) {
 	switch {
 	case kind == KindTapis:
 		return "", refuse(FieldBatchArgs, "Extra batch options are not supported on TACC's clusters")
+	case kind == KindCE:
+		return "", refuse(FieldBatchArgs, "Extra batch options are not supported on a CE, which chooses its own")
 	case len(v) > MaxBatchArgs:
 		return "", refuse(FieldBatchArgs, "The extra batch options are %d bytes; at most %d", len(v), MaxBatchArgs)
 	case !utf8.ValidString(v) || strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }):

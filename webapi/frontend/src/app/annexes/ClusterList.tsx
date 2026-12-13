@@ -82,7 +82,7 @@ function ClusterRow({ cluster: c, installURL, now }: { cluster: AnnexCluster; in
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-gray-900">{c.title}</span>
-            <span className="text-xs text-gray-500">{c.kind === 'agent' ? 'Your cluster' : 'TACC'}</span>
+            <span className="text-xs text-gray-500">{clusterKindLabel(c.kind)}</span>
             <StatePill state={state} />
           </div>
           <ClusterFacts cluster={c} now={now} />
@@ -93,6 +93,16 @@ function ClusterRow({ cluster: c, installURL, now }: { cluster: AnnexCluster; in
       {c.kind === 'tapis' && <TaccAccount cluster={c} now={now} />}
     </li>
   );
+}
+
+function clusterKindLabel(kind: AnnexCluster['kind']): string {
+  switch (kind) {
+    case 'agent':
+      return 'Your cluster';
+    case 'ce':
+      return 'HTCondor-CE';
+  }
+  return 'TACC';
 }
 
 function StatePill({ state }: { state: ClusterState }) {
@@ -117,6 +127,7 @@ function ClusterFacts({ cluster: c, now }: { cluster: AnnexCluster; now: number 
         : `Agent ${lastSeenText(c.agent.last_seen, now)}${c.agent.host ? ` on ${c.agent.host}` : ''}`,
     );
   }
+  if (c.ce) facts.push(c.ce.collector);
   const batch = batchSystemName(c.agent?.batch_system);
   if (batch) facts.push(batch === 'HTCondor' ? 'HTCondor pool' : batch);
   if (c.queues.length > 0) facts.push(`${c.queues.length} ${c.queues.length === 1 ? 'queue' : 'queues'}`);
@@ -136,6 +147,8 @@ function ClusterActions({ cluster: c, state }: { cluster: AnnexCluster; state: C
     mutationFn: () => api.clusters.remove(c.name),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['annexes', 'clusters'] }),
   });
+  // A CE is the operator's: nothing to ask or remove here.
+  if (c.kind === 'ce') return null;
   if (c.kind === 'tapis') {
     if (state.kind !== 'tacc-not-connected') return null;
     return (

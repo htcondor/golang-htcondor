@@ -2522,6 +2522,71 @@ var WebUITermsURL = config.DefineString("HTTP_API_WEBUI_TERMS_URL", "", config.R
 var WriteTimeout = config.DefineDuration("HTTP_API_WRITE_TIMEOUT", time.Duration(30000000000) /* 30s */, config.Startup,
 	"How long a response may take to write, as a Go duration. This bounds a slow client, so it also bounds a deliberately long poll; see the note on streaming endpoints before lowering it.")
 
+// AnnexCESettings names the AnnexCE settings of one instance.
+//
+// An HTCondor-CE that annex glideins are sent to as grid jobs
+// (grid_resource = condor), each authenticated with a SciToken this
+// server signs for the job's owner with its built-in identity
+// provider's key. Needs HTTP_API_ENABLE_IDP and an https issuer. A CE
+// whose settings are not valid is left out, with an error in the log.
+type AnnexCESettings struct{ id string }
+
+// AnnexCE returns the settings of one AnnexCE instance. The name is
+// folded into the parameter form here, once, so no caller repeats it.
+func AnnexCE(instance string) AnnexCESettings {
+	return AnnexCESettings{config.InstanceID(instance)}
+}
+
+// AnnexCEInstances is the parameter naming every AnnexCE that exists.
+var AnnexCEInstances = config.DefineCommaList("HTTP_API_ANNEX_CES", nil, config.Startup,
+	"Names the HTCondor-CEs users may launch annexes on (HTTP_API_ANNEX). Each is then configured by the HTTP_API_ANNEX_CE_<instance>_* settings. A name is 1 to 32 lower-case letters, digits or '-'.")
+
+// Collector is HTTP_API_ANNEX_CE_<instance>_COLLECTOR.
+//
+// The CE's collector, host or host:port; the port defaults to 9619,
+// HTCondor-CE's. Required.
+func (s AnnexCESettings) Collector() config.StringKnob {
+	return config.DefineString("HTTP_API_ANNEX_CE_"+s.id+"_COLLECTOR", "", config.Startup,
+		"The CE's collector, host or host:port; the port defaults to 9619, HTCondor-CE's. Required.")
+}
+
+// Schedd is HTTP_API_ANNEX_CE_<instance>_SCHEDD.
+//
+// The CE's schedd name. Defaults to the collector's host, which is
+// what HTCondor-CE names its schedd.
+func (s AnnexCESettings) Schedd() config.StringKnob {
+	return config.DefineString("HTTP_API_ANNEX_CE_"+s.id+"_SCHEDD", "", config.Startup,
+		"The CE's schedd name. Defaults to the collector's host, which is what HTCondor-CE names its schedd.")
+}
+
+// Audience is HTTP_API_ANNEX_CE_<instance>_AUDIENCE.
+//
+// The aud of the SciToken the CE is sent. Defaults to the collector as
+// host:port, which is HTCondor-CE's own default
+// SCITOKENS_SERVER_AUDIENCE.
+func (s AnnexCESettings) Audience() config.StringKnob {
+	return config.DefineString("HTTP_API_ANNEX_CE_"+s.id+"_AUDIENCE", "", config.Startup,
+		"The aud of the SciToken the CE is sent. Defaults to the collector as host:port, which is HTCondor-CE's own default SCITOKENS_SERVER_AUDIENCE.")
+}
+
+// Label is HTTP_API_ANNEX_CE_<instance>_LABEL.
+//
+// What the Annexes page calls the CE. Defaults to its name.
+func (s AnnexCESettings) Label() config.StringKnob {
+	return config.DefineString("HTTP_API_ANNEX_CE_"+s.id+"_LABEL", "", config.Startup,
+		"What the Annexes page calls the CE. Defaults to its name.")
+}
+
+// Groups is HTTP_API_ANNEX_CE_<instance>_GROUPS.
+//
+// Group(s) whose members may see and launch on the CE, read as
+// HTTP_API_JOB_IDTOKEN_GROUPS is: comma-separated, or a JSON array;
+// "*" is every signed-in user. Unset offers it to nobody.
+func (s AnnexCESettings) Groups() config.StringKnob {
+	return config.DefineString("HTTP_API_ANNEX_CE_"+s.id+"_GROUPS", "", config.Startup,
+		"Group(s) whose members may see and launch on the CE, read as HTTP_API_JOB_IDTOKEN_GROUPS is: comma-separated, or a JSON array; \"*\" is every signed-in user. Unset offers it to nobody.")
+}
+
 // ConnectorSettings names the Connector settings of one instance.
 //
 // An external account users may connect, so a job can read their files
@@ -3122,6 +3187,7 @@ var All = []config.Knob{
 	WebUITermsFile.Knob,
 	WebUITermsURL.Knob,
 	WriteTimeout.Knob,
+	AnnexCEInstances.Knob,
 	ConnectorInstances.Knob,
 	DataSourceInstances.Knob,
 	PickerInstances.Knob,

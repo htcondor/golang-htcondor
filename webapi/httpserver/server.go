@@ -21,6 +21,7 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
@@ -171,6 +172,9 @@ type Config struct {
 	Client ClientDistConfig
 	// Annex is HTTP_API_ANNEX: users may launch annexes.
 	Annex bool
+	// AnnexCEs are the HTCondor-CEs of HTTP_API_ANNEX_CES. See the
+	// HandlerConfig field of the same name.
+	AnnexCEs []annex.CE
 	// RuntimeEstimateInterval and RuntimeEstimateBackfill are
 	// HTTP_API_RUNTIME_ESTIMATE_INTERVAL and _BACKFILL. See the
 	// HandlerConfig fields of the same names.
@@ -658,6 +662,7 @@ func NewServer(cfg Config) (*Server, error) {
 		SiteAgent:                   cfg.SiteAgent,
 		Client:                      cfg.Client,
 		Annex:                       cfg.Annex,
+		AnnexCEs:                    cfg.AnnexCEs,
 		RuntimeEstimateInterval:     cfg.RuntimeEstimateInterval,
 		RuntimeEstimateBackfill:     cfg.RuntimeEstimateBackfill,
 		DBMirrorName:                cfg.DBMirrorName,

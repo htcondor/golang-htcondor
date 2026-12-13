@@ -391,7 +391,7 @@ func (h *Handler) handleIDPMetadata(w http.ResponseWriter, _ *http.Request) {
 		"authorization_endpoint": issuer + "/idp/authorize",
 		"token_endpoint":         issuer + "/idp/token",
 		"userinfo_endpoint":      issuer + "/idp/userinfo",
-		"jwks_uri":               issuer + "/idp/.well-known/jwks.json",
+		"jwks_uri":               issuer + idpJWKSPath,
 		"scopes_supported": []string{
 			"openid",
 			"profile",
@@ -514,7 +514,7 @@ func (h *Handler) handleIDPJWKS(w http.ResponseWriter, _ *http.Request) {
 		"kty": "RSA",
 		"use": "sig",
 		"alg": "RS256",
-		"kid": "idp-key-1",
+		"kid": idpKeyID,
 		"n":   base64.RawURLEncoding.EncodeToString(publicKey.N.Bytes()),
 		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(publicKey.E)).Bytes()),
 	}

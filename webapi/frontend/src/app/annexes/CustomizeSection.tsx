@@ -52,7 +52,7 @@ export function CustomizeSection({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
                     <code className="font-mono text-gray-900">{c.name}</code>{' '}
-                    <span className="text-gray-500">on {c.cluster.replace(/^(agent|tapis):/, '')}</span>
+                    <span className="text-gray-500">on {c.cluster.replace(/^(agent|tapis|ce):/, '')}</span>
                   </span>
                   <button
                     type="button"
@@ -86,7 +86,7 @@ function CustomizeEditor({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const kind = pick.cluster.startsWith('tapis:') ? 'tapis' : 'agent';
+  const kind = pick.cluster.startsWith('tapis:') ? 'tapis' : pick.cluster.startsWith('ce:') ? 'ce' : 'agent';
   const saved = useQuery({
     queryKey: ['annexes', 'customize', pick.cluster, pick.name],
     queryFn: () => api.annexes.customization(pick.cluster, pick.name),

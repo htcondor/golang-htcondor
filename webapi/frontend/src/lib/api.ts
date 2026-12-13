@@ -3831,9 +3831,9 @@ export interface AnnexQueue {
 }
 
 export interface AnnexCluster {
-  // "agent:<name>" or "tapis:<name>": what a launch names.
+  // "agent:<name>", "tapis:<name>" or "ce:<name>": what a launch names.
   id: string;
-  kind: "agent" | "tapis";
+  kind: "agent" | "tapis" | "ce";
   name: string;
   title: string;
   arch?: string;
@@ -3869,6 +3869,12 @@ export interface AnnexCluster {
     account_checked_at?: string;
     // The newest account lookup, finished or not.
     account_lookup?: AnnexAccountLookup;
+  };
+  // An HTCondor-CE the operator configured.
+  ce?: {
+    schedd: string;
+    // host:port
+    collector: string;
   };
 }
 
@@ -3913,7 +3919,7 @@ export interface AnnexLimits {
 // Why a kind of cluster is not listed: code for the page to act on,
 // text for a person (httpserver.AnnexNote).
 export interface AnnexNote {
-  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | string;
+  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | 'ce_needs_issuer' | 'ce_token_lifetime' | string;
   text: string;
 }
 

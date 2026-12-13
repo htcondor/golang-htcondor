@@ -3545,6 +3545,58 @@ families:
           who has not connected that account is told to. Unset lists
           anonymously.
 
+  - family: AnnexCE
+    prefix: HTTP_API_ANNEX_CE_
+    enumerated_by: HTTP_API_ANNEX_CES
+    enumerated_scope: startup
+    enumerated_doc: >
+      Names the HTCondor-CEs users may launch annexes on (HTTP_API_ANNEX).
+      Each is then configured by the HTTP_API_ANNEX_CE_<instance>_*
+      settings. A name is 1 to 32 lower-case letters, digits or '-'.
+    doc: >
+      An HTCondor-CE that annex glideins are sent to as grid jobs
+      (grid_resource = condor), each authenticated with a SciToken this
+      server signs for the job's owner with its built-in identity
+      provider's key. Needs HTTP_API_ENABLE_IDP and an https issuer. A CE
+      whose settings are not valid is left out, with an error in the log.
+    settings:
+      - name: COLLECTOR
+        type: string
+        default: ""
+        scope: startup
+        doc: >
+          The CE's collector, host or host:port; the port defaults to
+          9619, HTCondor-CE's. Required.
+      - name: SCHEDD
+        type: string
+        default: ""
+        scope: startup
+        doc: >
+          The CE's schedd name. Defaults to the collector's host, which
+          is what HTCondor-CE names its schedd.
+      - name: AUDIENCE
+        type: string
+        default: ""
+        scope: startup
+        doc: >
+          The aud of the SciToken the CE is sent. Defaults to the
+          collector as host:port, which is HTCondor-CE's own default
+          SCITOKENS_SERVER_AUDIENCE.
+      - name: LABEL
+        type: string
+        default: ""
+        scope: startup
+        doc: >
+          What the Annexes page calls the CE. Defaults to its name.
+      - name: GROUPS
+        type: string
+        default: ""
+        scope: startup
+        doc: >
+          Group(s) whose members may see and launch on the CE, read as
+          HTTP_API_JOB_IDTOKEN_GROUPS is: comma-separated, or a JSON
+          array; "*" is every signed-in user. Unset offers it to nobody.
+
   - family: Connector
     prefix: HTTP_API_CONNECTOR_
     enumerated_by: HTTP_API_CONNECTORS
