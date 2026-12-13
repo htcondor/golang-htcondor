@@ -94,9 +94,10 @@ unexpired, with an account that holds `READ` or `WRITE`, signs in **as that
 account**: the session's user is the account exactly as the placementd
 names it, whose domain need not be `UID_DOMAIN`. `placementd` listed before
 every other method is tried first; listed after them, it is tried when
-they fail. An identity no method maps gets a placement-only session.
+they fail. An identity no method maps gets an onboarding session (called
+a placement-only session in the code and logs), which lands on `/access`.
 
-A person onboarded while signed in with a placement-only session gets full
+A person onboarded while signed in with an onboarding session gets full
 access without signing in again: `GET /api/v1/auth/me` re-runs the
 sign-in's mapping for the session, at most every 30 seconds, and once it
 maps, replaces the session with a full one under a new session id.
@@ -162,8 +163,8 @@ characters each, and neither may contain control or invisible formatting
 characters (bidirectional overrides, zero-width characters).
 
 Administrators (`HTTP_API_WEBUI_ADMIN_GROUP`) see the requests on the
-**Requests** tab of `/admin/placement`, with the number pending beside the
-tab and beside Placement in the sidebar. **Approve** opens the Onboard user
+**Requests** tab of the **Users** page (`/admin/users`), with the number
+pending beside the tab and beside Users in the sidebar. **Approve** opens the Onboard user
 form pre-filled with the identity, the requested projects that exist in
 the directory (matched ignoring case; the others are listed), and `READ`
 and `WRITE`. The account is suggested only for an identity whose domain is
@@ -247,8 +248,9 @@ behaves as if no placementd existed, whether or not one is running:
 - No placementd is looked for: no address file, no collector query.
 - `GET /api/v1/placement/status` answers `available: false`,
   `disabled: true` and a reason naming the knob; every other
-  `/api/v1/placement/*` endpoint answers 503. The admin Placement page
-  leaves the navigation, and `/placement` is not offered to anyone.
+  `/api/v1/placement/*` endpoint answers 503 (onboarding excepted; see
+  below). The admin Placement tokens page leaves the navigation, and
+  `/placement` is not offered to anyone.
 - A sign-in that maps to no account gets an onboarding session and may
   file an access request, which is approved on the records
   ([Accounts on the schedd's records](accounts.md#access-requests-on-the-records)).
@@ -342,8 +344,8 @@ With a placementd, demo mode also:
   else is looked up in the placementd;
 - provisions a third IDP user, `newbie` (password printed as
   `NewbiePassword:`), whom nothing maps. Signing in as `newbie` gives a
-  placement-only session with the access request form. Approve the
-  request as `admin` on the Requests tab of `/admin/placement`, and
+  onboarding session with the access request form on `/access`. Approve
+  the request as `admin` on the Requests tab of `/admin/users`, and
   `newbie`'s session becomes a full one;
 - prints the placement URLs alongside the credentials.
 

@@ -8,6 +8,8 @@
 import { ApiError } from "./api";
 
 const BASE = "/api/v1/placement/admin";
+// The administrators' access requests.
+const REQUESTS = "/api/v1/admin/access-requests";
 
 export type PlacementKind = "identities" | "accounts" | "projects" | "authorizations";
 export type PlacementTargetType = "Identity" | "Account" | "Project" | "Authorization";
@@ -398,27 +400,27 @@ export const placementAdmin = {
 
   // Access requests from people the placementd does not map.
   requests: (status: AccessRequestStatus | "all" = "pending"): Promise<AccessRequestList> =>
-    request(`${BASE}/requests${qs({ status })}`),
+    request(`${REQUESTS}${qs({ status })}`),
   pendingRequests: async (): Promise<number> =>
-    (await request<{ pending: number }>(`${BASE}/requests/count`)).pending,
+    (await request<{ pending: number }>(`${REQUESTS}/count`)).pending,
   // approve onboards the request's identity in one batch, recorded as the
   // signed-in admin's change.
   approveRequest: (id: number, input: ApproveInput, dryRun = false): Promise<ApproveResponse> =>
-    request(`${BASE}/requests/${id}/approve`, {
+    request(`${REQUESTS}/${id}/approve`, {
       method: "POST",
       body: JSON.stringify({ ...input, dry_run: dryRun }),
     }),
   // proposal is what the approval form offers, for approvals on the
   // records.
-  requestProposal: (id: number): Promise<RecordsProposal> => request(`${BASE}/requests/${id}/proposal`),
+  requestProposal: (id: number): Promise<RecordsProposal> => request(`${REQUESTS}/${id}/proposal`),
   approveRecordsRequest: (id: number, input: RecordsApproveInput): Promise<RecordsApproveResponse> =>
-    request(`${BASE}/requests/${id}/approve`, { method: "POST", body: JSON.stringify(input) }),
+    request(`${REQUESTS}/${id}/approve`, { method: "POST", body: JSON.stringify(input) }),
   denyRequest: (id: number, reason: string): Promise<AccessRequest> =>
-    request(`${BASE}/requests/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
+    request(`${REQUESTS}/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
   // resolve marks a request approved for an identity given access some
   // other way.
   resolveRequest: (id: number, comment?: string): Promise<AccessRequest> =>
-    request(`${BASE}/requests/${id}/resolve`, {
+    request(`${REQUESTS}/${id}/resolve`, {
       method: "POST",
       body: JSON.stringify(comment?.trim() ? { comment: comment.trim() } : {}),
     }),

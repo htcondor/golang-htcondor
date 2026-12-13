@@ -44,7 +44,7 @@ export function PlacementRecordDrawer({
     },
   });
 
-  const noun = target.kind === 'accounts' ? 'Account' : 'Project';
+  const noun = target.kind === 'accounts' ? 'User' : 'Project';
   return (
     <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-label={`${noun} ${target.name}`}>
       <div className="absolute inset-0 bg-black/30" aria-hidden="true" onClick={onClose} />

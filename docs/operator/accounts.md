@@ -307,6 +307,15 @@ writes are a compare-and-set; an `If-Match` write that lost the race is
 access group's members are its memberships; adding a member grants it
 (provisional access with the default expiry), removing one ends it.
 
+## Pages
+
+| Page | For |
+|---|---|
+| `/access` | An onboarding session lands here to request access and follow its request; a provisional account sees when its access ends. Every page shows provisional access ending within 14 days. |
+| `/admin/users` | Administrators: **Users** (owner records: suspend, unsuspend, retire), **Requests** (access requests), **Generic accounts** (the pool and its quarantine). |
+| `/projects` | Administrators, leads and members; see [Projects](#projects). |
+| `/admin/placement` | **Placement tokens**: the placementd's tokens, authorizations and directory, offered only where a placementd answers. |
+
 ## Placement tokens
 
 For an identity the records map, `/api/v1/placement/me` and

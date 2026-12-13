@@ -40,22 +40,36 @@ async function renderShell(session: Session) {
 
 const admin: Session = { authenticated: true, is_admin: true, username: 'root' };
 
-// The admin Placement item goes when the server has placement turned
-// off (HTTP_API_PLACEMENT_DISABLE), and so does its badge's request.
-describe('the admin Placement item in the sidebar', () => {
+// The admin Placement tokens item goes when the server has placement
+// turned off (HTTP_API_PLACEMENT_DISABLE); the pending requests count sits
+// beside Users, and goes too unless requests are approved on the records.
+describe('the admin Placement tokens item in the sidebar', () => {
   it('is offered by default', async () => {
     await renderShell(admin);
     await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'Placement' })).toHaveAttribute('href', '/admin/placement'),
+      expect(screen.getByRole('link', { name: 'Placement tokens' })).toHaveAttribute('href', '/admin/placement'),
     );
+    expect(screen.getByRole('link', { name: /^Users/ })).toHaveAttribute('href', '/admin/users');
     await waitFor(() => expect(pendingRequests).toHaveBeenCalled());
   });
 
   it('is not offered with placement turned off', async () => {
     await renderShell({ ...admin, placement_disabled: true });
     await waitFor(() => expect(screen.getByRole('link', { name: 'OAuth2 Clients' })).toBeTruthy());
-    expect(screen.queryByRole('link', { name: 'Placement' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Placement tokens' })).toBeNull();
     expect(pendingRequests).not.toHaveBeenCalled();
+  });
+
+  it('is not offered on the records without a placementd, where requests are still counted', async () => {
+    await renderShell({ ...admin, placement_disabled: true, account_directory: 'records' });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'OAuth2 Clients' })).toBeTruthy());
+    expect(screen.queryByRole('link', { name: 'Placement tokens' })).toBeNull();
+    await waitFor(() => expect(pendingRequests).toHaveBeenCalled());
+  });
+
+  it('is offered on the records with a placementd', async () => {
+    await renderShell({ ...admin, account_directory: 'records', placementd: true });
+    expect(await screen.findByRole('link', { name: 'Placement tokens' })).toBeTruthy();
   });
 });
 
