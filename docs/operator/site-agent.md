@@ -243,7 +243,7 @@ a 0700 directory, umask 077); such an output holds the job with code 12
 and a reason that says it could not be read. `kubernetes manifest
 --job-user` (`run --job-user`) runs the job and both stagers as one
 user instead, with the pod's `fsGroup` its group: `stager` for 65532,
-or a UID or UID:GID the job's image can run as. Root is refused.
+or a UID or UID:GID the job's image can run as. UID 0 and GID 0 are refused.
 
 Each job's transfer token is good for one hour, on that job's file
 endpoints only, and only while the job is being submitted, queued,

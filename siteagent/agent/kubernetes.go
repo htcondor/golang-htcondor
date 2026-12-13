@@ -143,7 +143,8 @@ type KubeConfig struct {
 const stagerUID = 65532
 
 // ParseJobUser reads --job-user: "stager" (the stagers' own user,
-// 65532), UID, or UID:GID; GID is UID when not given. Root is refused.
+// 65532), UID, or UID:GID; GID is UID when not given. Root, as user or
+// group, is refused.
 func ParseJobUser(s string) (uid, gid int64, err error) {
 	if s == "stager" {
 		return stagerUID, stagerUID, nil
@@ -154,8 +155,8 @@ func ParseJobUser(s string) (uid, gid int64, err error) {
 	}
 	gid = uid
 	if both {
-		if gid, err = strconv.ParseInt(g, 10, 64); err != nil || gid < 0 || gid > 1<<31-1 {
-			return 0, 0, fmt.Errorf("--job-user %q: GID is not a number", s)
+		if gid, err = strconv.ParseInt(g, 10, 64); err != nil || gid <= 0 || gid > 1<<31-1 {
+			return 0, 0, fmt.Errorf("--job-user %q: GID must be a positive number", s)
 		}
 	}
 	return uid, gid, nil

@@ -151,6 +151,12 @@ func (m *jobManager) useBatchSystem(name string) {
 		// ask after it.
 		m.noAccounting.Store(true)
 		m.batch = m.kube
+		// Each server's backend lists only that server's pods, so its
+		// listing serves no other runner, and the runners share no
+		// squeue: each paces its own listing, and pauses of Slurm do
+		// not touch it.
+		m.queue = nil
+		m.limiter = newLimiter(m.limiter.Limits())
 		return
 	}
 	m.batch = slurmBackend{s: m.slurm, memoryUnrecorded: m.memoryUnrecorded}

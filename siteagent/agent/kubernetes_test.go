@@ -806,7 +806,7 @@ func TestKubeJobUser(t *testing.T) {
 		uid, gid int64
 		bad      bool
 	}{{"stager", 65532, 65532, false}, {"1000", 1000, 1000, false}, {"1000:2000", 1000, 2000, false},
-		{"0", 0, 0, true}, {"root", 0, 0, true}, {"1000:x", 0, 0, true}, {"-5", 0, 0, true}} {
+		{"0", 0, 0, true}, {"root", 0, 0, true}, {"1000:x", 0, 0, true}, {"-5", 0, 0, true}, {"1000:0", 0, 0, true}} {
 		uid, gid, err := ParseJobUser(c.in)
 		if (err != nil) != c.bad || uid != c.uid || gid != c.gid {
 			t.Errorf("ParseJobUser(%q) = %d %d %v", c.in, uid, gid, err)
@@ -863,5 +863,59 @@ func TestKubeRenewsOnlyMatchingSecrets(t *testing.T) {
 	m.renewTransferTokens(t.Context(), now)
 	if got := ts.requested(); len(got) != 0 {
 		t.Fatalf("renewed a Secret not its job's: %v", got)
+	}
+}
+
+// Two servers' runners in one agent share the process's queue share
+// and limiter, as Serve gives them, and one namespace. Each lists only
+// its own server's pods, so neither may take the other's listing: both
+// jobs stay running, and neither pod is marked ended.
+func TestKubeRunnersDoNotShareListings(t *testing.T) {
+	api := kubetest.New(t, "jobs", "sa-token")
+	share := newQueueShare()
+	limiter := newLimiter(noLimits())
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var managers []*jobManager
+	var servers []*tokenServer
+	var pods []string
+	for _, srv := range []string{"https://ap1.example.org", "https://ap2.example.org"} {
+		ts := newTokenServer(t)
+		b, err := newKubeBackend(KubeConfig{Client: api.Client(), StagerImage: "agent:1", DefaultImage: "busybox:1"}, srv, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := newJobManager(log, ts.client(), "session-1", &scriptRunner{}, limiter, t.TempDir(), nil)
+		// As Run wires a runner: the shared queue, then the backend.
+		m.queue = share
+		m.kube = b
+		m.useBatchSystem(siteagent.BatchSystemKubernetes)
+		d := *credentialDesc()
+		d.Credential = nil
+		id := batchID(t, m.handle(t.Context(), submitTask(t, "job-key-001", 1, d)))
+		start := time.Now()
+		api.SetStatus(id, kube.PodStatus{Phase: kube.PodRunning, StartTime: &start, ContainerStatuses: []kube.ContainerStatus{
+			{Name: containerJob, State: kube.ContainerState{Running: &kube.ContainerStateRunning{StartedAt: &start}}},
+			{Name: containerStageOut, State: kube.ContainerState{Running: &kube.ContainerStateRunning{StartedAt: &start}}}}})
+		managers, servers, pods = append(managers, m), append(servers, ts), append(pods, id)
+	}
+	if pods[0] == pods[1] {
+		t.Fatal("two servers' jobs share a pod name")
+	}
+	for range 4 {
+		for _, m := range managers {
+			m.cycle(t.Context())
+		}
+	}
+	for i, ts := range servers {
+		ts.mu.Lock()
+		for _, u := range ts.reports {
+			if u.State != siteagent.BatchRunning {
+				t.Errorf("server %d was told %+v", i, u)
+			}
+		}
+		ts.mu.Unlock()
+		if _, ok := api.Pod(pods[i]).Metadata.Annotations[kubeAnnotEnded]; ok {
+			t.Errorf("server %d's running pod was marked ended", i)
+		}
 	}
 }
