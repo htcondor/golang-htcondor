@@ -28,13 +28,13 @@ import (
 
 var transferType = url.Values{"requested_token_type": {siteagent.SiteJobTransferTokenType}}
 
-// transferToken asks for generation gen of key's transfer token and
+// transferToken asks for generation 1 of key's transfer token and
 // returns it, failing the test unless it is issued.
-func (a *manualAgent) transferToken(t *testing.T, key string, gen int) string {
+func (a *manualAgent) transferToken(t *testing.T, key string) string {
 	t.Helper()
-	status, body := a.exchange(t, key, gen, transferType)
+	status, body := a.exchange(t, key, 1, transferType)
 	if status != http.StatusOK {
-		t.Fatalf("transfer token for %s.%d: %d %v", key, gen, status, body)
+		t.Fatalf("transfer token for %s.1: %d %v", key, status, body)
 	}
 	tok, _ := body["access_token"].(string)
 	if !strings.HasPrefix(tok, siteagent.TransferTokenPrefix) || body["issued_token_type"] != siteagent.SiteJobTransferTokenType ||
@@ -95,7 +95,7 @@ func TestSiteJobTransferTokenIssued(t *testing.T) {
 	// Not yet taken by the agent.
 	refused(a, "job-key-001", 1, nil, http.StatusBadRequest, "is created")
 	task := a.claimOne(t, siteagent.TaskJobSubmit)
-	a.transferToken(t, "job-key-001", 1)
+	a.transferToken(t, "job-key-001")
 	refused(a, "job-key-002", 1, nil, http.StatusBadRequest, "no such job")
 	refused(b, "job-key-001", 1, nil, http.StatusBadRequest, "no such job")
 	refused(a, "job-key-001", 2, nil, http.StatusBadRequest, "not the job's current one")
@@ -105,7 +105,7 @@ func TestSiteJobTransferTokenIssued(t *testing.T) {
 
 	// Issued for queued and running jobs too, a few at a time.
 	a.result(t, task, true, "", siteagent.JobSubmitResult{BatchJobID: "htcondor-job-1", Generation: 1})
-	a.transferToken(t, "job-key-001", 1)
+	a.transferToken(t, "job-key-001")
 	if status, body := a.exchange(t, "job-key-001", 1, transferType); status != http.StatusOK && status != http.StatusTooManyRequests {
 		t.Fatalf("third: %d %v", status, body)
 	}
@@ -130,7 +130,7 @@ func podJob(t *testing.T, f *siteAgentFixture, desc siteagent.JobDescription) (*
 		t.Fatal(err)
 	}
 	task := a.claimOne(t, siteagent.TaskJobSubmit)
-	tok := a.transferToken(t, "job-key-001", 1)
+	tok := a.transferToken(t, "job-key-001")
 	a.result(t, task, true, "", siteagent.JobSubmitResult{BatchJobID: "htcondor-job-1", Generation: 1})
 	return a, tok
 }
@@ -184,7 +184,7 @@ func TestSiteJobTransferTokenWorksNowhereElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.claimOne(t, siteagent.TaskJobSubmit)
-	other := a.transferToken(t, "job-key-002", 1)
+	other := a.transferToken(t, "job-key-002")
 
 	// Its own job: the wanted long-poll answers.
 	if status, body := f.podRequest(t, tok, http.MethodGet, siteagent.PathAgentJobs+"/job-key-001/outputs/wanted?wait=0", nil); status != http.StatusOK {
@@ -253,6 +253,13 @@ func TestSiteJobTransferTokenWorksNowhereElse(t *testing.T) {
 	}
 	if status, _ := f.podRequest(t, other, http.MethodGet, siteagent.PathAgentJobs+"/job-key-002/outputs/wanted?wait=0", nil); status != http.StatusUnauthorized {
 		t.Errorf("an expired token: %d", status)
+	}
+	// Still expired once the job runs.
+	a.report(t, siteagent.AgentJobUpdate{Key: "job-key-002", Generation: 1, State: siteagent.BatchRunning,
+		Ad: siteagent.StatusAd{JobStatus: 2}})
+	waitForSiteJob(t, f, "job-key-002", func(j *siteJobRow) bool { return j.State == siteagent.JobRunning })
+	if status, _ := f.podRequest(t, other, http.MethodGet, siteagent.PathAgentJobs+"/job-key-002/inputs/0", nil); status != http.StatusUnauthorized {
+		t.Errorf("an expired token on a running job: %d", status)
 	}
 	// An earlier generation's: the job held, released, submitted again.
 	a.report(t, siteagent.AgentJobUpdate{Key: "job-key-001", Generation: 1, State: siteagent.BatchStopped,

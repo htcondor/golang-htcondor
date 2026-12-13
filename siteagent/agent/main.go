@@ -29,6 +29,7 @@ import (
 	"syscall"
 
 	"github.com/htcondor/golang-htcondor/siteagent"
+	"github.com/htcondor/golang-htcondor/siteagent/kube"
 )
 
 // Exit statuses, so a wrapper (cron, scrontab) can tell why the agent
@@ -61,6 +62,9 @@ Commands:
                         agent every 10 minutes if it is not running
                         (--remove: take it out; --use crontab: pick one)
   version               print the agent's version
+  kubernetes manifest --server URL
+                        print the manifests that run the agent in a
+                        Kubernetes namespace, each job as a pod
 
 run and start serve every enrolled server; --server URL serves only
 that one. enroll and remove without --server mean the one server
@@ -81,6 +85,11 @@ when the login node has both, or local, to run jobs on this host
 directly where it has no batch system. enroll keeps the choice for the
 agents it and keepalive start (--batch-system auto: forget it), and asks
 whether to run jobs directly when it finds no batch system.
+
+In a Kubernetes namespace, run --batch-system kubernetes runs each job
+as a pod there, and waits to be enrolled; kubernetes manifest prints
+what runs it. Its pods' stage-in and stage-out containers run this
+program too.
 `
 
 // commandName is how messages name the agent's command: the program
@@ -123,6 +132,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	cmd, args := args[0], args[1:]
+	if code, ok := podCommand(cmd, args, stdout, stderr); ok {
+		return code
+	}
 	fl, code, done := parseCommand(cmd, args, usage, stdout, stderr)
 	if done {
 		return code
@@ -181,8 +193,9 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 			only = ""
 		}
 		// --server naming a server not enrolled is the agent's to
-		// refuse (run exits 4, start 1), as before.
-		if only == "" {
+		// refuse (run exits 4, start 1), as before. An agent in a pod
+		// waits to be enrolled.
+		if only == "" && !fl.inPod(cmd) {
 			if err := checkEnrolled(store); err != nil {
 				_, _ = fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
 				return exitUsage
@@ -193,27 +206,20 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	level := slog.LevelInfo
-	if fl.debug {
-		level = slog.LevelDebug
-	}
-	prober := NewProber()
-	prober.Runner = ExecRunner{SlurmBinDir: fl.slurmBinDir}
-	prober.BatchSystem = fl.batchSystem
-	if prober.BatchSystem == "" {
-		prober.BatchSystem = loadBatchChoice(stateDir)
-	}
-	if prober.BatchSystem == batchAuto {
-		prober.BatchSystem = ""
+	prober := fl.prober(stateDir)
+	kubeCfg, err := fl.kubeConfig(cmd, prober.BatchSystem, stateDir)
+	if err != nil {
+		return fail(stderr, err)
 	}
 	cfg := Config{
+		Kube:        kubeCfg,
 		Server:      srv,
 		Store:       store,
 		Prober:      prober,
 		StateDir:    stateDir,
 		CacheLimit:  fl.limitBytes,
 		SlurmBinDir: fl.slurmBinDir,
-		Logger:      slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
+		Logger:      slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: fl.logLevel()})),
 		Out:         stdout,
 	}
 	runArgs := func(only string) []string {
@@ -233,11 +239,46 @@ func MainPrefixed(prefix, args []string, stdout, stderr io.Writer) int {
 		d.Args = runArgs("")
 		return fail(stderr, removeCommand(ctx, d, store, srv, stdout))
 	case "run":
-		return fail(stderr, runCommand(ctx, d, cfg, ServeOptions{Only: srv, Sessions: InheritedSessions()}))
+		return fail(stderr, runCommand(ctx, d, cfg, ServeOptions{Only: srv, Sessions: InheritedSessions(),
+			WaitEnrolled: fl.inPod(cmd)}))
 	default: // start
 		d.Args = runArgs(srv)
 		return fail(stderr, d.Start(fl.ifNotRunning, nil, stdout))
 	}
+}
+
+// podCommand runs the commands that need no enrollment: the stagers in
+// a job's pod, and kubernetes manifest. ok is false for any other.
+func podCommand(cmd string, args []string, stdout, stderr io.Writer) (code int, ok bool) {
+	switch cmd {
+	case "stage-in", "stage-out":
+		return stageCommand(cmd, args, stderr), true
+	case "kubernetes":
+		return kubernetesCommand(args, stdout, stderr), true
+	}
+	return 0, false
+}
+
+// prober is the prober for a command: it sends jobs to the batch system
+// named, else to the one chosen at enrollment, else to the one found.
+func (fl cmdFlags) prober(stateDir string) *Prober {
+	prober := NewProber()
+	prober.Runner = ExecRunner{SlurmBinDir: fl.slurmBinDir}
+	prober.BatchSystem = fl.batchSystem
+	if prober.BatchSystem == "" {
+		prober.BatchSystem = loadBatchChoice(stateDir)
+	}
+	if prober.BatchSystem == batchAuto {
+		prober.BatchSystem = ""
+	}
+	return prober
+}
+
+func (fl cmdFlags) logLevel() slog.Level {
+	if fl.debug {
+		return slog.LevelDebug
+	}
+	return slog.LevelInfo
 }
 
 // soleServer is the server enroll or remove means without --server:
@@ -285,6 +326,37 @@ type cmdFlags struct {
 	batchSystem                          string
 	noStart, ifNotRunning, debug, remove bool
 	limitBytes                           int64
+	// For run --batch-system kubernetes.
+	stagerImage, defaultImage, gpuResource string
+	kubeAPI, kubeTokenFile, kubeCAFile     string
+	namespace                              string
+}
+
+// inPod reports whether cmd runs the agent that sends jobs to
+// Kubernetes: it waits to be enrolled, by kubectl exec, once it runs.
+func (fl cmdFlags) inPod(cmd string) bool {
+	return cmd == "run" && fl.batchSystem == siteagent.BatchSystemKubernetes
+}
+
+// kubeConfig configures the kubernetes batch system when jobs go there:
+// the pod's own ServiceAccount unless the flags say otherwise. The run
+// in the pod keeps the choice, so enroll, run there too, sends jobs to
+// Kubernetes as well.
+func (fl cmdFlags) kubeConfig(cmd, batchSystem, stateDir string) (*KubeConfig, error) {
+	if batchSystem != siteagent.BatchSystemKubernetes {
+		return nil, nil
+	}
+	k := &KubeConfig{StagerImage: fl.stagerImage, DefaultImage: fl.defaultImage, GPUResource: fl.gpuResource,
+		API: kube.Config{Server: fl.kubeAPI, TokenFile: fl.kubeTokenFile, CAFile: fl.kubeCAFile, Namespace: fl.namespace}}
+	if k.StagerImage == "" {
+		k.StagerImage = DefaultAgentImage()
+	}
+	if fl.inPod(cmd) {
+		if err := saveBatchChoice(stateDir, fl.batchSystem); err != nil {
+			return nil, err
+		}
+	}
+	return k, nil
 }
 
 // carried are the flags the agent started in the background, or by
@@ -326,6 +398,15 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 	case "run":
 		fs.BoolVar(&fl.debug, "debug", false, "log more")
 		cacheFlag()
+		fs.StringVar(&fl.stagerImage, "stager-image", "", "kubernetes: the image of each job's stage-in and stage-out "+
+			"containers, the agent's own (default "+DefaultAgentImage()+")")
+		fs.StringVar(&fl.defaultImage, "default-image", "", "kubernetes: the image to run jobs that name none")
+		fs.StringVar(&fl.gpuResource, "gpu-resource", "", "kubernetes: the resource a GPU request asks for (default nvidia.com/gpu)")
+		fs.StringVar(&fl.namespace, "namespace", "", "kubernetes: the namespace to run jobs in (default: the agent's own)")
+		fs.StringVar(&fl.kubeAPI, "kube-api", "", "kubernetes: the API server's URL (default: the one the pod is given)")
+		fs.StringVar(&fl.kubeTokenFile, "kube-token-file", "", "kubernetes: a file holding the ServiceAccount token "+
+			"(default: the pod's own)")
+		fs.StringVar(&fl.kubeCAFile, "kube-ca-file", "", "kubernetes: the API server's CA certificate (default: the pod's own)")
 	case "keepalive":
 		fs.BoolVar(&fl.remove, "remove", false, "take the entry out")
 		fs.StringVar(&fl.use, "use", "", "the table to use: scrontab or crontab (default: scrontab if Slurm offers it)")
@@ -361,7 +442,7 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 		return fl, exitUsage, true
 	}
 	if fl.batchSystem != "" && !slices.Contains(batchChoices, fl.batchSystem) {
-		_, _ = fmt.Fprintf(stderr, "%s %s: --batch-system is slurm, htcondor, local or auto, not %q\n", commandName, cmd, fl.batchSystem)
+		_, _ = fmt.Fprintf(stderr, "%s %s: --batch-system is slurm, htcondor, local, kubernetes or auto, not %q\n", commandName, cmd, fl.batchSystem)
 		return fl, exitUsage, true
 	}
 	if fl.use != "" && fl.use != tableCrontab && fl.use != tableScrontab {

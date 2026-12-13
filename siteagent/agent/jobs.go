@@ -87,6 +87,9 @@ type tracked struct {
 	// update the server accepted.
 	final *siteagent.AgentJobUpdate
 	sent  *siteagent.AgentJobUpdate
+	// waitingSince is when the server first held back the end of a job
+	// whose pod lists its outputs, for want of the list.
+	waitingSince time.Time
 }
 
 // update is what the agent says of the job now.
@@ -146,6 +149,9 @@ type jobManager struct {
 	// local is the local batch system, shared by the process's runners;
 	// nil where none was made.
 	local *localHost
+	// kube is the Kubernetes batch system; nil where the agent does not
+	// run jobs as pods.
+	kube *kubeBackend
 
 	// noAccounting is set once sacct says the site keeps no
 	// accounting, so it is not asked again.
@@ -336,6 +342,8 @@ func (m *jobManager) adopt(j siteagent.AgentJob) bool {
 		}
 	}
 	if !m.batch.validID(t.batchID) {
+		// A pod whose submit did not say so is found by the submit,
+		// which the server gives again.
 		return false
 	}
 	m.track(t)
@@ -370,7 +378,7 @@ func (m *jobManager) handle(ctx context.Context, t siteagent.Task) siteagent.Tas
 	case siteagent.TaskJobSendOutput:
 		return m.sendOutput(ctx, t)
 	case siteagent.TaskJobCleanup:
-		return m.cleanup(t)
+		return m.cleanup(ctx, t)
 	}
 	return siteagent.TaskResult{Error: fmt.Sprintf("this agent (version %s) does not do %q tasks", ReportedVersion(), t.Kind)}
 }
@@ -417,6 +425,9 @@ func (m *jobManager) submit(ctx context.Context, t siteagent.Task) siteagent.Tas
 		kl.cancel = nil
 		m.mu.Unlock()
 	}()
+	if pb := m.pods(); pb != nil {
+		return m.submitPod(ctx, p, pb)
+	}
 
 	root, err := m.dirs.open(p.Key, true)
 	if err != nil {
@@ -604,6 +615,14 @@ func (m *jobManager) control(ctx context.Context, t siteagent.Task, op string) s
 			_ = root.Close()
 		}
 	}
+	if id == "" && op == ctlCancel && m.pods() != nil {
+		// A submit may have made the pod without saying so.
+		if err := m.pods().removeOther(ctx, p.Key, 0); err != nil {
+			return failed("removing the job's pods: %v", err)
+		}
+		m.untrack(p.Key)
+		return okResult(nil)
+	}
 	if id == "" {
 		if op == ctlCancel {
 			return okResult(nil) // never submitted: nothing to cancel
@@ -677,8 +696,9 @@ func (m *jobManager) whileSessionHeld(ctx context.Context, call func() error, ms
 	}
 }
 
-// cleanup removes the job's directory and stops tracking it.
-func (m *jobManager) cleanup(t siteagent.Task) siteagent.TaskResult {
+// cleanup removes the job's directory, or its pods and Secrets, and
+// stops tracking it.
+func (m *jobManager) cleanup(ctx context.Context, t siteagent.Task) siteagent.TaskResult {
 	var p siteagent.JobTask
 	if err := json.Unmarshal(t.Payload, &p); err != nil || !siteagent.ValidJobKey(p.Key) {
 		return failed("the task names no valid job")
@@ -687,6 +707,13 @@ func (m *jobManager) cleanup(t siteagent.Task) siteagent.TaskResult {
 	_, unlock := m.lockKey(p.Key, false)
 	defer unlock()
 	m.untrack(p.Key)
+	if pb := m.pods(); pb != nil {
+		if err := pb.removeOther(ctx, p.Key, 0); err != nil {
+			return failed("removing the job's pods and Secrets: %v", err)
+		}
+		m.log.Info("job's pods and Secrets removed", "job", p.Key)
+		return okResult(nil)
+	}
 	if err := m.dirs.remove(p.Key); err != nil {
 		return failed("removing the job's directory: %v", err)
 	}
@@ -764,6 +791,13 @@ func (m *jobManager) cycle(ctx context.Context) {
 		}
 	} else if m.queue != nil {
 		m.queue.forget(m)
+	}
+	if pb := m.pods(); pb != nil && len(active) == 0 && m.podsWaiting() {
+		// An end waiting for its pod's output list watches the pod's
+		// stage-out container.
+		if _, err := pb.queue(ctx, nil); err != nil {
+			m.log.Info("listing the pods failed", "error", err)
+		}
 	}
 	m.report(ctx)
 }
@@ -929,6 +963,9 @@ func endedState(s string) bool {
 // finish works out a job's end from what sacct said and its directory:
 // its exit status and its outputs.
 func (m *jobManager) finish(t *tracked, f EndFacts) siteagent.AgentJobUpdate {
+	if pb := m.pods(); pb != nil {
+		return m.finishPod(t, f, pb)
+	}
 	root, err := m.dirs.open(t.key, false)
 	if err == nil {
 		defer func() { _ = root.Close() }()
@@ -991,7 +1028,11 @@ func (m *jobManager) removeCredential(root *os.Root, t *tracked) {
 func (m *jobManager) report(ctx context.Context) {
 	m.mu.Lock()
 	var updates []siteagent.AgentJobUpdate
+	pb, now := m.pods(), time.Now()
 	for _, t := range m.jobs {
+		if pb != nil {
+			m.podWaitedOut(t, pb, now)
+		}
 		u := t.update()
 		if t.sent == nil || !reflect.DeepEqual(*t.sent, u) {
 			updates = append(updates, u)
@@ -1012,6 +1053,13 @@ func (m *jobManager) report(ctx context.Context) {
 			u := batch[i]
 			t := m.jobs[u.Key]
 			if t == nil {
+				continue
+			}
+			if slices.Contains(resp.Waiting, u.Key) {
+				// Sent again next cycle, until the pod's list is in.
+				if t.waitingSince.IsZero() {
+					t.waitingSince = now
+				}
 				continue
 			}
 			t.sent = &u
