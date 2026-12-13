@@ -59,12 +59,12 @@ function cert(over: Partial<SSHCertificateRecord> = {}): SSHCertificateRecord {
 // after a graceful return null, and gone after a crash -- which is the
 // difference between a section that is not part of this deployment and
 // one that takes the rest of the Connectors page down with it.
-async function renderSection() {
+async function renderSection(installURL?: string) {
   const { SSHSection } = await import('./SSHSection');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <SSHSection />
+      <SSHSection installURL={installURL} />
       <span data-testid="sentinel">rest of the page</span>
     </QueryClientProvider>,
   );
@@ -93,6 +93,21 @@ describe('the SSH section', () => {
     await waitFor(() => expect(sectionText(container)).toBe(''));
     // And it got there by returning nothing, not by throwing.
     expect(screen.getByTestId('sentinel')).toBeInTheDocument();
+  });
+
+  // The one-line setup comes first where the server serves it, and the
+  // steps by hand stay, for anyone who will not pipe a script to a shell.
+  it('offers the one-line setup and keeps the steps by hand', async () => {
+    await renderSection('https://ap.example.edu/install-ssh.sh');
+    const line = await screen.findByTestId('ssh-install');
+    expect(line.textContent).toContain('curl -fsSL https://ap.example.edu/install-ssh.sh | sh');
+    expect(screen.getByTestId('ssh-public-key')).toBeInTheDocument();
+  });
+
+  it('shows only the steps by hand without an install script', async () => {
+    await renderSection();
+    await screen.findByTestId('ssh-public-key');
+    expect(screen.queryByTestId('ssh-install')).toBeNull();
   });
 
   // The reason certificates are recorded at all: a week-long one is

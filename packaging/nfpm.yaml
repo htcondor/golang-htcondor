@@ -47,6 +47,30 @@ contents:
     file_info:
       mode: 0755
 
+  # The command-line client, which /install.sh hands to users' own
+  # machines. The RPM's server reads this directory when
+  # HTTP_API_CLIENT_DIR is unset. Every platform in every package: the
+  # machine asking -- often a laptop -- is not this one.
+  - src: packaging/staging/client/htcondor-api-client-linux-amd64
+    dst: /usr/share/htcondor-api/client/htcondor-api-client-linux-amd64
+    file_info:
+      mode: 0755
+
+  - src: packaging/staging/client/htcondor-api-client-linux-arm64
+    dst: /usr/share/htcondor-api/client/htcondor-api-client-linux-arm64
+    file_info:
+      mode: 0755
+
+  - src: packaging/staging/client/htcondor-api-client-darwin-amd64
+    dst: /usr/share/htcondor-api/client/htcondor-api-client-darwin-amd64
+    file_info:
+      mode: 0755
+
+  - src: packaging/staging/client/htcondor-api-client-darwin-arm64
+    dst: /usr/share/htcondor-api/client/htcondor-api-client-darwin-arm64
+    file_info:
+      mode: 0755
+
   # The GAHP HTCondor's gridmanager runs for `grid_resource = batch site`
   # jobs, which the config file below names as SITE_GAHP.
   - src: packaging/staging/siteagent_gahp

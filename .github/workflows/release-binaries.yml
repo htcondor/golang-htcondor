@@ -14,7 +14,9 @@ name: Release Binaries
 # (-tags embed_site_agent), since a tarball is a single file. The RPM
 # installs them as files under /usr/share/htcondor-api/site-agent, which
 # its config names, and its binary is built without them. The RPM also
-# installs the site GAHP, siteagent_gahp, in /usr/libexec/condor.
+# installs the site GAHP, siteagent_gahp, in /usr/libexec/condor. The
+# command-line client builds go the same two ways (-tags embed_client;
+# /usr/share/htcondor-api/client).
 #
 # Mirrors the release-container.yml trigger so a `git tag vX.Y.Z` push
 # (or a UI-created release) produces both the multi-arch container
@@ -84,6 +86,12 @@ jobs:
         # into webapi/httpserver/siteagent_builds for the tarball's binary.
         run: make embed-site-agent VERSION="${{ steps.ver.outputs.version }}"
 
+      - name: Build the command-line clients
+        # CLIENT_TARGETS in the Makefile (linux and darwin, amd64 and
+        # arm64): into bin/client for the RPM, and gzipped into
+        # webapi/httpserver/client_builds for the tarball's binary.
+        run: make embed-client VERSION="${{ steps.ver.outputs.version }}"
+
       - name: Package the Web UI export
         # Reproducible: sorted names, fixed mtime and owner, gzip -n.
         env:
@@ -111,12 +119,14 @@ jobs:
           name: prepared-assets
           # All three paths share webapi/ as their least-common-ancestor, so
           # the uploaded artifact strips that prefix: it contains
-          # frontend/out, httpserver/jupyterhelperbin/dist and
-          # httpserver/siteagent_builds (see the staging step below).
+          # frontend/out, httpserver/jupyterhelperbin/dist,
+          # httpserver/siteagent_builds and httpserver/client_builds (see
+          # the staging step below).
           path: |
             webapi/frontend/out
             webapi/httpserver/jupyterhelperbin/dist
             webapi/httpserver/siteagent_builds/*.gz
+            webapi/httpserver/client_builds/*.gz
           if-no-files-found: error
           retention-days: 1
 
@@ -127,6 +137,14 @@ jobs:
         with:
           name: site-agent-builds
           path: bin/site-agent
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload client builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-builds
+          path: bin/client
           if-no-files-found: error
           retention-days: 1
 
@@ -176,6 +194,8 @@ jobs:
           ls webapi/httpserver/jupyterhelperbin/dist
           cp prepared-assets/httpserver/siteagent_builds/*.gz webapi/httpserver/siteagent_builds/
           ls -l webapi/httpserver/siteagent_builds
+          cp prepared-assets/httpserver/client_builds/*.gz webapi/httpserver/client_builds/
+          ls -l webapi/httpserver/client_builds
 
       - name: Download site agent builds
         if: matrix.goos == 'linux'
@@ -183,6 +203,13 @@ jobs:
         with:
           name: site-agent-builds
           path: bin/site-agent
+
+      - name: Download client builds
+        if: matrix.goos == 'linux'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-builds
+          path: bin/client
 
       - name: Determine version
         id: ver
@@ -227,7 +254,7 @@ jobs:
               -o "$2" \
               ./cmd/htcondor-api)
           }
-          build "embed_frontend embed_jupyter_helper embed_site_agent" "$GITHUB_WORKSPACE/dist/htcondor-api"
+          build "embed_frontend embed_jupyter_helper embed_site_agent embed_client" "$GITHUB_WORKSPACE/dist/htcondor-api"
           if [ "$GOOS" = linux ]; then
             # package_rpm: HTTP_API_SITE_AGENT_DIR defaults to where the
             # RPM installs the agent builds.
@@ -274,6 +301,7 @@ jobs:
             NFPM="$RUNNER_TEMP/bin/nfpm" \
             PKG_BINARY=dist/rpm/htcondor-api \
             PKG_SITE_AGENT_DIR=bin/site-agent \
+            PKG_CLIENT_DIR=bin/client \
             PKG_SITE_GAHP=dist/rpm/siteagent_gahp \
             PKG_ARCH="${GOARCH}" \
             PKG_DIR=artifacts \

@@ -166,6 +166,9 @@ type Config struct {
 	JobIDTokenMaxLifetime time.Duration
 	// SiteAgent is HTTP_API_SITE_AGENT and its related settings.
 	SiteAgent SiteAgentConfig
+	// Client is HTTP_API_CLIENT_DIR: where the command-line client's
+	// builds come from.
+	Client ClientDistConfig
 	// Annex is HTTP_API_ANNEX: users may launch annexes.
 	Annex bool
 	// RuntimeEstimateInterval and RuntimeEstimateBackfill are
@@ -653,6 +656,7 @@ func NewServer(cfg Config) (*Server, error) {
 		JobIDTokenGroups:            cfg.JobIDTokenGroups,
 		JobIDTokenMaxLifetime:       cfg.JobIDTokenMaxLifetime,
 		SiteAgent:                   cfg.SiteAgent,
+		Client:                      cfg.Client,
 		Annex:                       cfg.Annex,
 		RuntimeEstimateInterval:     cfg.RuntimeEstimateInterval,
 		RuntimeEstimateBackfill:     cfg.RuntimeEstimateBackfill,

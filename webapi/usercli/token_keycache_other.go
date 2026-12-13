@@ -1,6 +1,6 @@
 //go:build !linux
 
-package main
+package usercli
 
 func platformKeyCache() keyCache { return noKeyCache{} }
 

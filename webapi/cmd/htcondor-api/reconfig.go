@@ -486,6 +486,8 @@ var reconfigParams = []reconfigParam{
 	// a change needs a restart.
 	fromKnob(knobs.SiteAgent.Knob),
 	fromKnob(knobs.SiteAgentDir.Knob),
+	// The client builds (client_dist.go), likewise.
+	fromKnob(knobs.ClientDir.Knob),
 	fromKnob(knobs.SiteAgentGroups.Knob),
 	fromKnob(knobs.SiteAgentCacheLimit.Knob),
 	fromKnob(knobs.SiteAgentHoldAfter.Knob),

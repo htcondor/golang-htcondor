@@ -296,6 +296,17 @@ rather than the first choice. A non-boolean refuses to start.
 
 See [Reaching jobs behind CCB](networking.md).
 
+### `HTTP_API_CLIENT_DIR`
+
+**String.** Unset, the RPM's server reads /usr/share/htcondor-api/client, where the RPM installs the builds; any other build of the server serves only builds compiled into it and, for its own platform, its own binary. Changing it needs a restart.
+
+A directory of command-line client builds,
+htcondor-api-client-<os>-<arch>, as the release ships them, which
+/install.sh and /install-ssh.sh install on users' machines. A build
+found here is served before one compiled into this server.
+
+See [The command-line client](auth.md#the-command-line-client).
+
 ### `HTTP_API_COMMAND_LISTEN_ADDR`
 
 **String.** Unset by default. Changing it needs a restart.

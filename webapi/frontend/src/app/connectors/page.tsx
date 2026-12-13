@@ -46,6 +46,7 @@ import { WebhooksSection } from "./WebhooksSection";
 import { ConnectedServicesSection } from "./ConnectedServicesSection";
 import { GrantsSection } from "./GrantsSection";
 import { SSHSection } from "./SSHSection";
+import { TerminalSignIn } from "./TerminalSignIn";
 
 // The scopes worth offering as checkboxes. The server narrows whatever is
 // asked for to what the account could consent to, so an unavailable one here
@@ -75,6 +76,8 @@ export default function ConnectorsPage() {
     queryKey: ["integrations"],
     queryFn: api.integrations.list,
   });
+  // The install lines, which the server sends only where it serves them.
+  const { data: session } = useQuery({ queryKey: ["session"], queryFn: api.auth.me });
 
   const create = useMutation({
     mutationFn: api.integrations.create,
@@ -125,6 +128,11 @@ export default function ConnectorsPage() {
             opens this page with, and an app that registered itself
             appears only here. */}
         <GrantsSection />
+
+        <TerminalSignIn
+          installURL={session?.client_install_url}
+          htcondorTools={session?.client_idtoken}
+        />
 
         {minted && (
           <NewClientShown
@@ -181,7 +189,7 @@ export default function ConnectorsPage() {
           Renders nothing where the deployment has no SSH certificate
           authority, which is a statement about the installation rather
           than a fault. */}
-      <SSHSection />
+      <SSHSection installURL={session?.client_install_ssh_url} />
 
       <hr className="border-gray-200" />
 

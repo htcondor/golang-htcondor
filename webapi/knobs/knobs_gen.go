@@ -260,6 +260,16 @@ var CCBLearnedTTL = config.DefineDuration("HTTP_API_CCB_LEARNED_TTL", time.Durat
 var CCBStreaming = config.DefineBool("HTTP_API_CCB_STREAMING", false, config.Startup,
 	"Allow asking the broker to relay a CCB connection instead of being dialed back. Unset follows how the server was started -- on standalone, off under condor_master -- which is the right answer for both; set it only to work around a reachability problem the default gets wrong. With HTTP_API_SHARED_PORT set, relaying is the FALLBACK rather than the first choice. A non-boolean refuses to start. See \"Reaching jobs behind CCB\" in the operator guide.")
 
+// ClientDir is HTTP_API_CLIENT_DIR.
+//
+// A directory of command-line client builds,
+// htcondor-api-client-<os>-<arch>, as the release ships them, which
+// /install.sh and /install-ssh.sh install on users' machines. A build
+// found here is served before one compiled into this server. See "The
+// command-line client" in the operator guide.
+var ClientDir = config.DefineString("HTTP_API_CLIENT_DIR", "", config.Startup,
+	"A directory of command-line client builds, htcondor-api-client-<os>-<arch>, as the release ships them, which /install.sh and /install-ssh.sh install on users' machines. A build found here is served before one compiled into this server. See \"The command-line client\" in the operator guide.")
+
 // CommandListenAddr is HTTP_API_COMMAND_LISTEN_ADDR.
 //
 // A host:port to serve HTCondor commands on: condor_ping,
@@ -2884,6 +2894,7 @@ var All = []config.Knob{
 	BulkFreshSeconds.Knob,
 	CCBLearnedTTL.Knob,
 	CCBStreaming.Knob,
+	ClientDir.Knob,
 	CommandListenAddr.Knob,
 	ConnectorCreddKeepalive.Knob,
 	ConnectorOutputSweepInterval.Knob,

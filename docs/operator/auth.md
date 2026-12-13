@@ -1036,6 +1036,27 @@ again; an IDTOKEN already issued stays valid until it expires. The
 placement client never holds it. In multi-AP mode, or with no signing
 key, the scope is never granted.
 
+## The command-line client
+
+`/install.sh` installs `htcondor-api` on a user's own machine and signs
+them in; `/install-ssh.sh` also sets up the SSH gateway
+(`htcondor-api ssh add`). See [Installing htcondor-api](../user/tokens.md#installing-htcondor-api)
+and [Shell access over SSH](../user/ssh.md#setting-it-up).
+
+Both scripts, `/client/manifest` and `/client/download` are served
+without authentication and rate-limited per address, as the site
+agent's are. They answer 503 when this server does not serve OAuth2,
+and `/install-ssh.sh` also when it issues no SSH certificates.
+
+What they install is the client build, `htcondor-api-client-<os>-<arch>`:
+the `token` and `ssh` commands without the server, for Linux and macOS
+on amd64 and arm64. The server serves, best first, builds in
+[`HTTP_API_CLIENT_DIR`](config.md#http_api_client_dir) (the RPM installs
+them in `/usr/share/htcondor-api/client`), builds compiled into it (the
+release tarball and the container image), and its own binary for its
+own platform. `make build-client` builds them. The script checks each
+download against the SHA-256 the manifest lists.
+
 ## A user's own integrations
 
 A user connects an outside service to their own account from `/connectors`,

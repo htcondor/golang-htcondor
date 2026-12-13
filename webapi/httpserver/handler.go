@@ -775,6 +775,7 @@ type Handler struct {
 	// siteAgent is HTTP_API_SITE_AGENT* and siteAgentGroups its GROUPS,
 	// parsed; siteAgentWake wakes agents' task claims.
 	siteAgent       SiteAgentConfig
+	client          ClientDistConfig
 	siteAgentGroups []string
 	// annexEnabled is HTTP_API_ANNEX.
 	annexEnabled  bool
@@ -787,11 +788,11 @@ type Handler struct {
 	annexWake    keyedWaker[string]
 	annexRecheck time.Duration
 	// The agents' request limit, the anonymous install limit, and the
-	// builds' digests; see siteAgentLimiter and siteAgentBuilds.
+	// builds' digests; see siteAgentLimiter and distBuilds.
 	siteAgentLimitOnce      sync.Once
 	siteAgentRequestLimiter *LoginRateLimiter
 	siteAgentDistLimiter    *LoginRateLimiter
-	siteAgentDigests        siteAgentBuildCache
+	distDigests             distDigestCache
 	// siteJobWake wakes requests waiting on a remote job; siteRelay
 	// pairs the two sides of each file transfer.
 	siteJobWake        siteAgentWaker
@@ -1130,6 +1131,9 @@ type HandlerConfig struct {
 	JobIDTokenMaxLifetime time.Duration
 	// SiteAgent configures site agents (HTTP_API_SITE_AGENT*).
 	SiteAgent SiteAgentConfig
+	// Client says where the command-line client's builds come from
+	// (client_dist.go).
+	Client ClientDistConfig
 	// Annex is HTTP_API_ANNEX: users may launch annexes (annex.go).
 	Annex bool
 	// RuntimeEstimateInterval is how often the runtime estimator reads
@@ -2246,6 +2250,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
 	h.siteAgent = cfg.SiteAgent.withDefaults()
+	h.client = cfg.Client
 	h.siteAgentGroups = parseGroupList(cfg.SiteAgent.Groups)
 	h.annexEnabled = cfg.Annex
 	// The mirror's own state is exported at scrape time from whatever

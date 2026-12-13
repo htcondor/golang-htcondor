@@ -175,6 +175,40 @@ build-site-agent: ## Cross-compile the site agent for every target in SITE_AGENT
 			-o "$$out" ./cmd/htcondor-site-agent) || exit 1; \
 	done
 
+# Command-line client builds (webapi/cmd/htcondor-api-client): the token
+# and ssh commands without the server, which /install.sh and
+# /install-ssh.sh hand to users' own machines -- laptops as well as login
+# nodes, so darwin too. Named as the API server looks for them
+# (htcondor-api-client-<os>-<arch>). Copy them to HTTP_API_CLIENT_DIR, or
+# `make embed-client` and build the server with -tags embed_client.
+CLIENT_TARGETS := \
+	linux/amd64 \
+	linux/arm64 \
+	darwin/amd64 \
+	darwin/arm64
+CLIENT_DIST := bin/client
+CLIENT_EMBED_DIR := webapi/httpserver/client_builds
+
+.PHONY: build-client
+build-client: ## Cross-compile the command-line client for every target in CLIENT_TARGETS into bin/client
+	@mkdir -p $(CLIENT_DIST)
+	@for target in $(CLIENT_TARGETS); do \
+		goos=$${target%/*}; \
+		goarch=$${target#*/}; \
+		out="$(CURDIR)/$(CLIENT_DIST)/htcondor-api-client-$$goos-$$goarch"; \
+		echo "Building $$out..."; \
+		(cd webapi && GOOS=$$goos GOARCH=$$goarch CGO_ENABLED=0 GOWORK=off go build -trimpath \
+			-ldflags "-s -w -X github.com/htcondor/golang-htcondor/version.Version=$(VERSION)" \
+			-o "$$out" ./cmd/htcondor-api-client) || exit 1; \
+	done
+
+.PHONY: embed-client
+embed-client: build-client ## Stage gzipped client builds for a server built with -tags embed_client
+	@for f in $(CLIENT_DIST)/htcondor-api-client-*; do \
+		gzip -9 -n -c "$$f" > "$(CLIENT_EMBED_DIR)/$$(basename $$f).gz" || exit 1; \
+	done
+	@ls -l $(CLIENT_EMBED_DIR)/*.gz
+
 # The site GAHP, which HTCondor's gridmanager runs for `grid_resource =
 # batch site` jobs (SITE_GAHP). It runs on the access point, so it is built
 # for the package's own platform: linux and PKG_ARCH.
@@ -460,12 +494,14 @@ PKG_VENDOR     ?= HTCondor / PATh
 # node of either kind may ask for one. Release tarballs carry them embedded
 # in the binary instead (-tags embed_site_agent).
 PKG_SITE_AGENT_DIR ?= $(SITE_AGENT_DIST)
+# The command-line client builds, likewise one per CLIENT_TARGETS entry.
+PKG_CLIENT_DIR ?= $(CLIENT_DIST)
 # The site GAHP the RPM installs as /usr/libexec/condor/siteagent_gahp: a
 # linux build for PKG_ARCH (make build-site-gahp).
 PKG_SITE_GAHP ?= $(SITE_GAHP_BINARY)
 
 .PHONY: rpm
-rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), the site agent builds (PKG_SITE_AGENT_DIR) and the site GAHP (PKG_SITE_GAHP)
+rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), the site agent builds (PKG_SITE_AGENT_DIR), the client builds (PKG_CLIENT_DIR) and the site GAHP (PKG_SITE_GAHP)
 	@command -v $(NFPM) >/dev/null 2>&1 || { \
 		echo "nfpm not found. Build the pinned version:"; \
 		echo "  (cd .github/tools && GOWORK=off go build -o \"$$HOME/go/bin/nfpm\" github.com/goreleaser/nfpm/v2/cmd/nfpm)"; \
@@ -487,6 +523,13 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), 
 			echo "Build them first (make build-site-agent), or set PKG_SITE_AGENT_DIR."; \
 			exit 1; }; \
 	done
+	@for target in $(CLIENT_TARGETS); do \
+		f="$(PKG_CLIENT_DIR)/htcondor-api-client-$${target%/*}-$${target#*/}"; \
+		test -f "$$f" || { \
+			echo "No client build at $$f."; \
+			echo "Build them first (make build-client), or set PKG_CLIENT_DIR."; \
+			exit 1; }; \
+	done
 	@test -f "$(PKG_SITE_GAHP)" || { \
 		echo "No site GAHP at $(PKG_SITE_GAHP)."; \
 		echo "Build it first (make build-site-gahp PKG_ARCH=$(PKG_ARCH)), or set PKG_SITE_GAHP."; \
@@ -494,6 +537,8 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), 
 	@rm -rf $(PKG_STAGE) && mkdir -p $(PKG_STAGE)/site-agent
 	@cp $(PKG_BINARY) $(PKG_STAGE)/htcondor-api
 	@cp $(PKG_SITE_AGENT_DIR)/htcondor-site-agent-* $(PKG_STAGE)/site-agent/
+	@mkdir -p $(PKG_STAGE)/client
+	@cp $(PKG_CLIENT_DIR)/htcondor-api-client-* $(PKG_STAGE)/client/
 	@cp $(PKG_SITE_GAHP) $(PKG_STAGE)/siteagent_gahp
 	# nfpm writes to --target as a FILE unless the path is an existing
 	# directory, so this has to exist before it runs rather than be left to
@@ -510,6 +555,6 @@ rpm: ## Build an RPM from a prebuilt binary (PKG_BINARY, PKG_ARCH=amd64|arm64), 
 	@ls -1 $(PKG_DIR)/*.rpm
 
 .PHONY: rpm-prod
-rpm-prod: build-site-agent build-site-gahp ## Build the production binary, the site agents and the site GAHP, then package them
+rpm-prod: build-site-agent build-client build-site-gahp ## Build the production binary, the site agents, the clients and the site GAHP, then package them
 	@$(MAKE) build-prod PROD_EXTRA_TAGS=package_rpm
 	@$(MAKE) rpm PKG_BINARY=bin/htcondor-api

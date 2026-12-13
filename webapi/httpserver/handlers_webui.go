@@ -139,6 +139,16 @@ type AuthMeResponse struct {
 	// reach this server at (the OAuth2 issuer), which need not be the
 	// one the browser used.
 	SiteAgentInstallURL string `json:"site_agent_install_url,omitempty"`
+	// ClientInstallURL is the command-line client's install script, and
+	// ClientInstallSSHURL the one that also sets up the SSH gateway:
+	// each present when this server serves it. The Connectors page shows
+	// the one-line install with them.
+	ClientInstallURL    string `json:"client_install_url,omitempty"`
+	ClientInstallSSHURL string `json:"client_install_ssh_url,omitempty"`
+	// ClientIDToken reports that the client's sign-in yields a token
+	// the HTCondor tools accept, as install.sh asks for wherever this
+	// server mints one.
+	ClientIDToken bool `json:"client_idtoken,omitempty"`
 }
 
 // PlacementSessionInfo is the placement identity of a session.
@@ -202,6 +212,9 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		if s.siteAgentsOffered() && s.siteAgentGroupsAllow(session.Groups) {
 			resp.SiteAgentInstallURL = s.siteAgentServerURL() + siteagent.PathInstallScript
 		}
+		resp.ClientInstallURL = s.clientInstallURL(false)
+		resp.ClientInstallSSHURL = s.clientInstallURL(true)
+		resp.ClientIDToken = resp.ClientInstallURL != "" && s.grantIDTokensAvailable()
 		resp.AppOnly = s.isAppOnly(session.Groups)
 		resp.ExpertActive = resp.AppOnly && expertModeArmed(r)
 		resp.ProjectLeadOf = s.projectLeads.LedProjects(session.Username, session.Groups)

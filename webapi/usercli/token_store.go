@@ -1,4 +1,4 @@
-package main
+package usercli
 
 import (
 	"crypto/aes"
@@ -137,6 +137,11 @@ type tokenStore struct {
 
 	// requested is the protection asked for on the command line, if any.
 	requested tokenProtection
+	// noPrompt refuses any prompt for a passphrase: the store is opened
+	// only with a key the Keychain or the key cache already holds. Set by
+	// the unattended commands, which run where a prompt would hang, or
+	// would appear in the middle of another program's output.
+	noPrompt bool
 	// retired are keys to forget once the store is saved under a new one.
 	retired []keyRef
 
@@ -244,7 +249,7 @@ func (s *tokenStore) unlock() error {
 	if s.tokens != nil {
 		return nil
 	}
-	src, err := tokenKeySources(s.ref.Protection)
+	src, err := s.keySource(s.ref.Protection)
 	if err != nil {
 		return err
 	}
@@ -303,7 +308,7 @@ func (s *tokenStore) prepare() error {
 		s.ref = keyRef{Protection: protectionNone}
 		return nil
 	}
-	src, err := tokenKeySources(target)
+	src, err := s.keySource(target)
 	if err != nil {
 		return err
 	}
@@ -316,6 +321,21 @@ func (s *tokenStore) prepare() error {
 	s.key = key
 	s.ref = ref
 	return nil
+}
+
+// keySource is tokenKeySources, made unable to prompt when the store is
+// opened with noPrompt.
+func (s *tokenStore) keySource(p tokenProtection) (keySource, error) {
+	src, err := tokenKeySources(p)
+	if err != nil || !s.noPrompt {
+		return src, err
+	}
+	if ps, ok := src.(*passphraseSource); ok {
+		quiet := *ps
+		quiet.prompt = func(string) ([]byte, error) { return nil, errNoPrompt }
+		return &quiet, nil
+	}
+	return src, nil
 }
 
 func (s *tokenStore) retire() {
@@ -467,17 +487,22 @@ func newKeyID() (string, error) {
 // writeFileAtomic replaces path with data, mode 0600, by renaming a
 // temporary file over it, so a reader never sees a half-written store.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicMode(path, data, 0o600)
+}
+
+// writeFileAtomicMode is writeFileAtomic with the new file's mode.
+func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tokens-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".htcondor-api-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}

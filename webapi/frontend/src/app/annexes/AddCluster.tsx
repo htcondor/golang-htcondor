@@ -7,7 +7,7 @@
 // there, not here.
 
 import { installCommand } from '@/lib/annexes';
-import { CopyLine } from './CopyLine';
+import { CopyLine } from '@/components/CopyLine';
 import { SubPanel } from './Panel';
 
 export function AddCluster({ installURL }: { installURL: string }) {

@@ -35,6 +35,34 @@ the same shell does no harm.
 
 `apcurl` needs curl 7.55 or later.
 
+## Installing htcondor-api
+
+```bash
+curl -fsSL https://ap.example.edu/install.sh | sh
+```
+
+installs `htcondor-api` in `~/.local/bin` and signs you in, as
+`htcondor-api token fetch` below does. Where the access point issues
+IDTOKENs it asks for one, so the token also works with `condor_q` and
+the other HTCondor tools ([below](#for-condor_q-and-the-other-htcondor-tools)).
+It is the client build: the `token` and `ssh` commands without the
+server, for Linux and macOS. The web UI's **Connectors** page shows this
+line for your access point.
+
+For other options, such as narrower `--scopes`, run `token fetch`
+yourself once `htcondor-api` is installed.
+
+To read the script before running it:
+
+```bash
+curl -fsSLO https://ap.example.edu/install.sh
+less install.sh
+sh install.sh
+```
+
+It checks the download against the SHA-256 the access point lists for
+it. `HTCONDOR_API_DIR` installs somewhere other than `~/.local/bin`.
+
 ## From the command line
 
 `htcondor-api token fetch` is the one to reach for when you are at a
@@ -55,8 +83,8 @@ waits.
 sign-in you have to repeat: if the token on disk is still good for at
 least five more minutes it says so and stops, and if it has expired but
 the refresh token has not, it refreshes without a browser. The device
-flow only happens when neither is true. Nothing refreshes in the
-background; a token is only renewed when you run `token fetch`.
+flow only happens when neither is true. To renew tokens with nobody
+there to sign in, see [Renewing without a browser](#renewing-without-a-browser).
 
 ### Keeping the token out of `ps`
 
@@ -157,6 +185,39 @@ working with it until it expires.
 If the access point does not issue IDTOKENs, or your administrator has
 turned them off for this client, `token fetch --idtoken` saves the token
 it did get and exits with an error saying so.
+
+### Renewing without a browser
+
+```bash
+htcondor-api token refresh
+```
+
+renews every stored token that expires within ten minutes, through its
+refresh token. It never opens a browser and never asks for a
+passphrase, so it can run from cron. A token store protected by a
+passphrase opens only while its key is cached: on Linux, for about a
+day after `token fetch` last asked for it. On macOS the Keychain opens
+it.
+
+To have every HTCondor tool run it first:
+
+```bash
+htcondor-api token autorefresh enable
+```
+
+This adds a line to your HTCondor user configuration,
+`~/.condor/user_config`:
+
+```text
+include command : /home/you/.local/bin/htcondor-api token refresh --quiet
+```
+
+`condor_q`, `condor_submit` and the rest then renew an IDTOKEN from
+`--idtoken` before they use it, until the refresh token itself expires.
+With `--quiet` it prints nothing and never fails, and after a failed
+renewal it does not try again for five minutes.
+`htcondor-api token autorefresh disable` removes the line. HTCondor
+reads no user configuration for root.
 
 ### How long it lasts
 
