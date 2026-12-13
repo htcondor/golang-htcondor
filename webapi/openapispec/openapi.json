@@ -5786,7 +5786,7 @@
         "tags": [
           "site agent"
         ],
-        "description": "Called by the site agent while it submits a job. The server tells the owner's GAHP the input is wanted and streams it through. 504 when the access point did not start sending within 120 seconds: ask again.",
+        "description": "Called by the site agent while it submits a job, or, with the job's transfer token instead of the agent's token and session, by the job's pod while the job is queued or running. The server tells the owner's GAHP the input is wanted and streams it through. 504 when the access point did not start sending within 120 seconds: ask again.",
         "security": [
           {
             "bearerAuth": []
@@ -5917,11 +5917,227 @@
           {
             "name": "session",
             "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The agent's session id, which must hold the cluster's lease; not given with a transfer token"
+          }
+        ]
+      }
+    },
+    "/agent/jobs/{key}/outputs": {
+      "post": {
+        "summary": "List a pod's outputs",
+        "operationId": "siteAgentPodOutputs",
+        "tags": [
+          "site agent"
+        ],
+        "description": "Called by a finished job's pod (its stage-out container) with the job's transfer token, on a cluster that runs jobs as Kubernetes pods: the outputs to bring back, with sizes and SHA-256, and the declared outputs it did not find. The agent's report of the job's end waits for this list; missing outputs hold the job. The first list for a generation counts.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["generation", "outputs"],
+                "properties": {
+                  "generation": {
+                    "type": "integer"
+                  },
+                  "outputs": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SiteJobOutput"
+                    }
+                  },
+                  "missing": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded"
+          },
+          "400": {
+            "description": "The list is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The transfer token is missing, not valid, or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is for another job or an earlier submission of it, or the job has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The list is for another submission of the job, or the job is in no state to take one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for this job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
             "required": true,
             "schema": {
               "type": "string"
             },
-            "description": "The agent's session id, which must hold the cluster's lease"
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          }
+        ]
+      }
+    },
+    "/agent/jobs/{key}/outputs/wanted": {
+      "get": {
+        "summary": "Wait for wanted outputs",
+        "operationId": "siteAgentPodOutputsWanted",
+        "tags": [
+          "site agent"
+        ],
+        "description": "A finished job's pod long-polls here, with the job's transfer token, for the outputs someone is waiting for. Send each with PUT /agent/jobs/{key}/outputs/{n}?transfer=, after checking it against the pod's own list. Empty when the wait runs out.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The outputs wanted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "outputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "transfer": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "size": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "expires": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The transfer token is missing, not valid, or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is for another job or an earlier submission of it, or the job has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Two requests for this job already wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The job's key: 8 to 64 letters, digits, '-' or '_'"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Seconds, or a duration such as 60s, to wait for an output to be wanted; at most 60"
           }
         ]
       }
@@ -5933,7 +6149,7 @@
         "tags": [
           "site agent"
         ],
-        "description": "Called by the site agent for a job.send_output task, naming its transfer. The server streams the body to the waiting reader. The body must be exactly the listed size.",
+        "description": "Called by the site agent for a job.send_output task, naming its transfer, or, with the job's transfer token, by the job's pod for an output its long-poll listed. The server streams the body to the waiting reader. The body must be exactly the listed size.",
         "security": [
           {
             "bearerAuth": []
@@ -6047,11 +6263,11 @@
           {
             "name": "session",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             },
-            "description": "The agent's session id, which must hold the cluster's lease"
+            "description": "The agent's session id, which must hold the cluster's lease; not given with a transfer token"
           },
           {
             "name": "transfer",

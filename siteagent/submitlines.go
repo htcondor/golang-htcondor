@@ -34,6 +34,9 @@ const (
 	// its own host, as a process of its own. Only ever chosen, never
 	// found (--batch-system local).
 	BatchSystemLocal = "local"
+	// BatchSystemKubernetes runs each job as a pod in the namespace
+	// the agent runs in. Only ever chosen (--batch-system kubernetes).
+	BatchSystemKubernetes = "kubernetes"
 )
 
 // MaxSubmitLine bounds one extra submit line.
@@ -207,6 +210,10 @@ func (b *BatchDirectives) CheckFor(batchSystem string) error {
 	case batchSystem == BatchSystemHTCondor && len(b.ExtraArgs) > 0:
 		return errors.New("this cluster runs HTCondor: batch_extra_submit_args takes submit lines (name = value), " +
 			"not sbatch options")
+	case batchSystem == BatchSystemKubernetes && (len(b.ExtraArgs) > 0 || len(b.SubmitLines) > 0):
+		return errors.New("this cluster runs jobs as Kubernetes pods: batch_extra_submit_args has nothing to pass its options to")
+	case batchSystem == BatchSystemKubernetes && b.Nodes > 1:
+		return fmt.Errorf("this cluster runs jobs as Kubernetes pods, one pod per job: %d nodes cannot be given", b.Nodes)
 	case batchSystem != "" && batchSystem != BatchSystemHTCondor && len(b.SubmitLines) > 0:
 		return fmt.Errorf("this cluster runs %s: batch_extra_submit_args takes its submit options (starting with -), "+
 			"not HTCondor submit lines", batchSystem)

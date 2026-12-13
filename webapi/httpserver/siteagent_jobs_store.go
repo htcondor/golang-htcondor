@@ -693,16 +693,17 @@ func clean(s string, n int) string {
 }
 
 // applyReport records an agent's status report. It returns how many
-// updates moved a job, and the keys the agent should stop tracking.
+// updates moved a job, the keys the agent should stop tracking, and
+// those whose end waits for their pod's output list.
 func (s *siteAgentStore) applyReport(ctx context.Context, clusterID int64, updates []siteagent.AgentJobUpdate,
-	now time.Time) (accepted int, forget []string, changed []int64, err error) {
+	now time.Time) (accepted int, forget, waiting []string, changed []int64, err error) {
 	for _, u := range updates {
 		if !siteagent.ValidJobKey(u.Key) {
 			continue
 		}
 		j, err := s.clusterJob(ctx, clusterID, u.Key)
 		if err != nil {
-			return accepted, forget, changed, err
+			return accepted, forget, waiting, changed, err
 		}
 		if j == nil || !slices.Contains(siteJobAgentStates, j.State) ||
 			(j.State == siteagent.JobHeld && j.HoldKind != siteHoldBatch) {
@@ -712,20 +713,31 @@ func (s *siteAgentStore) applyReport(ctx context.Context, clusterID int64, updat
 		if u.Generation != j.Generation {
 			continue
 		}
+		if u.OutputsFromPod && u.State == siteagent.BatchFinished && j.State != siteagent.JobCancelRequested {
+			p, err := s.podOf(ctx, j.ID)
+			if err != nil {
+				return accepted, forget, waiting, changed, err
+			}
+			var listed bool
+			if u, listed = podEnd(u, p); !listed {
+				waiting = append(waiting, u.Key)
+				continue
+			}
+		}
 		moved := false
 		_, err = s.jobTx(ctx, j.ID, now, func(_ *sql.Tx, j *siteJobRow) (bool, error) {
 			moved = applyUpdate(j, u, now)
 			return moved, nil
 		})
 		if err != nil {
-			return accepted, forget, changed, err
+			return accepted, forget, waiting, changed, err
 		}
 		if moved {
 			accepted++
 			changed = append(changed, j.ID)
 		}
 	}
-	return accepted, forget, changed, nil
+	return accepted, forget, waiting, changed, nil
 }
 
 // applyUpdate moves a job by one agent update. A job being cancelled

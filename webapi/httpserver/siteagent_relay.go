@@ -74,6 +74,9 @@ type siteTransfer struct {
 	key       string
 	n         int
 	input     bool
+	// pod is an output the job's pod sends (its stage-out container,
+	// through its wanted long-poll) rather than the agent.
+	pod       bool
 	name      string
 	size      int64
 	sha256    string
@@ -106,6 +109,10 @@ type siteRelay struct {
 	// wanted wakes an owner's wanted long-polls; polls counts them.
 	wanted map[string][]chan struct{}
 	polls  map[string]int
+	// podWanted wakes a job's pod's output long-polls; podPolls counts
+	// them.
+	podWanted map[int64][]chan struct{}
+	podPolls  map[int64]int
 }
 
 func newTransferID() string {
@@ -136,6 +143,12 @@ func (r *siteRelay) open(t *siteTransfer, perOwner, total int) error {
 			close(ch)
 		}
 		delete(r.wanted, t.owner)
+	}
+	if t.pod {
+		for _, ch := range r.podWanted[t.jobID] {
+			close(ch)
+		}
+		delete(r.podWanted, t.jobID)
 	}
 	return nil
 }
@@ -224,6 +237,63 @@ func (r *siteRelay) waitWanted(owner string) (<-chan struct{}, func(), error) {
 		if len(r.wanted[owner]) == 0 {
 			delete(r.wanted, owner)
 		}
+	}, nil
+}
+
+// wantedOutputsFor returns job jobID's outputs waiting for its pod to
+// send them that have not been offered in the last siteRelayReoffer,
+// and marks them offered.
+func (r *siteRelay) wantedOutputsFor(jobID int64, now time.Time) []siteagent.WantedOutput {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []siteagent.WantedOutput
+	for _, t := range r.transfers {
+		if !t.pod || t.jobID != jobID || t.taken || now.Sub(t.offeredAt) < siteRelayReoffer {
+			continue
+		}
+		t.offeredAt = now
+		out = append(out, siteagent.WantedOutput{Transfer: t.id, N: t.n, Name: t.name, Size: t.size,
+			SHA256: t.sha256, Expires: t.expires})
+	}
+	return out
+}
+
+// waitPodWanted registers a pod's output long-poll for job jobID,
+// within siteWantedPolls, and returns a channel closed when an output
+// is wanted.
+func (r *siteRelay) waitPodWanted(jobID int64) (<-chan struct{}, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.podPolls == nil {
+		r.podPolls = map[int64]int{}
+		r.podWanted = map[int64][]chan struct{}{}
+	}
+	if r.podPolls[jobID] >= siteWantedPolls {
+		return nil, nil, errRelayBusy
+	}
+	r.podPolls[jobID]++
+	ch := make(chan struct{})
+	r.podWanted[jobID] = append(r.podWanted[jobID], ch)
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.podPolls[jobID]--
+			if r.podPolls[jobID] <= 0 {
+				delete(r.podPolls, jobID)
+			}
+			list := r.podWanted[jobID]
+			for i, c := range list {
+				if c == ch {
+					r.podWanted[jobID] = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			if len(r.podWanted[jobID]) == 0 {
+				delete(r.podWanted, jobID)
+			}
+		})
 	}, nil
 }
 

@@ -207,7 +207,7 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	form := r.PostForm
-	key, gen, status, code, msg := parseSiteJobExchange(form)
+	key, gen, transfer, status, code, msg := parseSiteJobExchange(form)
 	if status != 0 {
 		h.writeOAuthError(w, status, code, msg)
 		return
@@ -239,6 +239,15 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	j, err := store.clusterJob(ctx, c.ID, key)
+	if transfer {
+		if err != nil {
+			h.logger.Error(logging.DestinationHTTP, "Reading a remote job failed", "cluster", c.Name, "job", key, "error", err)
+			h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not read the job")
+			return
+		}
+		h.issueSiteJobTransferToken(w, r, c, j, gen, now)
+		return
+	}
 	var g *siteJobGrant
 	if err == nil && j != nil {
 		g, err = store.jobGrant(ctx, j.ID)
@@ -306,22 +315,29 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 // parseSiteJobExchange reads a site job exchange's subject, refusing a
 // request that is not one an agent makes: with the status, OAuth error
 // code and description to answer with.
-func parseSiteJobExchange(form url.Values) (key string, gen, status int, code, msg string) {
+// transfer says the agent asks for the job's transfer token
+// (siteagent.SiteJobTransferTokenType) rather than its credential.
+func parseSiteJobExchange(form url.Values) (key string, gen int, transfer bool, status int, code, msg string) {
 	if id := form.Get("client_id"); id != "" && id != siteagent.ClientID {
-		return "", 0, http.StatusUnauthorized, "invalid_client", "a job's credential is exchanged by the site agent's client"
+		return "", 0, false, http.StatusUnauthorized, "invalid_client", "a job's credential is exchanged by the site agent's client"
 	}
 	if form.Get("actor_token") == "" || form.Get("actor_token_type") != siteagent.TokenTypeAccessToken {
-		return "", 0, http.StatusBadRequest, "invalid_request",
+		return "", 0, false, http.StatusBadRequest, "invalid_request",
 			"actor_token must be the agent's access token, with actor_token_type " + siteagent.TokenTypeAccessToken
 	}
-	if rt := form.Get("requested_token_type"); rt != "" && rt != siteagent.TokenTypeJWT {
-		return "", 0, http.StatusBadRequest, "invalid_request", "a job's credential is a JWT; request " + siteagent.TokenTypeJWT
+	switch rt := form.Get("requested_token_type"); rt {
+	case "", siteagent.TokenTypeJWT:
+	case siteagent.SiteJobTransferTokenType:
+		transfer = true
+	default:
+		return "", 0, false, http.StatusBadRequest, "invalid_request", "a job's credential is a JWT; request " +
+			siteagent.TokenTypeJWT + ", or " + siteagent.SiteJobTransferTokenType + " for its transfer token"
 	}
 	key, gen, ok := siteagent.ParseCredentialSubject(form.Get("subject_token"))
 	if !ok {
-		return "", 0, http.StatusBadRequest, "invalid_request", "subject_token must be <job key>.<generation>"
+		return "", 0, false, http.StatusBadRequest, "invalid_request", "subject_token must be <job key>.<generation>"
 	}
-	return key, gen, 0, "", ""
+	return key, gen, transfer, 0, "", ""
 }
 
 // siteJobExchangeRefusal says why generation gen of job j, on cluster

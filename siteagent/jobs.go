@@ -132,6 +132,9 @@ var (
 	serverHostPattern = regexp.MustCompile(`^[a-z0-9._\[\]:-]{1,300}$`)
 	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	batchWordRegexp   = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	// imagePattern is a container image reference: registry, path, tag
+	// and digest, with no spaces or shell characters.
+	imagePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$`)
 )
 
 // ValidJobKey reports whether key can name a remote job: 8 to 64
@@ -223,6 +226,14 @@ type BatchDirectives struct {
 	// (batch_extra_submit_args there; see ParseSubmitLine). Give these
 	// or ExtraArgs, not both.
 	SubmitLines []string `json:"submit_lines,omitempty"`
+	// DiskMB is the scratch space the job asks for, in MB; a
+	// Kubernetes pod gets it as ephemeral storage. Other batch systems
+	// ignore it.
+	DiskMB int64 `json:"disk_mb,omitempty"`
+	// Image is the container image a Kubernetes pod runs the job in
+	// (k8s_image); the agent's default image when empty. Other batch
+	// systems ignore it.
+	Image string `json:"image,omitempty"`
 }
 
 // ValidJobPath checks a file name in a job's directory: relative, no
@@ -335,10 +346,14 @@ func (b *BatchDirectives) Validate() error {
 		{"memory_mb", b.MemoryMB, 1 << 40},
 		{"gpus", int64(b.GPUs), 1 << 16},
 		{"walltime_minutes", int64(b.WalltimeMinutes), 1 << 24},
+		{"disk_mb", b.DiskMB, 1 << 40},
 	} {
 		if f.v < 0 || f.v > f.max {
 			return fmt.Errorf("%s %d is out of range (0 to %d)", f.name, f.v, f.max)
 		}
+	}
+	if b.Image != "" && !imagePattern.MatchString(b.Image) {
+		return fmt.Errorf("image %q is not a container image reference", b.Image)
 	}
 	if b.CPUsPerNode > 0 && b.NTasks > 0 {
 		return errors.New("give cpus_per_node or ntasks, not both")
@@ -708,6 +723,10 @@ type AgentJobUpdate struct {
 	State      string       `json:"state"`
 	Ad         StatusAd     `json:"ad"`
 	Outputs    []OutputFile `json:"outputs,omitempty"`
+	// OutputsFromPod, with State BatchFinished, says the job's pod
+	// lists its outputs itself (PodOutputs): the server takes the list
+	// from there, and holds the update back (Waiting) until it has it.
+	OutputsFromPod bool `json:"outputs_from_pod,omitempty"`
 }
 
 // JobStatusReport is the agent's report of its jobs' changes, up to
@@ -723,6 +742,9 @@ type JobStatusReport struct {
 type JobStatusReportResponse struct {
 	Accepted int      `json:"accepted"`
 	Forget   []string `json:"forget,omitempty"`
+	// Waiting names jobs whose end (OutputsFromPod) waits for their
+	// pod's list of outputs: the agent sends the update again.
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 // Transfer headers. The server sends the size and digest of every file

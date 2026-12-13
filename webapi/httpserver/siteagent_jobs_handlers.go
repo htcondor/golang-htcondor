@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -616,28 +617,40 @@ func (h *Handler) handleSiteJobOutput(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	o := j.Outputs[n]
+	// A job whose pod moves its files sends its outputs from the pod,
+	// which learns of this one through its long-poll; otherwise the
+	// agent is given a task.
+	pod, err := h.siteAgents().podOf(ctx, j.ID)
+	if err != nil {
+		h.writeSiteJobErr(w, "Reading the job", err)
+		return
+	}
 	t := &siteTransfer{owner: owner, clusterID: c.ID, cluster: c.Name, jobID: j.ID, key: j.Key, n: n,
-		name: o.Name, size: o.Size, sha256: o.SHA256}
+		name: o.Name, size: o.Size, sha256: o.SHA256, pod: pod != nil && pod.Generation == j.Generation}
 	if !h.openRelay(w, t) {
 		return
 	}
 	defer h.siteRelay.close(t)
-	taskID, err := h.siteAgents().queueSendOutput(ctx, j, siteagent.JobSendOutputTask{
-		Key: j.Key, Transfer: t.id, Output: siteagent.OutputFile{N: n, Name: o.Name, Size: o.Size, SHA256: o.SHA256},
-	}, h.siteAgent.MaxPendingTasks, time.Now())
-	if err != nil {
-		h.writeSiteJobErr(w, "Asking the agent for the output", err)
-		return
+	taskID, sender := "", "job's pod"
+	if !t.pod {
+		taskID, err = h.siteAgents().queueSendOutput(ctx, j, siteagent.JobSendOutputTask{
+			Key: j.Key, Transfer: t.id, Output: siteagent.OutputFile{N: n, Name: o.Name, Size: o.Size, SHA256: o.SHA256},
+		}, h.siteAgent.MaxPendingTasks, time.Now())
+		if err != nil {
+			h.writeSiteJobErr(w, "Asking the agent for the output", err)
+			return
+		}
+		h.siteAgentWake.wake(c.ID)
+		sender = "cluster's agent"
 	}
-	h.siteAgentWake.wake(c.ID)
 	wrote, err := h.siteRelay.receive(ctx, w, t)
 	if err != nil {
 		if !wrote {
-			if errors.Is(err, errRelayPeerTimeout) {
+			if errors.Is(err, errRelayPeerTimeout) && taskID != "" {
 				_ = h.siteAgents().failPendingTask(context.WithoutCancel(ctx), taskID,
 					"the owner stopped waiting for the output", time.Now())
 			}
-			h.writeRelayErr(w, err, "cluster's agent")
+			h.writeRelayErr(w, err, sender)
 		}
 		return
 	}
@@ -697,7 +710,7 @@ func (h *Handler) handleSiteAgentJobsStatus(w http.ResponseWriter, r *http.Reque
 	if !h.siteAgentHoldsLease(w, r, c, rep.SessionID) {
 		return
 	}
-	accepted, forget, changed, err := h.siteAgents().applyReport(r.Context(), c.ID, rep.Jobs, time.Now())
+	accepted, forget, waiting, changed, err := h.siteAgents().applyReport(r.Context(), c.ID, rep.Jobs, time.Now())
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Recording a job status report failed", "cluster", c.Name, "error", err)
 		h.writeError(w, http.StatusInternalServerError, "Could not record the report")
@@ -706,7 +719,7 @@ func (h *Handler) handleSiteAgentJobsStatus(w http.ResponseWriter, r *http.Reque
 	for _, id := range changed {
 		h.siteJobWake.wake(id)
 	}
-	h.writeJSON(w, http.StatusOK, siteagent.JobStatusReportResponse{Accepted: accepted, Forget: forget})
+	h.writeJSON(w, http.StatusOK, siteagent.JobStatusReportResponse{Accepted: accepted, Forget: forget, Waiting: waiting})
 }
 
 // siteAgentHoldsLease answers 409 unless session holds the cluster's
@@ -741,9 +754,17 @@ func (h *Handler) writeSessionNotHeld(w http.ResponseWriter) {
 //
 //	GET /api/v1/agent/jobs/<key>/inputs/<n>?session=      receive an input
 //	PUT /api/v1/agent/jobs/<key>/outputs/<n>?session=&transfer=  send an output
+//
+// A job's pod calls these with the job's transfer token instead, and
+// also lists the job's outputs and long-polls for the ones wanted
+// (handleSitePodFile).
 func (h *Handler) handleSiteAgentJobFile(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, siteagent.PathAgentJobs+"/")
 	parts := strings.Split(rest, "/")
+	if len(parts) >= 2 && siteagent.ValidJobKey(parts[0]) && isTransferToken(r) {
+		h.handleSitePodFile(w, r, parts)
+		return
+	}
 	if len(parts) != 3 || !siteagent.ValidJobKey(parts[0]) || (parts[1] != "inputs" && parts[1] != "outputs") {
 		h.writeError(w, http.StatusNotFound, "Not found")
 		return
@@ -768,16 +789,16 @@ func (h *Handler) handleSiteAgentJobFile(w http.ResponseWriter, r *http.Request)
 	if input {
 		h.relayInputToAgent(w, r, c, key, n)
 	} else {
-		h.relayOutputFromAgent(w, r, c, key, n)
+		h.relayOutput(w, r, func(t *siteTransfer) bool {
+			return !t.pod && !t.input && t.clusterID == c.ID && t.key == key && t.n == n
+		})
 	}
 }
 
-// relayOutputFromAgent streams an output the agent sends to the owner
-// waiting for it.
-func (h *Handler) relayOutputFromAgent(w http.ResponseWriter, r *http.Request, c *siteClusterRow, key string, n int) {
-	t, err := h.siteRelay.find(r.URL.Query().Get("transfer"), func(t *siteTransfer) bool {
-		return !t.input && t.clusterID == c.ID && t.key == key && t.n == n
-	})
+// relayOutput streams an output the agent, or the job's pod, sends to
+// the owner waiting for it: the transfer named, which check accepts.
+func (h *Handler) relayOutput(w http.ResponseWriter, r *http.Request, check func(*siteTransfer) bool) {
+	t, err := h.siteRelay.find(r.URL.Query().Get("transfer"), check)
 	if err != nil {
 		h.writeError(w, http.StatusNotFound, "No one is waiting for this output now")
 		return
@@ -809,7 +830,14 @@ func (h *Handler) relayInputToAgent(w http.ResponseWriter, r *http.Request, c *s
 		h.writeError(w, http.StatusNotFound, "This cluster has no job "+strconv.Quote(key))
 		return
 	}
-	if j.State != siteagent.JobCreated && j.State != siteagent.JobSubmitting {
+	h.relayInput(w, r, j, n, []string{siteagent.JobCreated, siteagent.JobSubmitting})
+}
+
+// relayInput asks the owner's GAHP for an input of job j, which must be
+// in one of states, and streams it through.
+func (h *Handler) relayInput(w http.ResponseWriter, r *http.Request, j *siteJobRow, n int, states []string) {
+	ctx := r.Context()
+	if !slices.Contains(states, j.State) {
 		h.writeError(w, http.StatusConflict, "The job is not being submitted (it is "+j.State+")")
 		return
 	}
@@ -823,7 +851,7 @@ func (h *Handler) relayInputToAgent(w http.ResponseWriter, r *http.Request, c *s
 		h.writeError(w, http.StatusRequestEntityTooLarge, "The input is over this server's per-file limit")
 		return
 	}
-	t := &siteTransfer{owner: j.Owner, clusterID: c.ID, cluster: c.Name, jobID: j.ID, key: key, n: n, input: true,
+	t := &siteTransfer{owner: j.Owner, clusterID: j.ClusterID, cluster: j.Cluster, jobID: j.ID, key: j.Key, n: n, input: true,
 		name: in.Name, size: in.Size, sha256: in.SHA256}
 	if !h.openRelay(w, t) {
 		return
