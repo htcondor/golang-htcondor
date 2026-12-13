@@ -100,7 +100,7 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 	if m.placementOnly || m.refused != nil {
 		return nil, r
 	}
-	if _, err := h.webUILoginAccess(li, m); err != nil {
+	if _, err := h.webUILoginAccess(li, &m); err != nil {
 		h.logger.Debug(logging.DestinationHTTP, "A placement-only session maps to an account the web UI does not admit",
 			"identity", sd.PlacementIdentity, "account", m.subject, "error", err)
 		return nil, r

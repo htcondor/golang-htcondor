@@ -239,7 +239,12 @@ func (h *Handler) SetMCPWriteUsers(raw string) { h.mcpWriteGroups.setUsers(raw) 
 // it revokes the privilege for everyone named by a group: these two,
 // unlike the read/write groups above, have no fallback to a broader
 // group. The user half is set separately and is not affected.
-func (h *Handler) SetAnyUserReadGroups(raw string) { h.anyUserRead.setGroups(raw) }
+func (h *Handler) SetAnyUserReadGroups(raw string) {
+	if h.refuseAccessEntries(knobs.AnyUserReadGroups.Name(), raw) {
+		return
+	}
+	h.anyUserRead.setGroups(raw)
+}
 
 // SetAnyUserReadUsers installs the identities that may request
 // anyuser:read without belonging to a configured group.
@@ -247,7 +252,12 @@ func (h *Handler) SetAnyUserReadUsers(raw string) { h.anyUserRead.setUsers(raw) 
 
 // SetAnyUserWriteGroups installs the groups whose members may request
 // the anyuser:write entitlement -- changing any user's jobs.
-func (h *Handler) SetAnyUserWriteGroups(raw string) { h.anyUserWrite.setGroups(raw) }
+func (h *Handler) SetAnyUserWriteGroups(raw string) {
+	if h.refuseAccessEntries(knobs.AnyUserWriteGroups.Name(), raw) {
+		return
+	}
+	h.anyUserWrite.setGroups(raw)
+}
 
 // SetAnyUserWriteUsers installs the identities that may request
 // anyuser:write without belonging to a configured group.
@@ -272,7 +282,12 @@ func (h *Handler) SetWebUIAppOnlyGroups(raw string) { h.webuiAppOnlyGroups.set(r
 // Emptying it disables the admin UI, which is what an empty value has
 // always meant, so this can switch the admin surface off without a
 // restart as well as change who reaches it.
-func (h *Handler) SetWebUIAdminGroups(raw string) { h.webuiAdminGroups.set(raw) }
+func (h *Handler) SetWebUIAdminGroups(raw string) {
+	if h.refuseAccessEntries(knobs.WebUIAdminGroup.Name(), raw) {
+		return
+	}
+	h.webuiAdminGroups.set(raw)
+}
 
 // The web UI's branding is dynamic.
 //
@@ -344,6 +359,9 @@ func (h *Handler) SetWebUITermsURL(v string) {
 // than appearing to succeed. Emptying it DOES switch it off, since every
 // check goes through the group list.
 func (h *Handler) SetSuperuserGroups(raw string) {
+	if h.refuseAccessEntries(knobs.SuperuserGroup.Name(), raw) {
+		return
+	}
 	h.superuserGroups.set(raw)
 	h.warnIfSuperuserNeedsRestart(knobs.SuperuserGroup.Name())
 }
@@ -382,6 +400,9 @@ func (h *Handler) ReloadAPAssignment() {
 
 // SetProjectLeadsGroup installs HTTP_API_PROJECT_LEADS_GROUP.
 func (h *Handler) SetProjectLeadsGroup(pattern string) {
+	if h.refuseAccessEntries(knobs.ProjectLeadsGroup.Name(), pattern) {
+		return
+	}
 	h.projectLeads.SetPattern(pattern)
 	h.warnIfSuperuserNeedsRestart(knobs.ProjectLeadsGroup.Name())
 }

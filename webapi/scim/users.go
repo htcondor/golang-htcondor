@@ -350,7 +350,7 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request, caller *Call
 		h.writeError(w, rerr)
 		return
 	}
-	uw := UserWrite{ID: cur.ID, Active: cur.Active, ExternalID: cur.ExternalID, curIdentities: cur.Identities}
+	uw := UserWrite{ID: cur.ID, Active: cur.Active, ExternalID: cur.ExternalID, curIdentities: cur.Identities, curAccess: cur.Access}
 	if !cur.Active {
 		uw.DisableReason = cur.DisableReason
 	}

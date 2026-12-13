@@ -666,11 +666,16 @@ Where group membership comes from, as a comma-separated list: token
 the account database, and file:<path> reads a groups file. Local
 sources are unioned, but token may NOT be mixed with one: groups come
 either from the token or from this machine, and a list naming both
-refuses to start rather than picking. Unset means token, which is the
-default and the only option in a container, where there is no account
-database to read. Independent of `HTTP_API_IDENTITY_MAP`.
+refuses to start rather than picking. db adds the database access
+groups (access:<name>, provisional access among them) as a separate
+set, matched only by access: entries of `HTTP_API_WEBUI_ACCESS_GROUPS`
+and `HTTP_API_MCP_ACCESS_GROUPS`; it combines with token or with local
+sources. Unset means token, which is the default and the only option
+in a container, where there is no account database to read.
+Independent of `HTTP_API_IDENTITY_MAP`.
 
-See [Local identity mapping](auth.md#local-identity-mapping).
+See [Local identity mapping](auth.md#local-identity-mapping) and
+[Provisional access](accounts.md#provisional-access).
 
 ### `HTTP_API_HUB_ADDRESS`
 
@@ -1839,6 +1844,37 @@ pattern rather than a list, which is why it is one setting and not a
 groups-and-users pair.
 
 See [Project leads](auth.md#project-leads).
+
+### `HTTP_API_PROVISIONAL_DEFAULT_DURATION`
+
+**Duration.** Default `720h`. Changing it needs a restart.
+
+How long provisional access lasts from approval when no expiry is
+given. Longer than `HTTP_API_PROVISIONAL_MAX_DURATION` refuses to
+start.
+
+See [Provisional access](accounts.md#provisional-access).
+
+### `HTTP_API_PROVISIONAL_GROUP`
+
+**String.** Default `access:provisional`. Changing it needs a restart.
+
+The database access group an access approval grants, with a required
+expiry. It must be in the access: namespace. It admits somebody to the
+web interface only when `HTTP_API_WEBUI_ACCESS_GROUPS` (or
+`HTTP_API_MCP_ACCESS_GROUPS`) lists it, and only with db in
+`HTTP_API_GROUP_SOURCE`. A name outside access: refuses to start.
+
+See [Provisional access](accounts.md#provisional-access).
+
+### `HTTP_API_PROVISIONAL_MAX_DURATION`
+
+**Duration.** Default `2160h`. Changing it needs a restart.
+
+How far ahead provisional access may be set, at any time: a grant or
+extension past it is refused.
+
+See [Provisional access](accounts.md#provisional-access).
 
 ### `HTTP_API_READ_TIMEOUT`
 

@@ -767,6 +767,10 @@ var reconfigParams = []reconfigParam{
 	// Where accounts and projects are written, decided when the handler
 	// is built.
 	fromKnob(knobs.AccountDirectory.Knob),
+	// Provisional access, read when the handler is built.
+	fromKnob(knobs.ProvisionalGroup.Knob),
+	fromKnob(knobs.ProvisionalDefaultDuration.Knob),
+	fromKnob(knobs.ProvisionalMaxDuration.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
 	fromKnob(knobs.PlacementdName.Knob),

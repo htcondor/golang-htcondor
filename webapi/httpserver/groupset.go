@@ -81,8 +81,16 @@ func (g *groupSet) configured() bool { return len(g.list()) > 0 }
 // A free function because principalSet asks the same question of a list it
 // has already read, and two copies of this loop are two places for the
 // case rule to drift apart.
+//
+// A required entry in the access: namespace never matches here: it names a
+// database access group, which only principalSet.allowsWithAccess checks,
+// against the database's own set (access_groups.go). So a site group named
+// access:<x> matches no setting.
 func groupListMatches(required, held []string) bool {
 	for _, r := range required {
+		if isAccessGroupName(r) {
+			continue
+		}
 		for _, u := range held {
 			if strings.EqualFold(u, r) {
 				return true

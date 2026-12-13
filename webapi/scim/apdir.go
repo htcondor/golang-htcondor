@@ -53,6 +53,9 @@ type APDirectoryConfig struct {
 	AsDaemon func(ctx context.Context, purpose string) context.Context
 	// Now is the clock the mirror's freshness is judged on.
 	Now func() time.Time
+	// Access is htcondor-api's database access groups, served as the
+	// User extension's access; nil serves none.
+	Access AccessGroups
 	// AssignOsUser picks a generic OS account for a new user whose
 	// osUser is OsUserPool; nil means there is no pool, and such a
 	// request is refused.
@@ -65,6 +68,7 @@ type APDirectory struct {
 	placement    Placement
 	groupsServed func(ctx context.Context) bool
 	assignOsUser func(ctx context.Context, user string) (string, error)
+	access       AccessGroups
 }
 
 var _ Directory = (*APDirectory)(nil)
@@ -90,6 +94,7 @@ func NewAPDirectory(cfg APDirectoryConfig) *APDirectory {
 		placement:    cfg.Placement,
 		groupsServed: cfg.GroupsServed,
 		assignOsUser: cfg.AssignOsUser,
+		access:       cfg.Access,
 	}
 }
 
@@ -127,7 +132,38 @@ func (d *APDirectory) GetUser(ctx context.Context, id string, opt ReadOptions) (
 		u.GroupsServed = true
 		u.Groups = groups[id]
 	}
+	if err := d.fillAccess(ctx, u); err != nil {
+		return nil, info, err
+	}
 	return u, info, nil
+}
+
+// fillAccess sets u's database access groups, where they are served.
+func (d *APDirectory) fillAccess(ctx context.Context, u *User) error {
+	if d.access == nil {
+		return nil
+	}
+	grants, err := d.access.AccessOf(ctx, d.b.fullUser(u.ID))
+	if err != nil {
+		return err
+	}
+	if grants == nil {
+		grants = []AccessGrant{}
+	}
+	u.Access = grants
+	return nil
+}
+
+// writeAccess moves the user's database access groups to w's, when w
+// names them.
+func (d *APDirectory) writeAccess(ctx context.Context, id string, w UserWrite) error {
+	if w.Access == nil {
+		return nil
+	}
+	if d.access == nil {
+		return errorf(http.StatusBadRequest, ScimTypeMutability, "access groups are not served here")
+	}
+	return d.access.SetAccess(ctx, d.b.fullUser(id), *w.Access)
 }
 
 // pickUser finds the record for id exactly: ClassAd == is case-insensitive,
@@ -165,6 +201,11 @@ func (d *APDirectory) ListUsers(ctx context.Context, q Query, opt ReadOptions) (
 		for _, u := range out {
 			u.GroupsServed = true
 			u.Groups = groups[u.ID]
+		}
+	}
+	for _, u := range out {
+		if err := d.fillAccess(ctx, u); err != nil {
+			return nil, info, err
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -285,6 +326,9 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 			return res, err
 		}
 	}
+	if err := d.writeAccess(ctx, w.ID, w); err != nil {
+		return res, err
+	}
 	return res, nil
 }
 
@@ -345,12 +389,13 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 	case !w.Active && enabled != nil:
 		attrs["DisableReason"] = disableReason("", cur.Active, "")
 	}
-	if enabled == nil && len(attrs) == 0 {
-		return WriteResult{}, nil
+	if enabled != nil || len(attrs) > 0 {
+		if _, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: update user"),
+			htcondor.UserRecordOwner, d.b.fullUser(cur.ID), enabled, attrs); err != nil {
+			return WriteResult{}, err
+		}
 	}
-	_, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: update user"),
-		htcondor.UserRecordOwner, d.b.fullUser(cur.ID), enabled, attrs)
-	return WriteResult{}, err
+	return WriteResult{}, d.writeAccess(ctx, cur.ID, w)
 }
 
 // DeleteUser implements Directory: the record is disabled and marked

@@ -125,6 +125,14 @@ func (f *fakeRecords) DisableUserRecord(_ context.Context, kind htcondor.UserRec
 	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
 }
 
+func (f *fakeRecords) EditUserRecord(context.Context, htcondor.UserRecordKind, string, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) UpdateUserRecordIf(context.Context, htcondor.UserRecordKind, string, string, *bool, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
 func boolp(b bool) *bool { return &b }
 
 const (

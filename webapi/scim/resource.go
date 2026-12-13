@@ -108,6 +108,9 @@ type User struct {
 	// ProvisionalExpires is _htc_ProvisionalExpires; zero when the
 	// account is not provisional.
 	ProvisionalExpires time.Time
+	// Access are the database access groups the user holds; nil when the
+	// directory serves none.
+	Access []AccessGrant
 
 	// deleted marks a record carrying ScimDeleted.
 	deleted bool
@@ -181,6 +184,17 @@ func userRepresentation(u *User) map[string]any {
 	}
 	if u.OsUser != "" {
 		ext["osUser"] = u.OsUser
+	}
+	if u.Access != nil {
+		list := make([]any, 0, len(u.Access))
+		for _, a := range u.Access {
+			e := map[string]any{"group": a.Group}
+			if !a.Expires.IsZero() {
+				e["expires"] = a.Expires.UTC().Format(time.RFC3339)
+			}
+			list = append(list, e)
+		}
+		ext["access"] = list
 	}
 	if !u.ProvisionalExpires.IsZero() {
 		ext["provisional"] = true

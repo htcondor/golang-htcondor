@@ -92,6 +92,79 @@ case included.
   act as a local account (the SSH gateway, superuser mode) are not
   offered to it, as for a placementd account.
 
+## Provisional access
+
+Database access groups give web and MCP access to people outside the
+site's login groups, with an expiry. They live in this server's database.
+
+| Setting | Meaning |
+|---|---|
+| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | List `db` (for example `token, db` or `system, db`) to turn database access groups on. |
+| [`HTTP_API_PROVISIONAL_GROUP`](config.md#http_api_provisional_group) | The group an access approval grants. Default `access:provisional`. A name outside `access:` refuses to start. Read at startup. |
+| [`HTTP_API_PROVISIONAL_DEFAULT_DURATION`](config.md#http_api_provisional_default_duration) | Expiry from approval when none is given. Default `720h` (30 days). Read at startup. |
+| [`HTTP_API_PROVISIONAL_MAX_DURATION`](config.md#http_api_provisional_max_duration) | How far ahead an expiry may be set at any time. Default `2160h` (90 days). A default longer than this refuses to start. Read at startup. |
+
+A database access group admits somebody only where an access setting
+names it:
+
+```
+HTTP_API_GROUP_SOURCE = token, db
+HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
+```
+
+- **Two group sets.** Every database group is named `access:<name>`. An
+  entry of `HTTP_API_WEBUI_ACCESS_GROUPS` or `HTTP_API_MCP_ACCESS_GROUPS`
+  that starts with `access:` matches database groups only; any other
+  entry matches site groups only. A site group whose name starts with
+  `access:` matches no setting, and is logged once.
+- **Access only.** An `access:` entry in `HTTP_API_WEBUI_ADMIN_GROUP`,
+  `HTTP_API_SUPERUSER_GROUP`, `HTTP_API_ANYUSER_READ_GROUPS`,
+  `HTTP_API_ANYUSER_WRITE_GROUPS` or `HTTP_API_PROJECT_LEADS_GROUP`, or a
+  `%access:` group in `HTTP_API_PROJECT_LEADS_FILE`, refuses to start; a
+  reconfigure that adds one is refused and the running value kept. The
+  leads file skips such a group when it is re-read.
+- **Memberships** belong to the account (`user@domain`), each with its
+  expiry. Provisional access always has one: the default from approval,
+  at most the maximum ahead. Other groups may have none.
+- **At expiry**, the membership stops counting at once: the next session
+  lookup ends a session the membership admitted, and tokens minted for
+  a provisional account never outlive its expiry. Within 30 seconds the
+  sweeper marks it expired, ends the sessions it admitted and disables
+  the owner record with `DisableReason = "Provisional access expired"`
+  and `_htc_ProvisionalDisabled = true`. Running jobs keep running. A
+  record that was already disabled is left as it is and not marked. A
+  disable the schedd does not take is retried.
+- **Renewal** (a new expiry within the maximum) re-enables the record
+  only when it carries `_htc_ProvisionalDisabled`: a record an
+  administrator disabled stays disabled.
+- **Promotion** moves provisional access to a standing group with no
+  expiry, or ends it once a site login group admits the account;
+  `_htc_ProvisionalExpires` is removed.
+- `_htc_ProvisionalExpires` on the owner record carries the expiry for
+  `condor_qusers` and SCIM readers; nothing enforces it.
+- `GET /api/v1/auth/me` lists the account's memberships with their
+  expiry, for the pages to show.
+- Every change is an audit event: `app.access.grant`, `app.access.extend`,
+  `app.access.promote`, `app.access.expire`, `app.access.revoke`, with the
+  actor, the role (`admin`, `scim`, `system`), the account, and the old
+  and new expiry. A refused change is recorded with the reason.
+
+### Administration
+
+Administrators manage memberships at `/api/v1/admin/access-groups`:
+
+| Request | Does |
+|---|---|
+| `GET /api/v1/admin/access-groups` | the groups, with current members and those expiring within 14 days |
+| `POST /api/v1/admin/access-groups` `{"name": "access:staff", "description": "..."}` | create a standing group |
+| `DELETE /api/v1/admin/access-groups/{group}` | delete a group with no current members |
+| `GET /api/v1/admin/access-groups/{group}/members` | its memberships, ended ones included |
+| `PUT /api/v1/admin/access-groups/{group}/members/{account}` `{"expires_at": "..."}` or `{"days": 30}` | grant, or move the expiry |
+| `DELETE /api/v1/admin/access-groups/{group}/members/{account}` | end the membership; its sessions end at once |
+| `POST /api/v1/admin/access-groups/access:provisional/members/{account}/promote` `{"to": "access:staff"}` | move provisional access to a standing group, or with no `to`, end it |
+
+SCIM writes memberships through the User extension's `access` attribute.
+
 ## Placement tokens
 
 For an identity the records map, `/api/v1/placement/me` and
@@ -122,6 +195,7 @@ SCIM Users read and write the owner attributes through the extension
 | `levels` | `_htc_TokenLevels`; absent means READ and WRITE. Only READ and WRITE are accepted. |
 | `osUser` | `OsUser`, set when the User is created; without it the schedd chooses. Later writes may only repeat it. `"pool"` asks for a generic account from a pool this server assigns from, and is refused while none is configured. |
 | `provisional`, `provisionalExpires` | read-only, from `_htc_ProvisionalExpires` |
+| `access` | the database access groups the user holds, each `{"group", "expires"}`, with `db` in `HTTP_API_GROUP_SOURCE`. Writing `{"group": "access:provisional", "expires": ...}` grants or extends provisional access (no `expires` is the default); a held group left out ends. The rules above apply. |
 
 A `PUT` that leaves out `identities`, `defaultProject` or `levels`
 leaves the record's value as it is. See [SCIM](scim.md) for the rest.

@@ -459,12 +459,17 @@ var EnableMCP = config.DefineBool("HTTP_API_ENABLE_MCP", false, config.Startup,
 // the account database, and file:<path> reads a groups file. Local
 // sources are unioned, but token may NOT be mixed with one: groups
 // come either from the token or from this machine, and a list naming
-// both refuses to start rather than picking. Unset means token, which
+// both refuses to start rather than picking. db adds the database
+// access groups (access:<name>, provisional access among them) as a
+// separate set, matched only by access: entries of
+// HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it
+// combines with token or with local sources. Unset means token, which
 // is the default and the only option in a container, where there is no
 // account database to read. Independent of HTTP_API_IDENTITY_MAP. See
-// "Local identity mapping" in the operator guide.
+// "Local identity mapping" in the operator guide. See "Provisional
+// access" in the operator guide.
 var GroupSource = config.DefineString("HTTP_API_GROUP_SOURCE", "", config.Startup,
-	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide.")
+	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. db adds the database access groups (access:<name>, provisional access among them) as a separate set, matched only by access: entries of HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it combines with token or with local sources. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide. See \"Provisional access\" in the operator guide.")
 
 // HubAddress is HTTP_API_HUB_ADDRESS.
 //
@@ -1585,6 +1590,33 @@ var ProjectLeadsFile = config.DefineString("HTTP_API_PROJECT_LEADS_FILE", "", co
 // operator guide.
 var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", config.Reconfig,
 	"A group-name pattern containing {project}, such as \"{project}-leads\": members of the group it names for a project lead that project. A pattern rather than a list, which is why it is one setting and not a groups-and-users pair. See \"Project leads\" in the operator guide.")
+
+// ProvisionalDefaultDuration is HTTP_API_PROVISIONAL_DEFAULT_DURATION.
+//
+// How long provisional access lasts from approval when no expiry is
+// given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to
+// start. See "Provisional access" in the operator guide.
+var ProvisionalDefaultDuration = config.DefineDuration("HTTP_API_PROVISIONAL_DEFAULT_DURATION", time.Duration(2592000000000000) /* 720h */, config.Startup,
+	"How long provisional access lasts from approval when no expiry is given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to start. See \"Provisional access\" in the operator guide.")
+
+// ProvisionalGroup is HTTP_API_PROVISIONAL_GROUP.
+//
+// The database access group an access approval grants, with a required
+// expiry. It must be in the access: namespace. It admits somebody to
+// the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS (or
+// HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in
+// HTTP_API_GROUP_SOURCE. A name outside access: refuses to start. See
+// "Provisional access" in the operator guide.
+var ProvisionalGroup = config.DefineString("HTTP_API_PROVISIONAL_GROUP", "access:provisional", config.Startup,
+	"The database access group an access approval grants, with a required expiry. It must be in the access: namespace. It admits somebody to the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS (or HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in HTTP_API_GROUP_SOURCE. A name outside access: refuses to start. See \"Provisional access\" in the operator guide.")
+
+// ProvisionalMaxDuration is HTTP_API_PROVISIONAL_MAX_DURATION.
+//
+// How far ahead provisional access may be set, at any time: a grant or
+// extension past it is refused. See "Provisional access" in the
+// operator guide.
+var ProvisionalMaxDuration = config.DefineDuration("HTTP_API_PROVISIONAL_MAX_DURATION", time.Duration(7776000000000000) /* 2160h */, config.Startup,
+	"How far ahead provisional access may be set, at any time: a grant or extension past it is refused. See \"Provisional access\" in the operator guide.")
 
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
@@ -3063,6 +3095,9 @@ var All = []config.Knob{
 	PprofListenAddr.Knob,
 	ProjectLeadsFile.Knob,
 	ProjectLeadsGroup.Knob,
+	ProvisionalDefaultDuration.Knob,
+	ProvisionalGroup.Knob,
+	ProvisionalMaxDuration.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,

@@ -582,6 +582,10 @@ type Config struct {
 	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
 	AccountDirectory       string
 	PlacementTokenLifetime time.Duration
+	// Provisional access; see HandlerConfig.
+	ProvisionalGroup           string
+	ProvisionalDefaultDuration time.Duration
+	ProvisionalMaxDuration     time.Duration
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -815,6 +819,9 @@ func NewServer(cfg Config) (*Server, error) {
 		PlacementDisabled:           cfg.PlacementDisabled,
 		AccountDirectory:            cfg.AccountDirectory,
 		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
+		ProvisionalGroup:            cfg.ProvisionalGroup,
+		ProvisionalDefaultDuration:  cfg.ProvisionalDefaultDuration,
+		ProvisionalMaxDuration:      cfg.ProvisionalMaxDuration,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,

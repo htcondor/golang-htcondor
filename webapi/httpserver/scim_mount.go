@@ -88,7 +88,12 @@ func (h *Handler) newSCIMHandler() http.Handler {
 				mirror = scimMirror{h: h}
 			}
 		}
+		var access scim.AccessGroups
+		if h.access.enabled {
+			access = scimAccess{h: h}
+		}
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
+			Access:       access,
 			Records:      scimRecords{h: h},
 			Mirror:       mirror,
 			Domain:       domain,

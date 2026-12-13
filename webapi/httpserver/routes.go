@@ -362,6 +362,9 @@ func (h *Handler) setupRoutes() {
 	// Reservations: recurring holds of pool capacity for a project.
 	// Admin-gated inside the handlers like the rest of /api/v1/admin.
 	mux.Handle("/api/v1/admin/reservations", cors(http.HandlerFunc(h.handleAdminReservations)))
+	// Database access groups and provisional access (access_groups.go).
+	mux.Handle(accessGroupsAdminPath, cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
+	mux.Handle(accessGroupsAdminPath+"/", cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
 	// Exact paths first: neither "health" nor "windows" is a
 	// reservation ID. The draft preview sits here rather than under an
 	// ID because the draft has not been saved and so has none.

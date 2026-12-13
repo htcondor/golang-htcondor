@@ -71,6 +71,11 @@ func (s *Handler) validateAccess(required *principalSet, actor string, userGroup
 	if required.allows(actor, userGroups) {
 		return nil
 	}
+	// The database access groups (HTTP_API_GROUP_SOURCE = db), read now:
+	// a membership past its expiry no longer counts.
+	if required.configured() && required.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor)) {
+		return nil
+	}
 	return fmt.Errorf("user is not named by any of the required access settings: %s", required)
 }
 
@@ -282,8 +287,9 @@ func (s *Handler) readScopeAllowed(actor string, userGroups []string) bool {
 	if s.mcpReadGroups.configured() {
 		return s.mcpReadGroups.allows(actor, userGroups)
 	}
-	// No specific read gate; fall back to the access gate (already validated).
-	return s.mcpAccessGroups.allows(actor, userGroups)
+	// No specific read gate; fall back to the access gate (already
+	// validated), which database access groups may pass.
+	return s.mcpAccessGroups.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor))
 }
 
 // writeScopeAllowed is the policy for a scope that grants WRITE: the
@@ -294,7 +300,7 @@ func (s *Handler) writeScopeAllowed(actor string, userGroups []string) bool {
 	if s.mcpWriteGroups.configured() {
 		return s.mcpWriteGroups.allows(actor, userGroups)
 	}
-	return s.mcpAccessGroups.allows(actor, userGroups)
+	return s.mcpAccessGroups.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor))
 }
 
 // fetchUserInfo fetches user information from the IDP user info endpoint
@@ -563,7 +569,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// agent, and the reverse.
 	accessErr, required, placementOnly := s.validateGroupAccess(subject, userGroups), s.mcpAccessGroups, false
 	if isBrowserFlow {
-		placementOnly, accessErr = s.webUILoginAccess(li, mapped)
+		placementOnly, accessErr = s.webUILoginAccess(li, &mapped)
 		required = s.webUIRequiredGroups()
 	}
 	if accessErr != nil {
@@ -905,6 +911,10 @@ type loginMapping struct {
 	// refused, when set, is why the sign-in maps to no account and may
 	// not have a placement-only session either.
 	refused error
+	// accessGroups are the database access groups the sign-in passed the
+	// web interface's access check with, when its site groups did not
+	// (webUILoginAccess); the session keeps them and is re-checked.
+	accessGroups []string
 	// local is set when a local strategy mapped the sign-in; hinted when
 	// it did so by confirming the identity cookie's hint, and remember
 	// when the mapping was made with full knowledge of the account
@@ -1061,9 +1071,15 @@ func (s *Handler) commitLoginMapping(ctx context.Context, w http.ResponseWriter,
 // sign-in may still have a placement-only session: an account from the
 // placementd is not entitled to the web interface by the placementd alone,
 // but it may still get its token.
-func (s *Handler) webUILoginAccess(li loginIdentity, m loginMapping) (placementOnly bool, accessErr error) {
+func (s *Handler) webUILoginAccess(li loginIdentity, m *loginMapping) (placementOnly bool, accessErr error) {
+	s.logAccessNamedSiteGroups(m.groups)
 	if err := s.validateWebUIAccess(m.subject, m.groups); err != nil {
 		return m.placement != nil && li.placementID != "", err
+	}
+	if required := s.webUIRequiredGroups(); !required.allows(m.subject, m.groups) {
+		// Admitted by database access groups alone: the session is
+		// re-checked at every lookup.
+		m.accessGroups = accessGroupsNamed(required, s.dbAccessGroups(context.Background(), m.subject))
 	}
 	return false, nil
 }
@@ -1076,6 +1092,7 @@ func browserSessionData(li loginIdentity, m loginMapping) SessionData {
 		PlacementIdentity: li.placementID,
 		DisplayName:       li.placementName,
 		Email:             li.email,
+		AccessGroups:      m.accessGroups,
 	}
 	if m.placement != nil {
 		sd.IdentitySource = identitySourceFor(m.placement)

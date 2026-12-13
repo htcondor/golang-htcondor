@@ -181,16 +181,22 @@ knobs:
     see:
       - text: Local identity mapping
         url: auth.md#local-identity-mapping
+      - text: Provisional access
+        url: accounts.md#provisional-access
     doc: >
       Where group membership comes from, as a comma-separated list:
       token (or oidc) keeps the groups the token carried, system (or
       unix) reads the account database, and file:<path> reads a groups
       file. Local sources are unioned, but token may NOT be mixed with
       one: groups come either from the token or from this machine, and
-      a list naming both refuses to start rather than picking. Unset
-      means token, which is the default and the only option in a
-      container, where there is no account database to read.
-      Independent of HTTP_API_IDENTITY_MAP.
+      a list naming both refuses to start rather than picking. db adds
+      the database access groups (access:<name>, provisional access among
+      them) as a separate set, matched only by access: entries of
+      HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it
+      combines with token or with local sources. Unset means token,
+      which is the default and the only option in a container, where
+      there is no account database to read. Independent of
+      HTTP_API_IDENTITY_MAP.
 
   # Who is in front of this server, and whether it believes a header
   # about who the user is. All three are read through each knob's
@@ -3295,6 +3301,45 @@ knobs:
       that answers wins.
 
   # Read through Name() like HTTP_API_PLACEMENT_REQUEST_RETENTION: a
+  # Provisional access (database access groups). Durations are read
+  # through Name(): a value without a unit refuses to start.
+  - name: HTTP_API_PROVISIONAL_GROUP
+    type: string
+    default: access:provisional
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      The database access group an access approval grants, with a
+      required expiry. It must be in the access: namespace. It admits
+      somebody to the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS
+      (or HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in
+      HTTP_API_GROUP_SOURCE. A name outside access: refuses to start.
+
+  - name: HTTP_API_PROVISIONAL_DEFAULT_DURATION
+    type: duration
+    default: 720h
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      How long provisional access lasts from approval when no expiry is
+      given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to
+      start.
+
+  - name: HTTP_API_PROVISIONAL_MAX_DURATION
+    type: duration
+    default: 2160h
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      How far ahead provisional access may be set, at any time: a grant
+      or extension past it is refused.
+
   # value without a unit refuses to start.
   - name: HTTP_API_PLACEMENT_TOKEN_LIFETIME
     type: duration

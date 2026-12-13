@@ -217,6 +217,15 @@
 //     DisableReason where there is one and, in multi-AP mode, each
 //     access point's result. A refused write, including a failed
 //     If-Match, is recorded with the SCIM error.
+//   - app.access.grant, app.access.extend, app.access.promote,
+//     app.access.expire, app.access.revoke: a database-managed access
+//     group membership (access:provisional and other access:<name>
+//     groups) granted, its expiry moved, moved to a standing group or
+//     ended, ended at expiry, or ended by hand. Target is the account,
+//     Details carry Group, Role ("admin", "lead:<project>", "scim",
+//     "system"), OldExpires and NewExpires (epoch seconds, 0 for none)
+//     and RequestID where a request led to it. A refused attempt is
+//     recorded with Outcome "denied" and the reason.
 //   - app.siteagent.enrollment, app.siteagent.session,
 //     app.siteagent.cluster_removed, app.siteagent.job: site-agent
 //     enrollment decisions, agent sessions, removed clusters, and remote

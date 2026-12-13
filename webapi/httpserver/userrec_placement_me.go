@@ -134,6 +134,10 @@ func (s *Handler) issueUserrecPlacementToken(w http.ResponseWriter, r *http.Requ
 	if !info.MappingExpiresAt.IsZero() && info.MappingExpiresAt.Before(exp) {
 		exp = info.MappingExpiresAt
 	}
+	// A provisional account's token never outlives its access.
+	if until := s.provisionalExpiry(r.Context(), info.Account); !until.IsZero() && until.Before(exp) {
+		exp = until
+	}
 	token, jti, err := mintPoolJWT(poolJWTRequest{
 		keyDir:      filepath.Dir(s.signingKeyPath),
 		keyID:       filepath.Base(s.signingKeyPath),

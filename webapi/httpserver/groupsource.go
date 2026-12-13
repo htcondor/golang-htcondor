@@ -16,6 +16,7 @@ package httpserver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +56,12 @@ func ParseGroupSources(raw string) ([]string, error) {
 		case lower == groupSourceToken || lower == "oidc":
 			hasToken = true
 			continue // token contributes no local source
+		case lower == groupSourceDB:
+			// Database access groups: a separate set, so it combines
+			// with token as well as with local sources.
+			if !slices.Contains(specs, groupSourceDB) {
+				specs = append(specs, groupSourceDB)
+			}
 		case lower == groupSourceSystem || lower == "unix":
 			hasLocal = true
 			specs = append(specs, groupSourceSystem)
@@ -67,7 +74,7 @@ func ParseGroupSources(raw string) ([]string, error) {
 			specs = append(specs, groupSourceFile+path)
 		default:
 			return nil, fmt.Errorf("unknown group source %q "+
-				"(want \"token\", \"system\", or \"file:<path>\")", spec)
+				"(want \"token\", \"system\", \"file:<path>\" or \"db\")", spec)
 		}
 	}
 

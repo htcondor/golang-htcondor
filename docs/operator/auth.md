@@ -357,7 +357,7 @@ whitespace around each entry is ignored.
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | `token` | Comma-separated list of `token`, `system` (or `unix`), and `file:<path>`. |
+| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | `token` | Comma-separated list of `token`, `system` (or `unix`), `file:<path>`, and `db`. |
 | [`HTTP_API_API_KEY_ENTITLEMENT_TTL`](config.md#http_api_api_key_entitlement_ttl) | `1h` | How long an ordinary API key keeps an entitlement that nothing has been able to confirm. Does not apply to a service key. |
 | [`HTTP_API_SERVICE_KEY_MAX_LIFETIME`](config.md#http_api_service_key_max_lifetime) | `8760h` | The furthest out a service key carrying an entitlement may set `expires_at`. |
 
@@ -366,6 +366,7 @@ whitespace around each entry is ignored.
 | `token` | The token's groups claim. Correct for a container, which holds no account database. |
 | `system` | Unix groups for the mapped account, following this host's `nsswitch.conf`. |
 | `file:<path>` | An `/etc/group`-format file. |
+| `db` | This server's database access groups (`access:<name>`), a separate set matched only by `access:` entries of the access settings; combines with `token` or local sources. See [Provisional access](accounts.md#provisional-access). |
 
 Several **local** sources are a union, the way glibc merges NSS services --
 an account can hold directory groups and hand-maintained ones at once, and

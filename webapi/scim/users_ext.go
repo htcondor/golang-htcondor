@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
@@ -169,6 +170,26 @@ func applyUserExtAttr(uw *UserWrite, attr string, v any, op string) (bool, *Erro
 			return true, err
 		}
 		uw.OsUser = s
+	case "access":
+		var grants []AccessGrant
+		if set {
+			list, err := asAccessList(v)
+			if err != nil {
+				return true, err
+			}
+			grants = list
+			if op == "add" {
+				base := uw.curAccess
+				if uw.Access != nil {
+					base = *uw.Access
+				}
+				grants = mergeAccess(base, list)
+			}
+		}
+		if grants == nil {
+			grants = []AccessGrant{}
+		}
+		uw.Access = &grants
 	case "provisional", "provisionalexpires", "aps":
 		if op == "body" {
 			// Read-only attributes echoed in a full representation.
@@ -189,4 +210,56 @@ func refuseOsUserChange(cur *User, uw UserWrite) *Error {
 		return nil
 	}
 	return errorf(http.StatusBadRequest, ScimTypeMutability, "osUser is set when the user is created and cannot change")
+}
+
+// asAccessList reads the extension's access: a list of {group, expires},
+// expires an RFC 3339 time or absent.
+func asAccessList(v any) ([]AccessGrant, *Error) {
+	list, ok := v.([]any)
+	if !ok {
+		list = []any{v}
+	}
+	out := make([]AccessGrant, 0, len(list))
+	for _, e := range list {
+		m, ok := e.(map[string]any)
+		if !ok {
+			return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "access entries are objects with group and expires")
+		}
+		gv, _ := lookupKey(m, "group")
+		g, err := asString(gv, "access.group")
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(strings.ToLower(g), "access:") {
+			return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "access group %q is not in the access: namespace", g)
+		}
+		grant := AccessGrant{Group: g}
+		if ev, ok := lookupKey(m, "expires"); ok && ev != nil {
+			es, err := asString(ev, "access.expires")
+			if err != nil {
+				return nil, err
+			}
+			t, perr := time.Parse(time.RFC3339, es)
+			if perr != nil {
+				return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "access.expires %q is not an RFC 3339 time", es)
+			}
+			grant.Expires = t
+		}
+		out = mergeAccess(out, []AccessGrant{grant})
+	}
+	return out, nil
+}
+
+// mergeAccess is base with add applied: a group in both takes add's expiry.
+func mergeAccess(base, add []AccessGrant) []AccessGrant {
+	out := slices.Clone(base)
+	for _, a := range add {
+		i := slices.IndexFunc(out, func(b AccessGrant) bool { return strings.EqualFold(b.Group, a.Group) })
+		if i >= 0 {
+			out[i] = a
+		} else {
+			out = append(out, a)
+		}
+	}
+	return out
 }

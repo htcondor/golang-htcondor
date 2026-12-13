@@ -222,6 +222,8 @@ type placementRecordClient interface {
 	QueryProjectRecords(ctx context.Context, opts *htcondor.UserRecordQueryOptions) ([]htcondor.UserRecord, error)
 	EnableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string) (*htcondor.UserRecordActionResult, error)
 	DisableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error)
+	EditUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	UpdateUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
 }
 
 // placementRecords returns the client for schedd user and project records,

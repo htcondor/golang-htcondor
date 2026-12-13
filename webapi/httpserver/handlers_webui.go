@@ -80,6 +80,10 @@ type AuthMeResponse struct {
 	MultiAP bool `json:"multi_ap,omitempty"`
 	// Assignment is where this session's new work goes, in multi-AP mode.
 	Assignment *APAssignmentInfo `json:"assignment,omitempty"`
+	// Access is the database access groups the account holds, each with
+	// its expiry, when HTTP_API_GROUP_SOURCE lists db; the pages show a
+	// provisional expiry from 14 days before it.
+	Access []AuthMeAccess `json:"access,omitempty"`
 	// PlacementOnly reports a session that maps to no local account and
 	// reaches only the placement pages.
 	PlacementOnly bool `json:"placement_only,omitempty"`
@@ -214,6 +218,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 			resp.IsAdmin = s.webuiAdminGroups.allows(session.Groups)
 		}
 		resp.SiteApps = s.siteAppsFor(session.Groups)
+		resp.Access = s.authMeAccess(r.Context(), session.Username)
 		if s.siteAgentsOffered() && s.siteAgentGroupsAllow(session.Groups) {
 			resp.SiteAgentInstallURL = s.siteAgentServerURL() + siteagent.PathInstallScript
 		}

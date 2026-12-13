@@ -147,6 +147,9 @@ type Handler struct {
 	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
 	// long a placement token minted here (for a userrec account) lives.
 	placementTokenLifetime time.Duration
+	// access is the database access groups (HTTP_API_GROUP_SOURCE = db)
+	// and provisional access; see access_groups.go.
+	access accessConfig
 	// placementdLocator found placementd and is its resolver; nil when
 	// the client was supplied rather than discovered.
 	placementdLocator *placementdLocator
@@ -1751,6 +1754,12 @@ type HandlerConfig struct {
 	// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY: AccountDirectoryPlacementd
 	// (the default, for "") or AccountDirectoryRecords.
 	AccountDirectory string
+	// ProvisionalGroup, ProvisionalDefaultDuration and
+	// ProvisionalMaxDuration are HTTP_API_PROVISIONAL_GROUP,
+	// _DEFAULT_DURATION and _MAX_DURATION; zero values mean the defaults.
+	ProvisionalGroup           string
+	ProvisionalDefaultDuration time.Duration
+	ProvisionalMaxDuration     time.Duration
 	// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME; zero
 	// means DefaultPlacementTokenLifetime.
 	PlacementTokenLifetime time.Duration
@@ -1871,6 +1880,9 @@ func (c HandlerConfig) MCPOAuth2Enabled() bool {
 //nolint:gocyclo // Initialization logic with sequential checks is acceptable
 func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if err := checkPlacementConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := checkAccessGroupSettings(cfg); err != nil {
 		return nil, err
 	}
 
@@ -2543,7 +2555,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.placementTokenLifetime <= 0 {
 		h.placementTokenLifetime = DefaultPlacementTokenLifetime
 	}
-	if li := newLocalIdentity(localStrategies, cfg.IdentityGroupSources,
+	h.configureAccessGroups(cfg)
+	if li := newLocalIdentity(localStrategies, localGroupSources(cfg.IdentityGroupSources),
 		cfg.IdentityMapPasswdFile, cfg.IdentityMapTTL, cfg.IdentityMapStripDomain, logger); li != nil {
 		h.localIdentity = li
 		// Lets the index survive a restart; see
@@ -3713,6 +3726,12 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// failure. See superuserPolicy.
 	if h.superuserPolicy != nil {
 		h.background(func() { h.superuserPolicy.Run(h.ctx) })
+	}
+
+	// Expire database access group memberships and settle the owner
+	// records that follow from them (access_groups.go).
+	if h.access.enabled {
+		h.background(func() { h.runAccessSweeper(h.ctx) })
 	}
 
 	// Initialize IDP if enabled

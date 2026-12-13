@@ -129,6 +129,15 @@ func (h *Handler) schemas(groups bool) []map[string]any {
 			schemaAttr("osUser", "string",
 				"The Unix account jobs run as (the record's OsUser). Written when the user is created: an account name, or \"pool\" for a generic account from the pool.",
 				"immutable", false, true, nil),
+			schemaAttr("access", "complex",
+				"The database access groups (access:<name>) the user holds, with their expiry. Writing {\"group\": \"access:provisional\", \"expires\": ...} grants or extends provisional access; a held group left out ends. Left as it is when a write omits it.",
+				"readWrite", false, false, map[string]any{
+					"multiValued": true,
+					"subAttributes": []any{
+						schemaAttr("group", "string", "The access group", "readWrite", true, false, nil),
+						schemaAttr("expires", "dateTime", "When the membership ends; absent for none (or the provisional default on a write)", "readWrite", false, false, nil),
+					},
+				}),
 			schemaAttr("provisional", "boolean", "Whether the account holds provisional access.",
 				"readOnly", false, false, nil),
 			schemaAttr("provisionalExpires", "dateTime", "When provisional access ends (_htc_ProvisionalExpires).",

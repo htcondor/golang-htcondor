@@ -182,6 +182,18 @@ func (p *principalSet) allows(actor string, userGroups []string) bool {
 }
 
 // String renders both halves for logs and operator-facing messages.
+// allowsWithAccess is allows, with the database access groups the actor
+// holds: an access: entry matches those, and only those.
+func (p *principalSet) allowsWithAccess(actor string, siteGroups, accessGroups []string) bool {
+	if p.allows(actor, siteGroups) {
+		return true
+	}
+	if p == nil || len(accessGroups) == 0 {
+		return false
+	}
+	return len(accessGroupsNamed(p, accessGroups)) > 0
+}
+
 func (p *principalSet) String() string {
 	if p == nil {
 		return ""

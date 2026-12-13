@@ -24,6 +24,7 @@ type recordsFake struct {
 	projects map[string]*classad.ClassAd
 	err      error
 	queries  int
+	writes   int
 }
 
 func newRecordsFake() *recordsFake {
@@ -106,6 +107,86 @@ func (f *recordsFake) EnableUserRecord(context.Context, htcondor.UserRecordKind,
 }
 
 func (f *recordsFake) DisableUserRecord(context.Context, htcondor.UserRecordKind, string, string) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
+func (f *recordsFake) record(kind htcondor.UserRecordKind, name string) *classad.ClassAd {
+	if kind == htcondor.UserRecordProject {
+		return f.projects[name]
+	}
+	return f.owners[name]
+}
+
+func applyFakeAttrs(ad *classad.ClassAd, attrs htcondor.UserRecordAttrs) {
+	for k, v := range attrs {
+		switch val := v.(type) {
+		case nil:
+			ad.Delete(k)
+		case string:
+			ad.InsertAttrString(k, val)
+		case bool:
+			ad.InsertAttrBool(k, val)
+		case int:
+			ad.InsertAttr(k, int64(val))
+		case int64:
+			ad.InsertAttr(k, val)
+		case []string:
+			quoted := make([]string, len(val))
+			for i, s := range val {
+				quoted[i] = htcondor.QuoteClassAdString(s)
+			}
+			e, _ := classad.ParseExpr("{" + strings.Join(quoted, ",") + "}")
+			ad.InsertExpr(k, e)
+		}
+	}
+}
+
+func (f *recordsFake) EditUserRecord(_ context.Context, kind htcondor.UserRecordKind, name string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	ad := f.record(kind, name)
+	if ad == nil {
+		return nil, &htcondor.UserRecordError{Code: htcondor.UserRecordErrNotFound}
+	}
+	applyFakeAttrs(ad, attrs)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+}
+
+// UpdateUserRecordIf evaluates requirements on the record (TARGET. read as
+// the record itself), then applies enabled and attrs as the schedd does.
+func (f *recordsFake) UpdateUserRecordIf(_ context.Context, kind htcondor.UserRecordKind, name, requirements string,
+	enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes++
+	if f.err != nil {
+		return nil, f.err
+	}
+	ad := f.record(kind, name)
+	if ad == nil {
+		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
+	}
+	if requirements != "" {
+		e, err := classad.ParseExpr(strings.ReplaceAll(requirements, "TARGET.", ""))
+		if err != nil {
+			return nil, err
+		}
+		if b, err := e.Eval(ad).BoolValue(); err != nil || !b {
+			return &htcondor.UserRecordActionResult{NumAds: 0}, nil
+		}
+	}
+	applyFakeAttrs(ad, attrs)
+	if enabled != nil {
+		if *enabled {
+			ad.InsertAttr("Enabled", 1)
+			ad.Delete("DisableReason")
+		} else {
+			ad.InsertAttr("Enabled", 0)
+		}
+	}
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
