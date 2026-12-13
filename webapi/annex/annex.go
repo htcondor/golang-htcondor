@@ -18,7 +18,8 @@
 // user's jobs only.
 //
 // It holds the glidein script, the glidein's and the test job's submit
-// files, TACC's clusters, and how a glidein's state reads to a person.
+// files, TACC's clusters, the HTCondor-CEs' settings, and how a
+// glidein's state reads to a person.
 // It does no I/O; the HTTP handlers in httpserver do. What it writes is
 // what tapis-gahp's TACC Annex site app (siteapp/web/app.js) wrote, for
 // the clusters of a Tapis connector and for a user's site-agent
@@ -45,6 +46,10 @@ const (
 	// KindTapis is one of TACC's clusters, reached through Tapis with the
 	// user's token from a Tapis connector: grid_resource = batch tapis.
 	KindTapis = "tapis"
+	// KindCE is an HTCondor-CE the operator configured, reached through
+	// the gridmanager with a SciToken this server signs for the user:
+	// grid_resource = condor.
+	KindCE = "ce"
 )
 
 // Names in the glidein's sandbox.
@@ -438,6 +443,10 @@ type Launch struct {
 	// glidein names as its SiteServer; empty names none.
 	SiteServer string
 
+	// CE only: the CE's schedd name and its collector, host:port.
+	CESchedd    string
+	CECollector string
+
 	// Tapis only: the tenant, the credd service the token is in, the
 	// public system to copy, and the $SCRATCH to make the user's system
 	// with (empty lets Tapis find it).
@@ -461,7 +470,7 @@ func (l *Launch) Validate() error {
 		what string
 	}
 	checks := []check{
-		{l.Kind == KindAgent || l.Kind == KindTapis, "kind " + strconv.Quote(l.Kind)},
+		{l.Kind == KindAgent || l.Kind == KindTapis || l.Kind == KindCE, "kind " + strconv.Quote(l.Kind)},
 		{clusterPattern.MatchString(l.Cluster), "cluster " + strconv.Quote(l.Cluster)},
 		{queuePattern.MatchString(l.Queue), "queue " + strconv.Quote(l.Queue)},
 		{projectPattern.MatchString(l.Project), "allocation " + strconv.Quote(l.Project)},
@@ -500,6 +509,17 @@ func (l *Launch) Validate() error {
 			check{ValidScratch(l.TapisSetupRoot), "$SCRATCH directory " + strconv.Quote(l.TapisSetupRoot)})
 	} else {
 		checks = append(checks, check{l.TapisSetupRoot == "", "$SCRATCH directory " + strconv.Quote(l.TapisSetupRoot)})
+	}
+	if l.Kind == KindCE {
+		// A CE routes the glidein to a batch system of its choosing:
+		// no allocation and no GPUs to ask it for.
+		checks = append(checks,
+			check{scheddPattern.MatchString(l.CESchedd), "CE schedd " + strconv.Quote(l.CESchedd)},
+			check{ceCollectorPattern.MatchString(l.CECollector), "CE collector " + strconv.Quote(l.CECollector)},
+			check{l.Project == "", "allocation " + strconv.Quote(l.Project) + " on a CE"},
+			check{l.GPUs == 0, fmt.Sprintf("GPUs %d on a CE", l.GPUs)})
+	} else {
+		checks = append(checks, check{l.CESchedd == "" && l.CECollector == "", "CE schedd or collector"})
 	}
 	for _, c := range checks {
 		if !c.ok {
@@ -563,7 +583,7 @@ func (l *Launch) Arguments() []string {
 	if l.GlideinMemoryMB > 0 {
 		args = append(args, "--memory", strconv.FormatInt(l.GlideinMemoryMB, 10))
 	}
-	if l.Kind == KindAgent {
+	if l.Kind == KindAgent || l.Kind == KindCE {
 		// The batch system gives the glidein these GPUs and no others,
 		// even on a node that has more; zero is none.
 		args = append(args, "--gpus", strconv.Itoa(l.GPUs))
@@ -588,6 +608,9 @@ func (l *Launch) Arguments() []string {
 func (l *Launch) SubmitFile() (string, error) {
 	if err := l.Validate(); err != nil {
 		return "", err
+	}
+	if l.Kind == KindCE {
+		return l.ceSubmitFile()
 	}
 	lines := []string{"# An annex glidein on " + l.Title + ", from the HTCondor API server.", "universe = grid"}
 	if l.Kind == KindTapis {
@@ -660,9 +683,15 @@ func (l *Launch) SubmitFile() (string, error) {
 			lines = append(lines, "+remote_TapisSetupRoot = "+adString(l.TapisSetupRoot))
 		}
 	}
-	// The user's own attributes, none of which is one of the above.
-	lines = append(lines, attributeLines(l.Customize.JobAttributes)...)
-	lines = append(lines,
+	return joinSubmit(append(lines, l.closingLines()...))
+}
+
+// closingLines end every glidein's submit file: the user's own
+// attributes, none of which is one the file sets, the markers, and one
+// job per node.
+func (l *Launch) closingLines() []string {
+	lines := attributeLines(l.Customize.JobAttributes)
+	return append(lines,
 		"+"+Marker+" = true",
 		"+"+MarkerName+" = "+adString(l.AnnexName),
 		"+"+MarkerCluster+" = "+adString(l.ClusterID),
@@ -671,7 +700,6 @@ func (l *Launch) SubmitFile() (string, error) {
 		"queue "+strconv.Itoa(l.Nodes),
 		"",
 	)
-	return joinSubmit(lines)
 }
 
 // joinSubmit is a submit file of lines, refused when a line ends with

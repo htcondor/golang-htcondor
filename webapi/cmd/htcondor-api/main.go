@@ -36,6 +36,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/siteagent/agent"
 	"github.com/htcondor/golang-htcondor/version"
+	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apiad"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
@@ -45,6 +46,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
 	"github.com/htcondor/golang-htcondor/webapi/sharedportrouter"
+	"github.com/htcondor/golang-htcondor/webapi/siteapps"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 )
 
@@ -1704,6 +1706,42 @@ func annexEnabled(cfg *config.Config) bool {
 	return v
 }
 
+// loadAnnexCEs reads HTTP_API_ANNEX_CES and each CE's settings. A CE
+// whose settings are not valid is reported and left out; one with no
+// GROUPS is offered to nobody, which is reported too.
+func loadAnnexCEs(cfg *config.Config, logger *logging.Logger) []annex.CE {
+	var out []annex.CE
+	seen := map[string]bool{}
+	for _, name := range knobs.AnnexCEInstances.Get(cfg) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		set := knobs.AnnexCE(name)
+		ce, err := annex.NewCE(annex.CEConfig{
+			Name:      name,
+			Label:     set.Label().Get(cfg),
+			Schedd:    set.Schedd().Get(cfg),
+			Collector: set.Collector().Get(cfg),
+			Audience:  set.Audience().Get(cfg),
+			Groups:    siteapps.ParseGroupList(set.Groups().Get(cfg)),
+		})
+		if err != nil {
+			if logger != nil {
+				logger.Error(logging.DestinationHTTP, "Leaving out an HTCondor-CE whose settings are not valid",
+					"ce", name, "parameter", knobs.AnnexCEInstances.Name(), "error", err)
+			}
+			continue
+		}
+		if len(ce.Groups) == 0 && logger != nil {
+			logger.Warn(logging.DestinationHTTP, "An HTCondor-CE has no GROUPS, so it is offered to nobody",
+				"ce", name, "parameter", set.Groups().Name())
+		}
+		out = append(out, ce)
+	}
+	return out
+}
+
 // siteAgentDir is HTTP_API_SITE_AGENT_DIR, or where this build's
 // package installs the agent builds.
 func siteAgentDir(cfg *config.Config) string {
@@ -3105,6 +3143,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
 		SiteAgent:                   loadSiteAgentConfig(cfg),
 		Annex:                       annexEnabled(cfg),
+		AnnexCEs:                    loadAnnexCEs(cfg, logger),
 		SpoolBufferDir:              loadSpoolBufferDir(cfg),
 		RuntimeEstimateInterval:     runtimeEstimateInterval,
 		RuntimeEstimateBackfill:     runtimeEstimateBackfill,

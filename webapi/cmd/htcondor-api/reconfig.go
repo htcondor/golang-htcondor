@@ -499,8 +499,10 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.SiteAgentMaxPendingEnrollments.Knob),
 	fromKnob(knobs.SiteAgentMaxPendingTasks.Knob),
 	fromKnob(knobs.SiteAgentMinVersion.Knob),
-	// Annexes: read once at startup, like the site agents.
+	// Annexes: read once at startup, like the site agents, and the
+	// HTCondor-CEs they may be launched on.
 	fromKnob(knobs.Annex.Knob),
+	fromKnob(knobs.AnnexCEInstances.Knob),
 
 	// How an MCP client registers and connects. All restart-required:
 	// the transport is chosen when /mcp is routed, and the two

@@ -17,12 +17,22 @@ charged to your allocation from the moment it starts until it exits:
 after it has been idle for the idle time you chose, five minutes before
 its hours are up, or when you remove it.
 
-Two kinds of cluster can take an annex:
+Three kinds of cluster can take an annex:
 
 | Kind | Cluster | How the glidein gets there |
 |---|---|---|
 | `agent` | any Slurm cluster, or HTCondor access point, where you run a site agent | `grid_resource = batch site`, through [your site agent](site-jobs.md) |
 | `tapis` | TACC's Stampede3 and Vista | `grid_resource = batch tapis`, through TACC's Tapis with your TACC account |
+| `ce` | an HTCondor-CE this access point's administrator set up | `grid_resource = condor`, to the CE, which runs it in its own batch system |
+
+A `ce` cluster is listed only to the groups the administrator chose. Its
+one queue, `default`, is the CE's default route: a launch asks it for
+cores (one by default), 2 GB of memory a core, and hours, and for no
+allocation or GPUs. The CE has to know you: ask its administrator to map
+your account on this access point to one of theirs. Each glidein carries
+a SciToken for you, issued by this access point, valid for the glidein's
+hours and its time in the queue; it is not renewed, and the CE is not
+sent it.
 
 ## Before you start
 

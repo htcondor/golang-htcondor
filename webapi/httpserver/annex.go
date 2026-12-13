@@ -21,12 +21,14 @@ package httpserver
 // Everything here acts as the caller. The glideins and the test job are
 // submitted, spooled, read and removed with the caller's own credential
 // (scheddFor on the request's authenticated context); the schedd's ad is
-// read from the collector with it too. The two things this server signs
-// for the caller are what the job IDTOKEN feature (job_idtoken.go) and
-// the connector credd export (connectors_credd.go) already sign: the
+// read from the collector with it too. What this server signs for the
+// caller is what the job IDTOKEN feature (job_idtoken.go) and the
+// connector credd export (connectors_credd.go) already sign -- the
 // glidein's IDTOKEN, under HTTP_API_JOB_IDTOKEN_*, and, for a TACC
 // cluster, the short-lived credential that stores the caller's own Tapis
-// token in the credd as the caller. Neither is the daemon's credential.
+// token in the credd as the caller -- and, for an HTCondor-CE, the
+// glidein's SciToken for the CE (annex_ce.go). None is the daemon's
+// credential.
 
 import (
 	"archive/tar"
@@ -86,7 +88,8 @@ const (
 // AnnexCluster is a cluster the caller can launch an annex on, of
 // either kind, with what a launch form needs.
 type AnnexCluster struct {
-	// ID names the cluster in a launch: "agent:<name>" or "tapis:<name>".
+	// ID names the cluster in a launch: "agent:<name>", "tapis:<name>"
+	// or "ce:<name>".
 	ID    string `json:"id"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
@@ -117,6 +120,7 @@ type AnnexCluster struct {
 
 	Agent *AnnexAgentStatus `json:"agent,omitempty"`
 	Tapis *AnnexTapisStatus `json:"tapis,omitempty"`
+	CE    *AnnexCEStatus    `json:"ce,omitempty"`
 }
 
 // AnnexAgentStatus is an agent cluster's agent.
@@ -473,6 +477,8 @@ type annexTarget struct {
 	def *connectors.Definition
 	// row is an agent cluster.
 	row *siteClusterRow
+	// ce is an HTCondor-CE.
+	ce *annex.CE
 	// nodes are an agent cluster's node groups per queue, for the
 	// memory of a launch.
 	nodes map[string][]annex.NodeSize
@@ -828,6 +834,9 @@ func (h *Handler) annexTargets(ctx context.Context, c *annexCaller, connector st
 		notes = append(notes, AnnexNote{AnnexNoteSiteAgentsOff,
 			"Your own clusters need site agents, which this server does not offer (" + knobs.SiteAgent.Name() + ")."})
 	}
+	ces, ceNotes := h.ceTargets(c)
+	out = append(out, ces...)
+	notes = append(notes, ceNotes...)
 	if c.session == nil {
 		notes = append(notes, AnnexNote{AnnexNoteTapisNeedsBrowser,
 			"TACC's clusters are offered to a browser session only: a launch there stores your " +
@@ -951,6 +960,9 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 		return nil, refusal
 	}
 
+	if v.Kind == annex.KindCE && req.GPUs != 0 {
+		return nil, annexRefusal(http.StatusBadRequest, "GPUs cannot be asked of %s: a CE routes a glidein as it chooses", v.Title)
+	}
 	if refusal := checkGPUs(q, req.GPUs); refusal != nil {
 		return nil, refusal
 	}
@@ -999,6 +1011,14 @@ func planLaunch(t *annexTarget, req AnnexLaunchRequest, owner string) (*annex.La
 			}
 		}
 	}
+	if t.ce != nil {
+		// The CE is asked for these cores and memory; the glidein offers
+		// them, not the node's.
+		l.CESchedd, l.CECollector = t.ce.Schedd, t.ce.Collector
+		l.GlideinCPUs = cores
+		l.MemoryMB = int64(cores) * annex.CEMemoryPerCoreMB
+		l.GlideinMemoryMB = l.MemoryMB * 9 / 10
+	}
 	return l, nil
 }
 
@@ -1031,6 +1051,12 @@ func launchDuration(l *annex.Launch, q *annex.Queue, req AnnexLaunchRequest) *an
 func launchAllocation(v AnnexCluster, l *annex.Launch) *annexError {
 	if v.Agent != nil {
 		l.BatchSystem = v.Agent.BatchSystem
+	}
+	if v.Kind == annex.KindCE {
+		if l.Project != "" {
+			return annexRefusal(http.StatusBadRequest, "%s is an HTCondor-CE, which takes no allocation: leave it out", v.Title)
+		}
+		return nil
 	}
 	if l.BatchSystem == siteagent.BatchSystemLocal {
 		if l.Project != "" {
@@ -1379,7 +1405,12 @@ func (h *Handler) launchAnnex(w http.ResponseWriter, r *http.Request, c *annexCa
 	var expires time.Time
 	for i, ad := range procAds {
 		jobIDs[i] = jobIDOf(ad)
-		tok, err := h.spoolGlidein(ctx, ad, plan, launch.Customize.ExecuteConfig)
+		var ceTok func() (*ceToken, error)
+		if target.ce != nil {
+			ce, jobID := *target.ce, jobIDs[i]
+			ceTok = func() (*ceToken, error) { return h.mintCEToken(ce, c.owner, jobID, plan.Lifetime) }
+		}
+		tok, err := h.spoolGlidein(ctx, ad, plan, launch.Customize.ExecuteConfig, ceTok)
 		if err != nil {
 			h.removeAnnexCluster(ctx, c, clusterID, "the glidein could not be given its executable and token")
 			h.logger.Error(logging.DestinationHTTP, "Spooling a glidein failed; its cluster was removed",
@@ -1464,10 +1495,17 @@ func (h *Handler) storeTapisToken(c *annexCaller, def connectors.Definition) *an
 }
 
 // spoolGlidein gives one glidein job its executable, a freshly minted
-// IDTOKEN and its execute-point configuration, if any, as the caller.
-func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *jobIDTokenPlan, config string) (*jobIDToken, error) {
+// IDTOKEN, its execute-point configuration, if any, and, for a CE, the
+// SciToken ceTok mints, as the caller.
+func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *jobIDTokenPlan, config string,
+	ceTok func() (*ceToken, error)) (*jobIDToken, error) {
 	if refusal := checkJobIDTokenAllowSet(annex.TokenFile, []*classad.ClassAd{ad}); refusal != nil {
 		return nil, refusal
+	}
+	if ceTok != nil {
+		if refusal := checkJobIDTokenAllowSet(annex.CETokenFile, []*classad.ClassAd{ad}); refusal != nil {
+			return nil, refusal
+		}
 	}
 	tok, err := h.mintJobIDToken(plan, jobIDOf(ad))
 	if err != nil {
@@ -1476,6 +1514,13 @@ func (h *Handler) spoolGlidein(ctx context.Context, ad *classad.ClassAd, plan *j
 	entries := []spoolTarEntry{{Name: annex.ExecutableName, Mode: 0o755, Content: annex.Glidein}, tok.tarEntry()}
 	if config != "" {
 		entries = append(entries, spoolTarEntry{Name: annex.ConfigFile, Mode: 0o600, Content: []byte(config)})
+	}
+	if ceTok != nil {
+		ct, err := ceTok()
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, ct.tarEntry())
 	}
 	data, err := tarOf(entries...)
 	if err != nil {
@@ -1530,7 +1575,7 @@ var annexListProjection = []string{
 }
 
 // glideinOf reads a glidein's ad, of either marker.
-func glideinOf(ad *classad.ClassAd) (AnnexGlidein, annex.Job) {
+func (h *Handler) glideinOf(ad *classad.ClassAd) (AnnexGlidein, annex.Job) {
 	str := func(n string) string { v, _ := ad.EvaluateAttrString(n); return v }
 	num := func(n string) int64 { v, _ := ad.EvaluateAttrInt(n); return v }
 	g := AnnexGlidein{JobID: jobIDOf(ad), Queue: str("BatchQueue"), JobStatus: num("JobStatus"), Launcher: "server"}
@@ -1552,6 +1597,9 @@ func glideinOf(ad *classad.ClassAd) (AnnexGlidein, annex.Job) {
 	g.Title = name
 	if tc := annex.TapisClusterByName(name); tc != nil && g.Kind == annex.KindTapis {
 		g.Title = tc.Title
+	}
+	if g.Kind == annex.KindCE {
+		g.Title = h.ceTitle(name)
 	}
 	j := annex.Job{
 		Kind: g.Kind, ClusterTitle: g.Title, JobStatus: g.JobStatus, HoldReason: str("HoldReason"),
@@ -1589,7 +1637,7 @@ func (h *Handler) listGlideins(w http.ResponseWriter, c *annexCaller) {
 	// by the request id their slots carry.
 	byNode := map[string]int{}
 	for _, ad := range ads {
-		g, j := glideinOf(ad)
+		g, j := h.glideinOf(ad)
 		if req, _ := ad.EvaluateAttrString(annex.MarkerRequestID); req != "" && g.JobStatus == annexJobRunning {
 			byNode[annex.NodeRequestID(req, adIntOf(ad, "ProcId"))] = len(out.Glideins)
 		}

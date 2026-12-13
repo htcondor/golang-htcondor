@@ -245,7 +245,7 @@ export function LaunchForm({
             {clusters.map((c) => (
               <option key={c.id} value={c.id} disabled={!c.ready}>
                 {c.title}
-                {c.kind === 'tapis' ? ' (TACC)' : ''}
+                {c.kind === 'tapis' ? ' (TACC)' : c.kind === 'ce' ? ' (HTCondor-CE)' : ''}
                 {c.ready ? '' : ' — not ready'}
               </option>
             ))}
@@ -353,7 +353,13 @@ export function LaunchForm({
             inputMode="numeric"
             min={1}
             max={queue ? coreLimit(queue) : undefined}
-            placeholder={queue?.cores ? `${queue.cores} (the whole node)` : 'the whole node'}
+            placeholder={
+              current?.kind === 'ce'
+                ? String(queue?.cores ?? 1)
+                : queue?.cores
+                  ? `${queue.cores} (the whole node)`
+                  : 'the whole node'
+            }
             value={form.cores}
             onChange={(e) => set('cores', e.target.value)}
             aria-invalid={!!errors.cores}
@@ -384,6 +390,8 @@ export function LaunchForm({
           </label>
         )}
 
+        {/* A CE takes no allocation. */}
+        {current?.kind !== 'ce' && (
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Allocation</span>
           {!typing && current?.accounts ? (
@@ -447,6 +455,7 @@ export function LaunchForm({
           </span>
           {err('project')}
         </label>
+        )}
 
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Annex name</span>

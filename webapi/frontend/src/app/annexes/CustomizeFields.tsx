@@ -53,7 +53,7 @@ export function CustomizeFields({
         </span>
         {err('jobAttributes')}
       </label>
-      {kind !== 'tapis' && batchSystem === 'htcondor' && (
+      {kind !== 'tapis' && kind !== 'ce' && batchSystem === 'htcondor' && (
         <label className="block text-sm">
           <span className="font-medium text-gray-800">{batchArgsLabel(batchSystem)}</span>
           <textarea
@@ -74,7 +74,7 @@ export function CustomizeFields({
           {err('batchArgs')}
         </label>
       )}
-      {kind !== 'tapis' && batchSystem !== 'htcondor' && batchSystem !== 'local' && (
+      {kind !== 'tapis' && kind !== 'ce' && batchSystem !== 'htcondor' && batchSystem !== 'local' && (
         <label className="block text-sm">
           <span className="font-medium text-gray-800">Extra sbatch options</span>
           <input

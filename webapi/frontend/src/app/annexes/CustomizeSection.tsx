@@ -86,7 +86,7 @@ function CustomizeEditor({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const kind = pick.cluster.startsWith('tapis:') ? 'tapis' : 'agent';
+  const kind = pick.cluster.startsWith('tapis:') ? 'tapis' : pick.cluster.startsWith('ce:') ? 'ce' : 'agent';
   const saved = useQuery({
     queryKey: ['annexes', 'customize', pick.cluster, pick.name],
     queryFn: () => api.annexes.customization(pick.cluster, pick.name),

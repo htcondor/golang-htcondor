@@ -20,7 +20,10 @@ server submits them as the user, to the schedd it submits to:
   `grid_resource = batch site`, through `siteagent_gahp`;
 - on TACC's Stampede3 and Vista, with `grid_resource = batch tapis`,
   through `tapis_gahp` and the user's TACC token from a Tapis
-  connector.
+  connector;
+- on [HTCondor-CEs](#htcondor-ces) the operator names, with
+  `grid_resource = condor`, through the gridmanager and a SciToken this
+  server signs for the user.
 
 ## Turning it on
 
@@ -142,6 +145,87 @@ HTTP_API_CONNECTOR_SITE_TACC_GROUPS = *
   (Vista's `gh` nodes have one), found by their device files. It does
   not offer Stampede3 `pvc`'s Intel GPUs.
 
+## HTCondor-CEs
+
+A CE glidein is a Condor-C job: the access point's gridmanager, running
+as the user, submits it to the CE's schedd, and the CE routes it to its
+own batch system. The gridmanager authenticates with a SciToken this
+server signs for the user and spools beside the glidein.
+
+```
+HTTP_API_ENABLE_IDP = true
+HTTP_API_IDP_ISSUER = https://ap.example.edu
+HTTP_API_ANNEX_CES = osg
+HTTP_API_ANNEX_CE_OSG_COLLECTOR = ce.example.org
+HTTP_API_ANNEX_CE_OSG_LABEL = OSG CE
+HTTP_API_ANNEX_CE_OSG_GROUPS = physics
+```
+
+| Setting | |
+|---|---|
+| `HTTP_API_ANNEX_CE_<name>_COLLECTOR` | the CE's collector, `host` or `host:port`; the port defaults to 9619. Required. |
+| `HTTP_API_ANNEX_CE_<name>_SCHEDD` | the CE's schedd name; defaults to the collector's host. |
+| `HTTP_API_ANNEX_CE_<name>_AUDIENCE` | the token's `aud`; defaults to the collector, `host:port`, which is the CE's default `SCITOKENS_SERVER_AUDIENCE`. |
+| `HTTP_API_ANNEX_CE_<name>_LABEL` | the CE's name on the Annexes page; defaults to `<name>`. |
+| `HTTP_API_ANNEX_CE_<name>_GROUPS` | who sees and may launch on the CE, read as `HTTP_API_JOB_IDTOKEN_GROUPS` is; `*` is everyone, unset is nobody. |
+
+All are read at startup. A CE whose settings are not valid is left out,
+with an error in the log. Launching on a CE also needs the IDTOKEN
+settings above, for the glidein's way back.
+
+**The issuer.** The token is signed with the built-in identity
+provider's RSA key, so CEs are offered only with `HTTP_API_ENABLE_IDP`
+on, and only when its issuer (`HTTP_API_IDP_ISSUER`) is https; otherwise the cluster listing says which setting to
+turn on and a launch is refused. Read [The built-in identity
+provider](auth.md#the-built-in-identity-provider) before turning it on. The token's issuer is that URL with
+`/scitokens` added, e.g. `https://ap.example.edu/scitokens`. The server
+answers `https://ap.example.edu/scitokens/.well-known/openid-configuration`
+with the identity provider's JWKS (`/idp/.well-known/jwks.json`), and the
+CE must be able to reach both over https.
+
+**The token.** Per glidein: `sub` is the user's account on this access
+point, `aud` the CE's audience, `scope` `compute.create compute.read
+compute.modify compute.cancel`, `wlcg.ver` `1.0`. It is valid as long
+as the glidein's IDTOKEN, within `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME`,
+and is not renewed. It is spooled as `ce.scitoken`, readable by the
+user alone, and the job's `ScitokensFile` names it in the job's spool
+directory. The CE is sent neither the token nor its path.
+
+**What the CE is asked for.** `xcount` (the cores asked, one by
+default), `maxMemory` (2048 MB a core) and `maxWallTime` (the hours, in
+minutes), which HTCondor-CE's job router reads. A CE takes no
+allocation, GPUs, batch options or `indefinite`; its glideins run in
+the CE's default route.
+
+### On the CE
+
+The CE admin trusts this server's issuer by mapping its subjects in a
+file under `/etc/condor-ce/mapfiles.d/`, one line per user:
+
+```
+SCITOKENS /^https:\/\/ap\.example\.edu\/scitokens,alice$/ alice
+```
+
+or every user of this access point to one account:
+
+```
+SCITOKENS /^https:\/\/ap\.example\.edu\/scitokens,/ apannex
+```
+
+HTCondor-CE's defaults do the rest: its schedd accepts `SCITOKENS` for
+`WRITE`, its audience is `$(COLLECTOR_HOST)`, and a mapped user is
+`<account>@users.htcondor.org`, which `ALLOW_WRITE` admits. Where the
+CE's audience is not the token's, set `HTTP_API_ANNEX_CE_<name>_AUDIENCE`
+to the CE's, or add the token's on the CE:
+
+```
+SCITOKENS_SERVER_AUDIENCE = $(SCITOKENS_SERVER_AUDIENCE) ce.example.org:9619
+```
+
+The mapped account is the one the CE runs the glidein as in its batch
+system, which must let the glidein connect out to this access point's
+collector and schedd.
+
 ## What each glidein is
 
 ```
@@ -185,6 +269,24 @@ downloads an HTCondor tarball (checked against the release's
 glideins do, and runs it until it is idle or its batch job is about to
 end. Glideins launched by the TACC Annex site app carry `TapisAnnex`
 instead of `SiteAnnex`; the server lists those too.
+
+A CE glidein differs where the CE needs it to:
+
+```
+grid_resource         = condor ce.example.org ce.example.org:9619
++ScitokensFile        = strcat(Iwd, "/ce.scitoken")
++remote_ScitokensFile = undefined
++remote_TransferInput = "idtoken"
+transfer_input_files  = idtoken, ce.scitoken
++xcount               = 8
++maxMemory            = 16384
++maxWallTime          = 360
++SiteAnnexKind        = "ce"
+```
+
+with no `batch_*` or `+remote_Request*` lines. `Iwd` is the job's spool
+directory once its input is spooled, so the gridmanager reads the token
+there; `remote_TransferInput` keeps it off the CE.
 
 ## Authorization at the access point
 

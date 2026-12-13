@@ -32,6 +32,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/metricsd"
+	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 	"github.com/htcondor/golang-htcondor/webapi/dagman"
@@ -773,8 +774,9 @@ type Handler struct {
 	// parsed; siteAgentWake wakes agents' task claims.
 	siteAgent       SiteAgentConfig
 	siteAgentGroups []string
-	// annexEnabled is HTTP_API_ANNEX.
+	// annexEnabled is HTTP_API_ANNEX; annexCEs its HTCondor-CEs.
 	annexEnabled  bool
+	annexCEs      []annex.CE
 	siteAgentWake siteAgentWaker
 	// annexAccounts is TACC account lookups' output, read once per job.
 	annexAccounts annexAccountCache
@@ -1129,6 +1131,9 @@ type HandlerConfig struct {
 	SiteAgent SiteAgentConfig
 	// Annex is HTTP_API_ANNEX: users may launch annexes (annex.go).
 	Annex bool
+	// AnnexCEs are the HTCondor-CEs annexes may be launched on
+	// (HTTP_API_ANNEX_CES), each checked by annex.NewCE (annex_ce.go).
+	AnnexCEs []annex.CE
 	// RuntimeEstimateInterval is how often the runtime estimator reads
 	// newly finished jobs from the htcondordb mirror
 	// (HTTP_API_RUNTIME_ESTIMATE_INTERVAL). Zero or negative disables
@@ -2245,6 +2250,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.siteAgent = cfg.SiteAgent.withDefaults()
 	h.siteAgentGroups = parseGroupList(cfg.SiteAgent.Groups)
 	h.annexEnabled = cfg.Annex
+	h.annexCEs = slices.Clone(cfg.AnnexCEs)
 	// The mirror's own state is exported at scrape time from whatever
 	// discovery last saw, so /metrics answers "is the htcondordb
 	// integration working?" without a request having to exercise it.

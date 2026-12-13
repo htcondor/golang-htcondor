@@ -176,6 +176,28 @@ describe('the clusters', () => {
     expect(within(delta).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
   });
 
+  it('shows an HTCondor-CE as ready, with its collector and nothing to remove', async () => {
+    const list = annexClustersFixture(NOW);
+    list.clusters.push({
+      id: 'ce:osg',
+      kind: 'ce',
+      name: 'osg',
+      title: 'OSG CE',
+      ready: true,
+      queues: [{ name: 'default', label: "The CE's default route", max_hours: 167, max_nodes: 32, cores: 1, max_cores: 4096, default: true }],
+      default_queue: 'default',
+      default_annex_name: 'osg-e2e',
+      ce: { schedd: 'ce.example.org', collector: 'ce.example.org:9619' },
+    });
+    m.clusters.mockResolvedValue(list);
+    await renderPage();
+    const ce = await screen.findByTestId('cluster-ce:osg');
+    expect(within(ce).getByText('Ready')).toBeInTheDocument();
+    expect(ce).toHaveTextContent('HTCondor-CE');
+    expect(ce).toHaveTextContent('ce.example.org:9619 · 1 queue');
+    expect(within(ce).queryByRole('button', { name: 'Remove' })).toBeNull();
+  });
+
   it('waits for an agent that has never connected, with what to do if it does not', async () => {
     const list = annexClustersFixture(NOW);
     list.clusters[1].agent = { online: false };

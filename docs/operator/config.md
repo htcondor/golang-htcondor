@@ -55,6 +55,58 @@ that is not a boolean refuses to start.
 
 See [Annexes](annex.md).
 
+### `HTTP_API_ANNEX_CES`
+
+**Comma-separated list.** Unset by default. Changing it needs a restart.
+
+Names the HTCondor-CEs users may launch annexes on (`HTTP_API_ANNEX`).
+Each is then configured by the `HTTP_API_ANNEX_CE_<instance>_*`
+settings. A name is 1 to 32 lower-case letters, digits or '-'.
+
+### `HTTP_API_ANNEX_CE_<instance>_*`
+
+An HTCondor-CE that annex glideins are sent to as grid jobs
+(grid_resource = condor), each authenticated with a SciToken this
+server signs for the job's owner with its built-in identity provider's
+key. Needs `HTTP_API_ENABLE_IDP` and an https issuer. A CE whose
+settings are not valid is left out, with an error in the log.
+
+#### `HTTP_API_ANNEX_CE_<instance>_AUDIENCE`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The aud of the SciToken the CE is sent. Defaults to the collector as
+host:port, which is HTCondor-CE's own default
+SCITOKENS_SERVER_AUDIENCE.
+
+#### `HTTP_API_ANNEX_CE_<instance>_COLLECTOR`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The CE's collector, host or host:port; the port defaults to 9619,
+HTCondor-CE's. Required.
+
+#### `HTTP_API_ANNEX_CE_<instance>_GROUPS`
+
+**String.** Unset by default. Changing it needs a restart.
+
+Group(s) whose members may see and launch on the CE, read as
+`HTTP_API_JOB_IDTOKEN_GROUPS` is: comma-separated, or a JSON array;
+"*" is every signed-in user. Unset offers it to nobody.
+
+#### `HTTP_API_ANNEX_CE_<instance>_LABEL`
+
+**String.** Unset by default. Changing it needs a restart.
+
+What the Annexes page calls the CE. Defaults to its name.
+
+#### `HTTP_API_ANNEX_CE_<instance>_SCHEDD`
+
+**String.** Unset by default. Changing it needs a restart.
+
+The CE's schedd name. Defaults to the collector's host, which is what
+HTCondor-CE names its schedd.
+
 ### `HTTP_API_ANYUSER_READ_GROUPS`
 
 **String.** Unset by default. A change is installed by `condor_reconfig`.
