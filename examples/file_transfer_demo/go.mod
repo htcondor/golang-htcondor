@@ -5,7 +5,7 @@ go 1.26.0
 replace github.com/htcondor/golang-htcondor => ../..
 
 require (
-	github.com/PelicanPlatform/classad v0.47.2
+	github.com/PelicanPlatform/classad v0.55.0
 	github.com/htcondor/cedar v0.7.25
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 )

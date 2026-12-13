@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/PelicanPlatform/classad v0.47.2 // indirect
+	github.com/PelicanPlatform/classad v0.55.0 // indirect
 	github.com/bbockelm/gosssd v0.0.4 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
 	github.com/htcondor/cedar v0.7.25 // indirect
