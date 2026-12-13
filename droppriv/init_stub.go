@@ -1,6 +1,5 @@
 //go:build !linux
 
-// Package droppriv manages raising/lowering privileges of the running process
 package droppriv
 
 func dropPrivileges(_ Identity) error {
