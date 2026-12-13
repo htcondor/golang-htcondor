@@ -1,6 +1,6 @@
 # Site agent on Kubernetes: jobs as pods, files straight to the access point
 
-Status: design, 2026-12-13. Builds on [SITE_AGENT.md](SITE_AGENT.md); read that first.
+Status: implemented, 2026-12-13; "As built" lists where the code differs from the design. Builds on [SITE_AGENT.md](SITE_AGENT.md); read that first.
 
 ## Goal
 
@@ -11,7 +11,7 @@ A user with access to one Kubernetes namespace runs HTCondor jobs there, and lau
 - **Assume no ReadWriteMany storage.** The agent and the job pods share no filesystem.
 - **No file traffic through the agent, and none through the Kubernetes API server.** No `pods/exec`. Pods talk to the access point over HTTPS, so job pods need egress to it; a namespace without that is not supported.
 - **The agent is a control loop.** It creates pods and per-job Secrets, polls pod status, reports to the server and keeps each job's credentials fresh. It never holds a job's files.
-- **Small.** No client-go: a hand-written REST client for the few calls the agent makes (pods: create, list by label, patch, delete; secrets: create, update, delete), using the in-cluster ServiceAccount token and CA. Polling with a label selector, no watches; the job manager already polls the batch system.
+- **Small.** No client-go: a hand-written REST client for the few calls the agent makes (pods: create, get, list by label, patch, delete; secrets: create, get, list by label, update, delete), using the in-cluster ServiceAccount token and CA. Polling with a label selector, no watches; the job manager already polls the batch system.
 - **One image.** The agent's image also runs the stager (`htcondor-site-agent stage-in`, `stage-out`); a static binary on a minimal base.
 - **No credential leaves the cluster.** The agent uses its ServiceAccount's projected token, which Kubernetes rotates. The user's kubeconfig is used only by the user, to apply the manifests.
 
@@ -19,7 +19,7 @@ A user with access to one Kubernetes namespace runs HTCondor jobs there, and lau
 
 `htcondor-site-agent kubernetes manifest --server <url> [--namespace <ns>] [--default-image <image>]` prints the manifests; the user applies them with their own `kubectl`, so any kubeconfig works, login plugins included:
 
-- ServiceAccount, Role and RoleBinding: pods create/get/list/patch/delete, secrets create/get/update/delete, in the namespace only.
+- ServiceAccount, Role and RoleBinding: pods create/get/list/patch/delete, secrets create/get/list/update/delete, in the namespace only.
 - A ReadWriteOnce PersistentVolumeClaim for the agent's state directory (enrollment, job records), so a restarted agent finds its jobs.
 - A Deployment, one replica, `Recreate` strategy, running `htcondor-site-agent run` with `--batch-system kubernetes`.
 
@@ -29,7 +29,7 @@ Enrollment is the usual device flow, run in the pod: `kubectl exec -it deploy/ht
 
 For each job the agent creates:
 
-1. **A Secret** `htcondor-job-<key>-<generation>`, labelled with the agent's labels, holding:
+1. **A Secret** `htcondor-job-<hash>-<generation>` (a job key is no DNS name; the hash is of the server and key), labelled with the agent's labels, holding:
    - `transfer-token`: the job's transfer token (below);
    - `manifest.json`: the input manifest (file numbers, sizes, SHA-256, relative paths, URL inputs) and the declared outputs;
    - the job's IDTOKEN, under the credential's file name, when the job asked for one (`Credential` in the job description).
@@ -73,13 +73,32 @@ The agent's input cache does not apply: each pod fetches its inputs.
 - Anyone who can read Secrets in the namespace can use a job's transfer token until it expires; it reaches only that job's files. The namespace is the user's own.
 - One agent per namespace. Multi-node jobs, `batch_queue` and hold/release of a running pod are not supported.
 
+## As built
+
+Where the code differs from the design above, or settles what it left open:
+
+- **Names and labels.** Pod and Secret are `htcondor-job-<hash>-<generation>`, the hash the first 20 hex digits of SHA-256 over the server URL and the job key. Labels: `app.kubernetes.io/managed-by=htcondor-site-agent`, `htcondor.org/server` (a hash of the server URL, so one agent serving several servers tells their jobs apart), `htcondor.org/job`, `htcondor.org/generation`. The Role also lists Secrets: renewal finds every job's Secret by label, and cleanup removes every generation's.
+- **The output list.** The design did not say who lists a finished job's outputs; the agent cannot. `stage-out` posts the list (`POST /api/v1/agent/jobs/{key}/outputs`, transfer token, the first list per generation counts). The agent's end report carries `outputs_from_pod`; the server answers `waiting` for the job until the list is in, and the agent sends the report again each cycle. Declared outputs missing from the list hold the job (12), as the agent's own listing does. If `stage-out` stops before listing, or no list comes within 15 minutes, the agent holds the job itself (12).
+- **Exit status.** The `job` container runs `sh ./.htcondor_job.sh` and copies the wrapper's `.htcondor_exit_status` into `/dev/termination-log`; the agent reads it from the container's terminated state.
+- **Walltime.** A pod's `activeDeadlineSeconds` would count stage-in and stage-out too, so the pod gets none at creation. Once the `job` container has run past its walltime, the agent sets a deadline that has already passed, and the kubelet ends the pod (`DeadlineExceeded`, held with 47).
+- **Other ends.** `OOMKilled` is held with 34/102. A failed `stage-in` is held with 13 and its termination message; an image that cannot be pulled, an eviction, or a pod deleted at the site is held with the reason; `condor_release` makes a new generation's pod, and the agent deletes the earlier generations' pods and Secrets first. A pod deleted after a cancel is the cancel's.
+- **The credential.** Key `credential` in the Secret, mounted only in `job`, `optional`, with mode 0444; `stage-in` links `<name>` in the job directory to it. The agent takes the key out of the Secret when the job ends.
+- **The job directory.** The stagers run as non-root with a restricted security context; the job runs as its image's user. `stage-in` makes the directories it writes 0777 and the files 0666 (0777 for executables), so any user in the pod can use them.
+- **Renewal.** The transfer token is renewed for every Secret of the server's jobs still there, not only for the jobs the agent tracks: a finished job's pod serves its outputs after the agent has let the job go. A refusal is not asked again for 15 minutes.
+- **Using a transfer token.** The lease is checked at issue, not at each use. Inputs are relayed to a pod while its job is being submitted, queued or running; outputs while it is finished. The server registers a pod job's output transfer and wakes the pod's long-poll; it never queues a `job.send_output` task for it.
+- **The image.** `Dockerfile.site-agent`: a static build on distroless, `ghcr.io/htcondor/golang-htcondor/site-agent`, tagged as the server's image. `kubernetes manifest --image` overrides it.
+- **Enrolling in the pod.** `run --batch-system kubernetes` keeps the batch choice in the state directory, so `enroll` run by `kubectl exec` in the same pod sends jobs to Kubernetes without asking.
+- **Not done.** Hold and release of a running pod are refused. No pod template or patch per job; the job pod has no security context of the site's choosing. `k8s_image` reaches the agent as `BatchDirectives.Image`, and `RequestDisk` as `DiskMB`.
+
 ## Plan
 
-1. Server: the transfer token type in the exchange, its table (next migration number), the file endpoints accepting it, `outputs/wanted`.
-2. Agent: the REST client, the `kubernetes` backend, the job manager path for jobs whose pod moves its own files, the per-job Secret and its renewal, the ended annotation.
+All done:
+
+1. Server: the transfer token type in the exchange, its tables (migration 0055), the file endpoints accepting it, `outputs/wanted`, the output list.
+2. Agent: the REST client (`siteagent/kube`), the `kubernetes` backend, the job manager path for jobs whose pod moves its own files, the per-job Secret and its renewal, the ended annotation.
 3. `stage-in`, `stage-out`.
 4. `kubernetes manifest`, the image, docs (`docs/operator/site-agent.md`, `docs/user/site-jobs.md`).
-5. Tests: unit tests against a fake API server; an end-to-end test on k3s in Docker (k8s-gahp's `test/k3s` shows how).
+5. Tests: unit tests against a fake API server (`siteagent/kube/kubetest`); an end-to-end test with the real server and a fake kubelet; one on k3s in Docker (`hack/site-agent-k3s.sh`, `TestSiteAgentKubernetesOnK3s`), skipped unless a cluster is given.
 
 ## Open questions
 

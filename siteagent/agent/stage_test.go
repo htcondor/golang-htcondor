@@ -89,11 +89,15 @@ func newPodSide(t *testing.T, key string) *podSide {
 		_ = json.NewDecoder(r.Body).Decode(&l)
 		p.mu.Lock()
 		p.listing = &l
+		// First, one the pod never listed: its first output's place and
+		// size, another file.
+		if len(l.Outputs) > 0 {
+			p.wanted = append(p.wanted, siteagent.WantedOutput{Transfer: "tr-bad", N: 0, Name: "../../etc/passwd",
+				Size: l.Outputs[0].Size, SHA256: strings.Repeat("0", 64)})
+		}
 		for _, o := range l.Outputs {
 			p.wanted = append(p.wanted, siteagent.WantedOutput{Transfer: "tr-" + o.Name, N: o.N, Name: o.Name, Size: o.Size, SHA256: o.SHA256})
 		}
-		// One the pod never listed.
-		p.wanted = append(p.wanted, siteagent.WantedOutput{Transfer: "tr-bad", N: 0, Name: "../../etc/passwd", Size: 10})
 		p.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})

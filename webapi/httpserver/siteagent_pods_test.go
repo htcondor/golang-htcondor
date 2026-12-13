@@ -16,6 +16,7 @@ package httpserver
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -377,5 +378,62 @@ func TestSitePodMissingOutputsHold(t *testing.T) {
 	if v.State != siteagent.JobHeld || v.Ad.HoldReasonCode != siteagent.HoldCodeTransferOutputError ||
 		!strings.Contains(v.Ad.HoldReason, "result.txt") {
 		t.Fatalf("missing outputs: %+v", v)
+	}
+}
+
+// An output transfer belongs to its job: a pod sending with its own
+// token, on its own job's path, cannot take another job's transfer.
+func TestSitePodSendsOnlyItsOwnOutputs(t *testing.T) {
+	f := newSiteAgentFixture(t, func(c *SiteAgentConfig) { c.TransferPeerWait = 10 * time.Second })
+	a, tok1 := podJob(t, f, simpleJob([]byte("x")))
+	alice := f.user(t, "alice")
+	ctx := t.Context()
+	if _, err := alice.CreateJob(ctx, "anvil", "job-key-002", simpleJob([]byte("y")), 0); err != nil {
+		t.Fatal(err)
+	}
+	task := a.claimOne(t, siteagent.TaskJobSubmit)
+	tok2 := a.transferToken(t, "job-key-002")
+	a.result(t, task, true, "", siteagent.JobSubmitResult{BatchJobID: "htcondor-job-2", Generation: 1})
+	body := []byte("the same size\n")
+	for _, c := range []struct{ key, tok string }{{"job-key-001", tok1}, {"job-key-002", tok2}} {
+		list := siteagent.PodOutputs{Generation: 1, Outputs: []siteagent.OutputFile{
+			{N: 0, Name: "out", Size: int64(len(body)), SHA256: sha(body)}}}
+		if err := podClient(f, c.tok).PostOutputs(ctx, c.key, list); err != nil {
+			t.Fatal(err)
+		}
+		if rep := a.report(t, siteagent.AgentJobUpdate{Key: c.key, Generation: 1, State: siteagent.BatchFinished,
+			Ad: siteagent.StatusAd{JobStatus: 4, ExitCode: ptrInt(0)}, OutputsFromPod: true}); rep.Accepted != 1 {
+			t.Fatalf("%s: %+v", c.key, rep)
+		}
+	}
+	got := make(chan error, 1)
+	go func() {
+		rd, _, err := alice.FetchOutput(ctx, "anvil", "job-key-002", 0)
+		if err == nil {
+			_, err = io.ReadAll(rd)
+			_ = rd.Close()
+		}
+		got <- err
+	}()
+	wanted, err := podClient(f, tok2).WantedOutputs(ctx, "job-key-002", 10*time.Second)
+	if err != nil || len(wanted) != 1 {
+		t.Fatalf("wanted %+v %v", wanted, err)
+	}
+	// Job 1's pod, on its own path, naming job 2's transfer.
+	if err := podClient(f, tok1).SendOutput(ctx, "job-key-001", wanted[0], bytes.NewReader(body)); statusOf(err) != http.StatusNotFound {
+		t.Fatalf("job 1's pod took job 2's transfer: %v", err)
+	}
+	// Nor does the agent's own token take it.
+	r := a.fileRequest(ctx, t, http.MethodPut, fmt.Sprintf("%s/job-key-002/outputs/0?session=%s&transfer=%s",
+		siteagent.PathAgentJobs, a.session, wanted[0].Transfer), bytes.NewReader(body), int64(len(body)))
+	_ = r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("the agent took a pod's transfer: %d", r.StatusCode)
+	}
+	if err := podClient(f, tok2).SendOutput(ctx, "job-key-002", wanted[0], bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; err != nil {
+		t.Fatal(err)
 	}
 }
