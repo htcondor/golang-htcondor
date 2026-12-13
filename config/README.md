@@ -79,7 +79,10 @@ against libcondor_utils.
    - `include : file.conf` - Include single file
    - `include : /path/*.conf` - Glob pattern support
    - `include ifexist : file.conf` - Optional include (no error if missing)
-   - `include command : script.sh` - Execute command and parse output
+   - `include command : script.sh` - Execute command and parse output.
+     The process is started by the `CommandStarter` installed with
+     `SetCommandStarter`; `droppriv.Manager.Start` installs one that starts it
+     as the condor account.
    - Circular include detection
 
 6. **Function Macros (Complete)**

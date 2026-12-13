@@ -148,6 +148,10 @@ func NewManager(conf Config) (*Manager, error) {
 }
 
 // Start drops the manager's effective privileges to the condor user if enabled.
+//
+// Once dropped, it installs m.StartAsCondor as the config package's
+// CommandStarter (config.SetCommandStarter), so a configuration command read
+// afterwards (`include command : ...`) runs entirely as the condor account.
 func (m *Manager) Start() error {
 	if !m.enabled {
 		return nil
@@ -167,10 +171,12 @@ func (m *Manager) Start() error {
 			os.Geteuid(), os.Getegid())
 	}
 
+	config.SetCommandStarter(m.StartAsCondor)
 	return nil
 }
 
-// Stop restores the manager's original privileges if it was started with privileges dropped.
+// Stop restores the manager's original privileges if it was started with privileges dropped,
+// and removes the config package's CommandStarter that Start installed.
 func (m *Manager) Stop() error {
 	if !m.enabled {
 		return nil
@@ -180,6 +186,7 @@ func (m *Manager) Stop() error {
 		return fmt.Errorf("failed to restore privileges: %w", err)
 	}
 
+	config.SetCommandStarter(nil)
 	return nil
 }
 

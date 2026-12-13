@@ -25,4 +25,8 @@
 // development run as an ordinary user), both start the child as the current user.
 // Setting a child's user is implemented on Linux only; elsewhere the child runs as the
 // current user.
+//
+// Manager.Start also installs StartAsCondor as the config package's CommandStarter
+// (config.SetCommandStarter), so a configuration command the daemon reads after the
+// drop (`include command : ...`) starts as the condor account. Manager.Stop removes it.
 package droppriv

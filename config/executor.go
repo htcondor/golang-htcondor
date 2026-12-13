@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -259,18 +260,22 @@ func (c *Config) includeFile(path string, optional bool) error {
 	return c.parseAndExecute(f)
 }
 
-// includeCommand executes a command and includes its output
+// includeCommand executes a command and includes its output. The process is
+// started by startCommand (see SetCommandStarter).
 func (c *Config) includeCommand(command string) error {
-	// Execute the command
 	//nolint:gosec // G204: command comes from trusted config include_command directives
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", command)
-	output, err := cmd.Output()
-	if err != nil {
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := startCommand(cmd); err != nil {
+		return fmt.Errorf("error executing command %q: %w", command, err)
+	}
+	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("error executing command %q: %w", command, err)
 	}
 
 	// Parse the output as configuration
-	return c.parseAndExecute(strings.NewReader(string(output)))
+	return c.parseAndExecute(&output)
 }
 
 // executeUse executes a use directive from a parsed statement list (the
