@@ -3020,6 +3020,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementDisabled:          placementOff,
 		AccountDirectory:           accountDirectory(cfg),
 		PlacementTokenLifetime:     configDurationSetting(cfg, knobs.PlacementTokenLifetime.Name(), logger),
+		OsUserMinUID:               positiveConfigInt(cfg, knobs.OsUserMinUid.Name(), logger),
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
 		IdentityMapStrategies:      mcpCfg.identityMapStrategies,

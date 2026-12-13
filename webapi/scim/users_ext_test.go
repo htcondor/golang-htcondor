@@ -159,3 +159,27 @@ func TestUserProvisionalReadOnly(t *testing.T) {
 		t.Errorf("a PUT changed the provisional expiry: %d", v)
 	}
 }
+
+// An explicit osUser is refused when another record runs jobs as it, or
+// when the server's check refuses it; identities are stored with their
+// domain lower-cased and compared that way.
+func TestUserOsUserAndIdentityRules(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.schedd.addOwner(t, `[User = "victim@ap.example"; OsUser = "victim"]`)
+	e.dir.checkOsUser = func(_ context.Context, os string) error {
+		if os == "daemon" {
+			return errorf(400, ScimTypeInvalidValue, "osUser %q is a system account", os)
+		}
+		return nil
+	}
+	e.must(e.do("POST", "/Users", `{"userName":"mallory","`+SchemaUserExtension+`":{"osUser":"victim"}}`), 409)
+	e.must(e.do("POST", "/Users", `{"userName":"mallory","`+SchemaUserExtension+`":{"osUser":"daemon"}}`), 400)
+	if e.schedd.owner("mallory@ap.example") != nil {
+		t.Fatal("a refused osUser created the record")
+	}
+	e.must(e.do("POST", "/Users", `{"userName":"mallory","`+SchemaUserExtension+`":{"osUser":"mallory2","identities":["M@IDP.Example","https://CILogon.org/serverA/users/7"]}}`), 201)
+	if got := recattrs.Identities(e.schedd.owner("mallory@ap.example")); !slices.Equal(got, []string{"M@idp.example", "https://cilogon.org/serverA/users/7"}) {
+		t.Errorf("identities = %q", got)
+	}
+	e.must(e.do("POST", "/Users", `{"userName":"other","`+SchemaUserExtension+`":{"identities":["M@idp.EXAMPLE"]}}`), 409)
+}

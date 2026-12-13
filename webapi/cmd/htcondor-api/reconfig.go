@@ -767,6 +767,7 @@ var reconfigParams = []reconfigParam{
 	// Where accounts and projects are written, decided when the handler
 	// is built.
 	fromKnob(knobs.AccountDirectory.Knob),
+	fromKnob(knobs.OsUserMinUid.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
 	fromKnob(knobs.PlacementdName.Knob),

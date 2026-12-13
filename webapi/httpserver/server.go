@@ -582,6 +582,8 @@ type Config struct {
 	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
 	AccountDirectory       string
 	PlacementTokenLifetime time.Duration
+	// OsUserMinUID; see HandlerConfig.
+	OsUserMinUID int
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -815,6 +817,7 @@ func NewServer(cfg Config) (*Server, error) {
 		PlacementDisabled:           cfg.PlacementDisabled,
 		AccountDirectory:            cfg.AccountDirectory,
 		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
+		OsUserMinUID:                cfg.OsUserMinUID,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,

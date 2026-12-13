@@ -61,6 +61,7 @@ func checkIdentities(ids []string) ([]string, *Error) {
 		if strings.TrimSpace(id) != id {
 			return nil, errorf(http.StatusBadRequest, ScimTypeInvalidValue, "identity %q has leading or trailing space", id)
 		}
+		id = recattrs.NormalizeIdentity(id)
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}

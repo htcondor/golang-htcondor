@@ -1565,6 +1565,18 @@ provider's subject is not it. Unset uses the subject.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
 
+### `HTTP_API_OS_USER_MIN_UID`
+
+**Whole number.** Default `1000`. Changing it needs a restart.
+
+The lowest uid an OS account named for a user may have (a SCIM osUser,
+an approval's OS account): accounts below it are system accounts, and
+are refused, as are root, condor, condor_pool, nobody, the schedd's
+QUEUE_SUPER_USERS, and names this host does not know. A value that is
+not a positive integer is reported and the default kept.
+
+See [OS accounts](accounts.md#os-accounts).
+
 ### `HTTP_API_OTEL_ENDPOINT`
 
 **String.** Unset by default. Changing it needs a restart.
