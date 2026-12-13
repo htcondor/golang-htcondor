@@ -2,7 +2,7 @@
 
 ## Status
 
-Design only; nothing here is built.
+Approved design; nothing here is built yet.
 
 htcondor-api uses `condor_placementd` for four things: mapping a
 sign-in identity to an AP account, holding project membership,
@@ -56,7 +56,7 @@ golang-htcondor `main` at `c3daf4c4`.
   one (`schedd.cpp:3357-3378`, `IsAConstraintMatch`). A `Requirements`
   that matches nothing is not an error: the reply says `NumAds = 0`.
   This is a compare-and-set: `Requirements = TARGET.Name == "physics"
-  && TARGET.MembersVersion =?= 7` together with `MembersVersion = 8`
+  && TARGET._htc_MembersVersion =?= 7` together with `_htc_MembersVersion = 8`
   applies only if nobody changed the record since version 7. The
   `TARGET.` prefix is required: unscoped names resolve in the command
   ad first, and the command ad carries the new values. (Read from the
@@ -165,12 +165,12 @@ the approval's write moves, to records.
 |---|---|---|---|
 | (a) Create/enable/disable account record | SCIM Users / `CreateUserRecord` etc. (already merged) | none | done |
 | Refuse a token for a disabled user or project | htcondor-api checks the records when it mints | check at every mint, not only at refresh | golang-htcondor |
-| (b) Mapfile identity → account | `SignInIdentities` on the owner record, read by a new `HTTP_API_IDENTITY_MAP` strategy `userrec` | attribute, strategy, uniqueness check | golang-htcondor |
+| (b) Mapfile identity → account | `_htc_SignInIdentities` on the owner record, read by a new `HTTP_API_IDENTITY_MAP` strategy `userrec` | attribute, strategy, uniqueness check | golang-htcondor |
 | Mapping expiry | provisional access with expiry (below) | new | golang-htcondor |
-| (d) READ/WRITE grants | enabled record = READ+WRITE; optional `TokenLevels` narrows | read it at mint | golang-htcondor |
+| (d) READ/WRITE grants | enabled record = READ+WRITE; optional `_htc_TokenLevels` narrows | read it at mint | golang-htcondor |
 | INSTRUCTOR, labels, colours | not carried over; project leads (below) cover the delegation INSTRUCTOR was for | — | — |
 | Projects | project records (need `PERSISTENT_PROJECT_RECORDS = true`, default false and undocumented) | site config | site |
-| Membership | `Members` on the project record; role and expiry in htcondor-api's database | attribute, CAS writes, member metadata | golang-htcondor |
+| Membership | `_htc_Members` on the project record; role and expiry in htcondor-api's database | attribute, CAS writes, member metadata | golang-htcondor |
 | Membership enforced on jobs | token `project` claim (as placementd does) | local/FS logins unconstrained (as today) | optional HTCondor |
 | (c) IDTOKEN for `~/.condor` | `htcondor:idtoken` + `token fetch --idtoken`; placement endpoints mint locally | project scope for grants; re-point `/placement/me/token` and the device shim | golang-htcondor |
 | Token log | audit journal `AppTokenIssued` with jti (already written) | a listing | golang-htcondor |
@@ -213,6 +213,41 @@ the approval's write moves, to records.
 - **Nothing in the placementd paths changes**: its client, the
   `/api/v1/placement/*` routes, the device shim, placement-only
   sessions, and the version-2 directory code for when #4942 merges.
+
+## Record attributes
+
+Every attribute htcondor-api creates on a schedd owner or project record
+starts with `_htc_`. The prefix marks it as owned by htcondor-api: other
+tools read it and leave it alone, and it keeps these names apart from
+HTCondor's own attributes.
+
+| Record | Attribute | Meaning |
+|---|---|---|
+| Owner | `_htc_SignInIdentities` | sign-in identities mapped to this account (list of strings) |
+| Owner | `_htc_DefaultProject` | the project tokens name when none is chosen |
+| Owner | `_htc_TokenLevels` | optional narrowing of READ and WRITE |
+| Owner | `_htc_ProvisionalExpires` | provisional expiry, epoch seconds (informational) |
+| Owner | `_htc_ProvisionalDisabled` | set when htcondor-api disabled the record at expiry |
+| Owner | `_htc_ScimExternalId`, `_htc_ScimDeleted` | SCIM's `externalId` and deletion marker; the merged SCIM code writes `ScimExternalId` and `ScimDeleted` today and moves to the prefixed names, reading the old ones until the next release |
+| Project | `_htc_Members` | members, as full `User` values |
+| Project | `_htc_MembersVersion` | integer bumped by every membership write, for compare-and-set |
+| Project | `_htc_Description` | description |
+
+Checked against HTCondor main:
+
+- ClassAd identifiers may start with `_` (`src/classad/lexer.cpp:259`;
+  golang-classads' lexer accepts the same).
+- The record commands merge any attribute except the key, `Enabled`,
+  the live counters, `Requirements`, `TargetType` and names starting
+  with `_userrec_opt_` (`UpdateUserRecAttributes`,
+  `qmgmt.cpp:6713-6767`); golang-htcondor's `checkUserRecordAttrName`
+  (`userrec.go:513`) refuses the same set. `_htc_` names pass both.
+- HTCondor's only special `_` names are private attributes: those
+  starting with `_condor_priv` (`ClassAdAttributeIsPrivateV2`,
+  `compat_classad.cpp:2245-2248`), which are left out when an ad is sent
+  without private attributes. `_htc_` names are not private: they are
+  returned by `QUERY_USERREC_ADS`, written to the job queue log and so
+  mirrored to htcondordb, and shown by `condor_qusers -long`.
 
 ## Onboarding and provisional access
 
@@ -288,7 +323,7 @@ file an access request, and once approved hold provisional access.
     minting.
   - The owner record is authoritative for suspension: `Enabled` and
     `DisableReason`, which the schedd and htcondor-iri read. It also
-    carries `ProvisionalExpires` (epoch seconds), written with each
+    carries `_htc_ProvisionalExpires` (epoch seconds), written with each
     grant and renewal, for `condor_qusers` and SCIM readers. It is
     informational; nothing enforces it.
 - **At expiry**, within a minute (a sweeper, plus a check at every
@@ -299,12 +334,12 @@ file an access request, and once approved hold provisional access.
     to a provisional account are never longer-lived than its expiry
     (the lifetime is capped, as placementd caps at mapping expiry);
   - the owner record is disabled with `DisableReason = "Provisional
-    access expired"` and `ProvisionalDisabled = true`, so submits, and
+    access expired"` and `_htc_ProvisionalDisabled = true`, so submits, and
     htcondor-iri, stop as well. Running jobs keep running, as with any
     disable.
 - **Reconciling.** The sweeper retries a disable the schedd did not
   take. It re-enables a record only if it disabled it
-  (`ProvisionalDisabled` present): a record an administrator disabled
+  (`_htc_ProvisionalDisabled` present): a record an administrator disabled
   for another reason stays disabled through a renewal. A record
   disabled by hand while provisional keeps the membership (the
   membership still expires on time).
@@ -313,15 +348,14 @@ file an access request, and once approved hold provisional access.
   renewal of an expired membership re-enables the record as above.
 - **Promotion** (administrators only): the membership moves to a
   standing access group (`access:<name>` with no required expiry), or
-  ends once the person is in a site login group; `ProvisionalExpires`
+  ends once the person is in a site login group; `_htc_ProvisionalExpires`
   is removed. Moving a generic-account user to a personal Unix account
-  is a separate account change (open question 9).
+  is a separate account change (Still open, 5).
 - **Notifications.** The user's pages show the expiry from 14 days
   before it, and the access page explains an expired one. Admins and
   leads see pending requests and memberships expiring within 14 days as
   counts on their pages. Every change is an audit event a site can
-  forward. htcondor-api sends no email today; adding it is open question
-  10.
+  forward. htcondor-api sends no email.
 - **Audit.** `app.access.grant`, `app.access.extend`,
   `app.access.promote`, `app.access.expire`, `app.access.revoke`, with
   the actor, the actor's role (`admin` or `lead:<project>`), the target
@@ -422,8 +456,8 @@ account.
 (CHTC: `bbockelm`, not the eppn's `bockelman`); the sign-in identity
 mapping bridges the two. Creating the Unix account and its uid belongs
 to the site's directory. htcondor-api does not write uid or gid; SCIM
-shows `osUser`, and may show uid/gid looked up through NSS (open
-question 4).
+shows `osUser`, and may show uid/gid looked up through NSS (Still open,
+1).
 
 ## Access requests and approval
 
@@ -444,15 +478,15 @@ question 4).
      a specific free account from a list; leads get auto-assignment
      only.
   3. **Attach to an existing account**: admins only, chosen explicitly;
-     the identity is added to that record's `SignInIdentities`.
+     the identity is added to that record's `_htc_SignInIdentities`.
   Reserved accounts (root, condor, `QUEUE_SUPER_USERS`, service
   subjects, `HTTP_API_SCIM_PROTECTED_USERS`) are refused in every case.
 - **The write**, in order, each step audited:
   1. owner record created (refused if the record exists, unless
-     attaching), with `SignInIdentities`, `OsUser`, `DefaultProject`,
-     `ProvisionalExpires`;
+     attaching), with `_htc_SignInIdentities`, `OsUser`, `_htc_DefaultProject`,
+     `_htc_ProvisionalExpires`;
   2. `access:provisional` membership with its expiry;
-  3. project memberships (`Members` compare-and-set, plus the member's
+  3. project memberships (`_htc_Members` compare-and-set, plus the member's
      metadata).
   The request is approved when all three committed. A failure after
   step 1 leaves a disabled record and the request back in pending, with
@@ -463,14 +497,14 @@ question 4).
 ## Tokens
 
 - **Request tokens** (htcondor-api's own schedd calls): the session's
-  account as subject; READ and WRITE, narrowed by `TokenLevels` when
+  account as subject; READ and WRITE, narrowed by `_htc_TokenLevels` when
   present; the `project` claim is the session's selected project when
   the user is a current member and the project record is enabled.
 - **User tokens for `~/.condor`.** `htcondor-api token fetch --idtoken`
   replaces `condor_login`. A grant names a project with a
   `project:<name>` scope (not advertised), checked at approval and at
   every mint and refresh and put in the `project` claim. Without one,
-  the token carries `DefaultProject`, or no claim.
+  the token carries `_htc_DefaultProject`, or no claim.
 - **Placement tokens.** `/api/v1/placement/me/token` and the
   pdwebapp device shim keep their names and wire format. For a
   `userrec`-mapped session they mint locally: same subject, levels and
@@ -502,22 +536,22 @@ question 4).
   schedd ad and the job, not records (`checkSubmitRequirements`,
   `schedd.cpp:21604`). So membership is enforced where placementd
   enforces it: when a token is minted.
-- **What the schedd enforces lives in the record**: `Members = {
-  "alice@chtc.wisc.edu", ... }` (full `User` values), `Description`,
-  `Enabled`, `DisableReason`, and `MembersVersion` for compare-and-set.
+- **What the schedd enforces lives in the record**: `_htc_Members = {
+  "alice@chtc.wisc.edu", ... }` (full `User` values), `_htc_Description`,
+  `Enabled`, `DisableReason`, and `_htc_MembersVersion` for compare-and-set.
   Owner record ≈ passwd entry, project record ≈ group entry. Both are in
   the htcondordb mirror's `users` table, so project reads go mirror-first
   and membership is filterable.
 - **What only htcondor-api uses lives in its database**: per member,
   role (`member` or `lead`), expiry, who added them and when. A member
-  in `Members` with no row is a plain member with no expiry (added by
+  in `_htc_Members` with no row is a plain member with no expiry (added by
   `condor_qusers` or a SCIM client that sets no extension); a row whose
-  member is no longer in `Members` is removed by the sweeper.
+  member is no longer in `_htc_Members` is removed by the sweeper.
 - **Compare-and-set.** A record ad can select its record with
   `Requirements` instead of naming it (`schedd.cpp:3357-3378`), and a
   `Requirements` that matches nothing gives `NumAds = 0`, not an error.
-  `Requirements = TARGET.Name == "physics" && TARGET.MembersVersion =?=
-  7` plus `MembersVersion = 8` applies only if the record is still at
+  `Requirements = TARGET.Name == "physics" && TARGET._htc_MembersVersion =?=
+  7` plus `_htc_MembersVersion = 8` applies only if the record is still at
   version 7. `TARGET.` is required because unscoped names resolve in the
   command ad first. One command carrying several ads is one transaction
   (`command_act_on_user_ads`, `schedd.cpp:3296`). (Read from the code;
@@ -525,7 +559,7 @@ question 4).
   conditional writes on Users without the `_userrec_opt_require` change
   AP_SCIM proposes.
 - **Member expiry.** The sweeper removes an expired member from
-  `Members` (compare-and-set) and ends their tokens' use of the project
+  `_htc_Members` (compare-and-set) and ends their tokens' use of the project
   at the next mint. The owner record is not touched.
 
 ### Project pages
@@ -608,7 +642,7 @@ re-checks leadership at the time of the action.
   `urn:htcondor:params:scim:schemas:extension:access-point:2.0:User`
   gaining:
   - `identities` (multi-valued string; read-write, admin): the record's
-    `SignInIdentities`;
+    `_htc_SignInIdentities`;
   - `osUser` (string): written at create only (an explicit account, or
     `"pool"` to have one assigned); read-only after;
   - `defaultProject` (string);
@@ -624,7 +658,7 @@ re-checks leadership at the time of the action.
   `urn:htcondor:params:scim:schemas:extension:access-point:2.0:Group`
   with `type` (`project` or `access`, read-only, set from the id).
   - Projects: `id` and `displayName` are the project name; `members`
-    from `Members`; extension `description`, `enabled`, `disableReason`,
+    from `_htc_Members`; extension `description`, `enabled`, `disableReason`,
     and per-member `role` and `expires` in a `memberDetails` list.
   - Access groups: `id` and `displayName` are `access:<name>`;
     `members` from htcondor-api's database, each with `expires`.
@@ -656,17 +690,33 @@ and for the placementd's own directory.
 | Sidebar "Placement token" | unchanged | |
 | "Placement-only session" (UI text) | "Onboarding session" | the code and logs keep their names |
 | `PlacementRecordDrawer`, "account record" labels | "User" drawer | |
-| `/api/v1/placement/me/request` | `/api/v1/me/access` | old path kept as an alias |
-| `/api/v1/placement/me/project` | `/api/v1/me/project` | alias kept |
-| `/api/v1/placement/admin/requests[...]` | `/api/v1/admin/access-requests[...]` | alias kept |
-| `/api/v1/placement/records/accounts/{name}[/suspend\|/unsuspend]` | `/api/v1/admin/users/{name}[/suspend\|/unsuspend]` | alias kept |
-| `/api/v1/placement/records/projects[...]`, `/api/v1/placement/admin/projects[...]` | `/api/v1/projects[...]` (members, leads, requests) | aliases kept |
+| `/api/v1/placement/me/request` | `/api/v1/me/access` | old path: deprecated alias |
+| `/api/v1/placement/me/project` | `/api/v1/me/project` | deprecated alias |
+| `/api/v1/placement/admin/requests[...]` | `/api/v1/admin/access-requests[...]` | deprecated alias |
+| `/api/v1/placement/records/accounts/{name}[/suspend\|/unsuspend]` | `/api/v1/admin/users/{name}[/suspend\|/unsuspend]` | deprecated alias |
+| `/api/v1/placement/records/projects[...]`, `/api/v1/placement/admin/projects[...]` | `/api/v1/projects[...]` (members, leads, requests) | deprecated aliases |
 | — | `/api/v1/admin/access-groups[...]` | new |
-| `/api/v1/placement/me`, `/me/token`, `/me/device/*`, `status`, `users`, `tokens`, `authorizations`, `login`, `admin/{identities,accounts,authorizations,batch,adopt,adopt-all,history,mapfile-status}` | unchanged | placement tokens and the placementd directory |
-| OpenAPI tag `placement` | `access` (onboarding, requests, access groups), `users`, `projects`; `placement` keeps token issuance and the placementd directory | old paths documented as aliases under the new tags |
+| `/api/v1/placement/me`, `/me/token`, `/me/device/*`, `status`, `users`, `tokens`, `authorizations`, `login`, `admin/{identities,accounts,authorizations,batch,adopt,adopt-all,history,mapfile-status}` | unchanged, not deprecated | placement-token issuance, and the placementd's own directory, which has no successor; both move with the planned PlacementD rename |
+| OpenAPI tag `placement` | `access` (onboarding, requests, access groups), `users`, `projects`; `placement` keeps token issuance and the placementd directory | deprecated aliases listed under the new tags |
 
-Every old path stays as an alias: it is in the published OpenAPI
-document and placement-client and site scripts may use it.
+**Deprecated paths.** The old user and group management paths above are
+deprecated. They keep working, with the same behaviour, as aliases of
+their successors. Each is:
+
+- marked `deprecated: true` in the OpenAPI document, with its successor
+  named in the operation's description, and listed as deprecated in the
+  operator and API docs;
+- answered with a `Deprecation` header (RFC 9745), whose value is the
+  date the successor shipped (`Deprecation: @1767225600`), and a `Link`
+  to the successor (`Link: </api/v1/me/access>;
+  rel="successor-version"`);
+- logged at most once an hour per path and client, and counted in a
+  metric, so operators can see who still uses it.
+
+No `Sunset` header is sent until a removal date is set; removal goes
+with the PlacementD rename. Placement-token issuance (`/placement`,
+`/placement/device`, `/api/v1/placement/me`, `/me/token`, `/me/device/*`
+and the pdwebapp device shim) is not deprecated.
 
 ## Multi-AP
 
@@ -676,7 +726,7 @@ document and placement-client and site scripts may use it.
   provisional expiry, member metadata, leads and the generic-account
   quarantine are set-wide.
 - Record writes (owner records, `Enabled` at expiry, `OsUser`,
-  `Members`) fan out to every member, as SCIM writes do; the sweeper
+  `_htc_Members`) fan out to every member, as SCIM writes do; the sweeper
   retries members that missed one. A generic account is chosen free on
   every member, so a user has the same `OsUser` everywhere.
 - Project records exist per AP; SCIM Groups in multi-AP mode (not served
@@ -689,7 +739,7 @@ document and placement-client and site scripts may use it.
 Each step ships behind `HTTP_API_ACCOUNT_DIRECTORY = records`; the
 default stays `placementd` and no placementd code is removed.
 
-1. **Records Directory**: project records with `Members` and
+1. **Records Directory**: project records with `_htc_Members` and
    compare-and-set, member metadata, SCIM Group types and User extension
    attributes; tests against the harness schedd.
 2. **`userrec` identity strategy** and local minting for
@@ -718,7 +768,7 @@ None is needed for this design. In order of value:
 2. **Create-only** for `ENABLE_USERREC`: today create on an existing
    record enables it.
 3. **Membership at submit** (optional): when a project record has
-   `Members`, refuse a `ProjectName` whose record does not list the
+   `_htc_Members`, refuse a `ProjectName` whose record does not list the
    job's `User`, next to the disabled-project check
    (`qmgmt.cpp:5463-5479`).
 4. **Disabled users** (optional): a knob to refuse a disabled user's
@@ -734,40 +784,50 @@ None is needed for this design. In order of value:
 - **htcondor-api holds ADMINISTRATOR at the schedd** for record writes,
   as SCIM already requires.
 - **Two writers.** `condor_qusers` can change any attribute; a hand edit
-  of `Members`, `SignInIdentities` or `OsUser` bypasses htcondor-api's
+  of `_htc_Members`, `_htc_SignInIdentities` or `OsUser` bypasses htcondor-api's
   checks, compare-and-set and pool lock.
 - **Two back-ends** can map one identity to different accounts; the
   identity-map order decides and the import tool reports the overlap.
 - **Lead powers rest on the lead sources.** The pattern source trusts
   whoever names groups at the identity provider (as documented today);
   with membership and approval powers added, that trust covers more.
-- **Attribute names** could collide with ones HTCondor adds later;
-  agreeing names (or a prefix) avoids it.
 - **The `Requirements` compare-and-set is read from the code**, not yet
   exercised.
 - **Provisional expiry depends on the sweeper** reaching the schedd;
   web access and minting stop on time regardless, the record disable
   follows when the schedd answers.
 
-## Open questions for Brian
+## Decisions
 
-1. Membership on the project record (proposed) or on the owner record?
-2. Attribute names: bare (`Members`, `SignInIdentities`,
-   `ProvisionalExpires`) or prefixed, and proposed to HTCondor first?
-3. Should leads from the file and the pattern get the new membership and
-   approval powers, or only `db` leads (with file and pattern keeping
-   today's job powers)?
-4. Pool knob in htcondor-api's config or read from the AP's? Show
+Approved:
+
+- Membership: the member list on the project record (`_htc_Members`),
+  role and expiry in htcondor-api's database.
+- Attribute prefix `_htc_` for every attribute htcondor-api creates on
+  schedd records.
+- The `access:` namespace with `:` as separator.
+- Lead powers as listed, for leads from every source (file, pattern,
+  `db`).
+- Provisional access: 30 days by default, at most 90 ahead.
+- Generic accounts: released only when an administrator retires the
+  account, then held in quarantine.
+- Notifications in the web UI only.
+- SCIM `osUser: "pool"` to have an account assigned.
+- The old user and group management paths are deprecated aliases;
+  placement-token issuance paths are unchanged.
+- `HTTP_API_PLACEMENT_DISABLE = true` with
+  `HTTP_API_ACCOUNT_DIRECTORY = placementd` refuses to start.
+
+## Still open
+
+1. Pool knob in htcondor-api's config or read from the AP's? Show
    uid/gid in SCIM?
-5. User-token lifetime: 1 h refreshable for new clients, 24 h only on
+2. User-token lifetime: 1 h refreshable for new clients, 24 h only on
    the placement token endpoints?
-6. Default and maximum provisional durations (30 and 90 days proposed)?
-7. Should a lead's extension of provisional access be capped lower than
+3. Should a lead's extension of provisional access be capped lower than
    an admin's?
-8. Drop the display-only authorizations (INSTRUCTOR, labels, colours) in
+4. Drop the display-only authorizations (INSTRUCTOR, labels, colours) in
    the records back-end?
-9. Promotion of a generic-account user to a personal Unix account:
+5. Promotion of a generic-account user to a personal Unix account:
    rename the AP account, or a new account with history kept apart?
-10. Email notifications for expiry and decisions: worth adding a mail
-    sender to htcondor-api?
-11. Which HTCondor changes to file now: 1 and 2, or also 3 and 4?
+6. Which HTCondor changes to file now: 1 and 2, or also 3 and 4?
