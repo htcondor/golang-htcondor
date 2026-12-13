@@ -759,7 +759,7 @@ func TestSiteAgentInstallScript(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(home, ".local", "bin", "htcondor-site-agent")); err != nil || info.Mode().Perm() != 0o755 {
 		t.Fatalf("installed build: %v %v", info, err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(home, ".local", "bin", ".htcondor-site-agent.*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(home, ".local", "bin", ".htcondor-install.*")); len(left) != 0 {
 		t.Fatalf("temporary files left behind: %v", left)
 	}
 
@@ -776,12 +776,12 @@ func TestSiteAgentInstallScript(t *testing.T) {
 	}
 
 	// A build that does not match the manifest is not installed.
-	f.server.siteAgentDigests.mu.Lock()
-	for k, d := range f.server.siteAgentDigests.digests {
+	f.server.distDigests.mu.Lock()
+	for k, d := range f.server.distDigests.digests {
 		d.sum = strings.Repeat("0", 64) // the manifest now disagrees with the bytes served
-		f.server.siteAgentDigests.digests[k] = d
+		f.server.distDigests.digests[k] = d
 	}
-	f.server.siteAgentDigests.mu.Unlock()
+	f.server.distDigests.mu.Unlock()
 	cmd = exec.CommandContext(t.Context(), sh) //nolint:gosec // G204: the system's sh, found on PATH
 	cmd.Stdin = bytes.NewReader(script)
 	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}

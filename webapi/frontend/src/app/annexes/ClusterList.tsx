@@ -14,7 +14,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AnnexCluster, type AnnexClusterList } from '@/lib/api';
 import { batchSystemName, clusterState, installCommand, lastSeenText, type ClusterState } from '@/lib/annexes';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { CopyLine } from './CopyLine';
+import { CopyLine } from '@/components/CopyLine';
 import { TaccAccount } from './TaccAccount';
 
 const PILL = 'inline-flex rounded-full px-2 py-0.5 text-xs font-medium';

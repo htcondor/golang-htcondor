@@ -1,8 +1,8 @@
-// Package pelican lists collections in a Pelican federation on a user's
-// behalf.
+// Package pelican lists collections in a Pelican federation, and reads
+// objects from it, on a user's behalf.
 //
-// It reads public data only and never sends a credential. A listing
-// takes three requests, each to a host this server did not choose
+// A request carries a token only when the caller gives one, and then
+// only to the origin. A listing takes three requests, each to a host this server did not choose
 // itself: the federation's discovery document names its director, the
 // director redirects a PROPFIND to the origin holding the namespace,
 // and the origin answers it. Every request therefore goes through a
@@ -51,12 +51,12 @@ func URL(federation, objectPath string) string {
 }
 
 var (
-	// ErrNotFound is a collection the federation does not have.
-	ErrNotFound = errors.New("no such collection")
-	// ErrNotPublic is a collection that cannot be read without a token.
-	ErrNotPublic = errors.New("this collection is not public")
-	// ErrDenied is a collection the token given does not allow reading.
-	ErrDenied = errors.New("the token does not allow listing this collection")
+	// ErrNotFound is an object or collection the federation does not have.
+	ErrNotFound = errors.New("no such object or collection")
+	// ErrNotPublic is an object or collection that cannot be read without a token.
+	ErrNotPublic = errors.New("not public")
+	// ErrDenied is a request the token given does not allow.
+	ErrDenied = errors.New("the token does not allow this")
 	// ErrBadPath is an object path CleanPath refuses.
 	ErrBadPath = errors.New("not a clean object path")
 )
@@ -75,6 +75,9 @@ const (
 // Lister lists collections. The zero value is not usable; use New.
 type Lister struct {
 	client *http.Client
+	// reader is client with no overall timeout, for reading an object,
+	// which takes as long as the object is large.
+	reader *http.Client
 	now    func() time.Time
 
 	mu        sync.Mutex
@@ -97,7 +100,9 @@ func New(timeout time.Duration) *Lister {
 func NewWithClient(client *http.Client) *Lister {
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Lister{client: &c, now: time.Now, directors: map[string]director{}}
+	r := c
+	r.Timeout = 0
+	return &Lister{client: &c, reader: &r, now: time.Now, directors: map[string]director{}}
 }
 
 // List returns what the collection at objectPath holds, in the
@@ -124,7 +129,7 @@ func (l *Lister) ListWithToken(ctx context.Context, federation, objectPath, toke
 	if err != nil {
 		return nil, err
 	}
-	all, err := l.propfind(ctx, origin, token)
+	all, err := l.propfindDepth(ctx, origin, token, "1")
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +189,7 @@ func (l *Lister) director(ctx context.Context, federation string) (*url.URL, err
 // resolve asks the director which origin holds objectPath.
 func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (*url.URL, error) {
 	target := dir.JoinPath(objectPath)
-	resp, err := l.do(ctx, target, "")
+	resp, err := l.do(ctx, target, "", "1")
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the federation's director: %w", err)
 	}
@@ -215,9 +220,10 @@ func (l *Lister) resolve(ctx context.Context, dir *url.URL, objectPath string) (
 	return loc, nil
 }
 
-// propfind lists the collection at u, with token when it is not empty.
-func (l *Lister) propfind(ctx context.Context, u *url.URL, token string) ([]Entry, error) {
-	resp, err := l.do(ctx, u, token)
+// propfindDepth describes what is at u, and with depth "1" what a
+// collection there holds, with token when it is not empty.
+func (l *Lister) propfindDepth(ctx context.Context, u *url.URL, token, depth string) ([]Entry, error) {
+	resp, err := l.do(ctx, u, token, depth)
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the origin at %s: %w", u.Host, err)
 	}
@@ -244,14 +250,13 @@ func (l *Lister) propfind(ctx context.Context, u *url.URL, token string) ([]Entr
 	return parseMultistatus(body)
 }
 
-// do sends a PROPFIND with Depth: 1, carrying token when it is not
-// empty.
-func (l *Lister) do(ctx context.Context, u *url.URL, token string) (*http.Response, error) {
+// do sends a PROPFIND with depth, carrying token when it is not empty.
+func (l *Lister) do(ctx context.Context, u *url.URL, token, depth string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Depth", "1")
+	req.Header.Set("Depth", depth)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

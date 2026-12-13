@@ -1188,12 +1188,9 @@ func (s *Handler) handleDeleteJob(w http.ResponseWriter, r *http.Request, jobID 
 //  2. Typed object `{ "type": "string"|"integer"|"real"|"boolean"|"raw",
 //     "value": "<text>" }` (the SPA's edit-row sends this so the user
 //     doesn't have to think about ClassAd quoting):
-//     - string  → classad.Quote(value), which is fmt.Sprintf("%q", v) —
-//     the same %q escaping Go's strconv uses; handles \,
-//     ", \n, \t, control chars, and non-printable runes.
-//     That's a strict superset of what HTCondor's classad
-//     parser needs, so we don't have to reinvent the
-//     escape table here.
+//     - string  → htcondor.QuoteSetAttributeString(value): the old
+//     ClassAd syntax the schedd reads an edit in, so the job
+//     ad holds exactly value (a newline is stored as \n)
 //     - integer → strconv.ParseInt → re-emitted as bare digits
 //     - real    → strconv.ParseFloat → re-emitted as decimal
 //     - boolean → must be "true" / "false"
@@ -1217,9 +1214,9 @@ func encodeJobAttributeValue(name string, value any) (string, error) {
 		}
 		switch strings.ToLower(typeRaw) {
 		case "string":
-			// Library-driven escaping. Quote handles the full set
-			// of escapes the schedd's classad parser recognises.
-			return classad.Quote(valStr), nil
+			// The schedd reads an edit's value in old ClassAd
+			// syntax, so the string is stored exactly as given.
+			return htcondor.QuoteSetAttributeString(valStr), nil
 		case "integer", "int":
 			n, err := strconv.ParseInt(strings.TrimSpace(valStr), 10, 64)
 			if err != nil {
@@ -3677,6 +3674,13 @@ type WhoAmIResponse struct {
 func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	// A token holding the identity scope is answered from its grant
+	// alone (identity_scope.go).
+	if response, ok := s.identityWhoAmI(r); ok {
+		s.writeJSON(w, http.StatusOK, response)
 		return
 	}
 

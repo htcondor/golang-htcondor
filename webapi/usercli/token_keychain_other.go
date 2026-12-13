@@ -1,5 +1,5 @@
 //go:build !darwin
 
-package main
+package usercli
 
 func platformKeychain() keychain { return nil }

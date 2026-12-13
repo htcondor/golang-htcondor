@@ -12,7 +12,8 @@
 //   - LiveTail / Terminal panels: no live job to attach to.
 //   - OutputFilesPanel: archived jobs have already had their output
 //     transferred or it's gone — the schedd doesn't keep a tarball
-//     waiting in the spool.
+//     waiting in the spool. Files the job wrote under a Pelican prefix
+//     are still there, which PelicanOutputPanel lists.
 //   - LogViewer: no userlog to fetch.
 //   - Hold / Release / Remove: terminal-state jobs.
 //   - 10s refetch: archive records are immutable; staleTime Infinity.
@@ -60,6 +61,7 @@ import { chatScopeForJob } from '@/lib/users';
 import { useMultiAPMode } from '@/lib/multiap';
 import { MatchAnalysisPanel } from '@/components/MatchAnalysisPanel';
 import { ResourceUsagePanel } from '@/components/ResourceUsagePanel';
+import { PelicanOutputPanel } from '@/components/PelicanOutputPanel';
 import { JobRelated } from '@/components/JobRelated';
 import { SimilarJobsSection } from '@/components/SimilarJobs';
 import { archivedEstimateQuery, ArchivedMemoryEstimate } from '@/app/jobs/[id]/MemoryEstimate';
@@ -291,6 +293,9 @@ function ArchiveJobDetail({
           status means it never polls for updates. */}
       {/* What it peaked at against what similar jobs peaked at. */}
       {!multiAP && <ArchivedMemoryEstimate jobID={jobID} status={jobStatus} job={job} />}
+
+      {/* Data sources are not served in multi-AP mode. */}
+      {!multiAP && <PelicanOutputPanel job={job} status={jobStatus} />}
 
       <ResourceUsagePanel jobID={jobID} status={jobStatus} job={job} multiAP={multiAP} />
 

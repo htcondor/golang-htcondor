@@ -114,8 +114,12 @@ ARG COMMIT=unknown
 # server asks them to update.
 RUN VERSION=${VERSION} make embed-site-agent
 
+# Command-line client builds, gzipped under httpserver/client_builds/ for
+# -tags embed_client, which the server serves to /install.sh.
+RUN VERSION=${VERSION} make embed-client
+
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} VERSION=${VERSION} COMMIT=${COMMIT} \
-    sh -c 'cd webapi && GOWORK=off go build -v -tags "embed_frontend embed_jupyter_helper embed_condor_docs embed_site_agent" \
+    sh -c 'cd webapi && GOWORK=off go build -v -tags "embed_frontend embed_jupyter_helper embed_condor_docs embed_site_agent embed_client" \
       -ldflags="-w -s \
         -X github.com/htcondor/golang-htcondor/version.Version=${VERSION} \
         -X github.com/htcondor/golang-htcondor/version.Commit=${COMMIT}" \

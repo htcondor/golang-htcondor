@@ -31,6 +31,8 @@ import {
   type SSHCertificateRecord,
 } from "@/lib/api";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { CopyLine } from "@/components/CopyLine";
+import { installCommand } from "@/lib/annexes";
 
 const TH =
   "px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-500";
@@ -53,7 +55,10 @@ const LIFETIMES: { hours: number; label: string; hint?: string }[] = [
   { hours: 168, label: "7 days", hint: "For unattended jobs" },
 ];
 
-export function SSHSection() {
+// installURL is the script that sets this up from a terminal, present
+// where the server serves it. The steps by hand stay below it, for anyone
+// who will not pipe a script into a shell.
+export function SSHSection({ installURL }: { installURL?: string } = {}) {
   const qc = useQueryClient();
   const {
     data: ca,
@@ -107,6 +112,19 @@ export function SSHSection() {
           expires or you withdraw it below.
         </p>
       </div>
+
+      {installURL && (
+        <div className="space-y-2" data-testid="ssh-install">
+          <p className="text-sm text-gray-700">
+            On a Linux or macOS computer, this sets up <code>ssh</code> for this access point
+            and renews the certificate when you connect:
+          </p>
+          <CopyLine text={installCommand(installURL)} />
+          <p className="text-xs text-gray-500">
+            It prints the <code>ssh</code> command to use. To set it up by hand instead:
+          </p>
+        </div>
+      )}
 
       <div className="space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
         <div>

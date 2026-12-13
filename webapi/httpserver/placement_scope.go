@@ -2,14 +2,10 @@ package httpserver
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/ory/fosite"
 
@@ -95,83 +91,11 @@ func (h *Handler) seedPlacementClient(ctx context.Context) error {
 	return nil
 }
 
-// placementBearerGate keeps a bearer token holding the placement scope to
-// the two endpoints it is for. Every other route refuses it before a handler
-// runs: such a token's subject may be a local user or empty, and nothing
-// else should mint, list or act for it. It reports whether it refused.
-//
-// Whether a bearer holds the scope is cached by the token's hash: a grant's
-// placement scope never changes (it can neither be added to nor removed
-// from a grant; see the admin scope editor), so the answer is stable.
-func (h *Handler) placementBearerGate(w http.ResponseWriter, r *http.Request) bool {
-	if h.oauth2Provider == nil {
-		return false
-	}
-	bearer, err := extractBearerToken(r)
-	if err != nil || bearer == "" {
-		return false
-	}
-	if placementBearerAllowed(r.Method, r.URL.Path) {
-		return false
-	}
-	if !h.placementOnboard.bearers.holdsPlacement(r.Context(), h, bearer) {
-		return false
-	}
-	h.writeError(w, http.StatusForbidden, "A placement token can only request a placement token.")
-	return true
-}
-
 // placementBearerAllowed is what a placement bearer may call.
 func placementBearerAllowed(method, path string) bool {
 	path = strings.TrimSuffix(path, "/")
 	return (method == http.MethodGet && path == "/api/v1/placement/me") ||
 		(method == http.MethodPost && path == "/api/v1/placement/me/token")
-}
-
-// placementBearerCache remembers which bearers hold the placement scope.
-type placementBearerCache struct {
-	mu      sync.Mutex
-	entries map[string]placementBearerEntry
-}
-
-type placementBearerEntry struct {
-	placement bool
-	until     time.Time
-}
-
-const placementBearerCacheMax = 10000
-
-func (c *placementBearerCache) holdsPlacement(ctx context.Context, h *Handler, bearer string) bool {
-	sum := sha256.Sum256([]byte(bearer))
-	key := hex.EncodeToString(sum[:])
-	now := time.Now()
-	c.mu.Lock()
-	if e, ok := c.entries[key]; ok && now.Before(e.until) {
-		c.mu.Unlock()
-		return e.placement
-	}
-	c.mu.Unlock()
-
-	placement := false
-	until := now.Add(time.Hour)
-	if ar, err := h.oauth2Provider.IntrospectAccessToken(ctx, bearer); err == nil {
-		placement = isPlacementGrant(ar.GetGrantedScopes())
-		if exp := ar.GetSession().GetExpiresAt(fosite.AccessToken); !exp.IsZero() && exp.Before(until) {
-			until = exp
-		}
-	} else {
-		// Not a token this server issued, or not live: nothing to keep
-		// out here, and the handler will refuse it if it must. Not
-		// cached for long, so a token issued a moment later is seen.
-		until = now.Add(time.Minute)
-	}
-	c.mu.Lock()
-	if c.entries == nil || len(c.entries) >= placementBearerCacheMax {
-		c.entries = make(map[string]placementBearerEntry)
-	}
-	c.entries[key] = placementBearerEntry{placement: placement, until: until}
-	c.mu.Unlock()
-	return placement
 }
 
 // placementBearerIdentity authenticates a placement bearer for the /me

@@ -32,7 +32,9 @@ Three authentication channels, in precedence order:
    `condor:/WRITE` for writes, or, on a grant with no `condor:/*`
    scope, `mcp:read` / `mcp:write`. The job and Jupyter proxies, job
    SSH and `/warm` run code in the job and need WRITE whatever the
-   method. A token granted none of these is refused.
+   method. A token granted none of these is refused. A token holding
+   `htcondor:identity` is refused everywhere but `GET /api/v1/whoami`;
+   see [A login client for htcondor-iri](#a-login-client-for-htcondor-iri).
 3. **Schedd JWT / pool token** — for `condor_*`-tool–style clients
    that already hold a valid HTCondor token.
 
@@ -890,6 +892,9 @@ so the smaller advertisement is the honest one.
 **If you need an identity endpoint**, for example to configure a Zapier app's
 connection test, use `GET /api/v1/whoami`, which answers
 `{"authenticated": true, "user": "..."}` for the bearer token presented.
+A client that needs only that answer can be registered for
+`htcondor:identity`; see
+[A login client for htcondor-iri](#a-login-client-for-htcondor-iri).
 
 Restoring OIDC means adding `compose.OpenIDConnectExplicitFactory` back to the
 fosite composition **and** publishing a `jwks_uri` with the keys behind it, the
@@ -1039,6 +1044,27 @@ again; an IDTOKEN already issued stays valid until it expires. The
 placement client never holds it. In multi-AP mode, or with no signing
 key, the scope is never granted.
 
+## The command-line client
+
+`/install.sh` installs `htcondor-api` on a user's own machine and signs
+them in; `/install-ssh.sh` also sets up the SSH gateway
+(`htcondor-api ssh add`). See [Installing htcondor-api](../user/tokens.md#installing-htcondor-api)
+and [Shell access over SSH](../user/ssh.md#setting-it-up).
+
+Both scripts, `/client/manifest` and `/client/download` are served
+without authentication and rate-limited per address, as the site
+agent's are. They answer 503 when this server does not serve OAuth2,
+and `/install-ssh.sh` also when it issues no SSH certificates.
+
+What they install is the client build, `htcondor-api-client-<os>-<arch>`:
+the `token` and `ssh` commands without the server, for Linux and macOS
+on amd64 and arm64. The server serves, best first, builds in
+[`HTTP_API_CLIENT_DIR`](config.md#http_api_client_dir) (the RPM installs
+them in `/usr/share/htcondor-api/client`), builds compiled into it (the
+release tarball and the container image), and its own binary for its
+own platform. `make build-client` builds them. The script checks each
+download against the SHA-256 the manifest lists.
+
 ## A user's own integrations
 
 A user connects an outside service to their own account from `/connectors`,
@@ -1078,6 +1104,115 @@ reachable with a bearer token. A client able to mint clients could widen its
 own reach without anybody consenting to the wider one, and a token stolen from
 an integration would be enough to mint a replacement for itself. Minting a
 credential is something a person does while signed in.
+
+## A login client for htcondor-iri
+
+[htcondor-iri](https://github.com/bbockelm/htcondor-iri), the DOE IRI
+Facility API in front of one schedd, signs its browser users in with
+their account on this access point. It needs the account name and
+nothing else, so its client is registered for one scope,
+`htcondor:identity`, whose token answers `GET /api/v1/whoami` and is
+refused everywhere else.
+
+### Registering the client
+
+Once per htcondor-iri deployment, with an administrator's browser session
+(a member of `HTTP_API_WEBUI_ADMIN_GROUP`):
+
+```http
+POST /api/v1/admin/oauth2/clients
+Content-Type: application/json
+
+{"name": "IRI Facility API (iri.example.edu)",
+ "notes": "htcondor-iri login; identity only",
+ "redirect_uris": ["https://iri.example.edu/login/callback"],
+ "grant_types": ["authorization_code"],
+ "response_types": ["code"],
+ "scopes": ["htcondor:identity"]}
+```
+
+The response carries `id` and `client_secret`; the secret is shown once.
+Then turn off [IDTOKEN access tokens](#access-tokens-as-idtokens) for it:
+
+```http
+PATCH /api/v1/admin/oauth2/clients/{id}
+Content-Type: application/json
+
+{"idtoken_allowed": false}
+```
+
+Give htcondor-iri the id and put the secret in the file its
+`IRI_WEB_CLIENT_SECRET_FILE` names.
+
+- **`authorization_code` only.** No `refresh_token` grant and no
+  `offline_access`: htcondor-iri uses the access token once, at login,
+  and keeps nothing.
+- **Confidential, with PKCE.** htcondor-iri sends its secret and an
+  S256 challenge.
+- **The `name` is what users see** on the consent page, so name the
+  service and its host rather than the software.
+
+On a server that predates `htcondor:identity`, register the same client
+with `"scopes": ["openid"]`. `whoami` answers an `openid`-only token, and
+every route that reaches the schedd, the collector or the mirror refuses
+it. `htcondor:identity` also keeps the token off every other route.
+
+### What a user sees
+
+The consent page is shown at every login; nothing about this client
+skips it or remembers an earlier approval. For a user signed in as
+`alice` it lists one fixed line, with no checkbox:
+
+> **Tell this application your account name** (required)
+> It learns that you are signed in to this access point as `alice`.
+> It gets no access to your jobs, files or data, and cannot act for you.
+
+If the client also asked for `openid` (and is registered for it), the
+"Sign you in" line appears above it. No other line can appear. **Deny**
+sends the browser back to htcondor-iri with `error=access_denied`.
+
+### The login
+
+1. htcondor-iri sends the browser to `/oauth2/authorize` with
+   `scope=htcondor:identity`, its redirect URI, a `state` and an S256
+   `code_challenge`. The user signs in as usual and approves.
+2. htcondor-iri redeems the code at `POST /oauth2/token` with its client
+   secret and the verifier, and gets an opaque access token (no refresh
+   token).
+3. `GET /api/v1/whoami` with that token answers
+   `{"authenticated": true, "user": "alice"}`.
+4. htcondor-iri revokes the token at `POST /oauth2/revoke`, authenticating
+   with its client secret. `whoami` then answers
+   `{"authenticated": false}`.
+
+### What the scope allows
+
+- `GET /api/v1/whoami` and nothing else. Every other route, `/mcp`
+  included, answers `403` before its handler runs. That includes
+  `/oauth2/introspect`, where a caller may present its token in the
+  `access_token` form value instead of the `Authorization` header.
+- When the grant behind a bearer token cannot be read (a database error),
+  the request is answered `503` rather than let through.
+- `whoami` answers it from the grant: `user` is the grant's subject (or
+  `HTTP_API_OAUTH2_USERNAME_CLAIM`), and no HTCondor token is minted, no
+  schedd or collector is asked, and no `schedd` or `assignment` is
+  reported.
+- Asking for `htcondor:identity` together with any scope but `openid` is
+  refused with `invalid_scope` at the authorization, device and token
+  endpoints.
+- The scope comes only from the authorization code flow, with the user's
+  consent. Token exchange never grants it: asking for it is refused, a
+  trusted issuer's `allowed_scopes` that list it do not pass it on, and an
+  identity token is refused as a subject token.
+- The admin token page cannot change such a grant's scopes. Revoke it
+  instead.
+- The scope is not in the discovery document's `scopes_supported`. Any
+  signed-in user may grant it; whether that account may use htcondor-iri
+  is htcondor-iri's decision.
+- Any client may be registered for it: by an operator as above, by a user
+  as one of their own integrations, or by dynamic client registration.
+  Registering grants nothing. The token is issued only after the signed-in
+  user approves the consent line above.
 
 ## Token exchange (RFC 8693)
 

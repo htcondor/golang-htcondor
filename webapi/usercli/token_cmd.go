@@ -1,4 +1,4 @@
-package main
+package usercli
 
 import (
 	"errors"
@@ -19,6 +19,11 @@ func printTokenHelp() {
 
 COMMANDS:
     fetch <issuer-url>        Get an access token, signing in through a browser if needed
+    refresh [<trust-domain>...]
+                              Renew access tokens through stored refresh tokens, never
+                              signing in or asking for a passphrase
+    autorefresh enable|disable|status
+                              Run 'refresh' before every HTCondor tool
     list                      List the access points you hold tokens for
     delete <trust-domain>...  Delete the tokens for one or more access points
 
@@ -35,6 +40,10 @@ func runTokenCommand(args []string) error {
 	switch args[0] {
 	case "fetch":
 		return runTokenFetch(args[1:])
+	case "refresh":
+		return runTokenRefresh(args[1:])
+	case "autorefresh":
+		return runTokenAutorefresh(args[1:])
 	case "list":
 		return runTokenList(args[1:])
 	case "delete":
@@ -43,7 +52,7 @@ func runTokenCommand(args []string) error {
 		printTokenHelp()
 		return nil
 	}
-	return fmt.Errorf("unknown token command %q (want fetch, list or delete)", args[0])
+	return fmt.Errorf("unknown token command %q (want fetch, refresh, autorefresh, list or delete)", args[0])
 }
 
 // parseCommandFlags parses flags that may come before or after the
