@@ -3687,6 +3687,12 @@ func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	// Create authenticated context to get user information
 	ctx, _, err := s.requireAuthentication(r)
 	if err != nil {
+		// A grant holding no HTCondor level gets no HTCondor token, so
+		// it cannot authenticate here; it is answered from the grant.
+		if response, ok := s.noLevelWhoAmI(r); ok {
+			s.writeJSON(w, http.StatusOK, response)
+			return
+		}
 		s.logger.Error(logging.DestinationHTTP, "WhoAmI authentication failed", "error", err)
 		// Authentication failed - return unauthenticated response
 		s.writeJSON(w, http.StatusOK, WhoAmIResponse{

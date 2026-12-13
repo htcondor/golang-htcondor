@@ -249,18 +249,25 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc(siteagent.PathAgentJobs, h.handleSiteAgentJobs)
 	mux.HandleFunc(siteagent.PathAgentJobsStatus, h.handleSiteAgentJobsStatus)
 	mux.HandleFunc(siteagent.PathAgentJobs+"/", h.handleSiteAgentJobFile)
-	mux.Handle(siteagent.PathClusters, cors(http.HandlerFunc(h.handleSiteClusters)))
-	mux.Handle(siteagent.PathClusters+"/", cors(http.HandlerFunc(h.handleSiteCluster)))
+	// A caller's clusters and the remote jobs on them, behind
+	// requireCondorScope like the other routes that act for a caller:
+	// reads need READ and changes WRITE, though the handlers answer from
+	// this server's own database.
+	mux.Handle(siteagent.PathClusters, cors(h.requireCondorScope(http.HandlerFunc(h.handleSiteClusters))))
+	mux.Handle(siteagent.PathClusters+"/", cors(h.requireCondorScope(http.HandlerFunc(h.handleSiteCluster))))
 	// Annexes (annex.go). Registered whether or not the feature is on:
-	// off, they answer 503 naming HTTP_API_ANNEX.
-	mux.Handle(annexPath, cors(http.HandlerFunc(h.handleAnnexes)))
-	mux.Handle(annexPath+"/", cors(http.HandlerFunc(h.handleAnnexPath)))
+	// off, they answer 503 naming HTTP_API_ANNEX. Gated like the
+	// clusters above.
+	mux.Handle(annexPath, cors(h.requireCondorScope(http.HandlerFunc(h.handleAnnexes))))
+	mux.Handle(annexPath+"/", cors(h.requireCondorScope(http.HandlerFunc(h.handleAnnexPath))))
 	// The gateway's certificate authority, and certificates signed by
 	// it. Registered whether or not the gateway listens: the endpoints
 	// answer 503 without a CA, which is a clearer answer than a 404
 	// that looks like an old build.
-	mux.Handle("/api/v1/ssh/ca", cors(http.HandlerFunc(h.handleSSHCA)))
-	mux.Handle("/api/v1/ssh/certificate", cors(http.HandlerFunc(h.handleSSHCertificate)))
+	// Both need a credential that holds an HTCondor level: the
+	// certificate is for reaching the caller's jobs.
+	mux.Handle("/api/v1/ssh/ca", cors(h.requireCondorScope(http.HandlerFunc(h.handleSSHCA))))
+	mux.Handle("/api/v1/ssh/certificate", cors(h.requireCondorScope(http.HandlerFunc(h.handleSSHCertificate))))
 	// The issuance record and the withdrawal. Separate paths from
 	// /ssh/certificate because that one MINTS and these two do not: a
 	// caller holding a credential scoped to listing must not reach the
@@ -408,8 +415,9 @@ func (h *Handler) setupRoutes() {
 	})))
 	mux.Handle("/api/v1/admin/api-keys/", cors(http.HandlerFunc(h.handleAdminDeleteAPIKey)))
 
-	// Build/version info endpoint (authenticated)
-	mux.Handle("/api/v1/version", cors(http.HandlerFunc(h.handleVersion)))
+	// Build/version info endpoint (authenticated, and READ for a scoped
+	// credential)
+	mux.Handle("/api/v1/version", cors(h.requireCondorScope(http.HandlerFunc(h.handleVersion))))
 
 	// JupyterLab tunnel endpoints. Catch-all under /jupyter/ so the inner
 	// dispatcher (handleJupyterPath) can route on the verb segment. Note:

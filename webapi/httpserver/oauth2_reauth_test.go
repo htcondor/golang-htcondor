@@ -497,13 +497,14 @@ func (o *fakeOracle) Check(_ context.Context, _ string, _ []string) (ReauthDecis
 func TestRefreshRevokedByOracle(t *testing.T) {
 	t.Parallel()
 	f := newReauthFixture(t, Config{})
+	// Installed after the grant: the code exchange consults the oracles
+	// too, and would refuse the grant this test means to refresh.
+	_, refreshToken, _ := f.grant(t, "alice", nil)
 	oracle := &fakeOracle{
 		name:     "fake",
 		decision: ReauthDecision{Status: UserStatusRevoked, Reason: "left the lab"},
 	}
 	f.server.revocationOracles = []RevocationOracle{oracle}
-
-	_, refreshToken, _ := f.grant(t, "alice", nil)
 
 	status, body := f.refresh(t, refreshToken)
 	if status == http.StatusOK {
@@ -520,6 +521,11 @@ func TestRefreshRevokedByOracle(t *testing.T) {
 func TestRefreshNarrowedByOracleDeniedScopes(t *testing.T) {
 	t.Parallel()
 	f := newReauthFixture(t, Config{})
+	// Installed after the grant, as in TestRefreshRevokedByOracle.
+	_, refreshToken, scope := f.grant(t, "alice", nil)
+	if !hasScope(scope, "mcp:write") {
+		t.Fatalf("expected mcp:write initially, got %q", scope)
+	}
 	f.server.revocationOracles = []RevocationOracle{&fakeOracle{
 		name: "fake",
 		decision: ReauthDecision{
@@ -528,11 +534,6 @@ func TestRefreshNarrowedByOracleDeniedScopes(t *testing.T) {
 			DeniedScopes: []string{"mcp:write"},
 		},
 	}}
-
-	_, refreshToken, scope := f.grant(t, "alice", nil)
-	if !hasScope(scope, "mcp:write") {
-		t.Fatalf("expected mcp:write initially, got %q", scope)
-	}
 
 	status, body := f.refresh(t, refreshToken)
 	if status != http.StatusOK {

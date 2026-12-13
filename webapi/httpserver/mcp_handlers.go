@@ -1292,10 +1292,17 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 	// Re-run the authorization decision before minting anything. fosite's
 	// refresh handler has by now replayed the stored grant verbatim — same
 	// session, same scopes — having checked only that the *client* is still
-	// allowed them. This is the one point where the user is re-examined.
-	if grantType == "refresh_token" {
-		if err := h.reauthorizeRefreshGrant(ctx, accessRequest); err != nil {
-			h.logger.Info(logging.DestinationHTTP, "Refresh grant denied on reauthorization",
+	// allowed them. The code exchange mints a grant's first tokens, so the
+	// user records and the other oracles are consulted there too, rather
+	// than first at the grant's first refresh.
+	if grantType == "refresh_token" || grantType == authorizationCodeGrant {
+		reauthorize := h.reauthorizeRefreshGrant
+		if grantType == authorizationCodeGrant {
+			reauthorize = h.reauthorizeCodeGrant
+		}
+		if err := reauthorize(ctx, accessRequest); err != nil {
+			h.logger.Info(logging.DestinationHTTP, "Grant denied on reauthorization",
+				"grant_type", grantType,
 				"client_id", accessRequest.GetClient().GetID(),
 				"username", accessRequest.GetSession().GetSubject(),
 				"error", err)
@@ -1428,6 +1435,14 @@ func (h *Handler) handleDeviceCodeTokenRequest(w http.ResponseWriter, r *http.Re
 			"issued_to", issuedID, "presented_by", presentedClientID)
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
 			"this device code was not issued to this client")
+		return
+	}
+
+	// The checks the code exchange and every refresh make: the user
+	// records and the other oracles, the group policy and, for a
+	// placement grant, the placementd. Before any token exists, so a
+	// refusal leaves nothing issued.
+	if !h.reauthorizeDeviceGrant(ctx, w, request) {
 		return
 	}
 
@@ -3470,6 +3485,27 @@ func narrowConsentScopes(requestedScopes []string, form url.Values) []string {
 	return out
 }
 
+// grantCondorAuthz is the HTCondor authorization levels a grant's scopes
+// hold: its condor:/* scopes mapped one to one when it has any, otherwise
+// WRITE and READ for mcp:write and READ for mcp:read. A grant with
+// neither -- openid alone, say -- holds no level, and the result is empty.
+func grantCondorAuthz(scopes []string) []string {
+	switch {
+	case hasCondorScopes(scopes):
+		// When none of them maps -- only deprecated or dropped levels,
+		// with or without mcp:* beside them -- the grant holds nothing,
+		// rather than falling back to the mcp:* mapping.
+		return mapCondorScopesToAuthz(scopes)
+	case slices.Contains(scopes, "mcp:write"):
+		// READ and WRITE are what this server's tools use.
+		return []string{"WRITE", "READ"}
+	case slices.Contains(scopes, "mcp:read"):
+		return []string{"READ"}
+	default:
+		return nil
+	}
+}
+
 func hasCondorScopes(scopes []string) bool {
 	for _, scope := range scopes {
 		if strings.HasPrefix(scope, "condor:/") {
@@ -3626,36 +3662,10 @@ func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, err
 	iat := req.issuedAt.Unix()
 	exp := req.expiresAt.Unix()
 
-	// Check if condor:/* scopes are present
-	var authz []string
-	if hasCondorScopes(scopes) {
-		// Map condor:/* scopes to HTCondor authorization levels. When
-		// none of them maps -- only deprecated or dropped levels, with
-		// or without mcp:* beside them -- authz is empty and
-		// generateMCPAccessJWT refuses, rather than this falling back
-		// to the mcp:* mapping or minting a token with no limits.
-		authz = mapCondorScopesToAuthz(scopes)
-	} else {
-		// Map MCP scopes to HTCondor authorization levels (legacy behavior)
-		hasWrite := false
-		for _, scope := range scopes {
-			if scope == "mcp:write" {
-				hasWrite = true
-				break
-			}
-		}
-
-		if hasWrite {
-			// READ and WRITE are what this server's tools use. The
-			// ADVERTISE_* levels used to be included here too, so every
-			// mcp:write caller's minted token carried them without
-			// anything asking for them or using them.
-			authz = []string{"WRITE", "READ"}
-		} else {
-			// Read-only access for read scope
-			authz = []string{"READ"}
-		}
-	}
+	// The levels the grant holds. Empty -- a grant of openid alone, or
+	// of condor:/* levels that all map to nothing -- and mintPoolJWT
+	// refuses below with errNoAuthorizationLimits.
+	authz := grantCondorAuthz(scopes)
 
 	// A subject a placementd-mapped session authorized is held to what
 	// the identity that approved this grant holds on the account, and its

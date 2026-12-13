@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,6 +249,54 @@ func TestGenerateHTCondorTokenWithCondorScopes(t *testing.T) {
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
 				t.Errorf("scope claim = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestGenerateHTCondorTokenRefusesGrantWithNoLevel covers a grant whose
+// scopes hold no HTCondor level: no condor:/* level and no mcp:* scope.
+// It gets no IDTOKEN at all, rather than one limited to READ.
+func TestGenerateHTCondorTokenRefusesGrantWithNoLevel(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "POOL")
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	if err := os.WriteFile(keyPath, key, 0600); err != nil {
+		t.Fatalf("Failed to write signing key: %v", err)
+	}
+	logger, err := createTestLogger()
+	if err != nil {
+		t.Fatalf("Failed to create logger: %v", err)
+	}
+	server, err := NewServer(Config{
+		SigningKeyPath: keyPath,
+		TrustDomain:    "test.htcondor.org",
+		UIDDomain:      "test.htcondor.org",
+		Logger:         logger,
+		ScheddName:     "test-schedd",
+		ScheddAddr:     "127.0.0.1:9618",
+		OAuth2DBPath:   filepath.Join(t.TempDir(), "sessions.db"),
+	})
+	if err != nil {
+		t.Fatalf("Failed to create server: %v", err)
+	}
+
+	for _, scopes := range [][]string{
+		{},
+		{"openid"},
+		{"openid", "offline_access", "profile", "email"},
+		{"openid", idTokenScope},
+		{"openid", "condor:/ADVERTISE_STARTD"},
+	} {
+		t.Run(strings.Join(scopes, "+"), func(t *testing.T) {
+			token, err := server.generateHTCondorTokenWithScopes("testuser", scopes)
+			if !errors.Is(err, errNoAuthorizationLimits) {
+				t.Fatalf("scopes %q: token %q, error %v; want errNoAuthorizationLimits", scopes, token, err)
+			}
+			if token != "" {
+				t.Errorf("scopes %q: a token was returned with the refusal", scopes)
 			}
 		})
 	}

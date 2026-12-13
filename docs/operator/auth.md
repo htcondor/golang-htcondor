@@ -42,6 +42,12 @@ A separate browser-session cookie is used for the SPA UI; it sits
 on top of (2) — the IDP issues the token; the cookie carries the
 session.
 
+An access token whose grant holds none of `condor:/READ`,
+`condor:/WRITE`, `mcp:read` and `mcp:write` -- `openid` and the profile
+scopes alone, say -- is also refused on `/api/v1/version`, the SSH
+certificate routes, `/api/v1/clusters` and `/api/v1/annexes`.
+`/api/v1/whoami` answers it from its grant.
+
 ## Service keys and entitlements
 
 Most API-key scopes name a door: `metrics` is `/metrics`, `condor:/READ`
@@ -813,12 +819,14 @@ the expiry it was created with.
 
 A refresh grant re-runs the authorization decision rather than
 replaying it, so an entitlement someone loses stops applying without
-waiting for their refresh token to lapse. Three knobs:
+waiting for their refresh token to lapse. The same decision runs when an
+authorization code or a device code is exchanged for a grant's first
+tokens. Three knobs:
 
 | Config | Default | Effect |
 | --- | --- | --- |
 | `HTTP_API_OAUTH2_MAX_GRANT_LIFETIME` | `720h` (30d) | How long a grant may go **unused** before it must be consented again. Measured from the grant's last use, not from consent: a client that refreshes inside the window keeps its grant indefinitely, which is what lets an unattended integration keep working. An abandoned grant still expires. What bounds a grant in active use is the revocation oracles below, which run on every refresh. Requires a unit suffix. |
-| [`HTTP_API_OAUTH2_REVOCATION_ORACLES`](config.md#http_api_oauth2_revocation_oracles) | `schedd-userrec` | Comma-separated oracle list consulted on each refresh: `schedd-userrec`, `schedd-userrec-strict`, `schedd-acl`, or `none`. |
+| [`HTTP_API_OAUTH2_REVOCATION_ORACLES`](config.md#http_api_oauth2_revocation_oracles) | `schedd-userrec` | Comma-separated oracle list consulted at code exchange and on each refresh: `schedd-userrec`, `schedd-userrec-strict`, `schedd-acl`, or `none`. |
 | `HTTP_API_OAUTH2_REFRESH_TOKEN_LIFESPAN` | `720h` (30d) | Unchanged: how long one refresh token lives. Every refresh resets it, which is why the cap above exists. |
 
 Recognized oracles:
