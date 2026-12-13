@@ -383,11 +383,37 @@ func TestAnnexCETokenCoversTheLaunch(t *testing.T) {
 		}
 	}
 
-	// A limit that cannot cover the queue allowance fits no CE launch.
-	f = newAnnexFixture(t, withCEs(t, func(c *Config) { c.JobIDTokenMaxLifetime = 8 * time.Hour }))
+	// A limit that covers the queue allowance and two hours: a launch
+	// that names no hours gets two, as the queue's default.
+	f = newAnnexFixture(t, withCEs(t, func(c *Config) {
+		c.JobIDTokenMaxLifetime = annex.QueueWaitSeconds*time.Second + 2*time.Hour
+	}))
 	status, raw = f.do(t, f.session(t, "alice", "users"), http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "ce:open"})
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "HTTP_API_JOB_IDTOKEN_MAX_LIFETIME") {
-		t.Errorf("8h limit: %d %s", status, raw)
+	if status != http.StatusCreated || decodeAs[AnnexLaunchResponse](t, raw).Hours != 2 {
+		t.Errorf("no hours, under a limit of three days and two hours: %d %s", status, raw)
+	}
+
+	// A limit that cannot cover the queue allowance and an hour offers
+	// no CE, says why naming the setting, and refuses a launch naming it.
+	f = newAnnexFixture(t, withCEs(t, func(c *Config) {
+		c.JobIDTokenMaxLifetime = annex.QueueWaitSeconds*time.Second + 59*time.Minute
+	}))
+	alice = f.session(t, "alice", "users")
+	status, raw = f.do(t, alice, http.MethodGet, annexClustersPath, nil)
+	list := decodeAs[AnnexClusterList](t, raw)
+	noted := false
+	for _, n := range list.Notes {
+		noted = noted || (n.Code == AnnexNoteCETokenLifetime && strings.Contains(n.Text, "HTTP_API_JOB_IDTOKEN_MAX_LIFETIME"))
+	}
+	if status != http.StatusOK || len(annexClusterIDsOf(list, annex.KindCE)) != 0 || !noted {
+		t.Errorf("listing under a short limit: %d %s", status, raw)
+	}
+	status, raw = f.do(t, alice, http.MethodPost, annexPath, AnnexLaunchRequest{Cluster: "ce:open", Hours: 1})
+	if status != http.StatusNotFound || !strings.Contains(string(raw), "HTTP_API_JOB_IDTOKEN_MAX_LIFETIME") {
+		t.Errorf("launch under a short limit: %d %s", status, raw)
+	}
+	if n := len(f.schedd.SubmittedJobs()); n != 0 {
+		t.Errorf("%d jobs submitted", n)
 	}
 }
 

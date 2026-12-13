@@ -58,10 +58,16 @@ const (
 	idpKeyID = "idp-key-1"
 )
 
-// AnnexNoteCENeedsIssuer is the note that the HTCondor-CEs are not
-// listed because this server has no https issuer to sign their tokens
-// under.
-const AnnexNoteCENeedsIssuer = "ce_needs_issuer"
+// The AnnexNote codes of HTCondor-CEs left out of the listing.
+const (
+	// AnnexNoteCENeedsIssuer: this server has no https issuer to sign
+	// their tokens under.
+	AnnexNoteCENeedsIssuer = "ce_needs_issuer"
+	// AnnexNoteCETokenLifetime: HTTP_API_JOB_IDTOKEN_MAX_LIFETIME cannot
+	// cover a glidein's queue allowance and an hour, and the token is not
+	// renewed.
+	AnnexNoteCETokenLifetime = "ce_token_lifetime"
+)
 
 // AnnexCEStatus is an HTCondor-CE's address.
 type AnnexCEStatus struct {
@@ -146,6 +152,12 @@ func (h *Handler) ceTargets(c *annexCaller) ([]*annexTarget, []AnnexNote) {
 	if _, refusal := h.ceIssuer(); refusal != nil {
 		return nil, []AnnexNote{{AnnexNoteCENeedsIssuer, "HTCondor-CEs are not offered: " + refusal.msg + "."}}
 	}
+	if h.ceMaxHours() < 1 {
+		return nil, []AnnexNote{{AnnexNoteCETokenLifetime, fmt.Sprintf("HTCondor-CEs are not offered: a CE glidein's "+
+			"SciToken, which is not renewed, has to cover %d hours in the CE's queue and at least an hour of running, "+
+			"and this access point's limit is %d seconds (%s).", annex.QueueWaitSeconds/3600,
+			int64(h.jobIDTokenMaxLifetimeOrDefault()/time.Second), knobs.JobIDTokenMaxLifetime.Name())}}
+	}
 	queues := annex.CEQueues()
 	for i := range queues {
 		queues[i].MaxHours = h.ceMaxHours()
@@ -198,7 +210,8 @@ func (h *Handler) ceLaunchRefusal(t *annexTarget, req AnnexLaunchRequest) *annex
 	}
 	hours := req.Hours
 	if hours == 0 {
-		hours = annex.DefaultHours
+		// As launchDuration chooses: the default, within the queue's hours.
+		hours = min(annex.DefaultHours, h.ceMaxHours())
 	}
 	return h.ceLifetimeRefusal(hours)
 }

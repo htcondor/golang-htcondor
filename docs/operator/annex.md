@@ -193,7 +193,8 @@ sent neither the token nor its path.
 
 **The token is not renewed.** A CE launch whose hours plus three days
 are more than `HTTP_API_JOB_IDTOKEN_MAX_LIFETIME` is refused, naming
-that setting: with the default seven days, at most 96 hours. Once the
+that setting: with the default seven days, at most 96 hours. Under three
+days and an hour, no CE is listed, and the cluster listing says why. Once the
 token expires the gridmanager can no longer authenticate to the CE for
 that glidein, so it cannot see its state, bring back its logs or
 remove it there. A glidein still queued at the CE then stays in the

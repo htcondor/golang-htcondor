@@ -3912,7 +3912,7 @@ export interface AnnexLimits {
 // Why a kind of cluster is not listed: code for the page to act on,
 // text for a person (httpserver.AnnexNote).
 export interface AnnexNote {
-  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | 'ce_needs_issuer' | string;
+  code: 'site_agents_off' | 'tapis_needs_browser' | 'tapis_connector_unknown' | 'no_tapis_connector' | 'ce_needs_issuer' | 'ce_token_lifetime' | string;
   text: string;
 }
 
