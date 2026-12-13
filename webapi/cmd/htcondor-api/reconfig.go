@@ -755,7 +755,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.OTelSampleRatio.Knob),
 
 	// Placement onboarding, read when the handler is built.
-	fromKnob(knobs.PlacementEnable.Knob),
+	fromKnob(knobs.PlacementDisable.Knob),
 	fromKnob(knobs.PlacementIdentityClaims.Knob),
 	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
 	fromKnob(knobs.PlacementDeviceClients.Knob),

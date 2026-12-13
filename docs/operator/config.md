@@ -1679,6 +1679,19 @@ dropping it would turn away callers that work today.
 
 See [Placement](placement.md).
 
+### `HTTP_API_PLACEMENT_DISABLE`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Turn every placement feature off, whether or not a placementd is
+running: no placementd is looked for, the placement endpoints answer
+as they do with none, an unmapped sign-in is refused, the device flow
+grants no placement scope, and the admin Placement page is not
+offered. `HTTP_API_IDENTITY_MAP` naming placementd refuses to start
+with this true. A value that is not a boolean refuses to start.
+
+See [Placement](placement.md#turning-placement-off).
+
 ### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
 
 **List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
@@ -1687,20 +1700,6 @@ The claims, in order, a placement user is greeted by. The first that
 answers wins.
 
 See [Placement](placement.md).
-
-### `HTTP_API_PLACEMENT_ENABLE`
-
-**Boolean.** Default `true`. Changing it needs a restart.
-
-Use a placementd when one is found. Set it to false to turn every
-placement feature off whether or not one is running: no placementd is
-looked for, the placement endpoints answer as they do with none, an
-unmapped sign-in is refused, the device flow grants no placement
-scope, and the admin Placement page is not offered.
-`HTTP_API_IDENTITY_MAP` naming placementd refuses to start with this
-false. A value that is not a boolean refuses to start.
-
-See [Placement](placement.md#turning-placement-off).
 
 ### `HTTP_API_PLACEMENT_IDENTITY_CLAIMS`
 

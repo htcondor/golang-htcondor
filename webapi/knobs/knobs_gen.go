@@ -1440,25 +1440,24 @@ var PlacementCollectorHost = config.DefineString("HTTP_API_PLACEMENT_COLLECTOR_H
 var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIENTS", "", config.Startup,
 	"The client_ids the placement device flow accepts, separated by commas only. Set it to the empty string to accept none. The default keeps pdwebapp's, trailing comma included: that empty entry admits a client that sends no client_id at all, which is what curl does by default, so dropping it would turn away callers that work today. See \"Placement\" in the operator guide.")
 
+// PlacementDisable is HTTP_API_PLACEMENT_DISABLE.
+//
+// Turn every placement feature off, whether or not a placementd is
+// running: no placementd is looked for, the placement endpoints answer
+// as they do with none, an unmapped sign-in is refused, the device
+// flow grants no placement scope, and the admin Placement page is not
+// offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start
+// with this true. A value that is not a boolean refuses to start. See
+// "Placement" in the operator guide.
+var PlacementDisable = config.DefineBool("HTTP_API_PLACEMENT_DISABLE", false, config.Startup,
+	"Turn every placement feature off, whether or not a placementd is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, the device flow grants no placement scope, and the admin Placement page is not offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
+
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //
 // The claims, in order, a placement user is greeted by. The first that
 // answers wins. See "Placement" in the operator guide.
 var PlacementDisplayNameClaims = config.DefineList("HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS", nil, config.Startup,
 	"The claims, in order, a placement user is greeted by. The first that answers wins. See \"Placement\" in the operator guide.")
-
-// PlacementEnable is HTTP_API_PLACEMENT_ENABLE.
-//
-// Use a placementd when one is found. Set it to false to turn every
-// placement feature off whether or not one is running: no placementd
-// is looked for, the placement endpoints answer as they do with none,
-// an unmapped sign-in is refused, the device flow grants no placement
-// scope, and the admin Placement page is not offered.
-// HTTP_API_IDENTITY_MAP naming placementd refuses to start with this
-// false. A value that is not a boolean refuses to start. See
-// "Placement" in the operator guide.
-var PlacementEnable = config.DefineBool("HTTP_API_PLACEMENT_ENABLE", true, config.Startup,
-	"Use a placementd when one is found. Set it to false to turn every placement feature off whether or not one is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, the device flow grants no placement scope, and the admin Placement page is not offered. HTTP_API_IDENTITY_MAP naming placementd refuses to start with this false. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
 
 // PlacementIdentityClaims is HTTP_API_PLACEMENT_IDENTITY_CLAIMS.
 //
@@ -3023,8 +3022,8 @@ var All = []config.Knob{
 	PlacementdName.Knob,
 	PlacementCollectorHost.Knob,
 	PlacementDeviceClients.Knob,
+	PlacementDisable.Knob,
 	PlacementDisplayNameClaims.Knob,
-	PlacementEnable.Knob,
 	PlacementIdentityClaims.Knob,
 	PlacementPrefillDomains.Knob,
 	PlacementRequestRetention.Knob,

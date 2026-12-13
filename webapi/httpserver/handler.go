@@ -128,7 +128,7 @@ type Handler struct {
 	// admin UI page that uses them, and is not a startup failure.
 	placementd          htcondor.PlacementdClient
 	placementdAvailable atomic.Bool
-	// placementDisabled is HTTP_API_PLACEMENT_ENABLE = false: placementd
+	// placementDisabled is HTTP_API_PLACEMENT_DISABLE: placementd
 	// stays nil whatever is running.
 	placementDisabled bool
 	// placementdLocator found placementd and is its resolver; nil when
@@ -1728,7 +1728,7 @@ type HandlerConfig struct {
 	// placement endpoints disabled. Tests inject a fake here.
 	Placementd htcondor.PlacementdClient
 	// PlacementDisabled turns every placement feature off
-	// (HTTP_API_PLACEMENT_ENABLE = false): no placementd is looked for and
+	// (HTTP_API_PLACEMENT_DISABLE): no placementd is looked for and
 	// Placementd is ignored, so the server behaves as one with no
 	// placementd, and the placement endpoints say why.
 	PlacementDisabled bool
@@ -2340,7 +2340,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	case h.placementDisabled:
 		h.placementd = nil
 		logger.Info(logging.DestinationHTTP, "Placement is turned off; not looking for a placementd",
-			"knob", knobs.PlacementEnable.Name())
+			"knob", knobs.PlacementDisable.Name())
 	case h.placementd == nil:
 		// The resolver also runs later: when a connection to the
 		// discovered address fails (a restarted placementd has a new

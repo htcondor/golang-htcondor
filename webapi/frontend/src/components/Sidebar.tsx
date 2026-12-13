@@ -23,7 +23,7 @@ interface SidebarProps {
   // This server runs the reservation subsystem, so its admin page is
   // offered. Off unless configured.
   reservations?: boolean;
-  // The server has placement turned off (HTTP_API_PLACEMENT_ENABLE), so
+  // The server has placement turned off (HTTP_API_PLACEMENT_DISABLE), so
   // the admin Placement page is not offered.
   placementDisabled?: boolean;
   // The built-in interactive applications this access point offers. None

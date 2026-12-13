@@ -220,7 +220,7 @@ export interface Session {
   // This server runs the reservation subsystem, so the admin page for
   // it is offered. Advisory: the endpoints refuse regardless when off.
   reservations?: boolean;
-  // HTTP_API_PLACEMENT_ENABLE is false: the admin Placement page is not
+  // HTTP_API_PLACEMENT_DISABLE is true: the admin Placement page is not
   // offered. Advisory: the endpoints refuse regardless.
   placement_disabled?: boolean;
   // The built-in interactive applications this access point offers, in

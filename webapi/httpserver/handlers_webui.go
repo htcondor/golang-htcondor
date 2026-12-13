@@ -93,7 +93,7 @@ type AuthMeResponse struct {
 	// Advisory, for rendering only. The restriction is enforced on every
 	// collector read regardless of what the SPA does with this.
 	PoolIdentityRestricted bool `json:"pool_identity_restricted,omitempty"`
-	// PlacementDisabled reports HTTP_API_PLACEMENT_ENABLE = false, so the
+	// PlacementDisabled reports HTTP_API_PLACEMENT_DISABLE, so the
 	// SPA leaves the admin Placement page out of its navigation.
 	// Advisory: the endpoints refuse regardless.
 	PlacementDisabled bool `json:"placement_disabled,omitempty"`

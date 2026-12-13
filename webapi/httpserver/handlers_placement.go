@@ -95,7 +95,7 @@ type placementStatusResponse struct {
 	// Reason explains an Available=false, so an operator sees why in the
 	// UI rather than only in the server log.
 	Reason string `json:"reason,omitempty"`
-	// Disabled reports that HTTP_API_PLACEMENT_ENABLE is false, as
+	// Disabled reports that HTTP_API_PLACEMENT_DISABLE is true, as
 	// opposed to no placementd having been found.
 	Disabled bool `json:"disabled,omitempty"`
 	// APIVersion is the placementd's PlacementdApiVersion; 2 or more

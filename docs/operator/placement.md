@@ -129,7 +129,7 @@ every other caller.
 
 | Knob | Purpose |
 | --- | --- |
-| [`HTTP_API_PLACEMENT_ENABLE`](config.md#http_api_placement_enable) | `false` turns every placement feature off; see [Turning placement off](#turning-placement-off). Default `true`. A value that is not a boolean refuses to start. Read at startup. |
+| [`HTTP_API_PLACEMENT_DISABLE`](config.md#http_api_placement_disable) | `true` turns every placement feature off; see [Turning placement off](#turning-placement-off). Default `false`. A value that is not a boolean refuses to start. Read at startup. |
 | [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims) | Userinfo claims, in order, the placement identity is taken from. Default `sub`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`](config.md#http_api_placement_display_name_claims) | Claims, in order, the person is greeted by. Default `name`. Read at startup. |
 | [`HTTP_API_PLACEMENT_DEVICE_CLIENTS`](config.md#http_api_placement_device_clients) | Comma-separated `client_id`s the device flow accepts. Default `placement_client,curl,` -- the trailing comma is deliberate: that empty entry admits a client sending no `client_id`, which is what `curl` does. Set empty to accept none. Read at startup. |
@@ -237,7 +237,7 @@ restarting this server.
 
 ## Turning placement off
 
-Set `HTTP_API_PLACEMENT_ENABLE = false` and restart. The server then
+Set `HTTP_API_PLACEMENT_DISABLE = true` and restart. The server then
 behaves as if no placementd existed, whether or not one is running:
 
 - No placementd is looked for: no address file, no collector query.
@@ -251,7 +251,7 @@ behaves as if no placementd existed, whether or not one is running:
   device request can no longer be approved. A placement token issued
   earlier reaches nothing.
 
-`HTTP_API_IDENTITY_MAP` naming `placementd` with the knob `false`
+`HTTP_API_IDENTITY_MAP` naming `placementd` with the knob `true`
 refuses to start.
 
 ## API endpoints

@@ -41,7 +41,7 @@ async function renderShell(session: Session) {
 const admin: Session = { authenticated: true, is_admin: true, username: 'root' };
 
 // The admin Placement item goes when the server has placement turned
-// off (HTTP_API_PLACEMENT_ENABLE), and so does its badge's request.
+// off (HTTP_API_PLACEMENT_DISABLE), and so does its badge's request.
 describe('the admin Placement item in the sidebar', () => {
   it('is offered by default', async () => {
     await renderShell(admin);

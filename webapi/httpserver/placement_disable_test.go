@@ -17,7 +17,7 @@ import (
 
 // placementEnableServer is a server with a reachable placementd, its own
 // OAuth2 provider, and SSO to a provider whose claims map to no local
-// account, built with HTTP_API_PLACEMENT_ENABLE = !disabled.
+// account, built with HTTP_API_PLACEMENT_DISABLE = disabled.
 func placementEnableServer(t *testing.T, disabled bool) *onboardingServer {
 	t.Helper()
 	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,10 +62,10 @@ func placementEnableServer(t *testing.T, disabled bool) *onboardingServer {
 	return &onboardingServer{Server: srv, fake: fake, records: recs}
 }
 
-// With HTTP_API_PLACEMENT_ENABLE false, a reachable placementd is not
+// With HTTP_API_PLACEMENT_DISABLE true, a reachable placementd is not
 // used: every placement surface answers as it does with none, and says
-// why. With it true (the default) the same server offers all of them.
-func TestPlacementEnableKnob(t *testing.T) {
+// why. With it false (the default) the same server offers all of them.
+func TestPlacementDisableKnob(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		disabled bool
@@ -88,14 +88,14 @@ func TestPlacementEnableKnob(t *testing.T) {
 			if status.Available == tc.disabled || status.Disabled != tc.disabled {
 				t.Errorf("status = %+v", status)
 			}
-			if tc.disabled && !strings.Contains(status.Reason, "HTTP_API_PLACEMENT_ENABLE") {
+			if tc.disabled && !strings.Contains(status.Reason, "HTTP_API_PLACEMENT_DISABLE") {
 				t.Errorf("status reason %q does not name the knob", status.Reason)
 			}
 
 			// An admin endpoint that needs the placementd.
 			rec = s.do(t, admin, http.MethodGet, "/api/v1/placement/users", "")
 			if tc.disabled {
-				if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "HTTP_API_PLACEMENT_ENABLE") {
+				if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "HTTP_API_PLACEMENT_DISABLE") {
 					t.Errorf("users: %d %s", rec.Code, rec.Body.String())
 				}
 			} else if rec.Code != http.StatusOK {
@@ -175,12 +175,12 @@ func TestPlacementOffRefusesAPendingDeviceRequest(t *testing.T) {
 	req.AddCookie(user)
 	page := httptest.NewRecorder()
 	s.ServeHTTP(page, req)
-	if !strings.Contains(page.Body.String(), "HTTP_API_PLACEMENT_ENABLE") || csrfFieldRE.MatchString(page.Body.String()) {
+	if !strings.Contains(page.Body.String(), "HTTP_API_PLACEMENT_DISABLE") || csrfFieldRE.MatchString(page.Body.String()) {
 		t.Errorf("verify page: %d %s", page.Code, page.Body.String())
 	}
 
 	rec = s.form(t, user, s.deviceVerifyPath(), url.Values{"user_code": {dev.UserCode}, "action": {"approve"}})
-	if strings.Contains(rec.Body.String(), "approved") || !strings.Contains(rec.Body.String(), "HTTP_API_PLACEMENT_ENABLE") {
+	if strings.Contains(rec.Body.String(), "approved") || !strings.Contains(rec.Body.String(), "HTTP_API_PLACEMENT_DISABLE") {
 		t.Errorf("approve: %d %s", rec.Code, rec.Body.String())
 	}
 }
@@ -230,7 +230,7 @@ func TestPlacementOffRefusesPlacementdIdentityMap(t *testing.T) {
 			IdentityMapStrategies: strategies,
 			PlacementDisabled:     true,
 		})
-		if err == nil || !strings.Contains(err.Error(), "HTTP_API_IDENTITY_MAP") || !strings.Contains(err.Error(), "HTTP_API_PLACEMENT_ENABLE") {
+		if err == nil || !strings.Contains(err.Error(), "HTTP_API_IDENTITY_MAP") || !strings.Contains(err.Error(), "HTTP_API_PLACEMENT_DISABLE") {
 			t.Errorf("%v: NewServer error = %v", strategies, err)
 		}
 	}

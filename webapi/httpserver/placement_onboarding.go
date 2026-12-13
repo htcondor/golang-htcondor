@@ -158,19 +158,19 @@ func (h *Handler) configurePlacementOnboarding(cfg HandlerConfig) {
 }
 
 // placementOffReason is what the placement endpoints say when
-// HTTP_API_PLACEMENT_ENABLE is false.
-const placementOffReason = "Placement is turned off on this server (HTTP_API_PLACEMENT_ENABLE is false)."
+// HTTP_API_PLACEMENT_DISABLE is true.
+const placementOffReason = "Placement is turned off on this server (HTTP_API_PLACEMENT_DISABLE is true)."
 
 // checkPlacementConfig refuses a configuration that maps identities
-// through a placementd that HTTP_API_PLACEMENT_ENABLE has turned off:
+// through a placementd that HTTP_API_PLACEMENT_DISABLE has turned off:
 // every login would depend on a service the server will never use.
 func checkPlacementConfig(cfg HandlerConfig) error {
 	if !cfg.PlacementDisabled {
 		return nil
 	}
 	if _, _, mapped := splitPlacementdStrategy(cfg.IdentityMapStrategies); mapped {
-		return errors.New("HTTP_API_IDENTITY_MAP names placementd but HTTP_API_PLACEMENT_ENABLE is false: " +
-			"remove placementd from HTTP_API_IDENTITY_MAP or set HTTP_API_PLACEMENT_ENABLE to true")
+		return errors.New("HTTP_API_IDENTITY_MAP names placementd but HTTP_API_PLACEMENT_DISABLE is true: " +
+			"remove placementd from HTTP_API_IDENTITY_MAP or set HTTP_API_PLACEMENT_DISABLE to false")
 	}
 	return nil
 }
