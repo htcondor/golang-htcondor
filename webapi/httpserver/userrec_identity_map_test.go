@@ -25,6 +25,9 @@ type recordsFake struct {
 	err      error
 	queries  int
 	writes   int
+	// beforeUpdateIf, when set, runs once before the next
+	// UpdateUserRecordIf takes effect: a change racing the write.
+	beforeUpdateIf func()
 }
 
 func newRecordsFake() *recordsFake {
@@ -159,6 +162,13 @@ func (f *recordsFake) EditUserRecord(_ context.Context, kind htcondor.UserRecord
 // the record itself), then applies enabled and attrs as the schedd does.
 func (f *recordsFake) UpdateUserRecordIf(_ context.Context, kind htcondor.UserRecordKind, name, requirements string,
 	enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	race := f.beforeUpdateIf
+	f.beforeUpdateIf = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes++

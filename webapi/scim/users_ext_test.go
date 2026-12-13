@@ -183,3 +183,53 @@ func TestUserOsUserAndIdentityRules(t *testing.T) {
 	}
 	e.must(e.do("POST", "/Users", `{"userName":"other","`+SchemaUserExtension+`":{"identities":["M@idp.EXAMPLE"]}}`), 409)
 }
+
+// The directory's own disable, enable or delete takes a record the
+// provisional-expiry sweeper disabled away from the sweeper: its marker
+// goes, so renewing provisional access never re-enables the record. A write
+// that leaves the record's state alone keeps the marker.
+func TestDirectoryWritesClearTheProvisionalMarker(t *testing.T) {
+	marked := func(e *env) bool {
+		return recattrs.Flag(e.schedd.owner("alice@ap.example"), recattrs.ProvisionalDisabled)
+	}
+	sweeperDisabled := func(t *testing.T) *env {
+		t.Helper()
+		e := newEnv(t, envOpts{})
+		e.schedd.addOwner(t, `[User = "alice@ap.example"; Enabled = false; DisableReason = "Provisional access expired"; _htc_ProvisionalDisabled = true]`)
+		return e
+	}
+	t.Run("unrelated edit keeps it", func(t *testing.T) {
+		e := sweeperDisabled(t)
+		e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","value":{"externalId":"x:1"}}]}`), 200)
+		if !marked(e) {
+			t.Error("an edit that left the state alone removed the marker")
+		}
+	})
+	for name, ops := range map[string]string{
+		"new reason": `[{"op":"replace","path":"` + SchemaUserExtension + `:disableReason","value":"Ticket 9"}]`,
+		"enable":     `[{"op":"replace","path":"active","value":true}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := sweeperDisabled(t)
+			e.must(e.do("PATCH", "/Users/alice", `{"Operations":`+ops+`}`), 200)
+			if marked(e) {
+				t.Error("the marker survived the directory's write")
+			}
+		})
+	}
+	t.Run("delete", func(t *testing.T) {
+		e := sweeperDisabled(t)
+		e.must(e.do("DELETE", "/Users/alice", ""), 204)
+		if marked(e) {
+			t.Error("the marker survived the delete")
+		}
+	})
+	t.Run("disable", func(t *testing.T) {
+		e := newEnv(t, envOpts{})
+		e.schedd.addOwner(t, `[User = "alice@ap.example"; _htc_ProvisionalDisabled = true]`)
+		e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"active","value":false}]}`), 200)
+		if marked(e) {
+			t.Error("the marker survived the directory's disable")
+		}
+	})
+}

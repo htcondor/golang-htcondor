@@ -382,8 +382,12 @@ func (h *Handler) mintPlacementSessionToken(ctx context.Context, sessionID strin
 			sd.Placement.Account, errNoAuthorizationLimits)
 	}
 	now := time.Now()
+	exp, err := h.provisionalCap(ctx, sd.Placement.Account, now.Add(requestTokenLifetime))
+	if err != nil {
+		return "", "", err
+	}
 	token, err = generateMCPAccessJWTWithClaims(filepath.Dir(h.signingKeyPath), filepath.Base(h.signingKeyPath),
-		sd.Placement.Account, h.trustDomain, now.Unix(), now.Add(requestTokenLifetime).Unix(), levels,
+		sd.Placement.Account, h.trustDomain, now.Unix(), exp.Unix(), levels,
 		placementProjectClaim(sd.Placement.Project))
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for placementd account %s: %w", sd.Placement.Account, err)

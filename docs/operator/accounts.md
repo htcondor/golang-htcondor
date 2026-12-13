@@ -121,29 +121,41 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
   that starts with `access:` matches database groups only; any other
   entry matches site groups only. A site group whose name starts with
   `access:` matches no setting, and is logged once.
-- **Access only.** An `access:` entry in `HTTP_API_WEBUI_ADMIN_GROUP`,
-  `HTTP_API_SUPERUSER_GROUP`, `HTTP_API_ANYUSER_READ_GROUPS`,
-  `HTTP_API_ANYUSER_WRITE_GROUPS` or `HTTP_API_PROJECT_LEADS_GROUP`, or a
+- **Access only.** An `access:` entry in any other group setting --
+  `HTTP_API_WEBUI_ADMIN_GROUP`, `HTTP_API_SUPERUSER_GROUP`,
+  `HTTP_API_ANYUSER_READ_GROUPS`, `HTTP_API_ANYUSER_WRITE_GROUPS`,
+  `HTTP_API_PROJECT_LEADS_GROUP`, `HTTP_API_MCP_READ_GROUPS`,
+  `HTTP_API_MCP_WRITE_GROUPS`, `HTTP_API_WEBUI_APP_ONLY_GROUP`,
+  `HTTP_API_SITE_AGENT_GROUPS` or `HTTP_API_JOB_IDTOKEN_GROUPS` -- or a
   `%access:` group in `HTTP_API_PROJECT_LEADS_FILE`, refuses to start; a
   reconfigure that adds one is refused and the running value kept. The
   leads file skips such a group when it is re-read.
 - **Memberships** belong to the account (`user@domain`), each with its
   expiry. Provisional access always has one: the default from approval,
   at most the maximum ahead. Other groups may have none.
-- **At expiry**, the membership stops counting at once: the next session
-  lookup ends a session the membership admitted, and tokens minted for
-  a provisional account never outlive its expiry. Within 30 seconds the
+- **At expiry**, the membership stops counting at once. Until it is
+  renewed or promoted, the account's sessions end at their next lookup,
+  whatever groups they signed in with, and the server mints it no token:
+  no request or session token, no placement token, no IDTOKEN for an
+  OAuth2 grant, and no refresh. The same holds once an administrator
+  revokes provisional access. Tokens minted earlier never outlive the
+  expiry they were minted under. Within 30 seconds the
   sweeper marks it expired, ends the sessions it admitted and disables
   the owner record with `DisableReason = "Provisional access expired"`
   and `_htc_ProvisionalDisabled = true`. Running jobs keep running. A
   record that was already disabled is left as it is and not marked. A
   disable the schedd does not take is retried.
 - **Renewal** (a new expiry within the maximum) re-enables the record
-  only when it carries `_htc_ProvisionalDisabled`: a record an
-  administrator disabled stays disabled.
+  only when it still carries `_htc_ProvisionalDisabled` and the sweeper's
+  `DisableReason`. Suspending a user here, or disabling, enabling or
+  deleting one through SCIM, removes `_htc_ProvisionalDisabled`; give
+  `condor_qusers -disable` a reason of its own. A record an administrator
+  disabled stays disabled. A renewal that lands while the sweeper is
+  disabling the record has the disable undone.
 - **Promotion** moves provisional access to a standing group with no
   expiry, or ends it once a site login group admits the account;
-  `_htc_ProvisionalExpires` is removed.
+  `_htc_ProvisionalExpires` is removed. Provisional access that expired or
+  was revoked can be promoted too.
 - `_htc_ProvisionalExpires` on the owner record carries the expiry for
   `condor_qusers` and SCIM readers; nothing enforces it.
 - `GET /api/v1/auth/me` lists the account's memberships with their
@@ -151,7 +163,9 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
 - Every change is an audit event: `app.access.grant`, `app.access.extend`,
   `app.access.promote`, `app.access.expire`, `app.access.revoke`, with the
   actor, the role (`admin`, `scim`, `system`), the account, and the old
-  and new expiry. A refused change is recorded with the reason.
+  and new expiry. Creating or deleting a group is `app.access.group_create`
+  or `app.access.group_delete`. A refused or failed change is recorded
+  with the reason.
 
 ### Administration
 

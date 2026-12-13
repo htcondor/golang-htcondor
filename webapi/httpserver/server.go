@@ -1467,6 +1467,10 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		username = username + "@" + s.uidDomain
 	}
 	now := time.Now()
+	exp, err := s.provisionalCap(context.Background(), username, now.Add(requestTokenLifetime))
+	if err != nil {
+		return "", "", err
+	}
 	kid := filepath.Base(s.signingKeyPath)
 	if source == "session" {
 		// Logged at Info so demo failures surface the iss/kid the
@@ -1489,7 +1493,7 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 			"source", source, "issuer", issuer, "key", kid)
 	}
 	token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
-		now.Unix(), now.Add(requestTokenLifetime).Unix(), nil)
+		now.Unix(), exp.Unix(), nil)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
 	}

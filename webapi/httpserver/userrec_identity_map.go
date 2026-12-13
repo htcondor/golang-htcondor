@@ -123,6 +123,9 @@ func (h *Handler) lookupUserrecAccount(ctx context.Context, identity string) (*P
 		return nil, err
 	}
 	info := *v.(*PlacementAccountInfo)
+	if _, ended := h.provisionalStanding(ctx, info.Account); ended {
+		return nil, &userrecRefusal{reason: "the provisional access of " + info.Account + " has ended", account: info.Account}
+	}
 	info.Projects = slices.Clone(info.Projects)
 	info.Authorizations = slices.Clone(info.Authorizations)
 	return &info, nil

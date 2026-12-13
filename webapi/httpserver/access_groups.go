@@ -66,6 +66,10 @@ const (
 	accessActive  = "active"
 	accessExpired = "expired"
 	accessRevoked = "revoked"
+	// accessPromoted is a provisional membership an administrator moved
+	// to a standing group, or ended because a site login group admits
+	// the account.
+	accessPromoted = "promoted"
 )
 
 // Owner-record work a membership still owes (access_memberships.record_state).
@@ -75,6 +79,11 @@ const (
 	recordDisabled = "disabled"
 	recordEnable   = "enable"
 )
+
+// provisionalDisabledByUs selects an owner record the sweeper disabled at
+// expiry and nobody disabled again since.
+var provisionalDisabledByUs = "TARGET." + recattrs.ProvisionalDisabled + " =?= true && TARGET.DisableReason =?= " +
+	htcondor.QuoteClassAdString(provisionalDisableReason)
 
 // accessNameRE is what an access group's name may be.
 var accessNameRE = regexp.MustCompile(`^access:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -91,6 +100,9 @@ var (
 	errAccessNoExpiry  = errors.New("provisional access needs an expiry")
 	errAccessPast      = errors.New("the expiry is not in the future")
 	errAccessNotMember = errors.New("the account holds no such membership")
+	// errProvisionalEnded is an account whose provisional access expired
+	// or was revoked.
+	errProvisionalEnded = errors.New("provisional access has ended")
 )
 
 // errAccessTooLong is an expiry past the provisional maximum.
@@ -249,17 +261,43 @@ func (h *Handler) dbAccessGroups(ctx context.Context, actor string) []string {
 	return out
 }
 
-// provisionalExpiry is when account's provisional access ends, when it
-// holds it now; zero otherwise.
-func (h *Handler) provisionalExpiry(ctx context.Context, account string) time.Time {
-	if !h.access.enabled || account == "" {
-		return time.Time{}
+// provisionalStanding is account's provisional access. until is when it
+// ends, while the account holds it now. ended reports a provisional
+// membership the account held that has expired or was revoked, whether or
+// not the sweeper has run: such an account is refused sessions and tokens
+// until its access is renewed or promoted. A database that cannot be read
+// counts as ended.
+func (h *Handler) provisionalStanding(ctx context.Context, account string) (until time.Time, ended bool) {
+	if !h.access.enabled || account == "" || h.db == nil {
+		return time.Time{}, false
 	}
-	m, err := h.accessMembership(ctx, h.access.provisionalGroup, h.accessAccount(account))
-	if err != nil || m == nil || !m.current(h.access.clock()) {
-		return time.Time{}
+	account = h.accessAccount(account)
+	m, err := h.accessMembership(ctx, h.access.provisionalGroup, account)
+	switch {
+	case err != nil:
+		h.logger.Warn(logging.DestinationHTTP, "Could not read an account's provisional access; refusing",
+			"account", account, "error", err)
+		return time.Time{}, true
+	case m == nil || m.State == accessPromoted:
+		return time.Time{}, false
+	case m.current(h.access.clock()):
+		return m.ExpiresAt, false
 	}
-	return m.ExpiresAt
+	return time.Time{}, true
+}
+
+// provisionalCap is the expiry for a token minted for account that would
+// otherwise end at exp: no later than its provisional access. It refuses
+// an account whose provisional access has ended.
+func (h *Handler) provisionalCap(ctx context.Context, account string, exp time.Time) (time.Time, error) {
+	until, ended := h.provisionalStanding(ctx, account)
+	switch {
+	case ended:
+		return time.Time{}, fmt.Errorf("%w: %s", errProvisionalEnded, h.accessAccount(account))
+	case !until.IsZero() && until.Before(exp):
+		return until, nil
+	}
+	return exp, nil
 }
 
 // logAccessNamedSiteGroups logs, once per name, a site group whose name is
@@ -314,6 +352,14 @@ func (h *Handler) checkProvisionalExpiry(expires time.Time) (time.Time, error) {
 // default, or no expiry for a standing group. It re-enables an owner
 // record this server disabled at an earlier expiry.
 func (h *Handler) grantAccess(ctx context.Context, by accessActor, group, account string, expires time.Time, requestID string) (accessMembership, error) {
+	m, err := h.grantAccessOnce(ctx, by, group, account, expires, requestID)
+	if err != nil {
+		h.auditAccessRefused(ctx, by, audit.AppAccessGrant, group, h.accessAccount(account), err)
+	}
+	return m, err
+}
+
+func (h *Handler) grantAccessOnce(ctx context.Context, by accessActor, group, account string, expires time.Time, requestID string) (accessMembership, error) {
 	if !h.access.enabled || h.db == nil {
 		return accessMembership{}, errAccessDisabled
 	}
@@ -334,7 +380,6 @@ func (h *Handler) grantAccess(ctx context.Context, by accessActor, group, accoun
 	provisional := strings.EqualFold(group, h.access.provisionalGroup)
 	if provisional {
 		if expires, err = h.checkProvisionalExpiry(expires); err != nil {
-			h.auditAccessRefused(ctx, by, audit.AppAccessGrant, group, account, err)
 			return accessMembership{}, err
 		}
 	} else if !expires.IsZero() && !expires.After(h.access.clock()) {
@@ -384,6 +429,14 @@ func (h *Handler) grantAccess(ctx context.Context, by accessActor, group, accoun
 // sessions end at once. The owner record is not disabled; that is
 // reserved for expiry, and an administrator suspends a user separately.
 func (h *Handler) revokeAccess(ctx context.Context, by accessActor, group, account string) error {
+	err := h.revokeAccessOnce(ctx, by, group, account)
+	if err != nil {
+		h.auditAccessRefused(ctx, by, audit.AppAccessRevoke, group, h.accessAccount(account), err)
+	}
+	return err
+}
+
+func (h *Handler) revokeAccessOnce(ctx context.Context, by accessActor, group, account string) error {
 	if !h.access.enabled || h.db == nil {
 		return errAccessDisabled
 	}
@@ -418,6 +471,14 @@ func (h *Handler) revokeAccess(ctx context.Context, by accessActor, group, accou
 // login group now admits. _htc_ProvisionalExpires is removed, and an owner
 // record this server disabled at an earlier expiry is re-enabled.
 func (h *Handler) promoteAccess(ctx context.Context, by accessActor, account, to string) error {
+	err := h.promoteAccessOnce(ctx, by, account, to)
+	if err != nil {
+		h.auditAccessRefused(ctx, by, audit.AppAccessPromote, h.access.provisionalGroup, h.accessAccount(account), err)
+	}
+	return err
+}
+
+func (h *Handler) promoteAccessOnce(ctx context.Context, by accessActor, account, to string) error {
 	if !h.access.enabled || h.db == nil {
 		return errAccessDisabled
 	}
@@ -427,7 +488,7 @@ func (h *Handler) promoteAccess(ctx context.Context, by accessActor, account, to
 	if err != nil {
 		return err
 	}
-	if prev == nil || (prev.State != accessActive && prev.RecordState == recordNothing && prev.State != accessExpired) {
+	if prev == nil || prev.State == accessPromoted {
 		return errAccessNotMember
 	}
 	if to != "" {
@@ -444,7 +505,7 @@ func (h *Handler) promoteAccess(ctx context.Context, by accessActor, account, to
 		recordState = recordEnable
 	}
 	if _, err := h.db.ExecContext(ctx, `UPDATE access_memberships SET state = ?, ended_at = ?, record_state = ?
-		WHERE group_name = ? AND account = ?`, accessRevoked, now.Unix(), recordState, group, account); err != nil {
+		WHERE group_name = ? AND account = ?`, accessPromoted, now.Unix(), recordState, group, account); err != nil {
 		return err
 	}
 	h.auditAccess(ctx, by, audit.AppAccessPromote, group, account, prev.ExpiresAt, time.Time{}, prev.RequestID, to)
@@ -569,18 +630,40 @@ func (h *Handler) reconcileAccessRecord(ctx context.Context, group, account stri
 			h.logger.Warn(logging.DestinationHTTP, "Could not disable an expired account's record; will retry",
 				"account", account, "error", err)
 			return
-		case res.NumAds > 0:
-			next = recordDisabled
+		case res.NumAds == 0:
+			next = recordNothing
+		default:
 			h.logger.Info(logging.DestinationSecurity, "Disabled the owner record of an account whose provisional access expired",
 				"account", account)
-		default:
-			next = recordNothing
+			done, err := h.db.ExecContext(ctx, `UPDATE access_memberships SET record_state = ?
+				WHERE group_name = ? AND account = ? AND record_state = ? AND state != ?`,
+				recordDisabled, group, account, recordDisable, accessActive)
+			if err != nil {
+				return
+			}
+			if n, _ := done.RowsAffected(); n > 0 {
+				return
+			}
+			// Renewed or promoted while the disable was on its way: the
+			// disable is undone, now or at the next sweep.
+			cur, err := h.accessMembership(ctx, group, account)
+			if err != nil || cur == nil || (!cur.current(h.access.clock()) && cur.State != accessPromoted) {
+				return
+			}
+			if _, err := h.db.ExecContext(ctx, `UPDATE access_memberships SET record_state = ?
+				WHERE group_name = ? AND account = ? AND record_state = ?`, recordEnable, group, account, cur.RecordState); err == nil {
+				h.reconcileAccessRecord(ctx, group, account)
+			}
+			return
 		}
 	case recordEnable:
-		// Only a record this server disabled.
+		// Only a record this server disabled, with nothing since: the
+		// sweeper's marker and its reason both still there. Every other
+		// disable here removes the marker, and one elsewhere (condor_qusers)
+		// writes its own reason.
 		on := true
 		if _, err := records.UpdateUserRecordIf(rctx, htcondor.UserRecordOwner, account,
-			"TARGET."+recattrs.ProvisionalDisabled+" =?= true", &on,
+			provisionalDisabledByUs, &on,
 			htcondor.UserRecordAttrs{recattrs.ProvisionalDisabled: nil}); err != nil {
 			h.logger.Warn(logging.DestinationHTTP, "Could not re-enable a renewed account's record; will retry",
 				"account", account, "error", err)
@@ -669,25 +752,32 @@ func accessGroupsNamed(required *principalSet, held []string) []string {
 	return out
 }
 
-// sessionAccessHolds re-checks, at every lookup, a session whose sign-in
-// passed the web interface's access check through database access groups:
+// sessionAccessHolds re-checks a session at every lookup. A session whose
+// account's provisional access has ended ends. So does one whose sign-in
+// passed the web interface's access check through database access groups,
 // once the account no longer passes -- its membership expired or was
-// revoked, and its site groups do not admit it -- the session ends. Other
-// sessions pass untouched.
+// revoked, and its site groups do not admit it.
 func (h *Handler) sessionAccessHolds(ctx context.Context, sessionID string, sd *SessionData) bool {
-	if len(sd.AccessGroups) == 0 || sd.IsPlacementOnly() {
-		return true
+	account := sd.Username
+	if account == "" && sd.Placement != nil {
+		account = sd.Placement.Account
 	}
-	if err := h.validateWebUIAccess(sd.Username, sd.Groups); err == nil {
+	reason := ""
+	if _, ended := h.provisionalStanding(ctx, account); ended {
+		reason = "provisional_ended"
+	} else if len(sd.AccessGroups) > 0 && !sd.IsPlacementOnly() && h.validateWebUIAccess(sd.Username, sd.Groups) != nil {
+		reason = "access_ended"
+	}
+	if reason == "" {
 		return true
 	}
 	h.sessionStore.Delete(sessionID)
 	h.logger.Info(logging.DestinationSecurity, "Ended a session whose access group membership ended",
-		"account", sd.Username, "access_groups", sd.AccessGroups, "session_key", sessionLogID(sessionID))
-	ended := audit.NewAppEvent(audit.AppSessionEnded, sd.Username)
+		"account", account, "access_groups", sd.AccessGroups, "reason", reason, "session_key", sessionLogID(sessionID))
+	ended := audit.NewAppEvent(audit.AppSessionEnded, account)
 	ended.Outcome = audit.OutcomeSuccess
-	ended.Reason = "access_ended"
-	ended.Target = sd.Username
+	ended.Reason = reason
+	ended.Target = account
 	h.recordApp(ctx, ended)
 	return false
 }
@@ -708,9 +798,10 @@ func accessEntries(raw string) []string {
 	return out
 }
 
-// refuseAccessEntries refuses, at reconfigure, a value of a setting that
-// grants power when it names a database access group: the running value is
-// kept and the refusal logged. It reports whether it refused.
+// refuseAccessEntries refuses, at reconfigure, a value of a setting other
+// than the two access settings when it names a database access group: the
+// running value is kept and the refusal logged. It reports whether it
+// refused.
 func (h *Handler) refuseAccessEntries(knob, raw string) bool {
 	bad := accessEntries(raw)
 	if len(bad) == 0 {
@@ -722,10 +813,12 @@ func (h *Handler) refuseAccessEntries(knob, raw string) bool {
 	return true
 }
 
-// checkAccessGroupSettings refuses a configuration that lets a database
-// access group grant anything beyond access: an access: entry in the
-// administrator, superuser, anyuser or project-lead settings, or a %access:
-// group in the leads file. It also checks the provisional settings.
+// checkAccessGroupSettings refuses a configuration that names a database
+// access group anywhere but the two access settings: an access: entry in
+// the administrator, superuser, anyuser, project-lead, MCP read and write,
+// app-only, site agent or job IDTOKEN settings -- where it would match
+// nobody, or grant more than access -- or a %access: group in the leads
+// file. It also checks the provisional settings.
 func checkAccessGroupSettings(cfg HandlerConfig) error {
 	for knob, raw := range map[string]string{
 		knobs.WebUIAdminGroup.Name():    cfg.WebUIAdminGroup,
@@ -733,6 +826,11 @@ func checkAccessGroupSettings(cfg HandlerConfig) error {
 		knobs.AnyUserReadGroups.Name():  cfg.AnyUserReadGroups,
 		knobs.AnyUserWriteGroups.Name(): cfg.AnyUserWriteGroups,
 		knobs.ProjectLeadsGroup.Name():  cfg.ProjectLeadsGroup,
+		knobs.MCPReadGroups.Name():      cfg.MCPReadGroups,
+		knobs.MCPWriteGroups.Name():     cfg.MCPWriteGroups,
+		knobs.WebUIAppOnlyGroup.Name():  cfg.WebUIAppOnlyGroup,
+		knobs.SiteAgentGroups.Name():    cfg.SiteAgent.Groups,
+		knobs.JobIDTokenGroups.Name():   cfg.JobIDTokenGroups,
 	} {
 		if bad := accessEntries(raw); len(bad) > 0 {
 			return fmt.Errorf("%s names %s: database access groups (access:) only admit to the web interface and MCP, "+

@@ -12,8 +12,8 @@ CREATE TABLE access_groups (
 
 -- One membership per (group, account). account is the full AP user
 -- (user@domain). expires_at is epoch seconds, 0 for none. state is
--- 'active', 'expired' or 'revoked'; an ended row is kept so the account
--- is still known as having held it. record_state tracks this server's
+-- 'active', 'expired', 'revoked' or 'promoted'; an ended row is kept so
+-- the account is still known as having held it. record_state tracks this server's
 -- writes to the owner record at expiry and renewal: '' (nothing owed),
 -- 'disable' (a disable the schedd has not taken yet), 'disabled' (this
 -- server disabled it), 'enable' (a re-enable not yet taken).

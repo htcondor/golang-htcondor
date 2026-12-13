@@ -288,7 +288,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		if err := refuseOsUserChange(cur, w); err != nil && w.OsUser != OsUserPool {
 			return WriteResult{}, err
 		}
-		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil, legacyAttrDeleted: nil}
+		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil, legacyAttrDeleted: nil, recattrs.ProvisionalDisabled: nil}
 		withExternalID(attrs, w.ExternalID)
 		accountAttrs(attrs, nil, w)
 		if !w.Active {
@@ -398,6 +398,12 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 	case !w.Active && enabled != nil:
 		attrs["DisableReason"] = disableReason("", cur.Active, "")
 	}
+	if _, reason := attrs["DisableReason"]; enabled != nil || reason {
+		// The directory's own enable or disable: a record the expiry
+		// sweeper disabled is the directory's now, and renewing
+		// provisional access leaves it as it is.
+		attrs[recattrs.ProvisionalDisabled] = nil
+	}
 	if enabled != nil || len(attrs) > 0 {
 		if _, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: update user"),
 			htcondor.UserRecordOwner, d.b.fullUser(cur.ID), enabled, attrs); err != nil {
@@ -419,7 +425,7 @@ func (d *APDirectory) DeleteUser(ctx context.Context, cur *User, reason string) 
 	off := false
 	_, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: delete user"),
 		htcondor.UserRecordOwner, d.b.fullUser(cur.ID), &off,
-		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason})
+		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason, recattrs.ProvisionalDisabled: nil})
 	return WriteResult{}, err
 }
 
