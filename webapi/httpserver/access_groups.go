@@ -14,6 +14,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
@@ -727,15 +728,16 @@ func (h *Handler) refuseAccessEntries(knob, raw string) bool {
 // group in the leads file. It also checks the provisional settings.
 func checkAccessGroupSettings(cfg HandlerConfig) error {
 	for knob, raw := range map[string]string{
-		"HTTP_API_WEBUI_ADMIN_GROUP":    cfg.WebUIAdminGroup,
-		"HTTP_API_SUPERUSER_GROUP":      cfg.SuperuserGroup,
-		"HTTP_API_ANYUSER_READ_GROUPS":  cfg.AnyUserReadGroups,
-		"HTTP_API_ANYUSER_WRITE_GROUPS": cfg.AnyUserWriteGroups,
-		"HTTP_API_PROJECT_LEADS_GROUP":  cfg.ProjectLeadsGroup,
+		knobs.WebUIAdminGroup.Name():    cfg.WebUIAdminGroup,
+		knobs.SuperuserGroup.Name():     cfg.SuperuserGroup,
+		knobs.AnyUserReadGroups.Name():  cfg.AnyUserReadGroups,
+		knobs.AnyUserWriteGroups.Name(): cfg.AnyUserWriteGroups,
+		knobs.ProjectLeadsGroup.Name():  cfg.ProjectLeadsGroup,
 	} {
 		if bad := accessEntries(raw); len(bad) > 0 {
 			return fmt.Errorf("%s names %s: database access groups (access:) only admit to the web interface and MCP, "+
-				"and may appear only in HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS", knob, strings.Join(bad, ", "))
+				"and may appear only in %s and %s", knob, strings.Join(bad, ", "),
+				knobs.WebUIAccessGroups.Name(), knobs.MCPAccessGroups.Name())
 		}
 	}
 	if path := strings.TrimSpace(cfg.ProjectLeadsFile); path != "" {
@@ -744,13 +746,13 @@ func checkAccessGroupSettings(cfg HandlerConfig) error {
 		if _, warnings, err := readProjectLeadsFile(path); err == nil {
 			for _, w := range warnings {
 				if strings.Contains(w, accessLeadWarning) {
-					return fmt.Errorf("HTTP_API_PROJECT_LEADS_FILE (%s): %s", path, w)
+					return fmt.Errorf("%s (%s): %s", knobs.ProjectLeadsFile.Name(), path, w)
 				}
 			}
 		}
 	}
 	if g := cfg.ProvisionalGroup; g != "" && !accessNameRE.MatchString(g) {
-		return fmt.Errorf("HTTP_API_PROVISIONAL_GROUP %q: %w", g, errAccessBadName)
+		return fmt.Errorf("%s %q: %w", knobs.ProvisionalGroup.Name(), g, errAccessBadName)
 	}
 	def, maxDur := cfg.ProvisionalDefaultDuration, cfg.ProvisionalMaxDuration
 	if def == 0 {
@@ -760,8 +762,8 @@ func checkAccessGroupSettings(cfg HandlerConfig) error {
 		maxDur = DefaultProvisionalMaxDuration
 	}
 	if def > maxDur {
-		return fmt.Errorf("HTTP_API_PROVISIONAL_DEFAULT_DURATION (%s) is longer than HTTP_API_PROVISIONAL_MAX_DURATION (%s)",
-			formatDays(def), formatDays(maxDur))
+		return fmt.Errorf("%s (%s) is longer than %s (%s)", knobs.ProvisionalDefaultDuration.Name(),
+			formatDays(def), knobs.ProvisionalMaxDuration.Name(), formatDays(maxDur))
 	}
 	return nil
 }
@@ -784,8 +786,8 @@ func (h *Handler) configureAccessGroups(cfg HandlerConfig) {
 	}
 	if !h.access.enabled {
 		for knob, raw := range map[string]string{
-			"HTTP_API_WEBUI_ACCESS_GROUPS": cfg.WebUIAccessGroups,
-			"HTTP_API_MCP_ACCESS_GROUPS":   cfg.MCPAccessGroups,
+			knobs.WebUIAccessGroups.Name(): cfg.WebUIAccessGroups,
+			knobs.MCPAccessGroups.Name():   cfg.MCPAccessGroups,
 		} {
 			if bad := accessEntries(raw); len(bad) > 0 {
 				h.logger.Warn(logging.DestinationHTTP,
