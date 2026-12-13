@@ -184,21 +184,26 @@ outputs to it, so job pods need HTTPS egress to this server.
 ```
 htcondor-site-agent kubernetes manifest --server https://ap.example.edu \
     [--namespace NS] [--default-image IMAGE] [--image AGENT_IMAGE] \
-    [--storage-size 1Gi] [--storage-class CLASS] > agent.yaml
+    [--storage-size 1Gi] [--storage-class CLASS] [--job-user stager|UID[:GID]] > agent.yaml
 kubectl apply -f agent.yaml
 kubectl exec -it deploy/htcondor-site-agent -- /htcondor-site-agent enroll --server https://ap.example.edu
 ```
 
 The manifests hold:
 
-- a ServiceAccount, and a Role and RoleBinding granting it pods
-  (`create`, `get`, `list`, `patch`, `delete`) and Secrets (`create`,
-  `get`, `list`, `update`, `delete`) in the namespace, nothing else;
+- a ServiceAccount, and a Role and RoleBinding granting it, in the
+  namespace, `create`, `get`, `list`, `patch` and `delete` on every pod
+  and `create`, `get`, `list`, `update` and `delete` on every Secret;
 - a ReadWriteOnce claim, `htcondor-site-agent-state`, for the agent's
   credentials and state (`HOME` is on it);
 - a Deployment with one replica and the `Recreate` strategy, running
   `run --batch-system kubernetes --stager-image <image>` as a non-root
   user.
+
+The Role is namespace-wide: the agent can read every Secret in the
+namespace, and, since it can create pods, can run a pod under any
+ServiceAccount there. Give the agent a namespace of its own, holding
+nothing else.
 
 The user applies them with their own `kubectl`; the agent uses only its
 ServiceAccount's token, which Kubernetes rotates. Until it is enrolled,
@@ -232,14 +237,32 @@ a memory request and limit, `request_gpus` as `nvidia.com/gpu` (`run
 `ephemeral-storage` request and the `emptyDir`'s size limit. The image
 is the job's `+remote_k8s_image`, else `run --default-image`.
 
+The job runs as its image's user and the stagers as 65532. `stage-out`
+cannot read an output the job left private to its own user (mode 0600,
+a 0700 directory, umask 077); such an output holds the job with code 12
+and a reason that says it could not be read. `kubernetes manifest
+--job-user` (`run --job-user`) runs the job and both stagers as one
+user instead, with the pod's `fsGroup` its group: `stager` for 65532,
+or a UID or UID:GID the job's image can run as. Root is refused.
+
 Each job's transfer token is good for one hour, on that job's file
 endpoints only, and only while the job is being submitted, queued,
 running, or finished with outputs to fetch. The agent obtains it by
 token exchange while it holds the cluster's lease, and replaces it in
 the Secret at half its life for as long as the pod is there. A finished
 job's end waits for its pod's output list; if the `stage-out` container
-stops, or the list does not come within 15 minutes, the job is held
-with code 12.
+stops, the pod is gone, or the list does not come within 15 minutes of
+the agent marking the job ended, the job is held with code 12. The agent
+marks a job ended on its pod again each cycle until the mark is made.
+After the end, the agent watches the pod until its clean-up: a pod that
+is gone, or whose `stage-out` stopped, before the access point fetched
+every output holds the job with code 12, saying the pod and its outputs
+are gone; `condor_release` runs it again. The agent adopts or writes
+only pods and Secrets that carry its own labels for the job; a pod or
+Secret of the same name that does not is a refused submit.
+
+A finished job's pod keeps its CPU, memory and GPU requests until the
+access point has fetched its outputs and the job is cleaned up.
 
 Run the agent outside the cluster, for testing, with `run --batch-system
 kubernetes --kube-api URL --kube-token-file FILE --kube-ca-file FILE

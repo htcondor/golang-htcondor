@@ -251,6 +251,22 @@ func TestSiteAgentKubernetesEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("pod lost before its outputs are fetched", func(t *testing.T) {
+		desc := e.describe("pod-job-0004", wrapperFor("echo out"), nil, nil,
+			siteagent.OutputSpec{Stdout: "_condor_stdout"}, siteagent.BatchDirectives{})
+		v, err := e.gahp.CreateJob(ctx, "anvil", "pod-job-0004", desc, 30*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.waitFor(ctx, t, "pod-job-0004", "finished", inState(siteagent.JobFinished))
+		kl.api.DeletePod(v.Ad.BatchJobID)
+		kl.stop(v.Ad.BatchJobID)
+		v = e.waitFor(ctx, t, "pod-job-0004", "held", inState(siteagent.JobHeld))
+		if v.Ad.HoldReasonCode != siteagent.HoldCodeTransferOutputError || !strings.Contains(v.Ad.HoldReason, "the pod is gone") {
+			t.Fatalf("held ad %+v", v.Ad)
+		}
+	})
+
 	t.Run("cancel", func(t *testing.T) {
 		desc := e.describe("pod-job-0003", wrapperFor("sleep 600"), nil, nil, siteagent.OutputSpec{}, siteagent.BatchDirectives{})
 		v, err := e.gahp.CreateJob(ctx, "anvil", "pod-job-0003", desc, 30*time.Second)

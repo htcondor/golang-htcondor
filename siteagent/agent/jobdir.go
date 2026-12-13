@@ -351,6 +351,11 @@ func listOutputs(root *os.Root, spec siteagent.OutputSpec, inputs []string) (out
 		case errors.Is(err, errNotRegular):
 			unreadable = append(unreadable, name+" (not a regular file)")
 			return
+		case errors.Is(err, fs.ErrPermission):
+			// There, but not to be read by the agent: the job made it
+			// private to another user. Never dropped in silence.
+			unreadable = append(unreadable, name+" (permission denied)")
+			return
 		case err != nil:
 			// A bad name or an absent file is a missing output, not a
 			// failure to list.

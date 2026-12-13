@@ -74,3 +74,36 @@ func TestListOutputsRefusesFIFOs(t *testing.T) {
 		t.Fatalf("opening a FIFO as an output: %v", err)
 	}
 }
+
+// An output the agent may not read, as a job that runs as another user
+// with umask 077 leaves it, is reported as unreadable, declared or new,
+// never dropped.
+func TestListOutputsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"result.txt": 0o000, "new.dat": 0o000, "ok.txt": 0o600} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chmod(filepath.Join(dir, name), mode)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "private"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "private", "deep.txt"), []byte("d"), 0o600)
+	_ = os.Chmod(filepath.Join(dir, "private"), 0o000)
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "private"), 0o700) }) //nolint:gosec // a directory, back as it was
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	outs, missing, unreadable, err := listOutputs(root, siteagent.OutputSpec{Files: []string{"result.txt", "private/deep.txt"},
+		NewFiles: true}, nil)
+	if err != nil || len(missing) != 0 || len(outs) != 1 || outs[0].Name != "ok.txt" ||
+		strings.Join(unreadable, ",") != "result.txt (permission denied),private/deep.txt (permission denied),new.dat (permission denied)" {
+		t.Fatalf("outs %+v missing %v unreadable %v %v", outs, missing, unreadable, err)
+	}
+}

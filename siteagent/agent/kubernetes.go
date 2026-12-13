@@ -132,6 +132,33 @@ type KubeConfig struct {
 	// PodServer is the server's URL as the job pods reach it; the
 	// agent's own when empty.
 	PodServer string
+	// JobUID and JobGID, when JobUID is set, are the user and group the
+	// job and stager containers run as, and the pod's fsGroup, so the
+	// stagers can read whatever the job writes.
+	JobUID, JobGID int64
+}
+
+// stagerUID is the agent image's own user, which runs the stagers
+// unless KubeConfig.JobUID says otherwise.
+const stagerUID = 65532
+
+// ParseJobUser reads --job-user: "stager" (the stagers' own user,
+// 65532), UID, or UID:GID; GID is UID when not given. Root is refused.
+func ParseJobUser(s string) (uid, gid int64, err error) {
+	if s == "stager" {
+		return stagerUID, stagerUID, nil
+	}
+	u, g, both := strings.Cut(s, ":")
+	if uid, err = strconv.ParseInt(u, 10, 64); err != nil || uid <= 0 || uid > 1<<31-1 {
+		return 0, 0, fmt.Errorf("--job-user %q: stager, UID or UID:GID, with UID a positive number", s)
+	}
+	gid = uid
+	if both {
+		if gid, err = strconv.ParseInt(g, 10, 64); err != nil || gid < 0 || gid > 1<<31-1 {
+			return 0, 0, fmt.Errorf("--job-user %q: GID is not a number", s)
+		}
+	}
+	return uid, gid, nil
 }
 
 // fatalWaiting are container waiting reasons that will not fix
@@ -160,8 +187,12 @@ type kubeBackend struct {
 	// ended holds what the last listing showed of ended pods, by name,
 	// until the job manager takes it.
 	ended map[string]Accounting
-	// stageOutDown holds why a pod's stage-out container ended, by name.
+	// stageOutDown holds why a pod's stage-out container ended, by name,
+	// and present the pods the last listing found, gone or ending
+	// ones left out, once a listing has been made (listed).
 	stageOutDown map[string]string
+	present      map[string]bool
+	listed       bool
 	// transferAfter is when a refused transfer token is asked for again,
 	// by Secret name.
 	transferAfter map[string]time.Time
@@ -266,11 +297,23 @@ func (b *kubeBackend) queue(ctx context.Context, ids []string) (map[string]Queue
 	}
 	now := b.now()
 	out := make(map[string]QueueEntry, len(ids))
+	var overdue []*kube.Pod
+	defer func() {
+		// The patches are made without the lock, which cleanup and the
+		// renewals wait on.
+		for _, p := range overdue {
+			b.enforceWalltime(ctx, p, now)
+		}
+	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.present, b.listed = map[string]bool{}, true
 	for name, p := range byName {
 		if why := stageOutDown(p); why != "" {
 			b.stageOutDown[name] = why
+		}
+		if p.Metadata.DeletionTimestamp == nil {
+			b.present[name] = true
 		}
 	}
 	for _, id := range ids {
@@ -286,7 +329,7 @@ func (b *kubeBackend) queue(ctx context.Context, ids []string) (map[string]Queue
 			b.ended[id] = *acct
 		}
 		if e.State == podRunning {
-			b.enforceWalltime(ctx, p, now)
+			overdue = append(overdue, p)
 		}
 		e.ID = id
 		out[id] = e
@@ -461,12 +504,65 @@ func (b *kubeBackend) takeEnded(id string) (Accounting, bool) {
 	return a, ok
 }
 
-// stageOutFailure says why pod id's stage-out container stopped, as the
-// last listing showed; "" when it had not.
-func (b *kubeBackend) stageOutFailure(id string) string {
+// podLost says why pod id can no longer serve its job's outputs, as the
+// last listing showed: it is gone or being deleted, or its stage-out
+// container stopped; "" when it can, or no listing was made.
+func (b *kubeBackend) podLost(id string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.stageOutDown[id]
+	switch {
+	case !b.listed:
+		return ""
+	case !b.present[id]:
+		return "the pod is gone"
+	case b.stageOutDown[id] != "":
+		return "its stage-out container stopped: " + b.stageOutDown[id]
+	}
+	return ""
+}
+
+// servingPods lists the pods of this server's jobs that finished and
+// still hold their outputs, by the ended mark on each: an agent that
+// starts watches them again.
+func (b *kubeBackend) servingPods(ctx context.Context) ([]siteagent.AgentJobUpdate, error) {
+	pods, err := b.cl.ListPods(ctx, b.selector())
+	if err != nil {
+		return nil, err
+	}
+	var out []siteagent.AgentJobUpdate
+	for _, p := range pods {
+		var end podEndedMark
+		key := p.Metadata.Annotations[kubeAnnotKey]
+		gen, gerr := strconv.Atoi(p.Metadata.Labels[kubeLabelGeneration])
+		if p.Metadata.DeletionTimestamp != nil || gerr != nil || !siteagent.ValidJobKey(key) ||
+			p.Metadata.Name != b.podName(key, gen) ||
+			json.Unmarshal([]byte(p.Metadata.Annotations[kubeAnnotEnded]), &end) != nil ||
+			end.State != siteagent.BatchFinished || end.Generation != gen {
+			continue
+		}
+		u := siteagent.AgentJobUpdate{Key: key, Generation: gen, State: siteagent.BatchFinished, OutputsFromPod: true}
+		u.Ad.BatchJobID = p.Metadata.Name
+		out = append(out, u)
+	}
+	return out, nil
+}
+
+// ours checks that an object found by name is this agent's, for
+// generation gen of job key: its labels and job annotation are the ones
+// the agent writes. Anything else in the namespace is left alone.
+func (b *kubeBackend) ours(kind string, m kube.ObjectMeta, key string, gen int) error {
+	want := b.labels(key, gen)
+	for k, v := range want {
+		if m.Labels[k] != v {
+			return fmt.Errorf("%s %s is in the namespace, and is not this agent's for job %s: "+
+				"its labels differ (%s); remove it, or run the agent in another namespace", kind, m.Name, key, k)
+		}
+	}
+	if m.Annotations[kubeAnnotKey] != key {
+		return fmt.Errorf("%s %s is in the namespace, and is not this agent's for job %s; "+
+			"remove it, or run the agent in another namespace", kind, m.Name, key)
+	}
+	return nil
 }
 
 // podManifest is what a job's stagers know of it, in its Secret.
@@ -497,7 +593,10 @@ func (b *kubeBackend) existing(ctx context.Context, key string, gen int) (*kube.
 	if kube.IsNotFound(err) {
 		return nil, nil
 	}
-	return p, err
+	if err != nil {
+		return nil, err
+	}
+	return p, b.ours("pod", p.Metadata, key, gen)
 }
 
 // removeOther deletes job key's pods and Secrets of every generation
@@ -556,7 +655,7 @@ func (b *kubeBackend) create(ctx context.Context, key string, gen int, d *siteag
 		sec.Data[secretCredential] = []byte(credential.Token + "\n")
 	}
 	if _, err := b.cl.CreateSecret(ctx, sec); kube.IsAlreadyExists(err) {
-		err = b.updateSecret(ctx, name, func(s *kube.Secret) bool {
+		err = b.updateSecret(ctx, name, key, gen, func(s *kube.Secret) bool {
 			maps.Copy(s.Data, sec.Data)
 			setTransferTimes(s, transfer, now)
 			return true
@@ -571,7 +670,15 @@ func (b *kubeBackend) create(ctx context.Context, key string, gen int, d *siteag
 	if err != nil {
 		return "", err
 	}
-	if _, err := b.cl.CreatePod(ctx, pod); err != nil && !kube.IsAlreadyExists(err) {
+	if _, err := b.cl.CreatePod(ctx, pod); kube.IsAlreadyExists(err) {
+		p, err := b.cl.GetPod(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("reading the job's pod: %w", err)
+		}
+		if err := b.ours("pod", p.Metadata, key, gen); err != nil {
+			return "", err
+		}
+	} else if err != nil {
 		return "", fmt.Errorf("creating the job's pod: %w", err)
 	}
 	return name, nil
@@ -589,12 +696,17 @@ func setTransferTimes(s *kube.Secret, t *siteagent.JobCredential, now time.Time)
 	s.Metadata.Annotations[kubeAnnotTransferExpires] = expires.UTC().Format(time.RFC3339)
 }
 
-// updateSecret reads Secret name, lets change change it, and writes it
-// back, again on a conflict. change returns false to write nothing.
-func (b *kubeBackend) updateSecret(ctx context.Context, name string, change func(*kube.Secret) bool) error {
+// updateSecret reads Secret name, generation gen of job key's, lets
+// change change it, and writes it back, again on a conflict. change
+// returns false to write nothing. A Secret that is not this agent's is
+// refused.
+func (b *kubeBackend) updateSecret(ctx context.Context, name, key string, gen int, change func(*kube.Secret) bool) error {
 	for attempt := 0; ; attempt++ {
 		s, err := b.cl.GetSecret(ctx, name)
 		if err != nil {
+			return err
+		}
+		if err := b.ours("Secret", s.Metadata, key, gen); err != nil {
 			return err
 		}
 		if s.Data == nil {
@@ -691,6 +803,16 @@ func (b *kubeBackend) podSpec(key string, gen int, d *siteagent.JobDescription) 
 		res.Requests[b.cfg.GPUResource] = strconv.Itoa(d.Batch.GPUs)
 		res.Limits[b.cfg.GPUResource] = strconv.Itoa(d.Batch.GPUs)
 	}
+	var podSecurity *kube.PodSecurityContext
+	var jobSecurity *kube.SecurityContext
+	if b.cfg.JobUID > 0 {
+		// The job and the stagers as one user, so stage-out reads what
+		// the job writes, whatever its permissions.
+		uid, gid := b.cfg.JobUID, b.cfg.JobGID
+		stagerSecurity.RunAsUser, stagerSecurity.RunAsGroup = &uid, &gid
+		jobSecurity = &kube.SecurityContext{RunAsUser: &uid, RunAsGroup: &gid}
+		podSecurity = &kube.PodSecurityContext{FSGroup: &gid}
+	}
 	grace := int64(30)
 	pod := &kube.Pod{
 		Metadata: kube.ObjectMeta{Name: name, Labels: b.labels(key, gen), Annotations: ann},
@@ -699,6 +821,7 @@ func (b *kubeBackend) podSpec(key string, gen int, d *siteagent.JobDescription) 
 			AutomountServiceAccountToken:  &no,
 			EnableServiceLinks:            &no,
 			TerminationGracePeriodSeconds: &grace,
+			SecurityContext:               podSecurity,
 			Volumes:                       volumes,
 			InitContainers: []kube.Container{{
 				Name: containerStageIn, Image: b.cfg.StagerImage, Command: []string{b.cfg.StagerCommand, "stage-in"},
@@ -709,7 +832,7 @@ func (b *kubeBackend) podSpec(key string, gen int, d *siteagent.JobDescription) 
 			Containers: []kube.Container{
 				{
 					Name: containerJob, Image: image, Command: []string{"/bin/sh", "-c", jobCommand},
-					WorkingDir: podJobDir, VolumeMounts: jobMounts, Resources: res,
+					WorkingDir: podJobDir, VolumeMounts: jobMounts, Resources: res, SecurityContext: jobSecurity,
 				},
 				{
 					Name: containerStageOut, Image: b.cfg.StagerImage, Command: []string{b.cfg.StagerCommand, "stage-out"},
@@ -727,17 +850,18 @@ func (b *kubeBackend) podSpec(key string, gen int, d *siteagent.JobDescription) 
 
 // markEnded records a job's end on its pod, for its stage-out
 // container, and takes the job's credential out of its Secret: the job
-// container is gone, and the credential is not an output.
-func (b *kubeBackend) markEnded(ctx context.Context, id string, u siteagent.AgentJobUpdate, credential bool) {
+// container is gone, and the credential is not an output. It fails
+// when the mark was not made; a pod that is gone needs none.
+func (b *kubeBackend) markEnded(ctx context.Context, id string, u siteagent.AgentJobUpdate, credential bool) error {
 	raw, _ := json.Marshal(podEndedMark{Generation: u.Generation, State: u.State, ExitCode: u.Ad.ExitCode})
 	err := b.cl.PatchPod(ctx, id, map[string]any{"metadata": map[string]any{"annotations": map[string]string{kubeAnnotEnded: string(raw)}}})
 	if err != nil && !kube.IsNotFound(err) {
-		b.log.Warn("could not mark a pod's job ended", "pod", id, "error", err)
+		return fmt.Errorf("marking the job ended on its pod: %w", err)
 	}
 	if !credential {
-		return
+		return nil
 	}
-	err = b.updateSecret(ctx, id, func(s *kube.Secret) bool {
+	err = b.updateSecret(ctx, id, u.Key, u.Generation, func(s *kube.Secret) bool {
 		if _, ok := s.Data[secretCredential]; !ok {
 			return false
 		}
@@ -747,6 +871,7 @@ func (b *kubeBackend) markEnded(ctx context.Context, id string, u siteagent.Agen
 	if err != nil && !kube.IsNotFound(err) {
 		b.log.Warn("could not take an ended job's credential out of its Secret", "secret", id, "error", err)
 	}
+	return nil
 }
 
 // renewCredential replaces the credential in job key's Secret when it
@@ -761,6 +886,9 @@ func (b *kubeBackend) renewCredential(ctx context.Context, key string, gen int, 
 	if err != nil {
 		return err
 	}
+	if err := b.ours("Secret", s.Metadata, key, gen); err != nil {
+		return err
+	}
 	if issued, expires, ok := tokenTimes(s.Data[secretCredential]); ok && !credentialDue(issued, expires, now) {
 		return nil
 	}
@@ -770,7 +898,7 @@ func (b *kubeBackend) renewCredential(ctx context.Context, key string, gen int, 
 	if err != nil {
 		return err
 	}
-	err = b.updateSecret(ctx, name, func(s *kube.Secret) bool {
+	err = b.updateSecret(ctx, name, key, gen, func(s *kube.Secret) bool {
 		s.Data[secretCredential] = []byte(cred.Token + "\n")
 		return true
 	})
@@ -823,7 +951,7 @@ func (b *kubeBackend) renewTransferTokens(ctx context.Context, now time.Time,
 				"secret", name, "error", err)
 			continue
 		}
-		err = b.updateSecret(ctx, name, func(s *kube.Secret) bool {
+		err = b.updateSecret(ctx, name, key, gen, func(s *kube.Secret) bool {
 			s.Data[secretTransferToken] = []byte(tok.Token)
 			setTransferTimes(s, tok, now)
 			return true

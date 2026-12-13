@@ -328,6 +328,7 @@ type cmdFlags struct {
 	limitBytes                           int64
 	// For run --batch-system kubernetes.
 	stagerImage, defaultImage, gpuResource string
+	jobUser                                string
 	kubeAPI, kubeTokenFile, kubeCAFile     string
 	namespace                              string
 }
@@ -350,6 +351,12 @@ func (fl cmdFlags) kubeConfig(cmd, batchSystem, stateDir string) (*KubeConfig, e
 		API: kube.Config{Server: fl.kubeAPI, TokenFile: fl.kubeTokenFile, CAFile: fl.kubeCAFile, Namespace: fl.namespace}}
 	if k.StagerImage == "" {
 		k.StagerImage = DefaultAgentImage()
+	}
+	if fl.jobUser != "" {
+		var err error
+		if k.JobUID, k.JobGID, err = ParseJobUser(fl.jobUser); err != nil {
+			return nil, err
+		}
 	}
 	if fl.inPod(cmd) {
 		if err := saveBatchChoice(stateDir, fl.batchSystem); err != nil {
@@ -402,6 +409,8 @@ func parseCommand(cmd string, args []string, usage string, stdout, stderr io.Wri
 			"containers, the agent's own (default "+DefaultAgentImage()+")")
 		fs.StringVar(&fl.defaultImage, "default-image", "", "kubernetes: the image to run jobs that name none")
 		fs.StringVar(&fl.gpuResource, "gpu-resource", "", "kubernetes: the resource a GPU request asks for (default nvidia.com/gpu)")
+		fs.StringVar(&fl.jobUser, "job-user", "", "kubernetes: run each job, and its stagers, as this user: UID, UID:GID, "+
+			"or stager (65532) (default: the job's image's user)")
 		fs.StringVar(&fl.namespace, "namespace", "", "kubernetes: the namespace to run jobs in (default: the agent's own)")
 		fs.StringVar(&fl.kubeAPI, "kube-api", "", "kubernetes: the API server's URL (default: the one the pod is given)")
 		fs.StringVar(&fl.kubeTokenFile, "kube-token-file", "", "kubernetes: a file holding the ServiceAccount token "+

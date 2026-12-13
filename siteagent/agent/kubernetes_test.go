@@ -121,6 +121,11 @@ func TestKubePodSpec(t *testing.T) { //nolint:gocyclo // one pod, field by field
 	if m := mountsOf(out); len(m) != 3 || m["transfer"] != podTransferDir || m["podinfo"] != podInfoDir {
 		t.Fatalf("stage-out mounts %v", m)
 	}
+	for _, mt := range out.VolumeMounts {
+		if !mt.ReadOnly {
+			t.Fatalf("stage-out mounts %s writable", mt.Name)
+		}
+	}
 	tv, cv := volume(pod, "transfer"), volume(pod, "credential")
 	if tv == nil || tv.Secret == nil || tv.Secret.SecretName != name || len(tv.Secret.Items) != 2 {
 		t.Fatalf("transfer volume %+v", tv)
@@ -495,13 +500,23 @@ func TestKubeJobManager(t *testing.T) { //nolint:gocyclo // one job's life
 	ts.waiting["job-key-001"] = false
 	ts.mu.Unlock()
 	m.cycle(ctx)
-	if len(m.trackedKeys()) != 0 {
-		t.Fatalf("still tracked after the server took the end: %v", m.trackedKeys())
+	m.mu.Lock()
+	serving := m.jobs["job-key-001"] != nil && m.jobs["job-key-001"].serving
+	m.mu.Unlock()
+	if !serving {
+		t.Fatalf("not watched while its pod serves the outputs: %v", m.trackedKeys())
+	}
+	// Watched, and nothing more is reported while the pod is there.
+	n = len(ts.reports)
+	m.cycle(ctx)
+	if len(ts.reports) != n {
+		t.Fatalf("reported %+v while the pod serves", ts.reports[n:])
 	}
 
-	// Cleanup removes the pod and Secret.
-	if res := m.handle(ctx, jobTask(siteagent.TaskJobCleanup, "job-key-001")); !res.OK || len(api.Pods()) != 0 || len(api.Secrets()) != 0 {
-		t.Fatalf("cleanup: %+v; pods %v secrets %v", res, api.Pods(), api.Secrets())
+	// Cleanup removes the pod and Secret, and stops the watch.
+	if res := m.handle(ctx, jobTask(siteagent.TaskJobCleanup, "job-key-001")); !res.OK || len(api.Pods()) != 0 || len(api.Secrets()) != 0 ||
+		len(m.trackedKeys()) != 0 {
+		t.Fatalf("cleanup: %+v; pods %v secrets %v tracked %v", res, api.Pods(), api.Secrets(), m.trackedKeys())
 	}
 }
 
@@ -514,7 +529,7 @@ func TestKubeListingWaitedOut(t *testing.T) {
 		since    time.Duration
 		reason   string
 	}{
-		{"stage-out stopped", terminated(1, "Error", "listing the outputs: 403"), 0, "stage-out container stopped before listing them: listing the outputs: 403"},
+		{"stage-out stopped", terminated(1, "Error", "listing the outputs: 403"), 0, "could not be listed: its stage-out container stopped: listing the outputs: 403"},
 		{"too long", kube.ContainerState{Running: &kube.ContainerStateRunning{}}, podListingWait + time.Minute, "did not list them within"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -528,7 +543,10 @@ func TestKubeListingWaitedOut(t *testing.T) {
 				{Name: containerJob, State: terminated(0, "Completed", "0")}, {Name: containerStageOut, State: c.stageOut}}})
 			m.cycle(t.Context())
 			m.mu.Lock()
-			m.jobs["job-key-001"].waitingSince = time.Now().Add(-c.since)
+			if tr := m.jobs["job-key-001"]; tr != nil {
+				tr.waitingSince = time.Now().Add(-c.since)
+				tr.markedAt = time.Now().Add(-c.since)
+			}
 			m.mu.Unlock()
 			m.cycle(t.Context())
 			last := ts.reports[len(ts.reports)-1]
@@ -636,5 +654,214 @@ func TestKubernetesManifest(t *testing.T) {
 		if code := kubernetesCommand(bad, &out, &errb); code != exitUsage {
 			t.Errorf("%v: exit %d", bad, code)
 		}
+	}
+}
+
+// finishedAndServing runs a job to its end, accepted by the server, so
+// its pod serves the outputs.
+func finishedAndServing(t *testing.T, m *jobManager, api *kubetest.Server) string {
+	t.Helper()
+	d := *credentialDesc()
+	d.Credential = nil
+	id := batchID(t, m.handle(t.Context(), submitTask(t, "job-key-001", 1, d)))
+	api.SetStatus(id, kube.PodStatus{Phase: kube.PodRunning, ContainerStatuses: []kube.ContainerStatus{
+		{Name: containerJob, State: terminated(0, "Completed", "0")},
+		{Name: containerStageOut, State: kube.ContainerState{Running: &kube.ContainerStateRunning{}}}}})
+	m.cycle(t.Context())
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tr := m.jobs["job-key-001"]; tr == nil || !tr.serving {
+		t.Fatalf("not serving: %+v", tr)
+	}
+	return id
+}
+
+// A finished job whose pod goes, or whose stage-out container stops,
+// before its outputs are fetched is reported as such, so the server
+// holds it rather than waiting on a pod that is not there.
+func TestKubeServingPodLost(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lose  func(api *kubetest.Server, id string)
+		cause string
+	}{
+		{"deleted", func(api *kubetest.Server, id string) { api.DeletePod(id) }, "the pod is gone"},
+		{"stage-out stopped", func(api *kubetest.Server, id string) {
+			api.SetStatus(id, kube.PodStatus{Phase: kube.PodFailed, ContainerStatuses: []kube.ContainerStatus{
+				{Name: containerJob, State: terminated(0, "Completed", "0")},
+				{Name: containerStageOut, State: terminated(2, "Error", "out of disk")}}})
+		}, "stage-out container stopped: out of disk"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ts := newTokenServer(t)
+			m, _, api := kubeManager(t, ts)
+			id := finishedAndServing(t, m, api)
+			c.lose(api, id)
+			m.cycle(t.Context())
+			last := ts.reports[len(ts.reports)-1]
+			if last.State != siteagent.BatchStopped || !last.OutputsLost || last.OutputsFromPod ||
+				last.Ad.HoldReasonCode != siteagent.HoldCodeTransferOutputError ||
+				!strings.Contains(last.Ad.HoldReason, "its pod and the outputs in it are gone") ||
+				!strings.Contains(last.Ad.HoldReason, c.cause) {
+				t.Fatalf("report %+v", last)
+			}
+			if len(m.trackedKeys()) != 0 {
+				t.Fatalf("still tracked after the loss was taken: %v", m.trackedKeys())
+			}
+		})
+	}
+}
+
+// An agent that starts again watches the pods of finished jobs that
+// still serve their outputs.
+func TestKubeResumesServingPods(t *testing.T) {
+	ts := newTokenServer(t)
+	m, b, api := kubeManager(t, ts)
+	id := finishedAndServing(t, m, api)
+	m2 := testManager(ts.client(), &scriptRunner{}, t.TempDir())
+	m2.kube = b
+	m2.useBatchSystem(siteagent.BatchSystemKubernetes)
+	if n := m2.resumeServing(t.Context(), b); n != 1 {
+		t.Fatalf("resumed %d", n)
+	}
+	api.DeletePod(id)
+	m2.cycle(t.Context())
+	if last := ts.reports[len(ts.reports)-1]; !last.OutputsLost || last.Key != "job-key-001" {
+		t.Fatalf("report %+v", last)
+	}
+}
+
+// A failed mark of the job's end is made again at the next cycle, and
+// the wait for the pod's list counts from the mark.
+func TestKubeMarkRetried(t *testing.T) {
+	ts := newTokenServer(t)
+	ts.waiting["job-key-001"] = true
+	m, _, api := kubeManager(t, ts)
+	d := *credentialDesc()
+	d.Credential = nil
+	id := batchID(t, m.handle(t.Context(), submitTask(t, "job-key-001", 1, d)))
+	api.SetStatus(id, kube.PodStatus{Phase: kube.PodRunning, ContainerStatuses: []kube.ContainerStatus{
+		{Name: containerJob, State: terminated(0, "Completed", "0")},
+		{Name: containerStageOut, State: kube.ContainerState{Running: &kube.ContainerStateRunning{}}}}})
+	api.FailNextPatches(2)
+	m.cycle(t.Context()) // the end's mark, and the cycle's retry, both fail
+	if _, ok := api.Pod(id).Metadata.Annotations[kubeAnnotEnded]; ok {
+		t.Fatal("marked despite the failures")
+	}
+	m.mu.Lock()
+	tr := m.jobs["job-key-001"]
+	tr.waitingSince = time.Now().Add(-2 * podListingWait)
+	m.mu.Unlock()
+	m.cycle(t.Context())
+	if _, ok := api.Pod(id).Metadata.Annotations[kubeAnnotEnded]; !ok {
+		t.Fatal("the end was not marked on a later cycle")
+	}
+	if last := ts.reports[len(ts.reports)-1]; last.State != siteagent.BatchFinished || !last.OutputsFromPod {
+		t.Fatalf("held before the pod could list: %+v", last)
+	}
+}
+
+// Objects in the namespace by a job's names that are not this agent's
+// are neither adopted nor written.
+func TestKubeRefusesObjectsNotItsOwn(t *testing.T) {
+	ts := newTokenServer(t)
+	m, b, api := kubeManager(t, ts)
+	name := b.podName("job-key-001", 1)
+	api.PutPod(kube.Pod{Metadata: kube.ObjectMeta{Name: name, Labels: map[string]string{"app": "other"}},
+		Spec: kube.PodSpec{Containers: []kube.Container{{Name: "x", Image: "x"}}}})
+	d := *credentialDesc()
+	res := m.handle(t.Context(), submitTask(t, "job-key-001", 1, d))
+	if res.OK || !strings.Contains(res.Error, "not this agent's") {
+		t.Fatalf("a foreign pod was adopted: %+v", res)
+	}
+	// A foreign Secret by the name is not written over.
+	api.DeletePod(name)
+	if _, err := b.cl.CreateSecret(t.Context(), &kube.Secret{Metadata: kube.ObjectMeta{Name: name},
+		Data: map[string][]byte{"k": []byte("theirs")}}); err != nil {
+		t.Fatal(err)
+	}
+	res = m.handle(t.Context(), submitTask(t, "job-key-001", 1, d))
+	if res.OK || !strings.Contains(res.Error, "not this agent's") || string(api.Secret(name).Data["k"]) != "theirs" ||
+		api.Pod(name) != nil {
+		t.Fatalf("a foreign Secret was used: %+v", res)
+	}
+	// One of another server's, or another generation's, labels is
+	// refused too.
+	other := kube.ObjectMeta{Name: name, Labels: b.labels("job-key-001", 2), Annotations: map[string]string{kubeAnnotKey: "job-key-001"}}
+	if err := b.ours("pod", other, "job-key-001", 1); err == nil {
+		t.Fatal("another generation's labels were taken")
+	}
+	other.Labels = b.labels("job-key-001", 1)
+	other.Labels[kubeLabelServer] = "elsewhere"
+	if err := b.ours("pod", other, "job-key-001", 1); err == nil {
+		t.Fatal("another server's labels were taken")
+	}
+}
+
+// --job-user runs the job and its stagers as one user, with the pod's
+// fsGroup, so stage-out reads whatever the job writes.
+func TestKubeJobUser(t *testing.T) {
+	for _, c := range []struct {
+		in       string
+		uid, gid int64
+		bad      bool
+	}{{"stager", 65532, 65532, false}, {"1000", 1000, 1000, false}, {"1000:2000", 1000, 2000, false},
+		{"0", 0, 0, true}, {"root", 0, 0, true}, {"1000:x", 0, 0, true}, {"-5", 0, 0, true}} {
+		uid, gid, err := ParseJobUser(c.in)
+		if (err != nil) != c.bad || uid != c.uid || gid != c.gid {
+			t.Errorf("ParseJobUser(%q) = %d %d %v", c.in, uid, gid, err)
+		}
+	}
+	b, _ := testKubeBackend(t)
+	pod, err := b.podSpec("job-key-001", 1, credentialDesc())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pod.Spec.SecurityContext != nil || pod.Spec.Containers[0].SecurityContext != nil {
+		t.Fatal("a user was set without --job-user")
+	}
+	b.cfg.JobUID, b.cfg.JobGID = 1000, 2000
+	if pod, err = b.podSpec("job-key-001", 1, credentialDesc()); err != nil {
+		t.Fatal(err)
+	}
+	if sc := pod.Spec.SecurityContext; sc == nil || *sc.FSGroup != 2000 {
+		t.Fatalf("pod security %+v", sc)
+	}
+	for _, c := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+		if sc := c.SecurityContext; sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 1000 || *sc.RunAsGroup != 2000 {
+			t.Fatalf("container %s security %+v", c.Name, sc)
+		}
+	}
+	var out, errb strings.Builder
+	if code := kubernetesCommand([]string{"manifest", "--server", "https://ap.example.org", "--job-user", "stager"}, &out, &errb); code != exitOK ||
+		!strings.Contains(out.String(), "- --job-user\n            - \"stager\"") {
+		t.Fatalf("manifest %d: %s%s", code, out.String(), errb.String())
+	}
+	if code := kubernetesCommand([]string{"manifest", "--server", "https://ap.example.org", "--job-user", "0"}, &out, &errb); code != exitUsage {
+		t.Fatalf("--job-user 0: %d", code)
+	}
+}
+
+// Only a Secret whose name is its own job's and generation's has its
+// transfer token renewed: one labelled for another is left alone.
+func TestKubeRenewsOnlyMatchingSecrets(t *testing.T) {
+	ts := newTokenServer(t)
+	m, b, _ := kubeManager(t, ts)
+	now := time.Now()
+	stale := map[string]string{kubeAnnotKey: "job-key-001",
+		kubeAnnotTransferIssued: now.Add(-2 * time.Hour).UTC().Format(time.RFC3339), kubeAnnotTransferExpires: now.Add(-time.Hour).UTC().Format(time.RFC3339)}
+	for _, sec := range []kube.Secret{
+		// Labelled generation 2, named for generation 1.
+		{Metadata: kube.ObjectMeta{Name: b.podName("job-key-001", 1), Labels: b.labels("job-key-001", 2), Annotations: stale}},
+		// Named for another job.
+		{Metadata: kube.ObjectMeta{Name: b.podName("job-key-002", 1), Labels: b.labels("job-key-001", 1), Annotations: stale}},
+	} {
+		if _, err := b.cl.CreateSecret(t.Context(), &sec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.renewTransferTokens(t.Context(), now)
+	if got := ts.requested(); len(got) != 0 {
+		t.Fatalf("renewed a Secret not its job's: %v", got)
 	}
 }

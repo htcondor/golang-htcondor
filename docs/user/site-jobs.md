@@ -173,7 +173,10 @@ agent's namespace:
 | `batch_queue`, `batch_project`, `batch_extra_submit_args`, more than one node | Not used, or refused. |
 
 The job runs in its own directory, `/htcondor/job`, as the image's
-user. A job held by Kubernetes (an image that cannot be pulled, an
+user. Leave its outputs readable by other users: an output the agent
+cannot read holds the job, unless the agent was set up to run jobs as
+its own user (`--job-user`). A job whose pod goes before its outputs are
+fetched is held; `condor_release` runs it again. A job held by Kubernetes (an image that cannot be pulled, an
 eviction, inputs that could not be fetched) is held here with the
 reason; `condor_release` makes a new pod.
 

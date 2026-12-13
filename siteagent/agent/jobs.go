@@ -88,8 +88,13 @@ type tracked struct {
 	final *siteagent.AgentJobUpdate
 	sent  *siteagent.AgentJobUpdate
 	// waitingSince is when the server first held back the end of a job
-	// whose pod lists its outputs, for want of the list.
-	waitingSince time.Time
+	// whose pod lists its outputs, for want of the list. markedAt is
+	// when the job's end was marked on its pod; zero until it is.
+	waitingSince, markedAt time.Time
+	// serving is a finished job whose end the server has, and whose pod
+	// holds its outputs until they are fetched: it is watched until its
+	// clean-up, so a pod that goes first is reported.
+	serving bool
 }
 
 // update is what the agent says of the job now.
@@ -315,6 +320,9 @@ func (m *jobManager) resume(ctx context.Context) error {
 			break
 		}
 		after = list.Next
+	}
+	if pb := m.pods(); pb != nil {
+		n += m.resumeServing(ctx, pb)
 	}
 	if n > 0 {
 		m.log.Info("tracking the cluster's jobs", "jobs", n)
@@ -761,7 +769,7 @@ func (m *jobManager) busy() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.jobs {
-		if t.final == nil || !reflect.DeepEqual(t.final, t.sent) {
+		if t.final == nil || t.serving || !reflect.DeepEqual(t.final, t.sent) {
 			return true
 		}
 	}
@@ -792,12 +800,8 @@ func (m *jobManager) cycle(ctx context.Context) {
 	} else if m.queue != nil {
 		m.queue.forget(m)
 	}
-	if pb := m.pods(); pb != nil && len(active) == 0 && m.podsWaiting() {
-		// An end waiting for its pod's output list watches the pod's
-		// stage-out container.
-		if _, err := pb.queue(ctx, nil); err != nil {
-			m.log.Info("listing the pods failed", "error", err)
-		}
+	if pb := m.pods(); pb != nil {
+		m.podMaintenance(ctx, pb, len(active) > 0)
 	}
 	m.report(ctx)
 }
@@ -1081,6 +1085,11 @@ func (m *jobManager) report(ctx context.Context) {
 				continue
 			}
 			t.sent = &u
+			if u.State == siteagent.BatchFinished && u.OutputsFromPod {
+				// Its pod serves the outputs: watched until clean-up.
+				t.serving = true
+				continue
+			}
 			if u.State != siteagent.BatchQueued && u.State != siteagent.BatchRunning && u.State != siteagent.BatchHeld {
 				// The server has the end; the job's directory serves its
 				// outputs from here.

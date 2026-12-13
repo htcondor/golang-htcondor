@@ -72,6 +72,8 @@ The agent's input cache does not apply: each pod fetches its inputs.
 - A transfer goes through the access point's API server, as every site-agent transfer does today.
 - Anyone who can read Secrets in the namespace can use a job's transfer token until it expires; it reaches only that job's files. The namespace is the user's own.
 - One agent per namespace. Multi-node jobs, `batch_queue` and hold/release of a running pod are not supported.
+- A finished job's pod keeps its CPU, memory and GPU requests until the access point has fetched its outputs and the job is cleaned up.
+- The agent's Role covers every pod and Secret in the namespace; a pod it creates may name any ServiceAccount there. The namespace should be the agent's alone.
 
 ## As built
 
@@ -83,7 +85,10 @@ Where the code differs from the design above, or settles what it left open:
 - **Walltime.** A pod's `activeDeadlineSeconds` would count stage-in and stage-out too, so the pod gets none at creation. Once the `job` container has run past its walltime, the agent sets a deadline that has already passed, and the kubelet ends the pod (`DeadlineExceeded`, held with 47).
 - **Other ends.** `OOMKilled` is held with 34/102. A failed `stage-in` is held with 13 and its termination message; an image that cannot be pulled, an eviction, or a pod deleted at the site is held with the reason; `condor_release` makes a new generation's pod, and the agent deletes the earlier generations' pods and Secrets first. A pod deleted after a cancel is the cancel's.
 - **The credential.** Key `credential` in the Secret, mounted only in `job`, `optional`, with mode 0444; `stage-in` links `<name>` in the job directory to it. The agent takes the key out of the Secret when the job ends.
-- **The job directory.** The stagers run as non-root with a restricted security context; the job runs as its image's user. `stage-in` makes the directories it writes 0777 and the files 0666 (0777 for executables), so any user in the pod can use them.
+- **The job directory.** The stagers run as non-root with a restricted security context; the job runs as its image's user. `stage-in` makes the directories it writes 0777 and the files 0666 (0777 for executables), so any user in the pod can use them. An output `stage-out` cannot read (permission, or not a regular file) is listed as unreadable and holds the job with that reason, never dropped. `--job-user` (on `run` and `kubernetes manifest`) runs the job and the stagers as one user, with `fsGroup`.
+- **After the end.** The ended mark is made again each cycle until it succeeds, and the 15-minute wait for the list counts from it. A finished job is watched until its clean-up: if its pod is gone or its `stage-out` stopped first, the agent reports `outputs_lost` and the server holds the finished job (12). A restarted agent finds such pods again by their ended mark.
+- **Ownership.** The agent adopts or writes a pod or Secret by name only if it carries the agent's labels for that job, server and generation, and the job key annotation.
+- **Transfer tokens and the access point.** As for a job's credential, a transfer token is issued only while the access point has asked after the job in the last 15 minutes (`site_jobs.gahp_seen_at`, or its creation). A job's tokens are deleted when it is completed, cancelled, removed or cleaned up.
 - **Renewal.** The transfer token is renewed for every Secret of the server's jobs still there, not only for the jobs the agent tracks: a finished job's pod serves its outputs after the agent has let the job go. A refusal is not asked again for 15 minutes.
 - **Using a transfer token.** The lease is checked at issue, not at each use. Inputs are relayed to a pod while its job is being submitted, queued or running; outputs while it is finished. The server registers a pod job's output transfer and wakes the pod's long-poll; it never queues a `job.send_output` task for it.
 - **The image.** `Dockerfile.site-agent`: a static build on distroless, `ghcr.io/htcondor/golang-htcondor/site-agent`, tagged as the server's image. `kubernetes manifest --image` overrides it.

@@ -115,6 +115,7 @@ func (m *jobManager) finishPod(t *tracked, f EndFacts, pb *kubeBackend) siteagen
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), podCallTimeout)
 	defer cancel()
+	var err error
 	if t.credential != "" {
 		// No renewal writes the credential back once the end has taken
 		// it out.
@@ -122,28 +123,125 @@ func (m *jobManager) finishPod(t *tracked, f EndFacts, pb *kubeBackend) siteagen
 		m.mu.Lock()
 		t.credentialGone = true
 		m.mu.Unlock()
-		pb.markEnded(ctx, t.batchID, u, true)
+		err = pb.markEnded(ctx, t.batchID, u, true)
 		unlock()
 	} else {
-		pb.markEnded(ctx, t.batchID, u, false)
+		err = pb.markEnded(ctx, t.batchID, u, false)
+	}
+	m.mu.Lock()
+	if err == nil {
+		t.markedAt = time.Now()
+	}
+	m.mu.Unlock()
+	if err != nil {
+		m.log.Warn("could not mark a pod's job ended; trying again next cycle", "job", t.key, "pod", t.batchID, "error", err)
 	}
 	return u
+}
+
+// podMaintenance does each cycle's work on pods of jobs that ended: it
+// marks again the ends a failed call left unmarked, and lists the pods,
+// unless the cycle has (listed), to find those gone before serving
+// their outputs. A finished job whose pod is gone, or whose stage-out
+// container stopped, before its outputs were all fetched is held.
+func (m *jobManager) podMaintenance(ctx context.Context, pb *kubeBackend, listed bool) {
+	type mark struct {
+		t          *tracked
+		u          siteagent.AgentJobUpdate
+		credential bool
+	}
+	var marks []mark
+	watch := false
+	m.mu.Lock()
+	for _, t := range m.jobs {
+		if t.final == nil {
+			continue
+		}
+		if t.markedAt.IsZero() && !t.serving {
+			marks = append(marks, mark{t, *t.final, t.credential != ""})
+		}
+		watch = watch || t.serving || t.final.OutputsFromPod
+	}
+	m.mu.Unlock()
+	for _, mk := range marks {
+		cctx, cancel := context.WithTimeout(ctx, podCallTimeout)
+		err := pb.markEnded(cctx, mk.t.batchID, mk.u, mk.credential)
+		cancel()
+		if err != nil {
+			m.log.Warn("could not mark a pod's job ended; trying again next cycle", "job", mk.t.key, "error", err)
+			continue
+		}
+		m.mu.Lock()
+		mk.t.markedAt = time.Now()
+		m.mu.Unlock()
+	}
+	if watch && !listed {
+		if _, err := pb.queue(ctx, nil); err != nil {
+			m.log.Info("listing the pods failed", "error", err)
+			return
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.jobs {
+		if !t.serving {
+			continue
+		}
+		why := pb.podLost(t.batchID)
+		if why == "" {
+			continue
+		}
+		u := *t.final
+		u.State, u.OutputsFromPod, u.OutputsLost, u.Outputs = siteagent.BatchStopped, false, true, nil
+		u.Ad.JobStatus = siteagent.StatusHeld
+		u.Ad.HoldReason = "The job finished, but its pod and the outputs in it are gone before they were all fetched (" + why +
+			"). Releasing the job submits it again."
+		u.Ad.HoldReasonCode = siteagent.HoldCodeTransferOutputError
+		t.final, t.serving = &u, false
+		m.log.Warn("a finished job's pod is gone before its outputs were fetched", "job", t.key, "pod", t.batchID, "why", why)
+	}
+}
+
+// resumeServing watches again the pods of finished jobs that still hold
+// their outputs, and returns how many it found.
+func (m *jobManager) resumeServing(ctx context.Context, pb *kubeBackend) int {
+	ends, err := pb.servingPods(ctx)
+	if err != nil {
+		m.log.Warn("could not list the pods of finished jobs; they are not watched", "error", err)
+		return 0
+	}
+	n := 0
+	now := time.Now()
+	m.mu.Lock()
+	for i := range ends {
+		u := ends[i]
+		if m.jobs[u.Key] != nil {
+			continue
+		}
+		sent := u
+		m.jobs[u.Key] = &tracked{key: u.Key, generation: u.Generation, batchID: u.Ad.BatchJobID, final: &u, sent: &sent,
+			serving: true, markedAt: now}
+		n++
+	}
+	m.mu.Unlock()
+	if n > 0 {
+		m.poke()
+	}
+	return n
 }
 
 // podWaitedOut turns a pod job's end that has waited too long for its
 // pod's output list, or whose stage-out container stopped, into a hold.
 // m.mu is held.
 func (m *jobManager) podWaitedOut(t *tracked, pb *kubeBackend, now time.Time) {
-	if t.final == nil || !t.final.OutputsFromPod {
-		return
-	}
-	if t.waitingSince.IsZero() {
+	if t.final == nil || !t.final.OutputsFromPod || t.serving {
 		return
 	}
 	why := ""
-	if down := pb.stageOutFailure(t.batchID); down != "" {
-		why = "its pod's stage-out container stopped before listing them: " + down
-	} else if now.Sub(t.waitingSince) > podListingWait {
+	if lost := pb.podLost(t.batchID); lost != "" {
+		why = lost
+	} else if since := later(t.waitingSince, t.markedAt); !t.waitingSince.IsZero() && !t.markedAt.IsZero() &&
+		now.Sub(since) > podListingWait {
 		why = fmt.Sprintf("its pod did not list them within %s", podListingWait)
 	}
 	if why == "" {
@@ -158,16 +256,11 @@ func (m *jobManager) podWaitedOut(t *tracked, pb *kubeBackend, now time.Time) {
 	m.log.Warn("holding a finished job whose pod did not list its outputs", "job", t.key, "pod", t.batchID, "why", why)
 }
 
-// podsWaiting reports whether an end waits for its pod's output list.
-func (m *jobManager) podsWaiting() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, t := range m.jobs {
-		if t.final != nil && t.final.OutputsFromPod {
-			return true
-		}
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
 	}
-	return false
+	return b
 }
 
 // renewPodCredential renews a pod job's credential, in its Secret.

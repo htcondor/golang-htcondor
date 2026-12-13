@@ -50,6 +50,8 @@ type Server struct {
 	secrets map[string]*kube.Secret
 	// Calls records each request as "METHOD resource[/name]".
 	calls []string
+	// FailPatches is how many of the next pod patches fail with 500.
+	FailPatches int
 	// OnCreate, OnPatch and OnDelete are called, without the lock,
 	// after a pod is created, patched or deleted.
 	OnCreate func(p kube.Pod)
@@ -275,6 +277,12 @@ func (s *Server) servePods(w http.ResponseWriter, r *http.Request, name string) 
 			return
 		}
 		s.mu.Lock()
+		if s.FailPatches > 0 {
+			s.FailPatches--
+			s.mu.Unlock()
+			writeStatus(w, http.StatusInternalServerError, "InternalError", "etcd is busy")
+			return
+		}
 		p := s.pods[name]
 		if p == nil {
 			s.mu.Unlock()
@@ -407,6 +415,20 @@ func (s *Server) serveSecrets(w http.ResponseWriter, r *http.Request, name strin
 	default:
 		writeStatus(w, http.StatusMethodNotAllowed, "MethodNotAllowed", r.Method)
 	}
+}
+
+// FailNextPatches makes the next n pod patches fail.
+func (s *Server) FailNextPatches(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.FailPatches = n
+}
+
+// DeletePod removes pod name, as another client would.
+func (s *Server) DeletePod(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.pods, name)
 }
 
 // BumpSecret changes Secret name's resourceVersion, as another writer

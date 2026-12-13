@@ -54,6 +54,8 @@ var (
 
 type manifestValues struct {
 	Server, Namespace, Image, DefaultImage, StorageSize, StorageClass, Name string
+	// JobUser is run's --job-user, as given.
+	JobUser string
 }
 
 var manifestTemplate = template.Must(template.New("manifest").Parse(`# The HTCondor site agent, running jobs from {{.Server}} as pods
@@ -148,7 +150,9 @@ spec:
             - --stager-image
             - {{.Image}}{{if .DefaultImage}}
             - --default-image
-            - {{.DefaultImage}}{{end}}
+            - {{.DefaultImage}}{{end}}{{if .JobUser}}
+            - --job-user
+            - "{{.JobUser}}"{{end}}
           env:
             - name: HOME
               value: {{.StateDir}}
@@ -199,6 +203,8 @@ func kubernetesCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&v.DefaultImage, "default-image", "", "the image to run jobs that name none (+remote_k8s_image)")
 	fs.StringVar(&v.StorageSize, "storage-size", "1Gi", "the size of the agent's state claim")
 	fs.StringVar(&v.StorageClass, "storage-class", "", "the storage class of the agent's state claim (default: the cluster's)")
+	fs.StringVar(&v.JobUser, "job-user", "", "run each job, and its stage-in and stage-out, as this user: UID, UID:GID, "+
+		"or stager (65532), with the pod's fsGroup the GID (default: the job's image's user)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitUsage
 	}
@@ -236,6 +242,11 @@ func (v *manifestValues) check() error {
 		return fmt.Errorf("--storage-size %q is not a size (1Gi)", v.StorageSize)
 	case v.StorageClass != "" && !dnsSubdomain.MatchString(v.StorageClass):
 		return fmt.Errorf("--storage-class %q is not a storage class name", v.StorageClass)
+	}
+	if v.JobUser != "" {
+		if _, _, err := ParseJobUser(v.JobUser); err != nil {
+			return err
+		}
 	}
 	return nil
 }
