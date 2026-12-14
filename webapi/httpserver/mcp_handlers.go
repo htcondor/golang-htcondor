@@ -3672,12 +3672,14 @@ func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, err
 	}
 
 	// A provisional account's token never outlives its access.
-	if until := h.provisionalExpiry(context.Background(), username); !until.IsZero() && until.Before(req.expiresAt) {
-		if !until.After(req.issuedAt) {
-			return "", "", fmt.Errorf("the provisional access of %s has ended: %w", username, errNoAuthorizationLimits)
-		}
-		req.expiresAt = until
+	capped, err := h.provisionalCap(context.Background(), username, req.expiresAt)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", err, errNoAuthorizationLimits)
 	}
+	if !capped.After(req.issuedAt) {
+		return "", "", fmt.Errorf("the provisional access of %s has ended: %w", username, errNoAuthorizationLimits)
+	}
+	req.expiresAt = capped
 	iat := req.issuedAt.Unix()
 	exp := req.expiresAt.Unix()
 

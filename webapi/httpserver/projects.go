@@ -334,7 +334,7 @@ func (h *Handler) memberList(ctx context.Context, rec *htcondor.UserRecord) []pr
 				pm.AddedAt = &t
 			}
 		}
-		if exp := h.provisionalExpiry(ctx, a); !exp.IsZero() {
+		if exp, _ := h.provisionalStanding(ctx, a); !exp.IsZero() {
 			pm.ProvisionalExpires = &exp
 		}
 		out = append(out, pm)

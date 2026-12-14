@@ -29,6 +29,12 @@ type recordsFake struct {
 	// names owner records jobs still refer to.
 	noProjects bool
 	inUse      map[string]bool
+	// beforeUpdateIf, when set, runs once before the next
+	// UpdateUserRecordIf takes effect: a change racing the write.
+	beforeUpdateIf func()
+	// beforeCreate, when set, runs once before the next create: a record
+	// appearing between a read and the create.
+	beforeCreate func()
 }
 
 func newRecordsFake() *recordsFake {
@@ -118,11 +124,24 @@ func (f *recordsFake) DisableUserRecord(context.Context, htcondor.UserRecordKind
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
+// record is the named record. Project names match regardless of case, as
+// the schedd keeps them; owner names exactly.
 func (f *recordsFake) record(kind htcondor.UserRecordKind, name string) *classad.ClassAd {
 	if kind == htcondor.UserRecordProject {
-		return f.projects[name]
+		return f.projects[f.projectKey(name)]
 	}
 	return f.owners[name]
+}
+
+// projectKey is the key a project record named name is stored under: an
+// existing one's, whatever its case.
+func (f *recordsFake) projectKey(name string) string {
+	for k := range f.projects {
+		if strings.EqualFold(k, name) {
+			return k
+		}
+	}
+	return name
 }
 
 func applyFakeAttrs(ad *classad.ClassAd, attrs htcondor.UserRecordAttrs) {
@@ -179,6 +198,13 @@ func (f *recordsFake) UpdateUserRecord(ctx context.Context, kind htcondor.UserRe
 
 func (f *recordsFake) create(m map[string]*classad.ClassAd, key, keyAttr string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
 	f.mu.Lock()
+	race := f.beforeCreate
+	f.beforeCreate = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes++
 	if f.err != nil {
@@ -187,16 +213,25 @@ func (f *recordsFake) create(m map[string]*classad.ClassAd, key, keyAttr string,
 	if f.noProjects && keyAttr == "Name" {
 		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
 	}
-	ad := m[key]
-	if ad == nil {
-		ad = classad.New()
-		ad.InsertAttrString(keyAttr, key)
-		if keyAttr == "User" {
-			local, _, _ := strings.Cut(key, "@")
-			ad.InsertAttrString("OsUser", local)
-		}
-		m[key] = ad
+	if keyAttr == "Name" {
+		key = f.projectKey(key)
 	}
+	if ad := m[key]; ad != nil {
+		// As the schedd does: a create of a record that exists applies no
+		// attribute, and enables it unless asked not to.
+		if enabled {
+			ad.InsertAttr("Enabled", 1)
+			ad.Delete("DisableReason")
+		}
+		return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+	}
+	ad := classad.New()
+	ad.InsertAttrString(keyAttr, key)
+	if keyAttr == "User" {
+		local, _, _ := strings.Cut(key, "@")
+		ad.InsertAttrString("OsUser", local)
+	}
+	m[key] = ad
 	if enabled {
 		ad.InsertAttr("Enabled", 1)
 	} else {
@@ -223,16 +258,16 @@ func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserReco
 	}
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	ad := m[name]
 	if ad == nil {
 		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
 	}
 	if f.inUse[name] {
-		// Jobs still name it: the schedd disables instead.
+		// Jobs still name it: the schedd disables instead, and writes
+		// no reason.
 		ad.InsertAttr("Enabled", 0)
-		ad.InsertAttrString("DisableReason", reason)
 		return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 	}
 	delete(m, name)
@@ -243,6 +278,13 @@ func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserReco
 // the record itself), then applies enabled and attrs as the schedd does.
 func (f *recordsFake) UpdateUserRecordIf(_ context.Context, kind htcondor.UserRecordKind, name, requirements string,
 	enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	race := f.beforeUpdateIf
+	f.beforeUpdateIf = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes++
@@ -609,5 +651,56 @@ func TestParseAccountDirectory(t *testing.T) {
 	}
 	if _, err := ParseAccountDirectory("ldap"); err == nil {
 		t.Error("ldap accepted")
+	}
+}
+
+// When the owner records cannot be read, a sign-in is refused, not passed
+// to a later strategy that might map the same person differently.
+func TestUserrecUnreadableRecordsRefuseTheSignIn(t *testing.T) {
+	t.Parallel()
+	claims := map[string]any{"sub": "tatannen", "eppn": "tatannen"}
+	s, recs := userrecServer(t, claims, idmap.StrategyUserrec, idmap.StrategyGecos)
+	s.placementOnboard.identityClaims = []string{"eppn"}
+	recs.err = errors.New("schedd down")
+	rec := s.ssoCallback(t, "/")
+	if c := sessionCookieFrom(rec); c != nil {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+		req.AddCookie(c)
+		if sd, ok := s.getAnySessionFromRequest(req); ok && !sd.IsPlacementOnly() {
+			t.Fatalf("an unreadable record store let a later strategy sign in as %+v", sd)
+		}
+	}
+}
+
+// The identity's domain is compared without regard to case.
+func TestUserrecIdentityDomainIgnoresCase(t *testing.T) {
+	t.Parallel()
+	s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": "carol@IDP.Example"}, idmap.StrategyUserrec)
+	if _, sd := sessionOf(t, s, s.ssoCallback(t, "/")); sd.Username != recAcct {
+		t.Errorf("signed in as %+v", sd)
+	}
+}
+
+func TestOsUserRefusal(t *testing.T) {
+	t.Parallel()
+	h := &Handler{osUserLookup: func(name string) (int, error) {
+		switch name {
+		case "daemon":
+			return 2, nil
+		case "alice":
+			return 20001, nil
+		case "edge":
+			return 1000, nil
+		}
+		return 0, errors.New("unknown user")
+	}}
+	for name, ok := range map[string]bool{"root": false, "Nobody": false, "daemon": false, "ghost": false, "alice": true, "edge": true} {
+		if err := h.osUserRefusal(name); (err == nil) != ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	h.osUserMinUID = 20002
+	if h.osUserRefusal("alice") == nil {
+		t.Error("the minimum uid is not applied")
 	}
 }

@@ -221,14 +221,24 @@ func (h *Handler) SetMCPAccessGroups(raw string) { h.mcpAccessGroups.setGroups(r
 func (h *Handler) SetMCPAccessUsers(raw string) { h.mcpAccessGroups.setUsers(raw) }
 
 // SetMCPReadGroups installs the groups required for MCP read access.
-func (h *Handler) SetMCPReadGroups(raw string) { h.mcpReadGroups.setGroups(raw) }
+func (h *Handler) SetMCPReadGroups(raw string) {
+	if h.refuseAccessEntries(knobs.MCPReadGroups.Name(), raw) {
+		return
+	}
+	h.mcpReadGroups.setGroups(raw)
+}
 
 // SetMCPReadUsers installs the identities granted MCP read access
 // without belonging to a configured group.
 func (h *Handler) SetMCPReadUsers(raw string) { h.mcpReadGroups.setUsers(raw) }
 
 // SetMCPWriteGroups installs the groups required for MCP write access.
-func (h *Handler) SetMCPWriteGroups(raw string) { h.mcpWriteGroups.setGroups(raw) }
+func (h *Handler) SetMCPWriteGroups(raw string) {
+	if h.refuseAccessEntries(knobs.MCPWriteGroups.Name(), raw) {
+		return
+	}
+	h.mcpWriteGroups.setGroups(raw)
+}
 
 // SetMCPWriteUsers installs the identities granted MCP write access
 // without belonging to a configured group.
@@ -275,7 +285,12 @@ func (h *Handler) SetWebUIAccessUsers(raw string) { h.webuiAccessGroups.setUsers
 // SetWebUIAppOnlyGroups installs the groups whose members land in their
 // site app rather than the dashboard. Reloadable for the same reason
 // the others are: a site adds a lab mid-semester.
-func (h *Handler) SetWebUIAppOnlyGroups(raw string) { h.webuiAppOnlyGroups.set(raw) }
+func (h *Handler) SetWebUIAppOnlyGroups(raw string) {
+	if h.refuseAccessEntries(knobs.WebUIAppOnlyGroup.Name(), raw) {
+		return
+	}
+	h.webuiAppOnlyGroups.set(raw)
+}
 
 // SetWebUIAdminGroups installs the groups required for the admin pages.
 //

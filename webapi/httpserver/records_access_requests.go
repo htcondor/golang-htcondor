@@ -192,6 +192,7 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	a, msg := h.recordsApprovalFrom(ctx, body, in)
 	if msg != "" {
+		h.auditApprovalRefused(r, accessActor{Name: h.sessionAdmin(r), Role: "admin"}, id, req.Identity, a.account, msg)
 		h.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -205,22 +206,27 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	a recordsApproval, by accessActor, comment string, dryRun bool) {
 	ctx := r.Context()
 	admin := by.Name
+	refused := func(why string) { h.auditApprovalRefused(r, by, id, req.Identity, a.account, why) }
 
 	// The identity must not be mapped already: onboarded some other way,
 	// the administrator marks the request resolved instead.
 	if _, err := h.lookupUserrecAccount(ctx, req.Identity); err == nil || userrecStops(err) {
+		refused("the identity is already mapped to an account")
 		h.writeIdentityExists(w, req.Identity)
 		return
 	} else if userrecUnanswered(err) {
+		refused("could not read the owner records: " + err.Error())
 		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the owner records: %v", err))
 		return
 	}
 	existing, err := h.ownerRecord(ctx, a.account)
 	if err != nil {
+		refused("could not read the owner records: " + err.Error())
 		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the owner records: %v", err))
 		return
 	}
 	if existing != nil && !a.attach {
+		refused("the account exists and attaching was not confirmed")
 		h.writeJSON(w, http.StatusConflict, map[string]any{
 			"error":          http.StatusText(http.StatusConflict),
 			"message":        fmt.Sprintf("The account %s already exists. Confirm attaching this identity to it.", a.account),
@@ -253,6 +259,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 		if err := store.abandonApproval(context.WithoutCancel(ctx), id); err != nil {
 			h.logger.Error(logging.DestinationHTTP, "Could not return an access request to pending", "request", id, "error", err)
 		}
+		refused(msg)
 		h.writeError(w, status, msg)
 	}
 
@@ -260,9 +267,9 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		status := http.StatusBadGateway
 		switch {
-		case errors.Is(err, errPoolExhausted), errors.Is(err, errNotFree):
+		case errors.Is(err, errPoolExhausted), errors.Is(err, errNotFree), errors.Is(err, errRecordExists):
 			status = http.StatusConflict
-		case errors.Is(err, errNoPool):
+		case errors.Is(err, errNoPool), errors.Is(err, errOsUserRefused):
 			status = http.StatusBadRequest
 		}
 		fail(status, fmt.Sprintf("Could not write the owner record: %v", err), created)
@@ -373,15 +380,26 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 		if os != "" {
 			cattrs["OsUser"] = os
 		}
-		res, err := records.CreateUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: owner record"), a.account, true, cattrs)
-		if err != nil {
-			return err
-		}
-		if res != nil && res.NumAds == 0 {
+		err := createRecordOnce(htcondor.WithDaemonCredential(ctx, "access approval: owner record"), records,
+			htcondor.UserRecordOwner, a.account, true, cattrs)
+		switch {
+		case errors.Is(err, errRecordExists):
+			return fmt.Errorf("the account %s was created meanwhile; review the request again: %w", a.account, err)
+		case errors.Is(err, errRecordNotKept):
 			return fmt.Errorf("the schedd created no record for %s", a.account)
+		case err != nil:
+			// Created disabled but not enabled: undone like any other.
+			created = true
+			return err
 		}
 		created = true
 		return nil
+	}
+	undo := func(ctx context.Context) error {
+		_, err := records.DeleteUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: undo duplicate"),
+			htcondor.UserRecordOwner, a.account, "duplicate generic account")
+		created = false
+		return err
 	}
 	want := a.osUser
 	if want == "" {
@@ -391,38 +409,109 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 			want = OsUserPoolValue
 		}
 	}
-	switch {
-	case want == OsUserPoolValue:
-		osUser, err = h.assignGenericOSUser(ctx, a.account, "", create, func(ctx context.Context) error {
-			_, err := records.DeleteUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: undo duplicate"),
-				htcondor.UserRecordOwner, a.account, "duplicate generic account")
-			created = false
-			return err
-		})
+	if want == OsUserPoolValue {
+		osUser, err = h.assignGenericOSUser(ctx, a.account, "", create, undo)
 		return osUser, created, err
-	case h.genericOS.configured() && h.inGenericPool(ctx, want):
-		// An administrator's pick from the pool: it must be free.
-		osUser, err = h.assignGenericOSUser(ctx, a.account, want, create, func(ctx context.Context) error {
-			_, err := records.DeleteUserRecord(htcondor.WithDaemonCredential(ctx, "access approval: undo duplicate"),
-				htcondor.UserRecordOwner, a.account, "duplicate generic account")
-			created = false
-			return err
-		})
-		return osUser, created, err
-	default:
-		// A site account, or none: the schedd's default (the local part).
-		return want, created, create(ctx, want)
 	}
+	if want != "" && h.genericOS.configured() {
+		// An administrator's pick from the pool: it must be free.
+		in, err := h.genericPoolHolds(ctx, want)
+		if err != nil {
+			return "", false, err
+		}
+		if in {
+			osUser, err = h.assignGenericOSUser(ctx, a.account, want, create, undo)
+			return osUser, created, err
+		}
+	}
+	// A site account or one the administrator named must be a user
+	// account of this host; with none, the schedd's default -- the
+	// account name's local part -- must at least not be a system account.
+	if want != "" {
+		err = h.osUserRefusal(want)
+	} else {
+		local, _, _ := strings.Cut(a.account, "@")
+		err = h.systemOsUserRefusal(local)
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %w", errOsUserRefused, err)
+	}
+	return want, created, create(ctx, want)
 }
 
-// inGenericPool reports whether name is one of the pool's accounts.
-func (h *Handler) inGenericPool(ctx context.Context, name string) bool {
-	pool, _, err := h.genericPoolNames(ctx)
+// errOsUserRefused is an OS account an approval may not assign.
+var errOsUserRefused = errors.New("refused OS account")
+
+// errRecordExists is a create that found the record already there.
+var errRecordExists = errors.New("the record exists already")
+
+// errRecordNotKept is a create the schedd answered without keeping a
+// record: a project record with PERSISTENT_PROJECT_RECORDS off.
+var errRecordNotKept = errors.New("the schedd kept no record")
+
+// createRecordOnce creates the owner or project record name with attrs,
+// enabled or not, only when there is none. The schedd's create enables a
+// record that exists and applies no attributes, so the record is created
+// disabled with a one-time marker (recattrs.CreateNonce) and then enabled
+// through it: errRecordExists when a record was there already, left as it
+// was.
+func createRecordOnce(ctx context.Context, records placementRecordClient, kind htcondor.UserRecordKind, name string,
+	enabled bool, attrs htcondor.UserRecordAttrs) error {
+	nonce, err := generateSessionID()
 	if err != nil {
-		return false
+		return err
+	}
+	cattrs := htcondor.UserRecordAttrs{recattrs.CreateNonce: nonce}
+	for k, v := range attrs {
+		cattrs[k] = v
+	}
+	var res *htcondor.UserRecordActionResult
+	if kind == htcondor.UserRecordProject {
+		res, err = records.CreateProjectRecord(ctx, name, false, cattrs)
+	} else {
+		res, err = records.CreateUserRecord(ctx, name, false, cattrs)
+	}
+	if err != nil {
+		return err
+	}
+	if res != nil && res.NumAds == 0 {
+		return errRecordNotKept
+	}
+	var on *bool
+	if enabled {
+		on = &enabled
+	}
+	res, err = records.UpdateUserRecordIf(ctx, kind, name, "TARGET."+recattrs.CreateNonce+" =?= "+htcondor.QuoteClassAdString(nonce),
+		on, htcondor.UserRecordAttrs{recattrs.CreateNonce: nil})
+	if err != nil {
+		return fmt.Errorf("enabling the new record: %w", err)
+	}
+	if res.NumAds == 0 {
+		return errRecordExists
+	}
+	return nil
+}
+
+// genericPoolHolds reports whether name is one of the pool's accounts,
+// those the schedd's AP_GENERIC_OS_USERS also holds included.
+func (h *Handler) genericPoolHolds(ctx context.Context, name string) (bool, error) {
+	pool, overlap, err := h.genericPoolNames(ctx)
+	if err != nil {
+		return false, err
 	}
 	_, found := slices.BinarySearch(pool, name)
-	return found
+	return found || slices.Contains(overlap, name), nil
+}
+
+// auditApprovalRefused records an approval on the records that was refused
+// or did not complete, with why.
+func (h *Handler) auditApprovalRefused(r *http.Request, by accessActor, id int64, identity, account, why string) {
+	ev := h.appEvent(r, audit.AppPlacementAccessRequest, by.Name, audit.OutcomeDenied)
+	ev.Target = account
+	ev.Subject = identity
+	ev.Reason = why
+	ev.Details = map[string]any{"AccessRequest": id, "Directory": AccountDirectoryRecords, "Decision": "approve", "Role": by.Role}
+	h.recordApp(r.Context(), ev)
 }
 
 func (h *Handler) auditApprovalStep(r *http.Request, admin string, id int64, identity, account, step string, details map[string]any) {
@@ -472,25 +561,27 @@ func (h *Handler) editProjectMembers(ctx context.Context, project string, change
 		if err != nil {
 			return err
 		}
+		// The schedd keeps project names regardless of case.
 		var rec *htcondor.UserRecord
 		for i := range recs {
-			if recordString(recs[i], "Name") == project {
+			if strings.EqualFold(recordString(recs[i], "Name"), project) {
 				rec = &recs[i]
 			}
 		}
 		if rec == nil {
 			members, _ := change(nil)
-			res, err := records.CreateProjectRecord(rctx, project, true, htcondor.UserRecordAttrs{
+			err := createRecordOnce(rctx, records, htcondor.UserRecordProject, project, true, htcondor.UserRecordAttrs{
 				recattrs.Members: members, recattrs.MembersVersion: 1,
 			})
-			if err != nil {
-				return err
-			}
-			if res != nil && res.NumAds == 0 {
+			switch {
+			case errors.Is(err, errRecordExists):
+				continue // created meanwhile: edit it
+			case errors.Is(err, errRecordNotKept):
 				return fmt.Errorf("the schedd did not keep project record %q; it keeps project records only with PERSISTENT_PROJECT_RECORDS = true", project)
 			}
-			return nil
+			return err
 		}
+		project = recordString(*rec, "Name")
 		version, _ := rec.Ad.EvaluateAttrInt(recattrs.MembersVersion)
 		members, changed := change(recattrs.MembersOf(rec.Ad))
 		if !changed {

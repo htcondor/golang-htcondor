@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/audit"
 )
 
 // The access group administration API, admin-gated:
@@ -186,55 +189,80 @@ func (s *Handler) createAccessGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
+	actor := s.adminAccessActor(r)
+	refuse := func(code int, msg string) {
+		s.auditAccessGroup(r.Context(), actor, audit.AppAccessGroupCreate, req.Name, msg)
+		s.writeError(w, code, msg)
+	}
 	if !accessNameRE.MatchString(req.Name) {
-		s.writeError(w, http.StatusBadRequest, errAccessBadName.Error())
+		refuse(http.StatusBadRequest, errAccessBadName.Error())
 		return
 	}
 	if strings.EqualFold(req.Name, s.access.provisionalGroup) {
-		s.writeError(w, http.StatusConflict, "The provisional group always exists.")
+		refuse(http.StatusConflict, "The provisional group always exists.")
 		return
 	}
-	actor := s.adminAccessActor(r)
 	_, err := s.db.ExecContext(r.Context(), `INSERT INTO access_groups (name, description, created_by, created_at) VALUES (?, ?, ?, ?)`,
 		req.Name, req.Description, actor.Name, s.access.clock().Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			s.writeError(w, http.StatusConflict, fmt.Sprintf("%s already exists.", req.Name))
+			refuse(http.StatusConflict, fmt.Sprintf("%s already exists.", req.Name))
 			return
 		}
-		s.writeError(w, http.StatusInternalServerError, "Could not create the group.")
+		refuse(http.StatusInternalServerError, "Could not create the group.")
 		return
 	}
+	s.auditAccessGroup(r.Context(), actor, audit.AppAccessGroupCreate, req.Name, "")
 	s.writeJSON(w, http.StatusCreated, accessGroupSummary{Name: req.Name, Description: req.Description, Created: s.access.clock().UTC()})
 }
 
 func (s *Handler) deleteAccessGroup(w http.ResponseWriter, r *http.Request, group string) {
+	ctx := r.Context()
+	actor := s.adminAccessActor(r)
+	refuse := func(code int, msg string) {
+		s.auditAccessGroup(ctx, actor, audit.AppAccessGroupDelete, group, msg)
+		s.writeError(w, code, msg)
+	}
 	if strings.EqualFold(group, s.access.provisionalGroup) {
-		s.writeError(w, http.StatusConflict, "The provisional group cannot be deleted.")
+		refuse(http.StatusConflict, "The provisional group cannot be deleted.")
 		return
 	}
-	ctx := r.Context()
 	ms, err := s.queryAccessMemberships(ctx, `group_name = ? AND state = ?`, group, accessActive)
 	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, "Could not read the memberships.")
+		refuse(http.StatusInternalServerError, "Could not read the memberships.")
 		return
 	}
 	for i := range ms {
 		if ms[i].current(s.access.clock()) {
-			s.writeError(w, http.StatusConflict, fmt.Sprintf("%s still has members; end their memberships first.", group))
+			refuse(http.StatusConflict, fmt.Sprintf("%s still has members; end their memberships first.", group))
 			return
 		}
 	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM access_groups WHERE name = ?`, group)
 	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, "Could not delete the group.")
+		refuse(http.StatusInternalServerError, "Could not delete the group.")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		s.writeError(w, http.StatusNotFound, errAccessNoGroup.Error())
+		refuse(http.StatusNotFound, errAccessNoGroup.Error())
 		return
 	}
+	s.auditAccessGroup(ctx, actor, audit.AppAccessGroupDelete, group, "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditAccessGroup records an access group's creation or deletion, or with
+// refusal set, its refusal.
+func (s *Handler) auditAccessGroup(ctx context.Context, by accessActor, typ, group, refusal string) {
+	ev := audit.NewAppEvent(typ, by.Name)
+	ev.Outcome = audit.OutcomeSuccess
+	ev.Subject = group
+	ev.Details = map[string]any{"Group": group, "Role": by.Role}
+	if refusal != "" {
+		ev.Outcome = audit.OutcomeDenied
+		ev.Reason = refusal
+	}
+	s.recordApp(ctx, ev)
 }
 
 func (s *Handler) listAccessMembers(w http.ResponseWriter, r *http.Request, group string) {

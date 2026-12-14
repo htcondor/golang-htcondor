@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/user"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +70,9 @@ var (
 	// errUserrecAmbiguous: several do. Resolution stops: picking one
 	// would be picking a victim (as idmap's ErrAmbiguous).
 	errUserrecAmbiguous = errors.New("several accounts on this access point list this sign-in identity; an administrator must remove it from all but one")
+	// errUserrecUnavailable: the owner records could not be read. The
+	// sign-in is refused, not passed to the next strategy.
+	errUserrecUnavailable = errors.New("this access point's account records could not be read; try again shortly")
 )
 
 // userrecRefusal is an identity whose record says it may not sign in as the
@@ -103,6 +108,7 @@ func userrecUnanswered(err error) bool {
 // but may not be signed in as, and anything else when the schedd could not
 // be asked.
 func (h *Handler) lookupUserrecAccount(ctx context.Context, identity string) (*PlacementAccountInfo, error) {
+	identity = recattrs.NormalizeIdentity(identity)
 	if identity == "" {
 		return nil, errNoUserrecAccount
 	}
@@ -117,6 +123,9 @@ func (h *Handler) lookupUserrecAccount(ctx context.Context, identity string) (*P
 		return nil, err
 	}
 	info := *v.(*PlacementAccountInfo)
+	if _, ended := h.provisionalStanding(ctx, info.Account); ended {
+		return nil, &userrecRefusal{reason: "the provisional access of " + info.Account + " has ended", account: info.Account}
+	}
 	info.Projects = slices.Clone(info.Projects)
 	info.Authorizations = slices.Clone(info.Authorizations)
 	return &info, nil
@@ -227,9 +236,12 @@ func (h *Handler) userrecMapLogin(ctx context.Context, identity string) (info *P
 			"identity", identity, "reason", err.Error())
 		return nil, true, err
 	case userrecUnanswered(err):
-		h.logger.Warn(logging.DestinationHTTP, "Could not read the owner records for a sign-in identity",
+		// No answer is not "no record": a record might list the identity
+		// and refuse it. The sign-in is refused rather than handed to a
+		// later stage.
+		h.logger.Warn(logging.DestinationHTTP, "Could not read the owner records for a sign-in identity; refusing the sign-in",
 			"identity", identity, "error", err)
-		return nil, false, errNoUserrecAccount
+		return nil, true, errUserrecUnavailable
 	}
 	return nil, false, err
 }
@@ -438,4 +450,71 @@ func (h *Handler) directoryForIdentity(ctx context.Context, identity string) (di
 		}
 	}
 	return "", false, nil
+}
+
+// DefaultOsUserMinUID is HTTP_API_OS_USER_MIN_UID's default: accounts below
+// it are system accounts.
+const DefaultOsUserMinUID = 1000
+
+// reservedOsUserNames are never an account's OS user, whatever their uid.
+var reservedOsUserNames = map[string]bool{"root": true, "condor": true, "condor_pool": true, "nobody": true}
+
+// osUserRefusal says why osUser may not be put on a record as the account
+// jobs run as: a reserved name, one of the schedd's QUEUE_SUPER_USERS, an
+// account this host does not know, or a system account (uid below
+// HTTP_API_OS_USER_MIN_UID). nil when it may.
+func (h *Handler) osUserRefusal(osUser string) error {
+	return h.checkOsUser(osUser, true)
+}
+
+// systemOsUserRefusal is osUserRefusal for an OS account nobody named --
+// the schedd's default, the account name's local part: reserved names,
+// QUEUE_SUPER_USERS and system accounts are refused, and one this host
+// does not know passes.
+func (h *Handler) systemOsUserRefusal(osUser string) error {
+	return h.checkOsUser(osUser, false)
+}
+
+func (h *Handler) checkOsUser(osUser string, mustExist bool) error {
+	name := strings.ToLower(osUser)
+	if reservedOsUserNames[name] {
+		return fmt.Errorf("%q is reserved", osUser)
+	}
+	if h.htcondorConfig != nil {
+		if v, ok := h.htcondorConfig.Get("QUEUE_SUPER_USERS"); ok {
+			for _, su := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+				if strings.EqualFold(su, osUser) {
+					return fmt.Errorf("%q is one of the schedd's QUEUE_SUPER_USERS", osUser)
+				}
+			}
+		}
+	}
+	lookup := h.osUserLookup
+	if lookup == nil {
+		lookup = lookupOsUID
+	}
+	uid, err := lookup(osUser)
+	if err != nil {
+		if !mustExist {
+			return nil
+		}
+		return fmt.Errorf("%q is not an account on this host: %w", osUser, err)
+	}
+	minUID := h.osUserMinUID
+	if minUID <= 0 {
+		minUID = DefaultOsUserMinUID
+	}
+	if uid < minUID {
+		return fmt.Errorf("%q is a system account (uid %d is below HTTP_API_OS_USER_MIN_UID, %d)", osUser, uid, minUID)
+	}
+	return nil
+}
+
+// lookupOsUID is the uid of a local account, through NSS.
+func lookupOsUID(name string) (int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(u.Uid)
 }

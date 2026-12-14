@@ -71,6 +71,9 @@ const (
 	AppAccessPromote = "app.access.promote"
 	AppAccessExpire  = "app.access.expire"
 	AppAccessRevoke  = "app.access.revoke"
+	// An access group created or deleted.
+	AppAccessGroupCreate = "app.access.group_create"
+	AppAccessGroupDelete = "app.access.group_delete"
 
 	// Projects on the schedd's records: a project created, edited,
 	// disabled, enabled or deleted, and a member or lead added, changed

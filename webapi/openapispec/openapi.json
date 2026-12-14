@@ -7567,7 +7567,8 @@
                             "enum": [
                               "active",
                               "expired",
-                              "revoked"
+                              "revoked",
+                              "promoted"
                             ]
                           },
                           "granted_by": {
@@ -7707,7 +7708,8 @@
                       "enum": [
                         "active",
                         "expired",
-                        "revoked"
+                        "revoked",
+                        "promoted"
                       ]
                     },
                     "granted_by": {
@@ -7930,7 +7932,8 @@
                             "enum": [
                               "active",
                               "expired",
-                              "revoked"
+                              "revoked",
+                              "promoted"
                             ]
                           },
                           "granted_by": {

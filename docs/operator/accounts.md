@@ -64,8 +64,10 @@ condor_qusers -edit alice@ap.example '_htc_SignInIdentities = {"alice@idp.exampl
 maps a sign-in identity to the owner record whose
 `_htc_SignInIdentities` lists it. The identity is the one
 [`HTTP_API_PLACEMENT_IDENTITY_CLAIMS`](config.md#http_api_placement_identity_claims)
-derives from the provider's claims. Identities compare exactly,
-case included.
+derives from the provider's claims. Identities are stored and compared
+with the domain of a scoped identity (`user@domain`) and the scheme and
+host of a URL identity lower-cased; the rest, such as the user part,
+compares exactly, case included.
 
 - The list is ordered, as with `placementd`: the first strategy that
   maps the sign-in wins. `userrec` and `placementd` may both be listed.
@@ -80,6 +82,8 @@ case included.
   project in the `project` claim. A project is offered when its record
   is enabled and lists the account in `_htc_Members`;
   `_htc_DefaultProject` comes first when it is one of them.
+- When the records cannot be read, the sign-in is refused with a
+  message saying so; later strategies are not tried.
 - The records are read at every mint, for request tokens, OAuth2 grants
   the session approves, and placement tokens. A record that is disabled,
   deleted, no longer lists the identity, or names another account ends
@@ -117,29 +121,41 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
   that starts with `access:` matches database groups only; any other
   entry matches site groups only. A site group whose name starts with
   `access:` matches no setting, and is logged once.
-- **Access only.** An `access:` entry in `HTTP_API_WEBUI_ADMIN_GROUP`,
-  `HTTP_API_SUPERUSER_GROUP`, `HTTP_API_ANYUSER_READ_GROUPS`,
-  `HTTP_API_ANYUSER_WRITE_GROUPS` or `HTTP_API_PROJECT_LEADS_GROUP`, or a
+- **Access only.** An `access:` entry in any other group setting --
+  `HTTP_API_WEBUI_ADMIN_GROUP`, `HTTP_API_SUPERUSER_GROUP`,
+  `HTTP_API_ANYUSER_READ_GROUPS`, `HTTP_API_ANYUSER_WRITE_GROUPS`,
+  `HTTP_API_PROJECT_LEADS_GROUP`, `HTTP_API_MCP_READ_GROUPS`,
+  `HTTP_API_MCP_WRITE_GROUPS`, `HTTP_API_WEBUI_APP_ONLY_GROUP`,
+  `HTTP_API_SITE_AGENT_GROUPS` or `HTTP_API_JOB_IDTOKEN_GROUPS` -- or a
   `%access:` group in `HTTP_API_PROJECT_LEADS_FILE`, refuses to start; a
   reconfigure that adds one is refused and the running value kept. The
   leads file skips such a group when it is re-read.
 - **Memberships** belong to the account (`user@domain`), each with its
   expiry. Provisional access always has one: the default from approval,
   at most the maximum ahead. Other groups may have none.
-- **At expiry**, the membership stops counting at once: the next session
-  lookup ends a session the membership admitted, and tokens minted for
-  a provisional account never outlive its expiry. Within 30 seconds the
+- **At expiry**, the membership stops counting at once. Until it is
+  renewed or promoted, the account's sessions end at their next lookup,
+  whatever groups they signed in with, and the server mints it no token:
+  no request or session token, no placement token, no IDTOKEN for an
+  OAuth2 grant, and no refresh. The same holds once an administrator
+  revokes provisional access. Tokens minted earlier never outlive the
+  expiry they were minted under. Within 30 seconds the
   sweeper marks it expired, ends the sessions it admitted and disables
   the owner record with `DisableReason = "Provisional access expired"`
   and `_htc_ProvisionalDisabled = true`. Running jobs keep running. A
   record that was already disabled is left as it is and not marked. A
   disable the schedd does not take is retried.
 - **Renewal** (a new expiry within the maximum) re-enables the record
-  only when it carries `_htc_ProvisionalDisabled`: a record an
-  administrator disabled stays disabled.
+  only when it still carries `_htc_ProvisionalDisabled` and the sweeper's
+  `DisableReason`. Suspending a user here, or disabling, enabling or
+  deleting one through SCIM, removes `_htc_ProvisionalDisabled`; give
+  `condor_qusers -disable` a reason of its own. A record an administrator
+  disabled stays disabled. A renewal that lands while the sweeper is
+  disabling the record has the disable undone.
 - **Promotion** moves provisional access to a standing group with no
   expiry, or ends it once a site login group admits the account;
-  `_htc_ProvisionalExpires` is removed.
+  `_htc_ProvisionalExpires` is removed. Provisional access that expired or
+  was revoked can be promoted too.
 - `_htc_ProvisionalExpires` on the owner record carries the expiry for
   `condor_qusers` and SCIM readers; nothing enforces it.
 - `GET /api/v1/auth/me` lists the account's memberships with their
@@ -147,7 +163,9 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
 - Every change is an audit event: `app.access.grant`, `app.access.extend`,
   `app.access.promote`, `app.access.expire`, `app.access.revoke`, with the
   actor, the role (`admin`, `scim`, `system`), the account, and the old
-  and new expiry. A refused change is recorded with the reason.
+  and new expiry. Creating or deleting a group is `app.access.group_create`
+  or `app.access.group_delete`. A refused or failed change is recorded
+  with the reason.
 
 ### Administration
 
@@ -186,7 +204,11 @@ account or else the pool), `projects`, `default_project`, the provisional
 expiry (`expires_at`), and `attach_to_existing` to add the identity to an
 account that exists already. Reserved accounts (root, condor,
 `QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`)
-are refused. The approval writes, in order:
+are refused. A named OS account, or the person's own, must be a user
+account of this host by the rules under [OS accounts](#os-accounts); with
+neither and no pool, the schedd's default -- the account name's local
+part -- must not be a reserved or system account. A refused or incomplete
+approval is audited with the reason. The approval writes, in order:
 
 1. the owner record, with `_htc_SignInIdentities`, `OsUser`,
    `_htc_DefaultProject` and `_htc_ProvisionalExpires` (refused when the
@@ -199,13 +221,16 @@ are refused. The approval writes, in order:
 
 The request is approved when all three have committed. A failure after
 the record is written leaves the record disabled and the request
-pending, with the error shown.
+pending, with the error shown. A record the approval did not create --
+one created meanwhile -- is left as it was and the approval answers
+`409`. Project names match whatever their case, as the schedd keeps them,
+and adding a member never enables a disabled project.
 
 ## Generic accounts
 
 | Setting | Meaning |
 |---|---|
-| [`HTTP_API_GENERIC_OS_USERS`](config.md#http_api_generic_os_users) | The pool: names and ranges, e.g. `gen%04d:1-500`. The accounts must exist on the access point. A value that does not parse refuses to start. Read at startup. |
+| [`HTTP_API_GENERIC_OS_USERS`](config.md#http_api_generic_os_users) | The pool: names and ranges, e.g. `gen%04d:1-500`. The accounts must exist on the access point. At most 100000 names in all, each at most 64 characters. A value that does not parse refuses to start. Read at startup. |
 | [`HTTP_API_GENERIC_OS_USERS_KNOB`](config.md#http_api_generic_os_users_knob) | Read the pool from this knob of the access point's configuration instead. Not with the one above. Read at startup. |
 | [`HTTP_API_GENERIC_OS_USER_QUARANTINE`](config.md#http_api_generic_os_user_quarantine) | How long a retired account stays out of the pool when nobody marks it cleaned. Unset: until marked cleaned. Read at startup. |
 
@@ -214,7 +239,9 @@ pending, with the error shown.
   visible to `condor_qusers` and SCIM at once; the database holds only
   the quarantine.
 - **Never the schedd's.** Names in the schedd's own
-  `AP_GENERIC_OS_USERS` are never assigned (logged). Set that knob unset
+  `AP_GENERIC_OS_USERS` (a plain list) are never assigned (logged). While
+  that knob cannot be read from the access point, no generic account is
+  assigned and the approval form says why. Set that knob unset
   or disjoint on these access points, and set
   `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true` so every submitter was
   provisioned.
@@ -227,11 +254,17 @@ pending, with the error shown.
   rather than `condor_qusers -add` with an explicit `OsUser`.
 - **Exhaustion** answers `409` with the pool's size; the approval form
   shows how many are free.
+- **Only through the pool.** A SCIM `osUser` naming a pool account is
+  refused; ask for `"pool"`. An administrator may pick a free one on the
+  approval form.
 - **Release.** Expiry and disable keep the account, so a renewal finds the
   user's files where they were. Only retiring the user frees it:
   `POST /api/v1/admin/users/{account}/retire` deletes the record (the
   schedd disables it instead while jobs refer to it, and the delete is
-  retried), ends the account's access memberships and puts the generic
+  retried while the record stays disabled for the retire; unsuspending
+  it, enabling it with `condor_qusers`, disabling it for another reason
+  or writing it through SCIM drops the retire), ends the account's access
+  memberships and puts the generic
   account in quarantine. `GET /api/v1/admin/generic-accounts` lists the
   pool and the quarantine; `POST
   /api/v1/admin/generic-accounts/{os_user}/cleaned` releases an account
@@ -305,6 +338,15 @@ writes are a compare-and-set; an `If-Match` write that lost the race is
 `412`), with each member's `role` and `expires` in `memberDetails`. An
 access group's members are its memberships; adding a member grants it
 (provisional access with the default expiry), removing one ends it.
+
+## OS accounts
+
+An OS account named for a user -- a SCIM `osUser` -- must be one this
+host knows, with a uid of at least
+[`HTTP_API_OS_USER_MIN_UID`](config.md#http_api_os_user_min_uid)
+(default 1000), and not root, condor, condor_pool, nobody or one of the
+schedd's `QUEUE_SUPER_USERS`. One no other record already runs jobs as:
+a second user naming it is `409 uniqueness`.
 
 ## Placement tokens
 

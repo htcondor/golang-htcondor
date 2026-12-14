@@ -122,6 +122,21 @@ knobs:
       with placement off and this at placementd. Any other value
       refuses to start.
 
+  - name: HTTP_API_OS_USER_MIN_UID
+    type: int
+    default: "1000"
+    scope: startup
+    see:
+      - text: OS accounts
+        url: accounts.md#os-accounts
+    doc: >
+      The lowest uid an OS account named for a user may have (a SCIM
+      osUser, an approval's OS account): accounts below it are system
+      accounts, and are refused, as are root, condor, condor_pool,
+      nobody, the schedd's QUEUE_SUPER_USERS, and names this host does
+      not know. A value that is not a positive integer is reported and
+      the default kept.
+
   - name: HTTP_API_IDENTITY_MAP
     type: string
     default: ""

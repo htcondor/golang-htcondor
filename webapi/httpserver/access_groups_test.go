@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 	"github.com/htcondor/golang-htcondor/webapi/scim"
 )
@@ -128,6 +129,11 @@ func TestAccessGroupsRefusedInPowerSettings(t *testing.T) {
 		"anyuser read":     {AnyUserReadGroups: "ACCESS:provisional"},
 		"anyuser write":    {AnyUserWriteGroups: "access:y"},
 		"leads group":      {ProjectLeadsGroup: "access:{project}"},
+		"mcp read":         {MCPReadGroups: "readers, access:provisional"},
+		"mcp write":        {MCPWriteGroups: "access:provisional"},
+		"app only":         {WebUIAppOnlyGroup: "access:lab"},
+		"site agent":       {SiteAgent: SiteAgentConfig{Groups: "access:provisional"}},
+		"job idtoken":      {JobIDTokenGroups: "access:provisional"},
 		"provisional name": {ProvisionalGroup: "provisional"},
 		"default past max": {ProvisionalDefaultDuration: 100 * 24 * time.Hour},
 	} {
@@ -160,6 +166,21 @@ func TestAccessGroupsRefusedInPowerSettings(t *testing.T) {
 	e.s.SetAnyUserReadGroups("access:provisional")
 	if e.s.anyUserRead.configured() {
 		t.Error("anyuser read took an access: group at reconfigure")
+	}
+	e.s.SetMCPReadGroups("readers")
+	e.s.SetMCPReadGroups("access:provisional")
+	e.s.SetMCPWriteGroups("writers")
+	e.s.SetMCPWriteGroups("access:provisional")
+	e.s.SetWebUIAppOnlyGroups("lab")
+	e.s.SetWebUIAppOnlyGroups("access:lab")
+	if got := e.s.mcpReadGroups.groups.String(); got != "readers" {
+		t.Errorf("MCP read groups after a refused reconfigure: %q", got)
+	}
+	if got := e.s.mcpWriteGroups.groups.String(); got != "writers" {
+		t.Errorf("MCP write groups after a refused reconfigure: %q", got)
+	}
+	if got := e.s.webuiAppOnlyGroups.String(); got != "lab" {
+		t.Errorf("app-only groups after a refused reconfigure: %q", got)
 	}
 }
 
@@ -375,8 +396,8 @@ func TestGrantTokensCappedAtProvisionalExpiry(t *testing.T) {
 	// Past the expiry, before any sweep, the membership no longer counts
 	// anywhere: no access group, nothing on /auth/me or in SCIM.
 	e.clock.advance(time.Minute)
-	if !e.s.provisionalExpiry(ctx, "pat@ap.example").IsZero() {
-		t.Error("an expired membership is still provisional access")
+	if until, ended := e.s.provisionalStanding(ctx, "pat@ap.example"); !until.IsZero() || !ended {
+		t.Errorf("past expiry: until %v, ended %v; want ended", until, ended)
 	}
 	if got := e.s.dbAccessGroups(ctx, "pat@ap.example"); len(got) != 0 {
 		t.Errorf("access groups past expiry = %v", got)
@@ -451,7 +472,7 @@ func TestAccessGroupsAdminAPI(t *testing.T) {
 		t.Errorf("revoke = %d %s", rec.Code, rec.Body.String())
 	}
 	// Not an administrator: refused.
-	sid := e.session(t, SessionData{Username: "pat@ap.example", Groups: []string{"ap-login"}})
+	sid := e.session(t, SessionData{Username: "sam@ap.example", Groups: []string{"ap-login"}})
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut,
 		accessGroupsAdminPath+"/access:provisional/members/pat@ap.example", strings.NewReader(`{}`))
 	req.AddCookie(testSessionCookie(sid))
@@ -514,4 +535,279 @@ func recordEnabled(ad interface {
 		return v != 0
 	}
 	return true
+}
+
+// Once provisional access expires or is revoked, the account is refused
+// every token and its sessions end, before any sweep, until its access is
+// renewed or promoted. An account that never held provisional access, or
+// was promoted, is untouched.
+func TestProvisionalEndedRefusesTokensAndSessions(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t)
+	ctx := context.Background()
+	admin := accessActor{Name: "root", Role: "admin"}
+	e.clock.now = time.Now()
+	if _, err := e.s.grantAccess(ctx, admin, "access:provisional", "pat@ap.example", e.clock.now.Add(10*time.Second), ""); err != nil {
+		t.Fatal(err)
+	}
+	mints := func(account string) map[string]error {
+		_, _, grantErr := e.s.mintGrantIDToken(grantIDTokenRequest{username: account, scopes: []string{"mcp:read"},
+			issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
+		_, _, reqErr := e.s.mintRequestToken(account, "session")
+		_, refusal := e.s.reevaluateSubject(ctx, account, []string{"ap-login"}, []string{"mcp:read"}, "req")
+		var reauthErr error
+		if refusal != "" {
+			reauthErr = errors.New(refusal)
+		}
+		return map[string]error{"grant IDTOKEN": grantErr, "request token": reqErr, "refresh": reauthErr}
+	}
+	for what, err := range mints("pat@ap.example") {
+		if err != nil {
+			t.Errorf("before expiry, %s: %v", what, err)
+		}
+	}
+	// A session that signed in through a site group still rests on the
+	// account.
+	sid := e.session(t, SessionData{Username: "pat@ap.example", Groups: []string{"ap-login"}})
+
+	e.clock.advance(time.Minute) // past the expiry; no sweep
+	for what, err := range mints("pat@ap.example") {
+		if err == nil {
+			t.Errorf("after expiry, %s was not refused", what)
+		}
+	}
+	if _, ok := e.lookup(sid); ok {
+		t.Error("the session outlived the provisional access")
+	}
+	for what, err := range mints("other@ap.example") {
+		if err != nil {
+			t.Errorf("an account that never held provisional access, %s: %v", what, err)
+		}
+	}
+
+	// Renewal restores it.
+	if _, err := e.s.grantAccess(ctx, admin, "access:provisional", "pat@ap.example", time.Time{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range mints("pat@ap.example") {
+		if err != nil {
+			t.Errorf("after renewal, %s: %v", what, err)
+		}
+	}
+	// Revocation ends it as expiry does.
+	if err := e.s.revokeAccess(ctx, admin, "access:provisional", "pat@ap.example"); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range mints("pat@ap.example") {
+		if err == nil {
+			t.Errorf("after revocation, %s was not refused", what)
+		}
+	}
+	// Promotion of the ended membership clears it.
+	if err := e.s.promoteAccess(ctx, admin, "pat@ap.example", ""); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range mints("pat@ap.example") {
+		if err != nil {
+			t.Errorf("after promotion, %s: %v", what, err)
+		}
+	}
+}
+
+// A records-mapped account whose provisional access ended is refused its
+// placement token and its sign-in, before any sweep.
+func TestUserrecProvisionalEndedRefusesPlacementToken(t *testing.T) {
+	t.Parallel()
+	s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+	s.placementd = nil
+	s.access.enabled = true
+	s.access.provisionalGroup = DefaultProvisionalGroup
+	s.access.defaultDuration = DefaultProvisionalDuration
+	s.access.maxDuration = DefaultProvisionalMaxDuration
+	clock := &accessClock{now: time.Now()}
+	s.access.now = clock.Now
+	ctx := context.Background()
+	m, err := s.grantAccess(ctx, accessActor{Role: "admin"}, DefaultProvisionalGroup, recAcct, clock.now.Add(10*time.Second), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	mint := func() (int, placementMeTokenResponse) {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/placement/me/token",
+			strings.NewReader(`{"project":"lab","authorizations":["READ"]}`))
+		req.AddCookie(testSessionCookie(sid))
+		req.Header.Set("X-Requested-With", "test")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		var tok placementMeTokenResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &tok)
+		return rec.Code, tok
+	}
+	code, tok := mint()
+	if code != http.StatusCreated || tok.ExpiresAt == nil || tok.ExpiresAt.After(m.ExpiresAt) {
+		t.Fatalf("before expiry: %d, expires %v (access ends %v)", code, tok.ExpiresAt, m.ExpiresAt)
+	}
+	clock.advance(time.Minute)
+	if code, tok := mint(); code == http.StatusCreated || tok.ExpiresAt != nil {
+		t.Errorf("after expiry the placement token was minted, expires %v", tok.ExpiresAt)
+	}
+	if _, err := s.lookupUserrecAccount(ctx, recIdentity); !userrecStops(err) {
+		t.Errorf("record lookup after expiry = %v, want a refusal", err)
+	}
+}
+
+// Credential renewal mints a placementd session's token with no session
+// lookup: an ended provisional membership refuses it there too.
+func TestPlacementdSessionTokenRefusedAfterProvisionalEnds(t *testing.T) {
+	t.Parallel()
+	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity})
+	mapWith(s, idmap.StrategyPlacementd)
+	s.access.enabled = true
+	s.access.provisionalGroup = DefaultProvisionalGroup
+	s.access.defaultDuration = DefaultProvisionalDuration
+	s.access.maxDuration = DefaultProvisionalMaxDuration
+	clock := &accessClock{now: time.Now()}
+	s.access.now = clock.Now
+	ctx := context.Background()
+	if _, err := s.grantAccess(ctx, accessActor{Role: "admin"}, DefaultProvisionalGroup, aliceAcct, clock.now.Add(10*time.Second), ""); err != nil {
+		t.Fatal(err)
+	}
+	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if _, _, err := s.mintPlacementSessionToken(ctx, sid, sd); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Minute)
+	if _, _, err := s.mintPlacementSessionToken(ctx, sid, sd); !errors.Is(err, errProvisionalEnded) {
+		t.Errorf("after expiry: %v, want the provisional refusal", err)
+	}
+}
+
+// A renewal re-enables only a record the sweeper disabled with nothing
+// since: one disabled again elsewhere with its own reason (condor_qusers)
+// stays disabled, though the sweeper's marker is still on it.
+func TestRenewalLeavesARecordDisabledAgainElsewhere(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t)
+	ctx := context.Background()
+	admin := accessActor{Name: "root", Role: "admin"}
+	if _, err := e.s.grantAccess(ctx, admin, "access:provisional", "pat@ap.example", time.Time{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(DefaultProvisionalDuration + time.Second)
+	e.s.sweepAccess(ctx)
+	pat := e.recs.owners["pat@ap.example"]
+	if recordEnabled(pat) || !recattrs.Flag(pat, recattrs.ProvisionalDisabled) {
+		t.Fatalf("after expiry: %v", pat)
+	}
+	e.recs.set("pat@ap.example", "DisableReason", `"Abuse report 17"`)
+	if _, err := e.s.grantAccess(ctx, admin, "access:provisional", "pat@ap.example", time.Time{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if recordEnabled(pat) {
+		t.Error("a renewal re-enabled a record disabled again with another reason")
+	}
+}
+
+// A renewal or promotion that lands while the sweeper's disable is on its
+// way to the schedd does not leave the account locked out: the disable is
+// undone.
+func TestRenewalDuringTheSweepersDisable(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(e *accessEnv) error{
+		"renewal": func(e *accessEnv) error {
+			_, err := e.s.grantAccess(context.Background(), accessActor{Name: "root", Role: "admin"},
+				"access:provisional", "pat@ap.example", time.Time{}, "")
+			return err
+		},
+		"promotion": func(e *accessEnv) error {
+			return e.s.promoteAccess(context.Background(), accessActor{Name: "root", Role: "admin"}, "pat@ap.example", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAccessEnv(t)
+			ctx := context.Background()
+			if _, err := e.s.grantAccess(ctx, accessActor{Name: "root", Role: "admin"}, "access:provisional", "pat@ap.example", time.Time{}, ""); err != nil {
+				t.Fatal(err)
+			}
+			e.clock.advance(DefaultProvisionalDuration + time.Second)
+			var raced error
+			e.recs.beforeUpdateIf = func() { raced = change(e) }
+			e.s.sweepAccess(ctx)
+			if raced != nil {
+				t.Fatal(raced)
+			}
+			pat := e.recs.owners["pat@ap.example"]
+			if !recordEnabled(pat) || recattrs.Flag(pat, recattrs.ProvisionalDisabled) {
+				t.Errorf("the account is left disabled: %v", pat)
+			}
+			if m, _ := e.s.accessMembership(ctx, "access:provisional", "pat@ap.example"); m.RecordState != recordNothing {
+				t.Errorf("record state owed = %q", m.RecordState)
+			}
+		})
+	}
+}
+
+// Every change to the access groups is audited, refusals and failures too.
+func TestAccessGroupChangesAreAudited(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t)
+	ctx := context.Background()
+	admin := accessActor{Name: "root", Role: "admin"}
+	outcomes := func(typ string) []string {
+		var out []string
+		for _, ev := range e.audit.of(typ) {
+			out = append(out, ev.Outcome+":"+ev.Subject)
+		}
+		return out
+	}
+	e.do(t, http.MethodPost, accessGroupsAdminPath, `{"name":"access:staff"}`)
+	e.do(t, http.MethodPost, accessGroupsAdminPath, `{"name":"access:staff"}`)
+	e.do(t, http.MethodPost, accessGroupsAdminPath, `{"name":"staff"}`)
+	if got, want := strings.Join(outcomes(audit.AppAccessGroupCreate), " "),
+		"success:access:staff denied:access:staff denied:staff"; got != want {
+		t.Errorf("create events = %q, want %q", got, want)
+	}
+	if _, err := e.s.grantAccess(ctx, admin, "access:staff", "pat@ap.example", time.Time{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.do(t, http.MethodDelete, accessGroupsAdminPath+"/access:staff", "")
+	e.do(t, http.MethodDelete, accessGroupsAdminPath+"/access:nosuch", "")
+	if err := e.s.revokeAccess(ctx, admin, "access:staff", "pat@ap.example"); err != nil {
+		t.Fatal(err)
+	}
+	e.do(t, http.MethodDelete, accessGroupsAdminPath+"/access:staff", "")
+	if got, want := strings.Join(outcomes(audit.AppAccessGroupDelete), " "),
+		"denied:access:staff denied:access:nosuch success:access:staff"; got != want {
+		t.Errorf("delete events = %q, want %q", got, want)
+	}
+
+	// Grant errors: no such group, a bad name, an expiry in the past.
+	before := len(e.audit.of(audit.AppAccessGrant))
+	for _, g := range []struct {
+		group   string
+		expires time.Time
+	}{{"access:nosuch", time.Time{}}, {"staff", time.Time{}}, {"access:provisional", e.clock.Now().Add(-time.Hour)}} {
+		if _, err := e.s.grantAccess(ctx, admin, g.group, "pat@ap.example", g.expires, ""); err == nil {
+			t.Fatalf("grant of %s accepted", g.group)
+		}
+	}
+	evs := e.audit.of(audit.AppAccessGrant)[before:]
+	if len(evs) != 3 {
+		t.Fatalf("grant refusals audited = %d, want 3", len(evs))
+	}
+	for _, ev := range evs {
+		if ev.Outcome != audit.OutcomeDenied || ev.Reason == "" || ev.Target != "pat@ap.example" {
+			t.Errorf("refusal event = %+v", ev)
+		}
+	}
+	// Revoke and promote errors too.
+	_ = e.s.revokeAccess(ctx, admin, "access:provisional", "nobody@ap.example")
+	_ = e.s.promoteAccess(ctx, admin, "nobody@ap.example", "")
+	for _, typ := range []string{audit.AppAccessRevoke, audit.AppAccessPromote} {
+		evs := e.audit.of(typ)
+		if len(evs) == 0 || evs[len(evs)-1].Outcome != audit.OutcomeDenied {
+			t.Errorf("%s refusal not audited: %+v", typ, evs)
+		}
+	}
 }
