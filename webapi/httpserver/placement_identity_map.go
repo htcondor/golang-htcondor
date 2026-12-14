@@ -347,11 +347,27 @@ func (h *Handler) revalidatePlacementSession(ctx context.Context, sessionID stri
 		h.recordApp(ctx, ended)
 		return nil, errPlacementSessionEnded
 	}
-	// Keep the selected project while the account still has it.
+	// Keep the selected project while the account still has it. A
+	// session bound to a project it no longer has ends: it never mints
+	// without the project, nor moves to another.
+	kept := false
 	for _, p := range info.Projects {
 		if strings.EqualFold(p, sd.Placement.Project) {
-			info.Project = p
+			info.Project, kept = p, true
 		}
+	}
+	if sd.Placement.Project != "" && !kept {
+		h.sessionStore.Delete(sessionID)
+		h.logger.Info(logging.DestinationSecurity, "Ended a placementd session whose project membership changed",
+			"identity", sd.PlacementIdentity, "account", sd.Placement.Account, "project", sd.Placement.Project)
+		ended := audit.NewAppEvent(audit.AppSessionEnded, sd.PlacementIdentity)
+		ended.Outcome = audit.OutcomeSuccess
+		ended.Reason = "project_membership_changed"
+		ended.OnBehalfOf = sd.Placement.Account
+		ended.Target = sd.Placement.Account
+		h.recordApp(ctx, ended)
+		return nil, fmt.Errorf("%w: %w: %s is no longer a member of project %s; sign in again",
+			errPlacementSessionEnded, errProjectMembershipChanged, sd.Placement.Account, sd.Placement.Project)
 	}
 	expires := sd.ExpiresAt
 	if !info.MappingExpiresAt.IsZero() && info.MappingExpiresAt.Before(expires) {
