@@ -67,6 +67,7 @@ The same treatment for the HTTP API. `/metrics` carries:
 | `htcondor_api_rest_endpoint_calls_total` | counter | `endpoint`, `user`, `client`, `outcome` | which endpoints are called, by whom, from what |
 | `htcondor_api_rest_endpoint_users` | gauge | `endpoint` | how many distinct people call each one |
 | `htcondor_api_rest_endpoint_last_call_timestamp_seconds` | gauge | `endpoint` | whether an endpoint is used at all |
+| `htcondor_api_http_deprecated_requests_total` | counter | `route`, `successor` | who still calls a [deprecated path](placement.md#deprecated-paths) |
 
 `endpoint` is the method and the route template together, as
 `GET /api/v1/jobs/{id}`. The method is part of it because `GET` and

@@ -172,6 +172,18 @@ export interface SiteApp {
   icon?: string;
 }
 
+// SessionAccess is one database access group membership.
+export interface SessionAccess {
+  group: string;
+  expires_at?: string;
+  provisional?: boolean;
+}
+
+// provisionalAccess is the session's provisional access, if it has any.
+export function provisionalAccess(s?: Session): SessionAccess | undefined {
+  return s?.access?.find((a) => a.provisional);
+}
+
 export interface Session {
   authenticated: boolean;
   username?: string;
@@ -225,6 +237,11 @@ export interface Session {
   placement_disabled?: boolean;
   // HTTP_API_ACCOUNT_DIRECTORY: "placementd" or "records".
   account_directory?: "placementd" | "records";
+  // A placementd answers (admins only), so the Placement tokens page is
+  // offered.
+  placementd?: boolean;
+  // The database access groups the account holds, with their expiry.
+  access?: SessionAccess[];
   // The built-in interactive applications this access point offers, in
   // the order the Interactive page shows them. An EMPTY list means none,
   // and the Interactive item leaves the navigation with them; ABSENT
@@ -3657,21 +3674,21 @@ export const api = {
       }),
     // The signed-in person's access request: theirs is the only one they
     // can read, file or withdraw.
-    myRequest: (): Promise<PlacementMyRequestState> => fetchJSON(`${BASE}/placement/me/request`),
+    myRequest: (): Promise<PlacementMyRequestState> => fetchJSON(`${BASE}/me/access`),
     requestAccess: (req: { projects: string[]; note: string }): Promise<PlacementMyRequestState> =>
-      fetchJSON(`${BASE}/placement/me/request`, {
+      fetchJSON(`${BASE}/me/access`, {
         method: "POST",
         headers: { "X-Requested-With": "XMLHttpRequest" },
         body: JSON.stringify(req),
       }),
     withdrawRequest: (): Promise<PlacementMyRequestState> =>
-      fetchJSON(`${BASE}/placement/me/request`, {
+      fetchJSON(`${BASE}/me/access`, {
         method: "DELETE",
         headers: { "X-Requested-With": "XMLHttpRequest" },
       }),
     // Choose the project a placement-assigned account's work is charged to.
     setProject: (project: string): Promise<{ project: string }> =>
-      fetchJSON(`${BASE}/placement/me/project`, {
+      fetchJSON(`${BASE}/me/project`, {
         method: "POST",
         headers: { "X-Requested-With": "XMLHttpRequest" },
         body: JSON.stringify({ project }),
@@ -3686,14 +3703,20 @@ export const api = {
 
     // Admin: the schedd records behind placement accounts and projects.
     record: (kind: 'accounts' | 'projects', name: string): Promise<PlacementRecord> =>
-      fetchJSON(`${BASE}/placement/records/${kind}/${encodeURIComponent(name)}`),
+      fetchJSON(
+        kind === 'accounts'
+          ? `${BASE}/admin/users/${encodeURIComponent(name)}`
+          : `${BASE}/placement/records/${kind}/${encodeURIComponent(name)}`,
+      ),
     setSuspended: (
       kind: 'accounts' | 'projects',
       name: string,
       suspended: boolean,
     ): Promise<PlacementRecord> =>
       fetchJSON(
-        `${BASE}/placement/records/${kind}/${encodeURIComponent(name)}/${suspended ? 'suspend' : 'unsuspend'}`,
+        kind === 'accounts'
+          ? `${BASE}/admin/users/${encodeURIComponent(name)}/${suspended ? 'suspend' : 'unsuspend'}`
+          : `${BASE}/placement/records/${kind}/${encodeURIComponent(name)}/${suspended ? 'suspend' : 'unsuspend'}`,
         { method: "POST" },
       ),
     projects: (): Promise<{ projects: PlacementProjectSummary[] }> =>

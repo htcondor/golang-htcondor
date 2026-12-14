@@ -103,12 +103,16 @@ func TestUnmappedLoginGetsAPlacementOnlySession(t *testing.T) {
 	}
 }
 
-// Elsewhere than /placement, the login lands on /placement.
-func TestUnmappedLoginLandsOnPlacement(t *testing.T) {
-	srv := placementSSOServer(t, map[string]any{"sub": "nobody-here"})
-	rec := srv.ssoCallback(t, "/jobs")
-	if sessionCookieFrom(rec) == nil || !strings.Contains(rec.Body.String(), `"/placement"`) {
-		t.Errorf("%d %s", rec.Code, rec.Body.String())
+// Elsewhere than the pages it may open, the login lands on /access, as
+// the web UI sends an onboarding session there; on its way to /placement
+// or /access it goes there.
+func TestUnmappedLoginLandsOnAccess(t *testing.T) {
+	for from, want := range map[string]string{"/jobs": `"/access"`, "/placement": `"/placement"`, "/access": `"/access"`} {
+		srv := placementSSOServer(t, map[string]any{"sub": "nobody-here"})
+		rec := srv.ssoCallback(t, from)
+		if sessionCookieFrom(rec) == nil || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("from %s: %d %s", from, rec.Code, rec.Body.String())
+		}
 	}
 }
 

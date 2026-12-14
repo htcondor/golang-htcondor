@@ -207,11 +207,12 @@ SCIM writes memberships through the User extension's `access` attribute.
 
 With `HTTP_API_ACCOUNT_DIRECTORY = records`, onboarding needs no
 placementd: somebody whose sign-in maps to no account gets an onboarding
-session and files an access request, which an administrator approves on
-the admin page's Requests tab or with
-`POST /api/v1/placement/admin/requests/{id}/approve`.
+session, lands on `/access`, and files an access request there
+(`/api/v1/me/access`). An administrator approves it on the Users page's
+Requests tab (`/admin/users`) or with
+`POST /api/v1/admin/access-requests/{id}/approve`.
 
-`GET /api/v1/placement/admin/requests/{id}/proposal` is what the form
+`GET /api/v1/admin/access-requests/{id}/proposal` is what the form
 proposes: the person's own account when the local identity strategies
 (`gecos`, `username`) find one for the sign-in, else an account name
 suggested from the identity
@@ -365,6 +366,15 @@ writes are a compare-and-set; an `If-Match` write that lost the race is
 `412`), with each member's `role` and `expires` in `memberDetails`. An
 access group's members are its memberships; adding a member grants it
 (provisional access with the default expiry), removing one ends it.
+
+## Pages
+
+| Page | For |
+|---|---|
+| `/access` | An onboarding session lands here to request access and follow its request; a provisional account sees when its access ends. Every page shows provisional access ending within 14 days. |
+| `/admin/users` | Administrators: **Users** (owner records: suspend, unsuspend, retire), **Requests** (access requests), **Generic accounts** (the pool and its quarantine). |
+| `/projects` | Administrators, leads and members; see [Projects](#projects). |
+| `/admin/placement` | **Placement tokens**: the placementd's tokens, authorizations and directory, offered only where a placementd answers. |
 
 ## OS accounts
 

@@ -3,7 +3,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '@/lib/api';
+import Link from 'next/link';
+import { api, provisionalAccess, type Session } from '@/lib/api';
 import { DEFAULT_BRANDING, useBranding } from '@/lib/branding';
 import { Sidebar } from './Sidebar';
 import { SuperuserBanner } from './SuperuserBanner';
@@ -69,12 +70,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [isLoading, isAuthenticated, isPublic, fullPath, router]);
 
-  // A session with no local account reaches only the placement pages, in
-  // a shell without the access point's navigation.
+  // An onboarding session -- a sign-in linked to no account here --
+  // reaches only the access and placement token pages, in a shell without
+  // the access point's navigation, and lands on /access.
   const placementOnly = !!session?.placement_only;
-  const onPlacementPage = pathname === '/placement' || pathname.startsWith('/placement/');
+  const onPlacementPage =
+    pathname === '/access' || pathname === '/placement' || pathname.startsWith('/placement/');
   useEffect(() => {
-    if (placementOnly && !onPlacementPage) router.replace('/placement');
+    if (placementOnly && !onPlacementPage) router.replace('/access');
   }, [placementOnly, onPlacementPage, router]);
 
   // The session became a full one (the person was onboarded while signed
@@ -116,6 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         multiAP={session?.multi_ap}
         reservations={session?.reservations}
         placementDisabled={session?.placement_disabled}
+        placementd={session?.placementd}
         interactive={session?.interactive}
         siteApps={session?.site_apps}
         appOnly={session?.app_only}
@@ -137,6 +141,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             the first thing on every page and stays pinned while scrolling.
             Renders nothing unless the mode is armed. */}
         <SuperuserBanner session={session} />
+        <ProvisionalBanner session={session} />
         <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8">{children}</main>
         <Footer />
       </div>
@@ -212,7 +217,29 @@ function MobileTopBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-// PlacementShell is the reduced frame for a placement-only session: a title
+// PROVISIONAL_NOTICE_DAYS is how long before it ends provisional access is
+// shown on every page.
+const PROVISIONAL_NOTICE_DAYS = 14;
+
+// ProvisionalBanner says, on every page, when provisional access ends
+// within PROVISIONAL_NOTICE_DAYS.
+export function ProvisionalBanner({ session }: { session?: Session }) {
+  const until = provisionalAccess(session)?.expires_at;
+  const [now] = useState(() => Date.now());
+  if (!until) return null;
+  const left = Date.parse(until) - now;
+  if (left <= 0 || left > PROVISIONAL_NOTICE_DAYS * 24 * 60 * 60 * 1000) return null;
+  return (
+    <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+      Your provisional access ends on {new Date(until).toLocaleDateString()}.{' '}
+      <Link href="/access" className="font-medium underline">
+        What this means
+      </Link>
+    </div>
+  );
+}
+
+// PlacementShell is the reduced frame for an onboarding session: a title
 // bar with the person's name and Sign out, and nothing to navigate to.
 function PlacementShell({ name, children }: { name?: string; children: React.ReactNode }) {
   const branding = useBranding();

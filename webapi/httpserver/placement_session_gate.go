@@ -25,6 +25,7 @@ import (
 // session may use, besides /api/v1/placement/me and below.
 var placementOnlyAPIPaths = map[string]bool{
 	"/api/v1/auth/me":            true,
+	"/api/v1/me/access":          true,
 	"/api/v1/auth/logout":        true,
 	"/login":                     true,
 	"/logout":                    true,
@@ -49,6 +50,7 @@ var placementOnlyAPIPaths = map[string]bool{
 
 // placementOnlyPages are the web UI pages a placement-only session may load.
 var placementOnlyPages = map[string]bool{
+	"/access":           true,
 	"/placement":        true,
 	"/placement/device": true,
 }
@@ -99,12 +101,12 @@ func (h *Handler) placementSessionGate(w http.ResponseWriter, r *http.Request) b
 		return false
 	}
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && pattern == "/" {
-		http.Redirect(w, r, "/placement", http.StatusFound)
+		http.Redirect(w, r, "/access", http.StatusFound)
 		return true
 	}
 	h.logger.Debug(logging.DestinationHTTP, "Refused a placement-only session outside placement",
 		"method", r.Method, "path", r.URL.Path)
 	h.writeError(w, http.StatusForbidden,
-		"This sign-in can only request placement tokens. It is not linked to an account on this access point.")
+		"This onboarding session reaches only the access request and placement token pages. It is not linked to an account on this access point.")
 	return true
 }

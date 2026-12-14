@@ -36,10 +36,10 @@ for example `HTTP_API_PLACEMENT_IDENTITY_CLAIMS = eppn, sub`.
 **People with no local account.** With [local identity
 mapping](auth.md#local-identity-mapping) on, a sign-in that maps to no account is
 normally refused. While a placementd is reachable it instead gets a
-*placement-only* session: no username, and it reaches only `/placement`,
-`/placement/device`, `GET /api/v1/auth/me`, `/api/v1/placement/me*`, the
+*placement-only* session: no username, and it reaches only `/access`,
+`/placement`, `/placement/device`, `GET /api/v1/auth/me`, `/api/v1/placement/me*`, the
 device-flow paths and sign-out. Every other route answers 403 (or sends a
-page load to `/placement`). `HTTP_API_WEBUI_ACCESS_GROUPS` is not applied
+page load to `/access`). `HTTP_API_WEBUI_ACCESS_GROUPS` is not applied
 to these sessions; whether they get a token is the placementd map file's
 decision.
 
@@ -94,9 +94,10 @@ unexpired, with an account that holds `READ` or `WRITE`, signs in **as that
 account**: the session's user is the account exactly as the placementd
 names it, whose domain need not be `UID_DOMAIN`. `placementd` listed before
 every other method is tried first; listed after them, it is tried when
-they fail. An identity no method maps gets a placement-only session.
+they fail. An identity no method maps gets an onboarding session (called
+a placement-only session in the code and logs), which lands on `/access`.
 
-A person onboarded while signed in with a placement-only session gets full
+A person onboarded while signed in with an onboarding session gets full
 access without signing in again: `GET /api/v1/auth/me` re-runs the
 sign-in's mapping for the session, at most every 30 seconds, and once it
 maps, replaces the session with a full one under a new session id.
@@ -162,8 +163,8 @@ characters each, and neither may contain control or invisible formatting
 characters (bidirectional overrides, zero-width characters).
 
 Administrators (`HTTP_API_WEBUI_ADMIN_GROUP`) see the requests on the
-**Requests** tab of `/admin/placement`, with the number pending beside the
-tab and beside Placement in the sidebar. **Approve** opens the Onboard user
+**Requests** tab of the **Users** page (`/admin/users`), with the number
+pending beside the tab and beside Users in the sidebar. **Approve** opens the Onboard user
 form pre-filled with the identity, the requested projects that exist in
 the directory (matched ignoring case; the others are listed), and `READ`
 and `WRITE`. The account is suggested only for an identity whose domain is
@@ -206,12 +207,16 @@ hourly; pending ones are kept. Nothing is sent by email.
 
 | Endpoint | Who |
 | --- | --- |
-| `GET`, `POST`, `DELETE /api/v1/placement/me/request` | The signed-in person, for their own identity. `POST` and `DELETE` require `X-Requested-With`. |
-| `GET /api/v1/placement/admin/requests?status=pending\|approving\|approved\|denied\|withdrawn\|all` | Admins. |
-| `GET /api/v1/placement/admin/requests/count` | Admins. |
-| `POST /api/v1/placement/admin/requests/{id}/approve` | Admins. `{account, attach_to_existing, authorizations, projects, default_project, expires_at, display_name, comment}`; `?dry_run=1` checks only. |
-| `POST /api/v1/placement/admin/requests/{id}/deny` | Admins. `{reason}`. |
-| `POST /api/v1/placement/admin/requests/{id}/resolve` | Admins. `{comment}`. |
+| `GET`, `POST`, `DELETE /api/v1/me/access` | The signed-in person, for their own identity. `POST` and `DELETE` require `X-Requested-With`. |
+| `GET /api/v1/admin/access-requests?status=pending\|approving\|approved\|denied\|withdrawn\|all` | Admins. |
+| `GET /api/v1/admin/access-requests/count` | Admins. |
+| `POST /api/v1/admin/access-requests/{id}/approve` | Admins. `{account, attach_to_existing, authorizations, projects, default_project, expires_at, display_name, comment}`; `?dry_run=1` checks only. |
+| `POST /api/v1/admin/access-requests/{id}/deny` | Admins. `{reason}`. |
+| `POST /api/v1/admin/access-requests/{id}/resolve` | Admins. `{comment}`. |
+
+The paths these replaced, `/api/v1/placement/me/request` and
+`/api/v1/placement/admin/requests[...]`, are deprecated aliases; see
+[Deprecated paths](#deprecated-paths).
 
 | Knob | Purpose |
 | --- | --- |
@@ -245,9 +250,10 @@ keep theirs (see the last paragraph).
 - No placementd is looked for: no address file, no collector query.
 - `GET /api/v1/placement/status` answers `available: false`,
   `disabled: true` and a reason naming the knob; every other
-  `/api/v1/placement/*` endpoint answers 503, but for the token
-  endpoints records accounts use. The admin Placement page
-  leaves the navigation, and `/placement` is not offered to anyone.
+  `/api/v1/placement/*` endpoint answers 503 (onboarding and the token
+  endpoints records accounts use excepted; see below). The admin
+  Placement tokens page leaves the navigation, and `/placement` is not
+  offered to anyone.
 - A sign-in that maps to no account gets an onboarding session and may
   file an access request, which is approved on the records
   ([Accounts on the schedd's records](accounts.md#access-requests-on-the-records)).
@@ -279,13 +285,17 @@ SCIM-deleted record gets no token.
 - `POST /api/v1/placement/login` — mint an IDToken. The response is the
   only time the token exists in retrievable form.
 
-- `GET /api/v1/placement/records/projects` — every project the map file
-  names, with its schedd project record's state
-- `GET /api/v1/placement/records/{accounts|projects}/{name}` — the schedd
-  record behind a placement account or project, with its job counters
-- `POST /api/v1/placement/records/{accounts|projects}/{name}/{suspend|unsuspend}`
-  — `DISABLE_USERREC` / `ENABLE_USERREC` on the schedd; the reason is
-  `suspended by <admin> via web UI`. Only names the placementd hands out.
+- `GET /api/v1/admin/users/{account}`, `POST
+  /api/v1/admin/users/{account}/{suspend|unsuspend}` — the schedd record
+  behind a placement account, with its job counters, and
+  `DISABLE_USERREC` / `ENABLE_USERREC` on it; the reason is `suspended by
+  <admin> via web UI`. Only names the placementd hands out. (Deprecated
+  aliases: `/api/v1/placement/records/accounts/{name}[...]`.)
+- `GET /api/v1/placement/records/projects`,
+  `/api/v1/placement/records/projects/{name}[...]` — the projects the
+  map file names, with their schedd project records. Deprecated; with
+  `HTTP_API_ACCOUNT_DIRECTORY = records`, `/api/v1/projects` manages
+  project records.
 
 These are admin-only on purpose: the placementd registers its commands
 at ADMINISTRATOR and this server talks to it as the AP's own identity,
@@ -305,8 +315,9 @@ bearer token for anyone in the map file.
   a device request. Both spend the device verification page's budget of
   20 code attempts a minute per session and per client address; past it
   they answer 429.
-- `POST /api/v1/placement/me/project` -- `{project}`; selects the project
-  of a session signed in through the `placementd` identity mapping
+- `POST /api/v1/me/project` -- `{project}`; selects the project of a
+  session signed in through the `placementd` or `userrec` identity
+  mapping (deprecated alias: `/api/v1/placement/me/project`)
 - `GET /api/v1/placement/me` and `POST /api/v1/placement/me/token` also
   accept a bearer access token holding the `placement` scope
 - `POST /auth/device_authorization`, `GET /auth/code`,
@@ -339,8 +350,8 @@ With a placementd, demo mode also:
   else is looked up in the placementd;
 - provisions a third IDP user, `newbie` (password printed as
   `NewbiePassword:`), whom nothing maps. Signing in as `newbie` gives a
-  placement-only session with the access request form. Approve the
-  request as `admin` on the Requests tab of `/admin/placement`, and
+  onboarding session with the access request form on `/access`. Approve
+  the request as `admin` on the Requests tab of `/admin/users`, and
   `newbie`'s session becomes a full one;
 - prints the placement URLs alongside the credentials.
 
@@ -354,3 +365,31 @@ The same flag works for the MCP binary:
 ```bash
 ./htcondor-mcp -demo
 ```
+
+## Deprecated paths
+
+The user and group management paths that carried "placement" in their
+names are deprecated. Each keeps working, with the same behaviour, as an
+alias of its successor:
+
+| Deprecated | Successor |
+|---|---|
+| `/api/v1/placement/me/request` | `/api/v1/me/access` |
+| `/api/v1/placement/me/project` | `/api/v1/me/project` |
+| `/api/v1/placement/admin/requests[...]` | `/api/v1/admin/access-requests[...]` |
+| `/api/v1/placement/records/accounts/{name}[/suspend\|/unsuspend]` | `/api/v1/admin/users/{name}[/suspend\|/unsuspend]` |
+| `/api/v1/placement/records/projects[...]`, `/api/v1/placement/admin/projects[...]` | `/api/v1/projects[...]` |
+
+Every answer from a deprecated path carries `Deprecation: @1797206400`
+(RFC 9745; 2026-12-14, when the successors shipped) and `Link:
+<successor>; rel="successor-version"`. No `Sunset` header is sent: no
+removal date is set. Each use is logged at most once an hour per path and
+client, and counted in `htcondor_api_http_deprecated_requests_total`
+(labels `route` and `successor`), so operators can see who still uses
+them. The OpenAPI document marks them `deprecated: true`.
+
+Placement-token issuance (`/placement`, `/placement/device`,
+`/api/v1/placement/me`, `/me/token`, `/me/device/*`, the pdwebapp device
+shim) and the placementd's own directory (`/api/v1/placement/admin/`
+identities, accounts, authorizations, batch, adopt, history,
+mapfile-status) are not deprecated.

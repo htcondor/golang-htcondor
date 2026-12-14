@@ -24,8 +24,11 @@ interface SidebarProps {
   // offered. Off unless configured.
   reservations?: boolean;
   // The server has placement turned off (HTTP_API_PLACEMENT_DISABLE), so
-  // the admin Placement page is not offered.
+  // the admin Placement tokens page is not offered.
   placementDisabled?: boolean;
+  // A placementd answers. With the records as the account directory the
+  // Placement tokens page (its tokens and directory) is offered only then.
+  placementd?: boolean;
   // The built-in interactive applications this access point offers. None
   // of them, and the Interactive item goes: a link to a page that can
   // only explain that nothing can be started is worse than no link. The
@@ -111,7 +114,10 @@ const PLACEMENT_NAV = [{ href: '/placement', label: 'Placement token' }];
 const PROJECTS_NAV = [{ href: '/projects', label: 'Projects' }];
 
 const ADMIN_NAV = [
-  { href: '/admin/placement', label: 'Placement' },
+  // Accounts and their access requests.
+  { href: '/admin/users', label: 'Users' },
+  // The placementd: tokens, authorizations and its own directory.
+  { href: '/admin/placement', label: 'Placement tokens' },
   { href: '/admin/reservations', label: 'Reservations' },
   { href: '/admin/clients', label: 'OAuth2 Clients' },
   { href: '/admin/tokens', label: 'OAuth2 Tokens' },
@@ -134,6 +140,7 @@ export function Sidebar({
   multiAP,
   reservations,
   placementDisabled,
+  placementd,
   interactive,
   siteApps,
   appOnly,
@@ -148,11 +155,11 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const branding = useBranding();
-  // Pending access requests, beside the admin Placement link.
+  // Pending access requests, beside the admin Users link.
   const pendingRequests = useQuery({
     queryKey: ['placement', 'requests', 'count'],
     queryFn: placementAdmin.pendingRequests,
-    enabled: !!isAdmin && !multiAP && !placementDisabled,
+    enabled: !!isAdmin && !multiAP && (!!recordsDirectory || !placementDisabled),
     refetchInterval: 60_000,
     retry: false,
   });
@@ -292,7 +299,9 @@ export function Sidebar({
               </div>
               {ADMIN_NAV.filter(
                 (item) =>
-                  ((!multiAP && !placementDisabled) || item.href !== '/admin/placement') &&
+                  (!multiAP || item.href !== '/admin/users') &&
+                  ((!multiAP && !placementDisabled && (!recordsDirectory || !!placementd)) ||
+                    item.href !== '/admin/placement') &&
                   // Reservations are off unless the server runs them.
                   (reservations || item.href !== '/admin/reservations'),
               ).map((item) => (
@@ -303,7 +312,7 @@ export function Sidebar({
                   onNavigate={onClose}
                 >
                   {item.label}
-                  {item.href === '/admin/placement' && (
+                  {item.href === '/admin/users' && (
                     <CountBadge count={pendingRequests.data} label="pending access requests" />
                   )}
                 </NavLink>

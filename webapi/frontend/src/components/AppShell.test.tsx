@@ -51,12 +51,44 @@ describe('AppShell for a placement-only session', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
 
-  it('sends any other page to /placement', async () => {
+  it('sends any other page to /access', async () => {
     pathname = '/jobs';
     me.mockResolvedValue(placementOnly);
     await renderShell();
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/placement'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/access'));
     expect(screen.queryByText('page body')).not.toBeInTheDocument();
+  });
+
+  it('renders the access page in the reduced frame', async () => {
+    pathname = '/access';
+    me.mockResolvedValue(placementOnly);
+    await renderShell();
+    expect(await screen.findByText('page body')).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('shows provisional access ending within 14 days on every page', async () => {
+    pathname = '/jobs';
+    const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    me.mockResolvedValue({
+      authenticated: true, is_admin: false, username: 'alice',
+      access: [{ group: 'access:provisional', provisional: true, expires_at: soon }],
+    });
+    await renderShell();
+    expect(await screen.findByText(/Your provisional access ends on/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'What this means' })).toHaveAttribute('href', '/access');
+  });
+
+  it('does not show provisional access ending later', async () => {
+    pathname = '/jobs';
+    const later = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000).toISOString();
+    me.mockResolvedValue({
+      authenticated: true, is_admin: false, username: 'alice',
+      access: [{ group: 'access:provisional', provisional: true, expires_at: later }],
+    });
+    await renderShell();
+    expect(await screen.findByText('page body')).toBeInTheDocument();
+    expect(screen.queryByText(/Your provisional access ends on/)).not.toBeInTheDocument();
   });
 
   it('offers the placement page to an ordinary session that can use it', async () => {

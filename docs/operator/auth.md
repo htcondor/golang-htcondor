@@ -347,7 +347,8 @@ directory is consulted by design.
 
 Where a mapping does fail, the refusal says which failure it was. With
 placement onboarding enabled the person is given a
-[placement-only session](placement.md) instead of a refusal page,
+[onboarding session](placement.md) (a placement-only session in the
+logs) instead of a refusal page,
 and the cause is then only in the log, on the
 `Created a placement-only session` line's `reason` field.
 

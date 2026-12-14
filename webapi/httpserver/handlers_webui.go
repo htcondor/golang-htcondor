@@ -104,6 +104,10 @@ type AuthMeResponse struct {
 	// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY: "placementd" or
 	// "records".
 	AccountDirectory string `json:"account_directory,omitempty"`
+	// Placementd reports that a placementd answers, so the admin
+	// "Placement tokens" page (its tokens, authorizations and directory)
+	// is offered.
+	Placementd bool `json:"placementd,omitempty"`
 	// Reservations reports that this server runs the reservation
 	// subsystem, so the SPA offers the admin page for it. Advisory: the
 	// endpoints refuse regardless when it is off.
@@ -258,6 +262,9 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	resp.Reservations = s.reservationsEnabled
 	resp.PlacementDisabled = s.placementDisabled
 	resp.AccountDirectory = s.accountDirectory
+	if resp.IsAdmin && !s.placementDisabled {
+		resp.Placementd = s.placementdReady(r.Context())
+	}
 	resp.Annexes = resp.Authenticated && !resp.PlacementOnly && s.annexEnabled && s.multi == nil
 	resp.Interactive = s.interactive.offered()
 	resp.SSHToJob = s.sshToJobEnabled()

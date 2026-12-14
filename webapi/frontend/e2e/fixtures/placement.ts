@@ -143,9 +143,11 @@ export async function installPlacementFixtures(page: Page): Promise<{ edits: { m
   };
   const ok: EditResponse = { committed: true, dry_run: false, results: [{ index: 0, id: 'new', version: 1 }] };
 
-  await page.route('**/api/v1/placement/**', async (route) => {
+  // The access requests moved to /api/v1/admin/access-requests; the
+  // fixtures answer them under their old paths' names.
+  const handler = async (route: Parameters<Parameters<Page['route']>[1]>[0]) => {
     const req = route.request();
-    const path = new URL(req.url()).pathname;
+    const path = new URL(req.url()).pathname.replace(/^\/api\/v1\/admin\/access-requests/, '/api/v1/placement/admin/requests');
     if (req.method() !== 'GET') {
       edits.push({ method: req.method(), path, body: req.postDataJSON?.() ?? null });
       await route.fulfill({ status: req.method() === 'POST' && /admin\/[a-z]+$/.test(path) ? 201 : 200, json: ok });
@@ -166,6 +168,8 @@ export async function installPlacementFixtures(page: Page): Promise<{ edits: { m
     const kind = path.match(/^\/api\/v1\/placement\/admin\/([a-z]+)$/)?.[1];
     if (kind && kind in lists) return route.fulfill({ json: { [kind]: lists[kind] } });
     await route.fulfill({ status: 404, json: { error: 'Not Found', message: 'no fixture' } });
-  });
+  };
+  await page.route('**/api/v1/placement/**', handler);
+  await page.route('**/api/v1/admin/access-requests**', handler);
   return { edits };
 }

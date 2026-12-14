@@ -164,7 +164,11 @@ test('unknown identities get access by request and by onboarding, and their toke
 
   await test.step('identities the placementd does not map are refused a token', async () => {
     await loginAs(newbie, 'newbie', NEWBIE_PASSWORD);
-    await expect(newbie).toHaveURL(/\/placement\/?$/);
+    // An onboarding session lands on /access; the placement token page
+    // is the other one it may open.
+    await expect(newbie).toHaveURL(/\/access\/?$/);
+    await expect(newbie.getByRole('heading', { name: 'Access', exact: true })).toBeVisible();
+    await newbie.goto('/placement');
     await expect(newbie.getByRole('heading', { name: 'Placement token' })).toBeVisible();
     await expect(newbie.getByText('newbie is not authorized to use this access point.')).toBeVisible();
     // The reduced shell: none of the access point's own pages.
@@ -172,6 +176,7 @@ test('unknown identities get access by request and by onboarding, and their toke
     await expectRefusedToken(newbie);
 
     await loginAs(postdoc, 'postdoc', POSTDOC_PASSWORD);
+    await postdoc.goto('/placement');
     await expect(postdoc.getByText('postdoc is not authorized to use this access point.')).toBeVisible();
     await expectRefusedToken(postdoc);
   });
@@ -207,7 +212,7 @@ test('unknown identities get access by request and by onboarding, and their toke
   await test.step('an admin approves the request from the Requests tab', async () => {
     await loginAs(admin, 'admin', adminPassword(serverLog()));
     await admin.goto('/admin/placement');
-    await expect(admin.getByRole('link', { name: /Placement/ }).getByLabel('1 pending access requests')).toBeVisible();
+    await expect(admin.getByRole('link', { name: /^Users/ }).getByLabel('1 pending access requests')).toBeVisible();
     const tab = admin.getByRole('button', { name: /^Requests/ });
     await expect(tab.getByLabel('1 pending')).toBeVisible();
     await tab.click();
