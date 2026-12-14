@@ -2877,12 +2877,80 @@ func setSizeAttr(ad *classad.ClassAd, attr, raw string, base int64) error {
 // to AssignJobExpr. A fast path that stored "+0" as the integer 0 lost
 // the unary plus condor_submit preserves (" +0").
 func setCountAttr(ad *classad.ClassAd, attr, raw string) error {
+	// A sign the ClassAd lexer would read as part of the number is folded
+	// into a literal here, because Go's parser keeps it as a unary operator
+	// and nothing downstream could tell the two apart afterwards. See
+	// lexedNegativeNumber.
+	if v, ok := lexedNegativeNumber(raw); ok {
+		_ = ad.Set(attr, v)
+		return nil
+	}
 	expr, err := classad.ParseExprOld(raw)
 	if err != nil {
 		return fmt.Errorf("%s: %q is neither an integer nor a valid expression: %w", attr, raw, err)
 	}
 	_ = ad.Set(attr, expr)
 	return nil
+}
+
+// lexedNegativeNumber returns the value of raw when HTCondor's ClassAd lexer
+// would read it as one negative-number token rather than as the unary minus
+// operator applied to a number.
+//
+// The lexer decides that on adjacency alone (src/classad/lexer.cpp): a '-'
+// counts as part of the number when the next character is a digit, or a '.'
+// followed by a digit. A space after the sign, a second sign, or a
+// parenthesis leaves it an operator, and there is no such rule for '+' at
+// all -- '+2' is always the operator applied to 2.
+//
+// That distinction is invisible in Go's syntax tree, which holds a UnaryOp
+// for '-1' and for '- 1' alike, so it has to be made here while the text the
+// submit file wrote is still at hand. It decides whether an attribute counts
+// as a literal number, and so whether Requirements gains a clause for it:
+// condor_submit adds no `TARGET.Cpus >= RequestCpus` for `request_cpus = -1`
+// (a literal, not above 1) but does for `request_cpus = - 1`.
+//
+// The returned value is int64 for an integer and float64 for a real, the
+// types ClassAd stores, so the attribute reads back exactly as a literal
+// written without the sign would.
+func lexedNegativeNumber(raw string) (any, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < 2 || s[0] != '-' {
+		return nil, false
+	}
+	rest := s[1:]
+	// Adjacency, exactly as the lexer tests it.
+	switch {
+	case rest[0] >= '0' && rest[0] <= '9':
+	case rest[0] == '.' && len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9':
+	default:
+		return nil, false
+	}
+	// The whole of it has to be that one number: "-1 + 2" is an expression
+	// whose first token happens to be a negative literal.
+	//
+	// Integer or real is decided as the lexer decides it, by whether a '.'
+	// or an exponent appeared.
+	if strings.ContainsAny(s, ".eE") {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return nil, false
+		}
+		return f, true
+	}
+	i, err := strconv.ParseInt(s, 10, 64)
+	if err == nil {
+		return i, true
+	}
+	// An integer too big for int64 reads back as 0, because the lexer
+	// discards what std::from_chars reports and keeps the accumulator it
+	// initialized to zero (src/classad/lexer.cpp). Mirror that rather than
+	// falling through to a real, which would store -1e22 where
+	// condor_submit stores 0.
+	if errors.Is(err, strconv.ErrRange) {
+		return int64(0), true
+	}
+	return nil, false
 }
 
 func parseInt(s string) (int, error) {
