@@ -154,6 +154,11 @@ function ProjectDetail({ name, onClose }: { name: string; onClose: () => void })
         <div>
           <h2 className="font-mono text-lg">{name}</h2>
           {p && <p className="text-sm text-gray-600">{p.description || 'No description.'}</p>}
+          {p?.created_by && (
+            <p className="text-xs text-gray-500" data-testid="project-created">
+              Created {p.created_at ? new Date(p.created_at).toLocaleString() : ''} by {p.created_by}
+            </p>
+          )}
         </div>
         <button type="button" onClick={onClose} className="text-sm text-gray-500 hover:text-gray-800">
           Close

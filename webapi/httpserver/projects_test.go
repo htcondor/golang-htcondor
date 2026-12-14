@@ -203,7 +203,7 @@ func TestProjectMemberExpiry(t *testing.T) {
 	ctx := context.Background()
 	e.recs.add(t, `[User = "zed@ap.example"; _htc_SignInIdentities = {"zed@uni.example"}; _htc_DefaultProject = "lab"]`)
 	exp := e.clock.Now().Add(time.Hour)
-	if err := e.s.addMember(ctx, "lab", "zed@ap.example", projectRoleMember, exp, "root"); err != nil {
+	if err := e.s.addMember(ctx, "lab", "zed@ap.example", projectRoleMember, exp, "root", "admin:root"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := e.s.lookupUserrecAccount(ctx, "zed@uni.example")
@@ -436,5 +436,43 @@ func TestR2AdminCreateCaseVariantReenables(t *testing.T) {
 	}
 	if recordEnabled(e.recs.projects["Fresh"]) || len(e.recs.projects) != 3 {
 		t.Errorf("Fresh = %v; %d project records", e.recs.projects["Fresh"], len(e.recs.projects))
+	}
+}
+
+// Projects and accounts created on the projects page and by a lead's
+// approval carry who created (and approved) them.
+func TestProjectCreationMetadata(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	rec := e.do(t, http.MethodPost, projectsPath, `{"name":"bio"}`)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"created_by":"admin:root"`) {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+	}
+	if at, by := recattrs.Created(e.recs.projects["bio"]); at.IsZero() || by != "admin:root" {
+		t.Errorf("bio = %v %q", at, by)
+	}
+	labAt, labBy := recattrs.Created(e.recs.projects["lab"])
+	// Adding members does not change a record's metadata.
+	if rec := e.as(t, lena, false, http.MethodPost, projectsPath+"/lab/members",
+		`{"account":"nia@ap.example","expires_at":"`+e.clock.Now().Add(24*time.Hour).UTC().Format(time.RFC3339)+`"}`); rec.Code/100 != 2 {
+		t.Fatalf("add member = %d %s", rec.Code, rec.Body.String())
+	}
+	e.s.placementOnboard.prefillDomains = map[string]bool{"uni.example": true}
+	id := e.request(t, "new@uni.example", "lab")
+	if rec := e.as(t, lena, false, http.MethodPost, projectsPath+"/lab/requests/"+itoa64(id)+"/approve", "{}"); rec.Code != http.StatusOK {
+		t.Fatalf("lead approval = %d %s", rec.Code, rec.Body.String())
+	}
+	if at, by := recattrs.Created(e.recs.projects["lab"]); !at.Equal(labAt) || by != labBy {
+		t.Errorf("lab after member changes: %v %q", at, by)
+	}
+	if at, by := recattrs.Created(e.recs.projects["lab"]); !at.Equal(labAt) || by != labBy {
+		t.Errorf("lab after member changes: %v %q", at, by)
+	}
+	acct := e.recs.owners["new@ap.example"]
+	if _, by := recattrs.Created(acct); by != "lead:lab:lena@ap.example" {
+		t.Errorf("created by %q", by)
+	}
+	if _, by := recattrs.Approved(acct); by != "lead:lab:lena@ap.example" {
+		t.Errorf("approved by %q", by)
 	}
 }

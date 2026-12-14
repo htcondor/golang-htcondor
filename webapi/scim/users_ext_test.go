@@ -2,9 +2,12 @@ package scim
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
@@ -232,4 +235,43 @@ func TestDirectoryWritesClearTheProvisionalMarker(t *testing.T) {
 			t.Error("the marker survived the directory's disable")
 		}
 	})
+}
+
+// A record SCIM creates carries its creation metadata, shown read-only in
+// the extension and as meta.created. A client cannot set it, and later
+// writes -- edits, a delete and a take-back -- leave it as it was.
+func TestUserCreationMetadata(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	created := e.must(e.do("POST", "/Users", `{"userName":"alice"}`), 201).body
+	rec := e.schedd.owner("alice@ap.example")
+	at, by := recattrs.Created(rec)
+	if at.IsZero() || by != "scim:apikey:k1" {
+		t.Fatalf("creation metadata = %v %q", at, by)
+	}
+	if ext(created)["createdBy"] != "scim:apikey:k1" || ext(created)["created"] != at.Format(time.RFC3339) ||
+		created["meta"].(map[string]any)["created"] != at.Format(time.RFC3339) {
+		t.Errorf("representation = %v", created)
+	}
+	for _, body := range []string{
+		`{"Operations":[{"op":"replace","path":"` + SchemaUserExtension + `:createdBy","value":"admin:x"}]}`,
+		`{"Operations":[{"op":"replace","path":"` + SchemaUserExtension + `:created","value":"2020-01-01T00:00:00Z"}]}`,
+	} {
+		if r := e.must(e.do("PATCH", "/Users/alice", body), 400); !strings.Contains(r.raw, "read-only") {
+			t.Errorf("PATCH of creation metadata: %s", r.raw)
+		}
+	}
+	// A full representation echoed back, read-only attributes and all,
+	// is accepted, and they are not taken from it.
+	put := e.must(e.do("GET", "/Users/alice", ""), 200).body
+	delete(put, "meta")
+	ext(put)["createdBy"] = "admin:mallory"
+	raw, _ := json.Marshal(put)
+	e.must(e.do("PUT", "/Users/alice", string(raw)), 200)
+	e.clock.advance(time.Hour)
+	e.must(e.do("PATCH", "/Users/alice", `{"Operations":[{"op":"replace","path":"active","value":false}]}`), 200)
+	e.must(e.do("DELETE", "/Users/alice", ""), 204)
+	e.must(e.do("POST", "/Users", `{"userName":"alice"}`), 201)
+	if at2, by2 := recattrs.Created(e.schedd.owner("alice@ap.example")); !at2.Equal(at) || by2 != by {
+		t.Errorf("after edits and a take-back: %v %q, want %v %q", at2, by2, at, by)
+	}
 }

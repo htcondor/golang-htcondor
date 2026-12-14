@@ -150,9 +150,10 @@ func groupExtFromBody(body map[string]any, w *GroupWrite) *Error {
 		return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaGroupExtension)
 	}
 	for k, ev := range ext {
-		// type and memberDetails are read-only, echoed in a full
-		// representation.
-		if strings.EqualFold(k, "schemas") || strings.EqualFold(k, "type") || strings.EqualFold(k, "memberDetails") {
+		// type, memberDetails and the creation metadata are read-only,
+		// echoed in a full representation.
+		if strings.EqualFold(k, "schemas") || strings.EqualFold(k, "type") || strings.EqualFold(k, "memberDetails") ||
+			strings.EqualFold(k, "created") || strings.EqualFold(k, "createdBy") {
 			continue
 		}
 		if err := applyGroupExtAttr(w, k, ev, true); err != nil {
@@ -194,7 +195,7 @@ func applyGroupExtAttr(w *GroupWrite, attr string, v any, set bool) *Error {
 			return err
 		}
 		w.DisableReason = s
-	case "aps", "type", "memberdetails":
+	case "aps", "type", "memberdetails", "created", "createdby":
 		return errorf(http.StatusBadRequest, ScimTypeMutability, "%s is read-only", attr)
 	default:
 		return errorf(http.StatusBadRequest, ScimTypeInvalidPath, "no attribute %q in %s", attr, SchemaGroupExtension)
