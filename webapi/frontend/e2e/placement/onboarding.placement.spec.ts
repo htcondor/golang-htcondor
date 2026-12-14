@@ -167,7 +167,7 @@ test('unknown identities get access by request and by onboarding, and their toke
     // An onboarding session lands on /access; the placement token page
     // is the other one it may open.
     await expect(newbie).toHaveURL(/\/access\/?$/);
-    await expect(newbie.getByRole('heading', { name: 'Access' })).toBeVisible();
+    await expect(newbie.getByRole('heading', { name: 'Access', exact: true })).toBeVisible();
     await newbie.goto('/placement');
     await expect(newbie.getByRole('heading', { name: 'Placement token' })).toBeVisible();
     await expect(newbie.getByText('newbie is not authorized to use this access point.')).toBeVisible();
