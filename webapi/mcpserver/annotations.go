@@ -102,6 +102,8 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	"doc_config_variables":   readOnlyAnn("Look up config settings", false),
 	"doc_search":             readOnlyAnn("Search the HTCondor manual", false),
 	"doc_guide":              readOnlyAnn("Read the agent guide", false),
+	"doc_page":               readOnlyAnn("Read this server's guides", false),
+	"get_access_point_info":  readOnlyAnn("Access point addresses and sign-in", false),
 	"skills_list":            readOnlyAnn("List site skills", false),
 	"skills_get":             readOnlyAnn("Read a site skill", false),
 	"get_version":            readOnlyAnn("Server version", false),

@@ -82,10 +82,12 @@ it is the same split a client sees.
 | `check_watches` | Collect watch results |
 | `doc_config_variables` | Look up config settings |
 | `doc_guide` | Read the agent guide |
+| `doc_page` | Read this server's guides |
 | `doc_job_attributes` | Look up job attributes |
 | `doc_machine_attributes` | Look up machine attributes |
 | `doc_search` | Search the HTCondor manual |
 | `doc_submit_syntax` | Look up submit syntax |
+| `get_access_point_info` | Access point addresses and sign-in |
 | `get_access_point_policy` | Read access point policy |
 | `get_credential_status` | Check credential status |
 | `get_job` | Job details |

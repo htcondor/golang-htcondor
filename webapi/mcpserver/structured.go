@@ -554,6 +554,86 @@ var outputSchemas = map[string]map[string]interface{}{
 			"summary": strSchema,
 		})),
 	}, "content"),
+	// One shape for the three answers: the page list, a page or a
+	// section of one, and search matches.
+	"doc_page": obj(map[string]interface{}{
+		"page":      strSchema,
+		"title":     strSchema,
+		"url":       strSchema,
+		"section":   strSchema,
+		"content":   strSchema,
+		"outline":   strSchema,
+		"truncated": boolSchema,
+		"pages": arr(obj(map[string]interface{}{
+			"page":     strSchema,
+			"title":    strSchema,
+			"audience": strSchema,
+			"url":      strSchema,
+		})),
+		"query": strSchema,
+		"total": intSchema,
+		"matches": arr(obj(map[string]interface{}{
+			"page":    strSchema,
+			"title":   strSchema,
+			"section": strSchema,
+			"line":    strSchema,
+		})),
+	}),
+	// Mirrors AccessPointInfo; every part is optional.
+	"get_access_point_info": obj(map[string]interface{}{
+		"url":           strSchema,
+		"rest_api":      strSchema,
+		"openapi":       strSchema,
+		"api_reference": strSchema,
+		"user_guide":    strSchema,
+		"oauth2": obj(map[string]interface{}{
+			"issuer":                           strSchema,
+			"metadata":                         strSchema,
+			"authorization_endpoint":           strSchema,
+			"token_endpoint":                   strSchema,
+			"device_authorization_endpoint":    strSchema,
+			"registration_endpoint":            strSchema,
+			"grant_types_supported":            arr(strSchema),
+			"scopes_supported":                 arr(strSchema),
+			"code_challenge_methods_supported": arr(strSchema),
+			"client_id_metadata_documents":     boolSchema,
+			"token_exchange_issuers": arr(obj(map[string]interface{}{
+				"issuer":          strSchema,
+				"audience":        strSchema,
+				"identity_domain": strSchema,
+				"allowed_scopes":  arr(strSchema),
+			})),
+		}),
+		"command_line_client": obj(map[string]interface{}{
+			"install":     strSchema,
+			"install_ssh": strSchema,
+		}),
+		"ssh_gateway": obj(map[string]interface{}{
+			"host":                  strSchema,
+			"port":                  intSchema,
+			"certificate_authority": boolSchema,
+		}),
+		"idtokens": obj(map[string]interface{}{
+			"trust_domain":             strSchema,
+			"from_sign_in":             boolSchema,
+			"job_sandbox_levels":       arr(strSchema),
+			"job_sandbox_max_lifetime": strSchema,
+		}),
+		"site_agents": obj(map[string]interface{}{
+			"install": strSchema,
+			"note":    strSchema,
+		}),
+		"annexes": boolSchema,
+		"connectors": arr(obj(map[string]interface{}{
+			"id":            strSchema,
+			"kind":          strSchema,
+			"connected":     boolSchema,
+			"connect_url":   strSchema,
+			"transfer":      strSchema,
+			"credd_service": strSchema,
+		})),
+		"connectors_note": strSchema,
+	}),
 	"skills_list": obj(map[string]interface{}{
 		"skills": arr(obj(map[string]interface{}{
 			"name":        strSchema,
