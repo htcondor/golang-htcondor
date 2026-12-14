@@ -173,8 +173,11 @@ func (h *Handler) accountProtected(ctx context.Context, account string) string {
 
 // recordsApproval is an approval on the records.
 type recordsApproval struct {
-	account        string
-	osUser         string
+	account string
+	osUser  string
+	// osUserVerified is the administrator's confirmation that osUser,
+	// named by them, is this person's own account.
+	osUserVerified bool
 	attach         bool
 	levels         []string
 	projects       []string
@@ -266,7 +269,8 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		fail(status, fmt.Sprintf("Could not write the owner record: %v", err), created)
 		return
 	}
-	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record", map[string]any{"OsUser": osUser, "Attached": existing != nil})
+	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record",
+		map[string]any{"OsUser": osUser, "Attached": existing != nil, "OsUserVerified": a.osUserVerified})
 
 	if h.access.enabled {
 		if _, err := h.grantAccess(ctx, accessActor{Name: admin, Role: "admin"}, h.access.provisionalGroup, a.account, a.expires,
@@ -303,6 +307,7 @@ func (h *Handler) recordsApprovalFrom(ctx context.Context, body placementApprove
 	a := recordsApproval{
 		account:        in.account,
 		osUser:         strings.TrimSpace(body.OsUser),
+		osUserVerified: body.OsUserVerified,
 		attach:         body.AttachToExisting,
 		projects:       in.projects,
 		defaultProject: in.defaultProject,
@@ -392,9 +397,10 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 		created = false
 		return err
 	}
+	site := h.siteAccountFor(ctx, req)
 	want := a.osUser
 	if want == "" {
-		if site := h.siteAccountFor(ctx, req); site != "" {
+		if site != "" {
 			want = site
 		} else if h.genericOS.configured() {
 			want = OsUserPoolValue
@@ -415,16 +421,20 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 			return osUser, created, err
 		}
 	}
-	// A site account or one the administrator named must be a user
-	// account of this host; with none, the schedd's default -- the
-	// account name's local part -- must at least not be a system account.
-	if want != "" {
-		err = h.osUserRefusal(want)
-	} else {
-		local, _, _ := strings.Cut(a.account, "@")
-		err = h.systemOsUserRefusal(local)
+	// Never an existing account of this host for somebody it may not
+	// belong to: the account must be the one the site's identity mapping
+	// gives this identity, or one the administrator confirmed is theirs.
+	// With neither, the schedd's default (the account name's local part)
+	// is not used either.
+	switch {
+	case want == "":
+		return "", false, fmt.Errorf("%w: no OS account is known for this person; pick a generic account, "+
+			"or name their own account and confirm it is theirs", errOsUserRefused)
+	case want != site && !a.osUserVerified:
+		return "", false, fmt.Errorf("%w: %q is not the account the site maps this identity to; "+
+			"confirm it is this person's own account (os_user_verified)", errOsUserRefused, want)
 	}
-	if err != nil {
+	if err := h.osUserRefusal(want); err != nil {
 		return "", false, fmt.Errorf("%w: %w", errOsUserRefused, err)
 	}
 	return want, created, create(ctx, want)

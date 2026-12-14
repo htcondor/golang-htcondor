@@ -335,6 +335,10 @@ type placementApproveBody struct {
 	// OsUser, on the records, is the OS account: a name, "pool" for a
 	// generic account, or "" for the site account or else the pool.
 	OsUser string `json:"os_user,omitempty"`
+	// OsUserVerified confirms that OsUser, a name that is not the
+	// account the site's identity mapping gives this identity, is the
+	// person's own account. Audited.
+	OsUserVerified bool `json:"os_user_verified,omitempty"`
 }
 
 // placementAccountExistsBody is the 409 an approval answers when the

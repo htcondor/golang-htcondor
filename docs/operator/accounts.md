@@ -210,14 +210,17 @@ with a generic OS account, and how many generic accounts are free.
 
 The approval's body names the AP account (`account`, `user@domain`), the
 OS account (`os_user`: a name, `"pool"`, or empty for the person's own
-account or else the pool), `projects`, `default_project`, the provisional
-expiry (`expires_at`), and `attach_to_existing` to add the identity to an
+account or else the pool; `os_user_verified` confirms a name),
+`projects`, `default_project`, the provisional expiry (`expires_at`), and `attach_to_existing` to add the identity to an
 account that exists already. Reserved accounts (root, condor,
 `QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`)
-are refused. A named OS account, or the person's own, must be a user
-account of this host by the rules under [OS accounts](#os-accounts); with
-neither and no pool, the schedd's default -- the account name's local
-part -- must not be a reserved or system account. A refused or incomplete
+are refused. The OS account is never an existing account of this host
+for somebody it may not belong to: it is the one the site's identity
+mapping (`gecos`, `username`) gives this identity, a generic account, or
+one the administrator names and confirms is the person's own
+(`os_user_verified`, audited). It must also pass the rules under
+[OS accounts](#os-accounts). With none of these, the approval is refused;
+the account name's local part is not used. A refused or incomplete
 approval is audited with the reason. The approval writes, in order:
 
 1. the owner record, with `_htc_SignInIdentities`, `OsUser`,
