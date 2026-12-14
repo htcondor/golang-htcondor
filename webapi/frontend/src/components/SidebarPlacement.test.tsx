@@ -58,3 +58,17 @@ describe('the admin Placement item in the sidebar', () => {
     expect(pendingRequests).not.toHaveBeenCalled();
   });
 });
+
+// Projects are offered when they live on the records.
+describe('the Projects item in the sidebar', () => {
+  it('is offered with the records as the account directory', async () => {
+    await renderShell({ authenticated: true, is_admin: false, username: 'alice', account_directory: 'records' });
+    expect(await screen.findByRole('link', { name: 'Projects' })).toBeTruthy();
+  });
+
+  it('is not offered with the placementd as the account directory', async () => {
+    await renderShell({ authenticated: true, is_admin: false, username: 'alice', account_directory: 'placementd' });
+    await screen.findByText('page body');
+    expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
+  });
+});

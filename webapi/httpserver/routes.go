@@ -365,6 +365,9 @@ func (h *Handler) setupRoutes() {
 	// Database access groups and provisional access (access_groups.go).
 	mux.Handle(accessGroupsAdminPath, cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
 	mux.Handle(accessGroupsAdminPath+"/", cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
+	// Projects on the schedd's project records (projects.go).
+	mux.Handle(projectsPath, cors(http.HandlerFunc(h.handleProjects)))
+	mux.Handle(projectsPath+"/", cors(http.HandlerFunc(h.handleProjects)))
 	// Retiring accounts and the generic account pool (generic_os_users.go).
 	mux.Handle(adminUsersPath, cors(http.HandlerFunc(h.handleAdminUsersPath)))
 	mux.Handle(adminGenericAccountsPath, cors(http.HandlerFunc(h.handleAdminGenericAccounts)))

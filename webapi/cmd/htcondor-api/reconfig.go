@@ -769,6 +769,9 @@ var reconfigParams = []reconfigParam{
 	// Where accounts and projects are written, decided when the handler
 	// is built.
 	fromKnob(knobs.AccountDirectory.Knob),
+	// How far ahead a lead may set a member's expiry, read when the
+	// handler is built.
+	fromKnob(knobs.ProjectMemberMaxDuration.Knob),
 	// The generic account pool, read when the handler is built.
 	fromKnob(knobs.GenericOsUsers.Knob),
 	fromKnob(knobs.GenericOsUsersKnob.Knob),

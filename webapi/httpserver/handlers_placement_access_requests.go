@@ -625,7 +625,7 @@ func (s *Handler) writeIdentityExists(w http.ResponseWriter, identity string) {
 func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
 	if s.recordsOnboardingEnabled() {
 		body, in, comment, ok := s.decodeApproval(w, r, func(msg string) {
-			s.auditApprovalRefused(r, s.sessionAdmin(r), id, "", "", msg)
+			s.auditApprovalRefused(r, accessActor{Name: s.sessionAdmin(r), Role: "admin"}, id, "", "", msg)
 		})
 		if !ok {
 			return

@@ -70,7 +70,7 @@ mutability` to every state change, not only to membership changes.
 |---|---|
 | `GET /ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | The subset below, and nothing more |
 | `GET`, `POST /Users`; `GET`, `PUT`, `PATCH`, `DELETE /Users/{id}` | Owner records |
-| the same under `/Groups` | Projects; only with a placementd at API version 2 and `HTTP_API_ACCOUNT_DIRECTORY = placementd` |
+| the same under `/Groups` | Projects: the placementd's (at API version 2), or with `HTTP_API_ACCOUNT_DIRECTORY = records` the project records and access groups (see [SCIM Groups on the records](accounts.md#scim-groups)) |
 | `/Bulk`, `/Me`, `/.search` | 501 |
 
 `sortBy`, `attributes` and `excludedAttributes` are ignored; lists are

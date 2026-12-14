@@ -95,6 +95,9 @@ func groupFilterSpec() *resourceSpec {
 			"displayname":   {name: "displayName", kind: kindString, eqAttr: "Name", subAttr: "Name"},
 			"enabled":       {name: "enabled", kind: kindBool, ext: true, enabled: true},
 			"disablereason": {name: "disableReason", kind: kindString, ext: true, eqAttr: "DisableReason", subAttr: "DisableReason"},
+			// type is "project" or "access"; the records groups set it on
+			// the ads they evaluate the filter on.
+			"type": {name: "type", kind: kindString, ext: true, eqAttr: groupTypeAttr, subAttr: groupTypeAttr},
 		},
 	}
 }

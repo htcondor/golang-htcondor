@@ -229,6 +229,12 @@
 //   - app.access.group_create, app.access.group_delete: an access group
 //     created or deleted through the admin API. Subject is the group;
 //     a refused attempt is recorded with Outcome "denied" and the reason.
+//   - app.project, app.project.member: a project on the schedd's records
+//     created, edited, disabled, enabled or deleted (Details.Op), and a
+//     member or lead added, changed, removed or expired, with the
+//     project, the actor's role ("admin", "lead:<project>", "scim",
+//     "system") and the expiry. Leads' refused attempts are recorded with
+//     Outcome "denied" and the reason.
 //   - app.siteagent.enrollment, app.siteagent.session,
 //     app.siteagent.cluster_removed, app.siteagent.job: site-agent
 //     enrollment decisions, agent sessions, removed clusters, and remote

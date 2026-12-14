@@ -586,6 +586,8 @@ type Config struct {
 	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
 	AccountDirectory       string
 	PlacementTokenLifetime time.Duration
+	// ProjectMemberMaxDuration; see HandlerConfig.
+	ProjectMemberMaxDuration time.Duration
 	// The generic OS account pool; see HandlerConfig.
 	GenericOSUsers          string
 	GenericOSUsersKnob      string
@@ -830,6 +832,7 @@ func NewServer(cfg Config) (*Server, error) {
 		PlacementDisabled:           cfg.PlacementDisabled,
 		AccountDirectory:            cfg.AccountDirectory,
 		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
+		ProjectMemberMaxDuration:    cfg.ProjectMemberMaxDuration,
 		GenericOSUsers:              cfg.GenericOSUsers,
 		GenericOSUsersKnob:          cfg.GenericOSUsersKnob,
 		GenericOSUserQuarantine:     cfg.GenericOSUserQuarantine,

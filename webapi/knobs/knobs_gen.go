@@ -1640,6 +1640,15 @@ var ProjectLeadsFile = config.DefineString("HTTP_API_PROJECT_LEADS_FILE", "", co
 var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", config.Reconfig,
 	"A group-name pattern containing {project}, such as \"{project}-leads\": members of the group it names for a project lead that project. A pattern rather than a list, which is why it is one setting and not a groups-and-users pair. See \"Project leads\" in the operator guide.")
 
+// ProjectMemberMaxDuration is HTTP_API_PROJECT_MEMBER_MAX_DURATION.
+//
+// How far ahead a project lead may set a member's expiry, on the
+// project pages. Administrators may set any expiry, or none. A value
+// without a unit refuses to start. See "Projects" in the operator
+// guide.
+var ProjectMemberMaxDuration = config.DefineDuration("HTTP_API_PROJECT_MEMBER_MAX_DURATION", time.Duration(31536000000000000) /* 8760h */, config.Startup,
+	"How far ahead a project lead may set a member's expiry, on the project pages. Administrators may set any expiry, or none. A value without a unit refuses to start. See \"Projects\" in the operator guide.")
+
 // ProvisionalDefaultDuration is HTTP_API_PROVISIONAL_DEFAULT_DURATION.
 //
 // How long provisional access lasts from approval when no expiry is
@@ -3213,6 +3222,7 @@ var All = []config.Knob{
 	PprofListenAddr.Knob,
 	ProjectLeadsFile.Knob,
 	ProjectLeadsGroup.Knob,
+	ProjectMemberMaxDuration.Knob,
 	ProvisionalDefaultDuration.Knob,
 	ProvisionalGroup.Knob,
 	ProvisionalMaxDuration.Knob,

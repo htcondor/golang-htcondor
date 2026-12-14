@@ -192,8 +192,22 @@ func (h *Handler) schemas(groups bool) []map[string]any {
 		"description": "HTCondor access point attributes of a project",
 		"attributes": []any{
 			schemaAttr("description", "string", "The placementd project's description.", "readWrite", false, false, nil),
+			schemaAttr("created", "dateTime", "When htcondor-api created the project record (_htc_CreateTime).", "readOnly", false, false, nil),
+			schemaAttr("createdBy", "string", "Who created it, and how (_htc_CreatedBy).", "readOnly", false, false, nil),
 			schemaAttr("enabled", "boolean", "Whether the schedd accepts jobs naming the project.", "readWrite", false, false, nil),
 			schemaAttr("disableReason", "string", "Why the project is disabled.", "readWrite", false, false, nil),
+			schemaAttr("type", "string",
+				"project or access, where the schedd's records serve Groups: an access group's id starts with access:, and is a database access group; anything else is a project record. Filter on it to read one type.",
+				"readOnly", false, true, map[string]any{"canonicalValues": []any{"project", "access"}}),
+			schemaAttr("memberDetails", "complex", "Each member's role (member or lead) and expiry, where known.",
+				"readOnly", false, false, map[string]any{
+					"multiValued": true,
+					"subAttributes": []any{
+						schemaAttr("value", "string", "The member's id", "readOnly", false, true, nil),
+						schemaAttr("role", "string", "member or lead", "readOnly", false, true, nil),
+						schemaAttr("expires", "dateTime", "When the membership ends; absent for none", "readOnly", false, false, nil),
+					},
+				}),
 		},
 		"meta": map[string]any{"resourceType": "Schema", "location": h.url("Schemas/" + SchemaGroupExtension)},
 	}

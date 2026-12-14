@@ -726,6 +726,12 @@ Physics       alice, bob
 CS101         %cs101-tas carol
 ```
 
+A `%access:` group is skipped (database access groups never make anyone a
+lead), and the server refuses to start with one in the file. With
+`HTTP_API_ACCOUNT_DIRECTORY = records`, administrators also appoint leads
+on the project page, a third source; there, leads also manage their
+projects' members (see [Projects](accounts.md#leads)).
+
 With `HTTP_API_PROJECT_LEADS_GROUP = {project}-leads`, members of
 `Physics-leads` lead `Physics`, with no file entry needed. Both sources can be
 used together; a session leads the union. The pattern needs fixed text around
@@ -738,8 +744,10 @@ used together; a session leads the union. The pattern needs fixed text around
 
 Whether a job is in a project is decided by the schedd, evaluating
 `ProjectName == "<project>"` against the whole job ad; ClassAd `==` ignores
-case for ASCII letters only. A bare username (`bob`) matches that name in any
-domain; one with a domain (`bob@other.org`) matches only that identity, which
+case for ASCII letters only. A bare username (`bob`) is an account in
+`UID_DOMAIN`: it matches `bob` and `bob@<UID_DOMAIN>`, never `bob` in
+another domain (and nothing qualified when `UID_DOMAIN` is unset). One with
+a domain (`bob@other.org`) matches only that identity, which
 includes a bare session name that becomes it once `UID_DOMAIN` is appended (as
 after local identity mapping), and never the same name in another domain. Both
 compare case-insensitively. Groups are the session's, from

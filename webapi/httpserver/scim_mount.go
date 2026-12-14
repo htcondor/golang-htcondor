@@ -99,17 +99,29 @@ func (h *Handler) newSCIMHandler() http.Handler {
 				return os, scimPoolError(err)
 			}
 		}
+		records := h.accountDirectory == AccountDirectoryRecords
+		var accessGroups scim.AccessGroupDirectory
+		if records && h.access.enabled {
+			accessGroups = scimAccess{h: h}
+		}
+		var details scim.ProjectMemberDetails
+		if records {
+			details = scimProjectDetails{h: h}
+		}
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
-			AssignOsUser: assign,
-			Access:       access,
-			CheckOsUser:  h.scimCheckOsUser,
-			Records:      scimRecords{h: h},
-			Mirror:       mirror,
-			Domain:       domain,
-			MaxStaleness: cfg.MaxStaleness,
-			Placement:    placement,
-			GroupsServed: groupsServed,
-			AsDaemon:     asDaemon,
+			RecordGroups:  records && !strings.EqualFold(cfg.Groups, "false"),
+			AccessGroups:  accessGroups,
+			MemberDetails: details,
+			AssignOsUser:  assign,
+			Access:        access,
+			CheckOsUser:   h.scimCheckOsUser,
+			Records:       scimRecords{h: h},
+			Mirror:        mirror,
+			Domain:        domain,
+			MaxStaleness:  cfg.MaxStaleness,
+			Placement:     placement,
+			GroupsServed:  groupsServed,
+			AsDaemon:      asDaemon,
 		})
 		h.scimDir = apDir
 		dir = apDir
@@ -202,12 +214,23 @@ func (s scimRecords) CreateUserRecord(ctx context.Context, user string, enabled 
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
+// CreateProjectRecord creates project name only when there is none, in any
+// case: one there already is a uniqueness conflict, left as it was.
 func (s scimRecords) CreateProjectRecord(ctx context.Context, name string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
-	sc, err := s.schedd()
-	if err != nil {
+	records := s.h.placementRecords()
+	if records == nil {
+		return nil, errNoSchedd
+	}
+	switch err := createRecordOnce(ctx, records, htcondor.UserRecordProject, name, enabled, attrs, ""); {
+	case errors.Is(err, errRecordExists):
+		return nil, &scim.Error{Status: http.StatusConflict, ScimType: scim.ScimTypeUniqueness,
+			Detail: fmt.Sprintf("project %s exists", name)}
+	case errors.Is(err, errRecordNotKept):
+		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
+	case err != nil:
 		return nil, err
 	}
-	return sc.CreateProjectRecord(ctx, name, enabled, attrs)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
 func (s scimRecords) UpdateUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string, enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
@@ -246,6 +269,14 @@ func (s scimRecords) wrote(ctx context.Context, kind htcondor.UserRecordKind, na
 	if err == nil && kind == htcondor.UserRecordOwner {
 		s.h.cancelRetirement(ctx, name, "written through SCIM")
 	}
+}
+
+func (s scimRecords) EditUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	sc, err := s.schedd()
+	if err != nil {
+		return nil, err
+	}
+	return sc.EditUserRecordIf(ctx, kind, name, requirements, attrs)
 }
 
 // scimMirror opens read sessions on the mirror job reads use, through the

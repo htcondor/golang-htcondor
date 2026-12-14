@@ -196,15 +196,24 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ctx := r.Context()
-	admin := h.sessionAdmin(r)
 	a, msg := h.recordsApprovalFrom(ctx, body, in)
-	a.by = creatorStamp("admin", admin)
-	refused := func(why string) { h.auditApprovalRefused(r, admin, id, req.Identity, a.account, why) }
 	if msg != "" {
-		refused(msg)
+		h.auditApprovalRefused(r, accessActor{Name: h.sessionAdmin(r), Role: "admin"}, id, req.Identity, a.account, msg)
 		h.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	h.executeRecordsApproval(w, r, id, req, a, accessActor{Name: h.sessionAdmin(r), Role: "admin"}, comment,
+		body.DryRun || placementDryRun(r))
+}
+
+// executeRecordsApproval writes an approval a checked: by an administrator
+// (approveRecordsAccessRequest) or a project lead (handlers_projects.go).
+func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request, id int64, req *placementAccessRequest,
+	a recordsApproval, by accessActor, comment string, dryRun bool) {
+	ctx := r.Context()
+	admin := by.Name
+	a.by = creatorStamp(by.Role, by.Name)
+	refused := func(why string) { h.auditApprovalRefused(r, by, id, req.Identity, a.account, why) }
 
 	// The identity must not be mapped already: onboarded some other way,
 	// the administrator marks the request resolved instead.
@@ -234,7 +243,7 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		})
 		return
 	}
-	if body.DryRun || placementDryRun(r) {
+	if dryRun {
 		h.writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "committed": false,
 			"proposal": h.recordsProposalFor(ctx, req), "attach": existing != nil})
 		return
@@ -274,11 +283,11 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record",
-		map[string]any{"OsUser": osUser, "Attached": existing != nil, "OsUserVerified": a.osUserVerified})
+		map[string]any{"OsUser": osUser, "Attached": existing != nil, "OsUserVerified": a.osUserVerified, "Role": by.Role})
 
 	if h.access.enabled {
-		if _, err := h.grantAccess(ctx, accessActor{Name: admin, Role: "admin"}, h.access.provisionalGroup, a.account, a.expires,
-			fmt.Sprint(id)); err != nil {
+		if _, err := h.grantAccessForProjects(ctx, by, h.access.provisionalGroup, a.account, a.expires,
+			fmt.Sprint(id), a.projects); err != nil {
 			fail(http.StatusBadGateway, fmt.Sprintf("Could not grant provisional access: %v", err), created)
 			return
 		}
@@ -290,7 +299,7 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if len(a.projects) > 0 {
-		h.auditApprovalStep(r, admin, id, req.Identity, a.account, "projects", map[string]any{"Projects": a.projects})
+		h.auditApprovalStep(r, admin, id, req.Identity, a.account, "projects", map[string]any{"Projects": a.projects, "Role": by.Role})
 	}
 	decided, err := store.finishApproval(context.WithoutCancel(ctx), id, placementAccessDecision{By: admin, Note: comment, Account: a.account})
 	if err != nil {
@@ -533,12 +542,12 @@ func (h *Handler) genericPoolHolds(ctx context.Context, name string) (bool, erro
 
 // auditApprovalRefused records an approval on the records that was refused
 // or did not complete, with why.
-func (h *Handler) auditApprovalRefused(r *http.Request, admin string, id int64, identity, account, why string) {
-	ev := h.appEvent(r, audit.AppPlacementAccessRequest, admin, audit.OutcomeDenied)
+func (h *Handler) auditApprovalRefused(r *http.Request, by accessActor, id int64, identity, account, why string) {
+	ev := h.appEvent(r, audit.AppPlacementAccessRequest, by.Name, audit.OutcomeDenied)
 	ev.Target = account
 	ev.Subject = identity
 	ev.Reason = why
-	ev.Details = map[string]any{"AccessRequest": id, "Directory": AccountDirectoryRecords, "Decision": "approve"}
+	ev.Details = map[string]any{"AccessRequest": id, "Directory": AccountDirectoryRecords, "Decision": "approve", "Role": by.Role}
 	h.recordApp(r.Context(), ev)
 }
 
@@ -597,7 +606,10 @@ func (h *Handler) editProjectMembers(ctx context.Context, project, by string, ch
 			}
 		}
 		if rec == nil {
-			members, _ := change(nil)
+			members, changed := change(nil)
+			if !changed {
+				return nil // nothing to remove from a project with no record
+			}
 			err := createRecordOnce(rctx, records, htcondor.UserRecordProject, project, true, htcondor.UserRecordAttrs{
 				recattrs.Members: members, recattrs.MembersVersion: 1,
 			}, by)

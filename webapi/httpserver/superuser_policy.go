@@ -299,6 +299,10 @@ func (h *Handler) initSuperuserMode(cfg HandlerConfig, logger *logging.Logger) {
 	// what a lead may READ (projectLeadReadProjects), which needs no
 	// signing key.
 	h.projectLeads = newProjectLeads(cfg.ProjectLeadsFile, cfg.ProjectLeadsGroup, h.uidDomain, logger)
+	if acct, _ := ParseAccountDirectory(cfg.AccountDirectory); acct == AccountDirectoryRecords {
+		// Leads appointed on the project pages (projects.go).
+		h.projectLeads.dbLeads = h.dbLedProjects
+	}
 	leads := h.projectLeads.configured()
 
 	if group == "" && !leads {

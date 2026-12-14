@@ -150,7 +150,10 @@ func groupExtFromBody(body map[string]any, w *GroupWrite) *Error {
 		return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "%s must be an object", SchemaGroupExtension)
 	}
 	for k, ev := range ext {
-		if strings.EqualFold(k, "schemas") {
+		// type, memberDetails and the creation metadata are read-only,
+		// echoed in a full representation.
+		if strings.EqualFold(k, "schemas") || strings.EqualFold(k, "type") || strings.EqualFold(k, "memberDetails") ||
+			strings.EqualFold(k, "created") || strings.EqualFold(k, "createdBy") {
 			continue
 		}
 		if err := applyGroupExtAttr(w, k, ev, true); err != nil {
@@ -192,8 +195,8 @@ func applyGroupExtAttr(w *GroupWrite, attr string, v any, set bool) *Error {
 			return err
 		}
 		w.DisableReason = s
-	case "aps":
-		return errorf(http.StatusBadRequest, ScimTypeMutability, "aps is read-only")
+	case "aps", "type", "memberdetails", "created", "createdby":
+		return errorf(http.StatusBadRequest, ScimTypeMutability, "%s is read-only", attr)
 	default:
 		return errorf(http.StatusBadRequest, ScimTypeInvalidPath, "no attribute %q in %s", attr, SchemaGroupExtension)
 	}
@@ -204,11 +207,20 @@ func groupWriteFromBody(body map[string]any, id string) (GroupWrite, *Error) {
 	w := GroupWrite{Enabled: true}
 	if id == "" {
 		v, _ := lookupKey(body, "displayName")
-		name, err := checkName(v, "displayName")
-		if err != nil {
-			return w, err
+		if s, isString := v.(string); isString && isAccessName(s) {
+			// An access group: the reserved prefix decides the type.
+			if !accessNameRE.MatchString(s) {
+				return w, errorf(http.StatusBadRequest, ScimTypeInvalidValue,
+					"an access group's name is access: then letters, digits, '.', '_' or '-' (at most 64)")
+			}
+			w.ID = s
+		} else {
+			name, err := checkName(v, "displayName")
+			if err != nil {
+				return w, err
+			}
+			w.ID = name
 		}
-		w.ID = name
 	} else {
 		w.ID = id
 		v, ok := lookupKey(body, "displayName")

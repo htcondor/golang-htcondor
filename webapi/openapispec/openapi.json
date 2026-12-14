@@ -21,6 +21,10 @@
   ],
   "tags": [
     {
+      "name": "projects",
+      "description": "Projects on the schedd's project records (HTTP_API_ACCOUNT_DIRECTORY = records): members (_htc_Members, compare-and-set) with role and expiry, leads from every source with their membership powers on their own projects, and requests naming a project."
+    },
+    {
       "name": "users",
       "description": "Accounts on the schedd's owner records (HTTP_API_ACCOUNT_DIRECTORY = records): retiring an account, and the generic OS account pool and its quarantine."
     },
@@ -7814,6 +7818,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }
@@ -7955,6 +7964,11 @@
                     "ended_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "granted_projects": {
+                      "type": "array",
+                      "items": {"type": "string"},
+                      "description": "The projects of the access request whose approval granted it; their leads may renew it."
                     }
                   }
                 }
@@ -8179,6 +8193,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }
@@ -8624,6 +8643,1458 @@
           },
           "403": {
             "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "summary": "List projects",
+        "operationId": "listProjects",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators see every project record; leads (from the leads file, the group pattern or an appointment here) see the projects they lead; members see theirs. A record named in the access: namespace is flagged and grants nothing.",
+        "responses": {
+          "200": {
+            "description": "Projects",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "disable_reason": {
+                            "type": "string"
+                          },
+                          "members": {
+                            "type": "integer"
+                          },
+                          "leads": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Leads appointed here (the db lead source)."
+                          },
+                          "running": {
+                            "type": "integer"
+                          },
+                          "idle": {
+                            "type": "integer"
+                          },
+                          "expiring": {
+                            "type": "integer",
+                            "description": "Members whose expiry is within 14 days."
+                          },
+                          "member_list": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "role": {
+                                  "type": "string",
+                                  "enum": [
+                                    "member",
+                                    "lead"
+                                  ]
+                                },
+                                "expires_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "added_by": {
+                                  "type": "string"
+                                },
+                                "added_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "account_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "enabled",
+                                    "disabled",
+                                    "missing"
+                                  ]
+                                },
+                                "provisional_expires": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "listed": {
+                                  "type": "boolean",
+                                  "description": "Whether the project record's _htc_Members lists the account (a lead appointed here need not be listed)."
+                                }
+                              }
+                            }
+                          },
+                          "invalid_name": {
+                            "type": "boolean",
+                            "description": "A record a job made with a name in the access: namespace; it grants nothing."
+                          },
+                          "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the project record (_htc_CreateTime)."},
+                          "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy)."},
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "admin",
+                              "lead",
+                              "member"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "admin": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a project",
+        "operationId": "createProject",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Creates the project record (administrators only). A name is letters, digits, _ and -, at most 64 -- so never access:<name>. The schedd keeps project records only with PERSISTENT_PROJECT_RECORDS = true.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "disable_reason": {
+                      "type": "string"
+                    },
+                    "members": {
+                      "type": "integer"
+                    },
+                    "leads": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Leads appointed here (the db lead source)."
+                    },
+                    "running": {
+                      "type": "integer"
+                    },
+                    "idle": {
+                      "type": "integer"
+                    },
+                    "expiring": {
+                      "type": "integer",
+                      "description": "Members whose expiry is within 14 days."
+                    },
+                    "member_list": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "account": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "lead"
+                            ]
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "added_by": {
+                            "type": "string"
+                          },
+                          "added_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "account_state": {
+                            "type": "string",
+                            "enum": [
+                              "enabled",
+                              "disabled",
+                              "missing"
+                            ]
+                          },
+                          "provisional_expires": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "listed": {
+                            "type": "boolean",
+                            "description": "Whether the project record's _htc_Members lists the account (a lead appointed here need not be listed)."
+                          }
+                        }
+                      }
+                    },
+                    "invalid_name": {
+                      "type": "boolean",
+                      "description": "A record a job made with a name in the access: namespace; it grants nothing."
+                    },
+                    "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the project record (_htc_CreateTime)."},
+                    "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy)."},
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "lead",
+                        "member"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a project name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}": {
+      "get": {
+        "summary": "Read a project",
+        "operationId": "getProject",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. The project and its members with role, expiry and account state; a member reads the member list only.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "disable_reason": {
+                      "type": "string"
+                    },
+                    "members": {
+                      "type": "integer"
+                    },
+                    "leads": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Leads appointed here (the db lead source)."
+                    },
+                    "running": {
+                      "type": "integer"
+                    },
+                    "idle": {
+                      "type": "integer"
+                    },
+                    "expiring": {
+                      "type": "integer",
+                      "description": "Members whose expiry is within 14 days."
+                    },
+                    "member_list": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "account": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "lead"
+                            ]
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "added_by": {
+                            "type": "string"
+                          },
+                          "added_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "account_state": {
+                            "type": "string",
+                            "enum": [
+                              "enabled",
+                              "disabled",
+                              "missing"
+                            ]
+                          },
+                          "provisional_expires": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "listed": {
+                            "type": "boolean",
+                            "description": "Whether the project record's _htc_Members lists the account (a lead appointed here need not be listed)."
+                          }
+                        }
+                      }
+                    },
+                    "invalid_name": {
+                      "type": "boolean",
+                      "description": "A record a job made with a name in the access: namespace; it grants nothing."
+                    },
+                    "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the project record (_htc_CreateTime)."},
+                    "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy)."},
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "lead",
+                        "member"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit a project",
+        "operationId": "patchProject",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. description: administrators and the project's leads. enabled and disable_reason: administrators only.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "disable_reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "disable_reason": {
+                      "type": "string"
+                    },
+                    "members": {
+                      "type": "integer"
+                    },
+                    "leads": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Leads appointed here (the db lead source)."
+                    },
+                    "running": {
+                      "type": "integer"
+                    },
+                    "idle": {
+                      "type": "integer"
+                    },
+                    "expiring": {
+                      "type": "integer",
+                      "description": "Members whose expiry is within 14 days."
+                    },
+                    "member_list": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "account": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "lead"
+                            ]
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "added_by": {
+                            "type": "string"
+                          },
+                          "added_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "account_state": {
+                            "type": "string",
+                            "enum": [
+                              "enabled",
+                              "disabled",
+                              "missing"
+                            ]
+                          },
+                          "provisional_expires": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "listed": {
+                            "type": "boolean",
+                            "description": "Whether the project record's _htc_Members lists the account (a lead appointed here need not be listed)."
+                          }
+                        }
+                      }
+                    },
+                    "invalid_name": {
+                      "type": "boolean",
+                      "description": "A record a job made with a name in the access: namespace; it grants nothing."
+                    },
+                    "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the project record (_htc_CreateTime)."},
+                    "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy)."},
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "lead",
+                        "member"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a project",
+        "operationId": "deleteProject",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators only. A project jobs still name is disabled instead (200 with disabled true).",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "200": {
+            "description": "Disabled instead"
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/members": {
+      "post": {
+        "summary": "Add a member",
+        "operationId": "addProjectMember",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Adds an existing user to the project record's _htc_Members (compare-and-set) with a role and expiry. A lead adds members (not leads) and must set an expiry at most HTTP_API_PROJECT_MEMBER_MAX_DURATION ahead; administrators may set any, or none.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "lead"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Added"
+          },
+          "400": {
+            "description": "Not a user, reserved, or an expiry the caller may not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/members/{account}": {
+      "put": {
+        "summary": "Change a member",
+        "operationId": "putProjectMember",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Sets the member's expiry, or (administrators only) role. A lead changes members, not other leads.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "lead"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "400": {
+            "description": "An expiry the caller may not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a member",
+        "operationId": "deleteProjectMember",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Removes the member from _htc_Members (compare-and-set). A lead removes members, not other leads.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/members/{account}/access": {
+      "post": {
+        "summary": "Extend a member's provisional access",
+        "operationId": "extendProjectMemberAccess",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators and the project's leads renew the provisional access of a member who holds or held it, within HTTP_API_PROVISIONAL_MAX_DURATION. It never grants provisional access to an account that never had it.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The membership"
+          },
+          "400": {
+            "description": "An expiry past the maximum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/leads": {
+      "post": {
+        "summary": "Appoint a lead",
+        "operationId": "appointProjectLead",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators only. The appointment is the db lead source, beside the leads file and the group pattern.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "lead"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Appointed"
+          },
+          "400": {
+            "description": "Not a user, or reserved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/leads/{account}": {
+      "delete": {
+        "summary": "Remove an appointed lead",
+        "operationId": "removeProjectLead",
+        "tags": [
+          "projects"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators only; leads from the leads file or a group are changed there.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "description": "Not a lead appointed here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/requests": {
+      "get": {
+        "summary": "Pending requests naming the project",
+        "operationId": "listProjectRequests",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators and the project's leads.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlacementAccessRequest"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/requests/{id}/approve": {
+      "post": {
+        "summary": "Approve a request for the project",
+        "operationId": "approveProjectRequest",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request naming the project: the account the proposal makes (the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "comment": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved"
+          },
+          "400": {
+            "description": "An expiry past the maximum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account exists, or the pool is exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
             "content": {
               "application/json": {
                 "schema": {
