@@ -59,8 +59,9 @@ golang-htcondor `main` at `c3daf4c4`.
   && TARGET._htc_MembersVersion =?= 7` together with `_htc_MembersVersion = 8`
   applies only if nobody changed the record since version 7. The
   `TARGET.` prefix is required: unscoped names resolve in the command
-  ad first, and the command ad carries the new values. (Read from the
-  code, not yet tested.)
+  ad first, and the command ad carries the new values. Verified against
+  a running schedd, which also keeps `_htc_` attributes across a
+  restart.
 - `EDIT_USERREC` merges any attribute except the key, `Enabled`, the
   live counters, `Requirements` and `TargetType`
   (`aSpecialUserRecAttrs`, `qmgmt.cpp:6713-6738`). `OsUser` is not
@@ -188,10 +189,14 @@ the approval's write moves, to records.
   `placementd`: today's behaviour, unchanged. It decides where directory
   writes go (SCIM, the user and project pages, access approvals) and
   where SCIM Groups and project membership are read from.
-- **Placement turned off.** With `HTTP_API_PLACEMENT_DISABLE = true` and
-  `HTTP_API_ACCOUNT_DIRECTORY` at `placementd`, set or by default, the
-  server refuses to start. The message names both knobs and says to set
-  `HTTP_API_ACCOUNT_DIRECTORY = records`.
+- **No placementd daemon.** `HTTP_API_PLACEMENT_DISABLE = true` means
+  htcondor-api uses no placementd. With `HTTP_API_ACCOUNT_DIRECTORY` at
+  `placementd`, set or by default, the server refuses to start; the
+  message names both knobs and says to set
+  `HTTP_API_ACCOUNT_DIRECTORY = records`. Records accounts keep every
+  token path: placement tokens, the device flow's `placement` scope,
+  `htcondor:idtoken` and `token fetch --idtoken`, each checked against
+  the record (Tokens below).
 - **Identity mapping stays an ordered list.** `HTTP_API_IDENTITY_MAP`
   gains `userrec` next to `gecos`, `username` and `placementd`. Both
   `placementd` and `userrec` may be listed; the first strategy that
@@ -227,11 +232,19 @@ HTCondor's own attributes.
 | Owner | `_htc_DefaultProject` | the project tokens name when none is chosen |
 | Owner | `_htc_TokenLevels` | optional narrowing of READ and WRITE |
 | Owner | `_htc_ProvisionalExpires` | provisional expiry, epoch seconds (informational) |
-| Owner | `_htc_ProvisionalDisabled` | set when htcondor-api disabled the record at expiry |
+| Owner | `_htc_ProvisionalDisabled` | set when htcondor-api disabled the record because provisional access ended |
+| Owner | `_htc_CreateNonce` | present only while htcondor-api is creating the record (below) |
 | Owner | `_htc_ScimExternalId`, `_htc_ScimDeleted` | SCIM's `externalId` and deletion marker; the merged SCIM code writes `ScimExternalId` and `ScimDeleted` today and moves to the prefixed names, reading the old ones until the next release |
 | Project | `_htc_Members` | members, as full `User` values |
 | Project | `_htc_MembersVersion` | integer bumped by every membership write, for compare-and-set |
 | Project | `_htc_Description` | description |
+
+**Creating a record.** The schedd's create on an existing record enables
+it without applying the command's attributes. So htcondor-api creates a
+record disabled, carrying a fresh `_htc_CreateNonce`, then enables it
+with a compare-and-set on that nonce, which it removes in the same
+write. A create that finds the record already there leaves it alone and
+answers 409 (a SCIM `uniqueness` conflict).
 
 Checked against HTCondor main:
 
@@ -326,30 +339,39 @@ file an access request, and once approved hold provisional access.
     carries `_htc_ProvisionalExpires` (epoch seconds), written with each
     grant and renewal, for `condor_qusers` and SCIM readers. It is
     informational; nothing enforces it.
-- **At expiry**, within a minute (a sweeper, plus a check at every
-  session lookup and mint):
+- **When provisional access ends** (expiry, or revocation by an
+  administrator), every session lookup and every mint refuses the
+  account at once, without waiting for the sweeper. Within a minute the
+  sweeper also applies the rest:
   - the membership ends, and with it the web and MCP sessions whose
     access rested on it;
   - htcondor-api stops minting for the account; tokens already issued
     to a provisional account are never longer-lived than its expiry
     (the lifetime is capped, as placementd caps at mapping expiry);
   - the owner record is disabled with `DisableReason = "Provisional
-    access expired"` and `_htc_ProvisionalDisabled = true`, so submits, and
+    access expired"` (or `"... revoked"`) and
+    `_htc_ProvisionalDisabled = true`, so submits, and
     htcondor-iri, stop as well. Running jobs keep running, as with any
     disable.
 - **Reconciling.** The sweeper retries a disable the schedd did not
-  take. It re-enables a record only if it disabled it
-  (`_htc_ProvisionalDisabled` present): a record an administrator disabled
-  for another reason stays disabled through a renewal. A record
-  disabled by hand while provisional keeps the membership (the
-  membership still expires on time).
-- **Extension and renewal.** An administrator, or a lead of a project
-  the person is a member of, sets a new expiry within the maximum. A
-  renewal of an expired membership re-enables the record as above.
-- **Promotion** (administrators only): the membership moves to a
-  standing access group (`access:<name>` with no required expiry), or
-  ends once the person is in a site login group; `_htc_ProvisionalExpires`
-  is removed. Moving a generic-account user to a personal Unix account
+  take. After a renewal it re-enables a record only when both its
+  marker `_htc_ProvisionalDisabled` and its own `DisableReason` are
+  still there: a record an administrator disabled or re-disabled for
+  another reason stays disabled. Suspending a user, and SCIM enable,
+  disable or delete, clear the marker. A record disabled by hand while
+  provisional keeps the membership (which still expires on time).
+- **Membership states**: `active`, `expired`, `revoked`, `promoted`.
+  Each membership records `granted_projects`, the projects named by the
+  approval that granted it.
+- **Extension and renewal.** An administrator sets a new expiry within
+  the maximum. A lead may renew only access granted for one of their
+  projects (`granted_projects`), current or expired, and never access
+  an administrator revoked. A renewal of an ended membership re-enables
+  the record as above.
+- **Promotion** (administrators only): the provisional membership
+  becomes `promoted`, and the person either joins a standing access
+  group (`access:<name>` with no required expiry) or relies on a site
+  login group they are now in; `_htc_ProvisionalExpires` is removed. Moving a generic-account user to a personal Unix account
   is a separate account change (Still open, 5).
 - **Notifications.** The user's pages show the expiry from 14 days
   before it, and the access page explains an expired one. Admins and
@@ -419,10 +441,18 @@ account.
   `HTTP_API_GENERIC_OS_USERS_KNOB = <name>` to read that knob from the
   AP's config over `DC_CONFIG_VAL` (READ, `daemon_core_main.cpp:4346`),
   as placement-webapp reads `AP_GENERIC_OS_USERS`. Either takes names
-  and ranges (`gen%04d:1-500`).
-  It must not overlap the schedd's `AP_GENERIC_OS_USERS`: htcondor-api
-  reads that knob from the AP at startup and refuses to assign from
-  overlapping names.
+  and ranges (`gen%04d:1-500`); a range expands to at most 100000
+  names, each at most 64 characters.
+- **No overlap with the schedd's pool.** htcondor-api reads the
+  schedd's `AP_GENERIC_OS_USERS` from the AP, as a plain list (no
+  ranges), and never assigns a name in it. If it cannot read that knob,
+  it assigns nothing.
+- **Which accounts qualify**, for a pool account and for any explicit
+  `OsUser` (approval or SCIM): known through NSS, with a uid of at least
+  `HTTP_API_OS_USER_MIN_UID` (default 1000); not root, condor,
+  condor_pool, nobody or a `QUEUE_SUPER_USERS` name; not the `OsUser` of
+  another record. An explicit SCIM `osUser` may not be a pool account:
+  pool accounts are assigned only with `"pool"`.
 - **Free list, owned by htcondor-api.** Pool minus every record's
   `OsUser` (`QUERY_USERREC_ADS`; in multi-AP mode, every member's) minus
   quarantined accounts. The record holds the assignment; htcondor-api's
@@ -438,12 +468,14 @@ account.
   admins use the pages or SCIM on these APs.
 - **Release.** Expiry and disable do not release: the record keeps its
   account, so a renewal finds the user's files where they were. An
-  administrator retires an account (user page: Retire), which deletes
-  the record (`DELETE_USERREC`; the schedd disables instead while jobs
+  administrator retires an account (user page: Retire). Retire first
+  disables the record with its own reason, then deletes the record (`DELETE_USERREC`; the schedd disables instead while jobs
   refer to it, and htcondor-api retries the delete) and puts the OS
   account in quarantine until an administrator marks it cleaned
-  (`HTTP_API_GENERIC_OS_USER_QUARANTINE`, default: until marked). SCIM
-  `DELETE` is a deactivation and does not release.
+  (`HTTP_API_GENERIC_OS_USER_QUARANTINE`, default: until marked). A
+  pending retire is dropped when the user is unsuspended or a SCIM
+  write touches the record. SCIM `DELETE` is a deactivation and does not
+  release.
 - **Exhaustion.** Approval answers 409 with the pool size, and the
   approval form shows how many accounts are free.
 - **Schedd settings** for these APs: `AP_GENERIC_OS_USERS` unset or
@@ -466,7 +498,9 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   `/api/v1/placement/me/request`).
 - **Who approves.** An administrator, any request. A lead, a request
   that names one of their projects; the approval adds the person to
-  that project only.
+  that project only, and needs `db` in `HTTP_API_GROUP_SOURCE` and an
+  account that is either the person's own (found by the identity
+  strategies) or a pool account.
 - **The account.** The approval form proposes, in order:
   1. **Site account**: the account `gecos` or `username` finds for the
      identity (the strategies already configured). Shown to admins and
@@ -482,10 +516,12 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   Reserved accounts (root, condor, `QUEUE_SUPER_USERS`, service
   subjects, `HTTP_API_SCIM_PROTECTED_USERS`) are refused in every case.
 - **The write**, in order, each step audited:
-  1. owner record created (refused if the record exists, unless
+  1. owner record created disabled with a `_htc_CreateNonce`, then
+     enabled through it (refused if the record exists, unless
      attaching), with `_htc_SignInIdentities`, `OsUser`, `_htc_DefaultProject`,
      `_htc_ProvisionalExpires`;
-  2. `access:provisional` membership with its expiry;
+  2. `access:provisional` membership with its expiry and
+     `granted_projects`;
   3. project memberships (`_htc_Members` compare-and-set, plus the member's
      metadata).
   The request is approved when all three committed. A failure after
@@ -493,28 +529,45 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   the error shown.
 - **Unmapped users** take path 2 and are approved like anyone else; the
   record's `User` is the suggested name and `OsUser` the pool account.
+- **Identities** are stored and matched with the domain (for an
+  `user@domain` identity) or the URL scheme and host (for a URL-shaped
+  one) case-folded; the rest is compared exactly.
 
 ## Tokens
 
-- **Request tokens** (htcondor-api's own schedd calls): the session's
-  account as subject; READ and WRITE, narrowed by `_htc_TokenLevels` when
-  present; the `project` claim is the session's selected project when
-  the user is a current member and the project record is enabled.
-- **User tokens for `~/.condor`.** `htcondor-api token fetch --idtoken`
-  replaces `condor_login`. A grant names a project with a
-  `project:<name>` scope (not advertised), checked at approval and at
-  every mint and refresh and put in the `project` claim. Without one,
-  the token carries `_htc_DefaultProject`, or no claim.
-- **Placement tokens.** `/api/v1/placement/me/token` and the
-  pdwebapp device shim keep their names and wire format. For a
-  `userrec`-mapped session they mint locally: same subject, levels and
-  claim, lifetime `HTTP_API_PLACEMENT_TOKEN_LIFETIME` (default 24 h,
-  placementd's value), capped at provisional expiry.
-- **Checks at every mint**: owner record present and enabled; access
-  membership current (for a provisional account); project record
-  enabled; user a current member. With records provisioned up front,
-  set the refresh oracle to `schedd-userrec-strict`
-  (`oauth2_oracles.go:371`).
+- **Which accounts get tokens.** A records account gets every token
+  path: placement tokens (`/api/v1/placement/me/token` and the pdwebapp
+  device shim, same names and wire format), the device flow's
+  `placement` scope, `htcondor:idtoken` grants and `htcondor-api token
+  fetch --idtoken`, which replaces `condor_login`. Each mint checks the
+  record: a disabled record, a SCIM-deleted one, or an account whose
+  provisional access ended gets no token. This holds with
+  `HTTP_API_PLACEMENT_DISABLE = true`, which only means there is no
+  placementd daemon.
+- **The `project` claim.** An IDTOKEN carries `project` when one is
+  known, in this order: the grant's `htcondor:project.<name>` scope
+  (`token fetch --project <name>`; not advertised), the project chosen
+  for a placement token, or `_htc_DefaultProject`. Membership in that
+  project, and the project record being enabled, are verified at every
+  mint and refresh.
+- **`HTTP_API_TOKEN_REQUIRE_PROJECT`** (default false) refuses a mint
+  that would carry no project. It does not cover the server's own
+  one-minute request tokens for its schedd calls. A placementd account
+  keeps the placementd's project, as today.
+- **How HTCondor applies the claim.** The schedd puts the token's
+  project in the session (`AuthTokenProject`) and sets each new cluster's
+  `ProjectName` from it (`qmgmt.cpp:7286-7288`). Its check that a later
+  `ProjectName` change matches the token's project runs only with
+  `PERSISTENT_PROJECT_RECORDS = true` (`qmgmt.cpp:5425-5456`), which the
+  records back-end requires anyway.
+- **Levels.** READ and WRITE, narrowed by `_htc_TokenLevels` when
+  present.
+- **Lifetimes.** Placement tokens live
+  `HTTP_API_PLACEMENT_TOKEN_LIFETIME` (default 24 h, placementd's
+  value); `htcondor:idtoken` tokens live as long as the access token
+  (1 h by default). Both are capped at provisional expiry. With records
+  provisioned up front, set the refresh oracle to
+  `schedd-userrec-strict` (`oauth2_oracles.go:371`).
 - **Token log.** placementd's `placementd_tokens` is an inventory; no
   daemon consults it when a token is presented. htcondor-api journals
   each issue with its jti (`AppTokenIssued`,
@@ -554,8 +607,8 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   7` plus `_htc_MembersVersion = 8` applies only if the record is still at
   version 7. `TARGET.` is required because unscoped names resolve in the
   command ad first. One command carrying several ads is one transaction
-  (`command_act_on_user_ads`, `schedd.cpp:3296`). (Read from the code;
-  tested before anything depends on it.) The same mechanism gives SCIM
+  (`command_act_on_user_ads`, `schedd.cpp:3296`). Verified against a
+  running schedd. The same mechanism gives SCIM
   conditional writes on Users without the `_userrec_opt_require` change
   AP_SCIM proposes.
 - **Member expiry.** The sweeper removes an expired member from
@@ -584,7 +637,7 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   | Set or extend member expiry | yes | yes, within `HTTP_API_PROJECT_MEMBER_MAX_DURATION` | — |
   | Appoint / remove leads | yes | — | — |
   | Approve / deny requests naming the project | yes | yes | — |
-  | Extend provisional access of the project's members | yes | yes, within the maximum | — |
+  | Renew provisional access granted for the project | yes | yes, within the maximum; current or expired, never admin-revoked | — |
   | Promote provisional → standing | yes | — | — |
   | Assign generic account at approval | choose or auto | auto only | — |
   | Read members and history | yes | yes | members list only |
@@ -626,7 +679,12 @@ only. A lead may never:
 
 - grant administrator, superuser or any `HTTP_API_ANYUSER_*` power;
 - grant any access group other than `access:provisional`, and only by
-  approving a request naming their project;
+  approving a request naming their project (with `db` in
+  `HTTP_API_GROUP_SOURCE`, for the person's own account or a pool
+  account);
+- renew provisional access that was not granted for one of their
+  projects (the membership's `granted_projects`), or access an
+  administrator revoked;
 - promote, appoint leads, create, delete or disable projects;
 - attach an identity to an existing account, choose an AP account name
   or `OsUser`, or touch a reserved account;
@@ -791,8 +849,6 @@ None is needed for this design. In order of value:
 - **Lead powers rest on the lead sources.** The pattern source trusts
   whoever names groups at the identity provider (as documented today);
   with membership and approval powers added, that trust covers more.
-- **The `Requirements` compare-and-set is read from the code**, not yet
-  exercised.
 - **Provisional expiry depends on the sweeper** reaching the schedd;
   web access and minting stop on time regardless, the record disable
   follows when the schedd answers.
@@ -815,8 +871,14 @@ Approved:
 - SCIM `osUser: "pool"` to have an account assigned.
 - The old user and group management paths are deprecated aliases;
   placement-token issuance paths are unchanged.
-- `HTTP_API_PLACEMENT_DISABLE = true` with
-  `HTTP_API_ACCOUNT_DIRECTORY = placementd` refuses to start.
+- `HTTP_API_PLACEMENT_DISABLE = true` means no placementd daemon; with
+  `HTTP_API_ACCOUNT_DIRECTORY = placementd` it refuses to start. Records
+  accounts keep every token path, checked against the record.
+- IDTOKENs carry `project` when known (`htcondor:project.<name>` scope,
+  the placement token's chosen project, or `_htc_DefaultProject`),
+  membership is verified at every mint, and
+  `HTTP_API_TOKEN_REQUIRE_PROJECT` (default false) refuses mints with
+  none.
 
 ## Still open
 
