@@ -3,8 +3,10 @@ package scim
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // Schema and message URNs.
@@ -23,14 +25,43 @@ const (
 
 // Record attributes the component writes. Both are ordinary owner-record
 // attributes, set with EDIT_USERREC or ENABLE_USERREC's update, and so are
-// visible to condor_qusers and mirrored by htcondordb.
+// visible to condor_qusers and mirrored by htcondordb. Like every
+// attribute htcondor-api keeps on a schedd record they start with _htc_.
 const (
 	// AttrExternalID holds a User's externalId.
-	AttrExternalID = "ScimExternalId"
+	AttrExternalID = recattrs.ScimExternalID
 	// AttrDeleted marks a user SCIM deleted. The record is disabled too;
 	// the user answers 404 until a POST takes it back.
-	AttrDeleted = "ScimDeleted"
+	AttrDeleted = recattrs.ScimDeleted
 )
+
+// OsUserPool is the osUser value that asks, for a new User, for a generic OS account from
+// the pool htcondor-api assigns from (HTTP_API_GENERIC_OS_USERS).
+const OsUserPool = "pool"
+
+// The names AttrExternalID and AttrDeleted had before the _htc_ prefix.
+// They are read, where the prefixed name is absent, until the next
+// release; every write that sets the prefixed name removes the old one.
+const (
+	legacyAttrExternalID = "ScimExternalId"
+	legacyAttrDeleted    = "ScimDeleted"
+)
+
+// deletedClause is true for a record SCIM has marked deleted, under either
+// name: the prefixed one when the record carries it, else the old one.
+const deletedClause = "(" + AttrDeleted + " =?= true || " + AttrDeleted + " =?= 1 || (" +
+	AttrDeleted + " =?= undefined && (" + legacyAttrDeleted + " =?= true || " + legacyAttrDeleted + " =?= 1)))"
+
+// withExternalID sets (or, for "", removes) a User's externalId in attrs,
+// removing the old attribute name in the same write.
+func withExternalID(attrs map[string]any, externalID string) {
+	if externalID == "" {
+		attrs[AttrExternalID] = nil
+	} else {
+		attrs[AttrExternalID] = externalID
+	}
+	attrs[legacyAttrExternalID] = nil
+}
 
 // Reasons the component writes when a request gives none.
 const (
@@ -62,6 +93,24 @@ type User struct {
 	// APs is set in multi-AP mode, one entry per member that answered,
 	// sorted by name.
 	APs []APState
+
+	// Identities are the sign-in identities mapped to the account
+	// (_htc_SignInIdentities), in the record's order.
+	Identities []string
+	// DefaultProject is _htc_DefaultProject.
+	DefaultProject string
+	// Levels are the HTCondor authorization levels minted for the
+	// account when the record narrows them (_htc_TokenLevels); nil when
+	// it does not, which is READ and WRITE.
+	Levels []string
+	// OsUser is the record's OsUser: the Unix account jobs run as.
+	OsUser string
+	// ProvisionalExpires is _htc_ProvisionalExpires; zero when the
+	// account is not provisional.
+	ProvisionalExpires time.Time
+	// Access are the database access groups the user holds; nil when the
+	// directory serves none.
+	Access []AccessGrant
 
 	// deleted marks a record carrying ScimDeleted.
 	deleted bool
@@ -124,10 +173,45 @@ func userRepresentation(u *User) map[string]any {
 	if u.APs != nil {
 		ext["aps"] = apsRepresentation(u.APs)
 	}
+	if len(u.Identities) > 0 {
+		ext["identities"] = stringsToAny(u.Identities)
+	}
+	if u.DefaultProject != "" {
+		ext["defaultProject"] = u.DefaultProject
+	}
+	if u.Levels != nil {
+		ext["levels"] = stringsToAny(u.Levels)
+	}
+	if u.OsUser != "" {
+		ext["osUser"] = u.OsUser
+	}
+	if u.Access != nil {
+		list := make([]any, 0, len(u.Access))
+		for _, a := range u.Access {
+			e := map[string]any{"group": a.Group}
+			if !a.Expires.IsZero() {
+				e["expires"] = a.Expires.UTC().Format(time.RFC3339)
+			}
+			list = append(list, e)
+		}
+		ext["access"] = list
+	}
+	if !u.ProvisionalExpires.IsZero() {
+		ext["provisional"] = true
+		ext["provisionalExpires"] = u.ProvisionalExpires.UTC().Format(time.RFC3339)
+	}
 	if len(ext) > 0 {
 		m[SchemaUserExtension] = ext
 	}
 	return m
+}
+
+func stringsToAny(in []string) []any {
+	out := make([]any, len(in))
+	for i, s := range in {
+		out[i] = s
+	}
+	return out
 }
 
 // groupRepresentation is g's SCIM JSON, without meta.
@@ -183,7 +267,7 @@ func recordEnabled(ad *classad.ClassAd) bool {
 }
 
 // recordFlag reads a boolean the component wrote, accepting 0 and 1 too.
-func recordFlag(ad *classad.ClassAd, attr string) bool { //nolint:unparam // a reader for any flag, used for one so far
+func recordFlag(ad *classad.ClassAd, attr string) bool {
 	if b, ok := ad.EvaluateAttrBool(attr); ok {
 		return b
 	}
@@ -191,6 +275,15 @@ func recordFlag(ad *classad.ClassAd, attr string) bool { //nolint:unparam // a r
 		return i != 0
 	}
 	return false
+}
+
+// currentName is the name to read an attribute under: name when ad carries
+// it, else the name it had before, legacy.
+func currentName(ad *classad.ClassAd, name, legacy string) string {
+	if _, ok := ad.Lookup(name); ok {
+		return name
+	}
+	return legacy
 }
 
 // localName returns the account part of user when it is in domain.
@@ -214,9 +307,16 @@ func userFromRecord(ad *classad.ClassAd, domain string) (*User, bool) {
 		return nil, false
 	}
 	u := &User{ID: id, Active: recordEnabled(ad)}
-	u.ExternalID, _ = ad.EvaluateAttrString(AttrExternalID)
+	u.ExternalID, _ = ad.EvaluateAttrString(currentName(ad, AttrExternalID, legacyAttrExternalID))
 	u.DisableReason, _ = ad.EvaluateAttrString("DisableReason")
-	u.deleted = recordFlag(ad, AttrDeleted)
+	u.deleted = recordFlag(ad, currentName(ad, AttrDeleted, legacyAttrDeleted))
+	u.Identities = recattrs.Identities(ad)
+	u.DefaultProject, _ = ad.EvaluateAttrString(recattrs.DefaultProject)
+	if _, narrowed := ad.Lookup(recattrs.TokenLevels); narrowed {
+		u.Levels = recattrs.Levels(ad)
+	}
+	u.OsUser, _ = ad.EvaluateAttrString("OsUser")
+	u.ProvisionalExpires = recattrs.ProvisionalExpiry(ad)
 	return u, true
 }
 

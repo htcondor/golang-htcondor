@@ -581,6 +581,17 @@ type Config struct {
 	// Placementd is an optional condor_placementd client; nil means
 	// "discover one". See HandlerConfig.
 	Placementd htcondor.PlacementdClient
+	// PlacementDisabled turns placement off; see HandlerConfig.
+	PlacementDisabled bool
+	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
+	AccountDirectory       string
+	PlacementTokenLifetime time.Duration
+	// Provisional access; see HandlerConfig.
+	ProvisionalGroup           string
+	ProvisionalDefaultDuration time.Duration
+	ProvisionalMaxDuration     time.Duration
+	// OsUserMinUID; see HandlerConfig.
+	OsUserMinUID int
 	// Placement onboarding; see the HandlerConfig fields of the same
 	// names.
 	PlacementIdentityClaims    []string
@@ -812,6 +823,13 @@ func NewServer(cfg Config) (*Server, error) {
 		Token:                       cfg.Token,
 		Credd:                       cfg.Credd,
 		Placementd:                  cfg.Placementd,
+		PlacementDisabled:           cfg.PlacementDisabled,
+		AccountDirectory:            cfg.AccountDirectory,
+		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
+		ProvisionalGroup:            cfg.ProvisionalGroup,
+		ProvisionalDefaultDuration:  cfg.ProvisionalDefaultDuration,
+		ProvisionalMaxDuration:      cfg.ProvisionalMaxDuration,
+		OsUserMinUID:                cfg.OsUserMinUID,
 		PlacementIdentityClaims:     cfg.PlacementIdentityClaims,
 		PlacementDisplayNameClaims:  cfg.PlacementDisplayNameClaims,
 		PlacementDeviceClients:      cfg.PlacementDeviceClients,
@@ -1401,7 +1419,7 @@ func (s *Handler) extractOrGenerateToken(r *http.Request) (token, mintedFor stri
 			// No signing key configured, cannot generate token from session
 			return "", "", fmt.Errorf("session cookie found but token generation not configured")
 		}
-		if sessionData.IsPlacementd() {
+		if sessionData.IsDirectoryMapped() {
 			sid, _ := getSessionCookie(r)
 			return s.mintPlacementSessionToken(r.Context(), sid, sessionData)
 		}
@@ -1454,6 +1472,10 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		username = username + "@" + s.uidDomain
 	}
 	now := time.Now()
+	exp, err := s.provisionalCap(context.Background(), username, now.Add(requestTokenLifetime))
+	if err != nil {
+		return "", "", err
+	}
 	kid := filepath.Base(s.signingKeyPath)
 	if source == "session" {
 		// Logged at Info so demo failures surface the iss/kid the
@@ -1476,7 +1498,7 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 			"source", source, "issuer", issuer, "key", kid)
 	}
 	token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
-		now.Unix(), now.Add(requestTokenLifetime).Unix(), nil)
+		now.Unix(), exp.Unix(), nil)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
 	}

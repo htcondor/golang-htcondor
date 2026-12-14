@@ -115,6 +115,18 @@ func applyAttrs(ad *classad.ClassAd, attrs htcondor.UserRecordAttrs, enabled boo
 			ad.InsertAttrBool(k, val)
 		case int:
 			ad.InsertAttr(k, int64(val))
+		case int64:
+			ad.InsertAttr(k, val)
+		case []string:
+			quoted := make([]string, len(val))
+			for i, s := range val {
+				quoted[i] = htcondor.QuoteClassAdString(s)
+			}
+			list, err := classad.ParseExpr("{" + strings.Join(quoted, ", ") + "}")
+			if err != nil {
+				panic(err)
+			}
+			ad.InsertExpr(k, list)
 		}
 	}
 }

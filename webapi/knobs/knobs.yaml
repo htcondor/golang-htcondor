@@ -102,6 +102,43 @@ knobs:
   # All five are read through each knob's Name() and keep their own
   # parsing: two of them refuse to start on a bad value, and the TTL
   # warns and keeps a default the knob type does not know about.
+  # Read through Name() and checked when the handler is built: an
+  # unknown value refuses to start.
+  - name: HTTP_API_ACCOUNT_DIRECTORY
+    type: string
+    default: placementd
+    scope: startup
+    see:
+      - text: Accounts on the schedd's records
+        url: accounts.md
+    doc: >
+      Where accounts, projects and access approvals are written:
+      placementd (condor_placementd's directory) or records (the
+      schedd's owner and project records). It decides where SCIM, the
+      user and project pages and access approvals write, and where SCIM
+      Groups and project membership are read from. With records, the
+      placementd's directory is not written. Set it to records when
+      HTTP_API_PLACEMENT_DISABLE is true: the server refuses to start
+      with placement off and this at placementd. Any other value
+      refuses to start.
+
+  - name: HTTP_API_OS_USER_MIN_UID
+    type: int
+    default: "1000"
+    scope: startup
+    see:
+      - text: OS accounts
+        url: accounts.md#os-accounts
+    doc: >
+      The lowest uid an OS account named for a user may have (a SCIM
+      osUser, an approval's OS account): accounts below it are system
+      accounts, and are refused, as are root, condor, condor_pool,
+      nobody, the schedd's QUEUE_SUPER_USERS, and names this host does
+      not know (looked up through SSSD, systemd-userdb and /etc/passwd).
+      The default refuses typical macOS user accounts, whose uids start
+      at 501; lower it there. A value that is not a positive integer is
+      reported and the default kept.
+
   - name: HTTP_API_IDENTITY_MAP
     type: string
     default: ""
@@ -109,14 +146,17 @@ knobs:
     see:
       - text: Local identity mapping
         url: auth.md#local-identity-mapping
+      - text: Mapping sign-ins through the records
+        url: accounts.md#mapping-sign-ins-userrec
     doc: >
       Ordered strategies for turning a token subject into a local
       account, separated by commas; the first to answer wins. gecos
       matches the subject against accounts' GECOS names, username
-      treats it as a login name, and placementd asks
-      condor_placementd. Unset does no mapping. An unparseable list
-      refuses to start rather than falling back to an unmapped
-      identity, which would own no jobs.
+      treats it as a login name, placementd asks condor_placementd, and
+      userrec finds the schedd owner record whose
+      _htc_SignInIdentities lists the sign-in identity. Unset does no
+      mapping. An unparseable list refuses to start rather than falling
+      back to an unmapped identity, which would own no jobs.
 
   - name: HTTP_API_IDENTITY_MAP_PASSWD_FILE
     type: string
@@ -158,16 +198,22 @@ knobs:
     see:
       - text: Local identity mapping
         url: auth.md#local-identity-mapping
+      - text: Provisional access
+        url: accounts.md#provisional-access
     doc: >
       Where group membership comes from, as a comma-separated list:
       token (or oidc) keeps the groups the token carried, system (or
       unix) reads the account database, and file:<path> reads a groups
       file. Local sources are unioned, but token may NOT be mixed with
       one: groups come either from the token or from this machine, and
-      a list naming both refuses to start rather than picking. Unset
-      means token, which is the default and the only option in a
-      container, where there is no account database to read.
-      Independent of HTTP_API_IDENTITY_MAP.
+      a list naming both refuses to start rather than picking. db adds
+      the database access groups (access:<name>, provisional access among
+      them) as a separate set, matched only by access: entries of
+      HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it
+      combines with token or with local sources. Unset means token,
+      which is the default and the only option in a container, where
+      there is no account database to read. Independent of
+      HTTP_API_IDENTITY_MAP.
 
   # Who is in front of this server, and whether it believes a header
   # about who the user is. All three are read through each knob's
@@ -3146,6 +3192,27 @@ knobs:
       bad file is reported by the server that needs it rather than
       here.
 
+  # Read strictly, as HTTP_API_RESERVATIONS is: a value that is not a
+  # boolean refuses to start.
+  - name: HTTP_API_PLACEMENT_DISABLE
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Placement
+        url: placement.md#turning-placement-off
+    doc: >
+      Stop using the placementd, whether or not one is running: no
+      placementd is looked for, the placement endpoints answer as they
+      do with none, an unmapped sign-in is refused, and the admin
+      Placement page is not offered. Tokens for accounts the schedd's
+      records map stay on: the placement token endpoints, the device
+      flow's placement scope and htcondor:idtoken grants, each checked
+      against the record. HTTP_API_IDENTITY_MAP naming placementd, or
+      HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to
+      start with this true. A value that is not a boolean refuses to
+      start.
+
   # The placement flow: which placementd answers, what the generated
   # user_config says, who may use the device flow, and how long a
   # decided access request is kept. All five are read at startup
@@ -3251,6 +3318,61 @@ knobs:
     doc: >
       The claims, in order, a placement user is greeted by. The first
       that answers wins.
+
+  # Read through Name() like HTTP_API_PLACEMENT_REQUEST_RETENTION: a
+  # Provisional access (database access groups). Durations are read
+  # through Name(): a value without a unit refuses to start.
+  - name: HTTP_API_PROVISIONAL_GROUP
+    type: string
+    default: access:provisional
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      The database access group an access approval grants, with a
+      required expiry. It must be in the access: namespace. It admits
+      somebody to the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS
+      (or HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in
+      HTTP_API_GROUP_SOURCE. A name outside access: refuses to start.
+
+  - name: HTTP_API_PROVISIONAL_DEFAULT_DURATION
+    type: duration
+    default: 720h
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      How long provisional access lasts from approval when no expiry is
+      given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to
+      start.
+
+  - name: HTTP_API_PROVISIONAL_MAX_DURATION
+    type: duration
+    default: 2160h
+    scope: startup
+    see:
+      - text: Provisional access
+        url: accounts.md#provisional-access
+    doc: >
+      How far ahead provisional access may be set, at any time: a grant
+      or extension past it is refused.
+
+  # value without a unit refuses to start.
+  - name: HTTP_API_PLACEMENT_TOKEN_LIFETIME
+    type: duration
+    default: 24h
+    scope: startup
+    see:
+      - text: Placement tokens for records accounts
+        url: accounts.md#placement-tokens
+    doc: >
+      How long a placement token this server mints itself lives: one for
+      an account the schedd's owner records map (HTTP_API_IDENTITY_MAP =
+      userrec). The default is placementd's own token lifetime. A token
+      never outlives the account's access. Tokens the placementd issues
+      keep the placementd's lifetime.
 
   - name: HTTP_API_PLACEMENT_PREFILL_DOMAINS
     type: list

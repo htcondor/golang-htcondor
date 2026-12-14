@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/collections/crypt"
 	"github.com/htcondor/cedar/security"
@@ -129,6 +131,30 @@ type Handler struct {
 	// admin UI page that uses them, and is not a startup failure.
 	placementd          htcondor.PlacementdClient
 	placementdAvailable atomic.Bool
+	// placementDisabled is HTTP_API_PLACEMENT_DISABLE: placementd
+	// stays nil whatever is running.
+	placementDisabled bool
+	// accountDirectory is HTTP_API_ACCOUNT_DIRECTORY: where directory
+	// writes go (SCIM, the user and project pages, access approvals)
+	// and where project membership is read from.
+	accountDirectory string
+	// identityStepsCfg is HTTP_API_IDENTITY_MAP as stages
+	// (identitySteps); nil when it is unset.
+	identityStepsCfg []identityStep
+	// userrecLookups coalesces concurrent reads of one identity's owner
+	// record: every mint reads it, and a page load mints for several
+	// requests at once (userrec_identity_map.go).
+	userrecLookups singleflight.Group
+	// osUserMinUID is HTTP_API_OS_USER_MIN_UID; osUserLookup, when set,
+	// replaces the NSS uid lookup (tests).
+	osUserMinUID int
+	osUserLookup func(name string) (int, error)
+	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
+	// long a placement token minted here (for a userrec account) lives.
+	placementTokenLifetime time.Duration
+	// access is the database access groups (HTTP_API_GROUP_SOURCE = db)
+	// and provisional access; see access_groups.go.
+	access accessConfig
 	// placementdLocator found placementd and is its resolver; nil when
 	// the client was supplied rather than discovered.
 	placementdLocator *placementdLocator
@@ -1734,6 +1760,26 @@ type HandlerConfig struct {
 	// "discover one", and a failed discovery simply leaves the
 	// placement endpoints disabled. Tests inject a fake here.
 	Placementd htcondor.PlacementdClient
+	// PlacementDisabled turns every placement feature off
+	// (HTTP_API_PLACEMENT_DISABLE): no placementd is looked for and
+	// Placementd is ignored, so the server behaves as one with no
+	// placementd, and the placement endpoints say why.
+	PlacementDisabled bool
+	// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY: AccountDirectoryPlacementd
+	// (the default, for "") or AccountDirectoryRecords.
+	AccountDirectory string
+	// ProvisionalGroup, ProvisionalDefaultDuration and
+	// ProvisionalMaxDuration are HTTP_API_PROVISIONAL_GROUP,
+	// _DEFAULT_DURATION and _MAX_DURATION; zero values mean the defaults.
+	ProvisionalGroup           string
+	ProvisionalDefaultDuration time.Duration
+	ProvisionalMaxDuration     time.Duration
+	// OsUserMinUID is HTTP_API_OS_USER_MIN_UID; zero means
+	// DefaultOsUserMinUID.
+	OsUserMinUID int
+	// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME; zero
+	// means DefaultPlacementTokenLifetime.
+	PlacementTokenLifetime time.Duration
 	// PlacementIdentityClaims are the userinfo claims, in order, that a
 	// session's placement identity is taken from
 	// (HTTP_API_PLACEMENT_IDENTITY_CLAIMS). Empty means "sub".
@@ -1850,6 +1896,13 @@ func (c HandlerConfig) MCPOAuth2Enabled() bool {
 //
 //nolint:gocyclo // Initialization logic with sequential checks is acceptable
 func NewHandler(cfg HandlerConfig) (*Handler, error) {
+	if err := checkPlacementConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := checkAccessGroupSettings(cfg); err != nil {
+		return nil, err
+	}
+
 	// Initialize logger if not provided
 	logger := cfg.Logger
 	if logger == nil {
@@ -1946,6 +1999,9 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		jobMirror:                 jobMirror,
 		credd:                     cfg.Credd,
 		placementd:                cfg.Placementd,
+		placementDisabled:         cfg.PlacementDisabled,
+		placementTokenLifetime:    cfg.PlacementTokenLifetime,
+		osUserMinUID:              cfg.OsUserMinUID,
 		dbMirrorTokenSubject:      cfg.DBMirrorTokenSubject,
 		trustDomain:               cfg.TrustDomain,
 		uidDomain:                 cfg.UIDDomain,
@@ -2334,7 +2390,12 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// Discover the placementd. It is optional, so a failure here is
 	// logged at info: most pools run no placementd at all, and a warning
 	// would be noise in every one of them.
-	if h.placementd == nil {
+	switch {
+	case h.placementDisabled:
+		h.placementd = nil
+		logger.Info(logging.DestinationHTTP, "Placement is turned off; not looking for a placementd",
+			"knob", knobs.PlacementDisable.Name())
+	case h.placementd == nil:
 		// The resolver also runs later: when a connection to the
 		// discovered address fails (a restarted placementd has a new
 		// one), and when one is wanted but none was found here.
@@ -2363,7 +2424,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 			h.placementdAvailable.Store(true)
 		}
 		h.placementd = htcondor.NewPlacementd(placementAddr).WithConfig(h.clientConfig).WithResolver(resolve)
-	} else {
+	default:
 		h.placementdAvailable.Store(true)
 	}
 
@@ -2508,7 +2569,13 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	localStrategies, placementdFirst, placementdMapped := splitPlacementdStrategy(cfg.IdentityMapStrategies)
 	h.placementOnboard.mapIdentity = placementdMapped
 	h.placementOnboard.mapIdentityFirst = placementdFirst
-	if li := newLocalIdentity(localStrategies, cfg.IdentityGroupSources,
+	h.identityStepsCfg = identitySteps(cfg.IdentityMapStrategies)
+	h.accountDirectory, _ = ParseAccountDirectory(cfg.AccountDirectory)
+	if h.placementTokenLifetime <= 0 {
+		h.placementTokenLifetime = DefaultPlacementTokenLifetime
+	}
+	h.configureAccessGroups(cfg)
+	if li := newLocalIdentity(localStrategies, localGroupSources(cfg.IdentityGroupSources),
 		cfg.IdentityMapPasswdFile, cfg.IdentityMapTTL, cfg.IdentityMapStripDomain, logger); li != nil {
 		h.localIdentity = li
 		// Lets the index survive a restart; see
@@ -3681,6 +3748,12 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// failure. See superuserPolicy.
 	if h.superuserPolicy != nil {
 		h.background(func() { h.superuserPolicy.Run(h.ctx) })
+	}
+
+	// Expire database access group memberships and settle the owner
+	// records that follow from them (access_groups.go).
+	if h.access.enabled {
+		h.background(func() { h.runAccessSweeper(h.ctx) })
 	}
 
 	// Initialize IDP if enabled

@@ -64,7 +64,9 @@ func (h *Handler) newSCIMHandler() http.Handler {
 	asDaemon := htcondor.WithDaemonCredential
 	var placement scim.Placement
 	var groupsServed func(context.Context) bool
-	if !strings.EqualFold(cfg.Groups, "false") {
+	// With the records as the account directory, SCIM writes go to the
+	// records only; the placementd's directory is not written.
+	if !strings.EqualFold(cfg.Groups, "false") && h.accountDirectory != AccountDirectoryRecords {
 		placement = scimPlacement{h: h}
 		groupsServed = func(ctx context.Context) bool {
 			return h.placementd != nil && h.placementAPIVersion(ctx) >= htcondor.PlacementdAPIVersionDirectory
@@ -86,7 +88,18 @@ func (h *Handler) newSCIMHandler() http.Handler {
 				mirror = scimMirror{h: h}
 			}
 		}
+		var access scim.AccessGroups
+		if h.access.enabled {
+			access = scimAccess{h: h}
+		}
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
+			Access: access,
+			CheckOsUser: func(_ context.Context, osUser string) error {
+				if err := h.osUserRefusal(osUser); err != nil {
+					return &scim.Error{Status: http.StatusBadRequest, ScimType: scim.ScimTypeInvalidValue, Detail: "osUser " + err.Error()}
+				}
+				return nil
+			},
 			Records:      scimRecords{h: h},
 			Mirror:       mirror,
 			Domain:       domain,

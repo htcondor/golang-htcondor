@@ -260,7 +260,7 @@ list of strategies; the first to answer wins.
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| `HTTP_API_IDENTITY_MAP` | unset (no mapping) | Comma-separated strategy list, e.g. `gecos,username`. `gecos` matches the token subject against accounts' GECOS names; `username` treats the subject as a login name; `placementd` asks condor_placementd (see [placementd as an identity mapping](placement.md#placementd-as-an-identity-mapping)). An unparseable list makes the server refuse to start rather than fall back to an unmapped identity. |
+| `HTTP_API_IDENTITY_MAP` | unset (no mapping) | Comma-separated strategy list, e.g. `gecos,username`. `gecos` matches the token subject against accounts' GECOS names; `username` treats the subject as a login name; `placementd` asks condor_placementd (see [placementd as an identity mapping](placement.md#placementd-as-an-identity-mapping)); `userrec` finds the schedd owner record listing the sign-in identity (see [Mapping sign-ins](accounts.md#mapping-sign-ins-userrec)). An unparseable list makes the server refuse to start rather than fall back to an unmapped identity. |
 | `HTTP_API_IDENTITY_MAP_PASSWD_FILE` | system default | Read accounts from this file instead of `/etc/passwd`. Both the index and the re-check use it, so it is self-consistent. |
 | `HTTP_API_IDENTITY_MAP_TTL` | `5m` | How long the account index and group answers are reused. The index is rebuilt lazily on the first login after it expires. |
 | `HTTP_API_IDENTITY_MAP_STRIP_DOMAIN` | `false` | Also try the local part of a scoped subject: `bockelman@wisc.edu` matches a GECOS of `bockelman`. The full subject is tried first, so this only ever adds a fallback. |
@@ -357,7 +357,7 @@ whitespace around each entry is ignored.
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | `token` | Comma-separated list of `token`, `system` (or `unix`), and `file:<path>`. |
+| [`HTTP_API_GROUP_SOURCE`](config.md#http_api_group_source) | `token` | Comma-separated list of `token`, `system` (or `unix`), `file:<path>`, and `db`. |
 | [`HTTP_API_API_KEY_ENTITLEMENT_TTL`](config.md#http_api_api_key_entitlement_ttl) | `1h` | How long an ordinary API key keeps an entitlement that nothing has been able to confirm. Does not apply to a service key. |
 | [`HTTP_API_SERVICE_KEY_MAX_LIFETIME`](config.md#http_api_service_key_max_lifetime) | `8760h` | The furthest out a service key carrying an entitlement may set `expires_at`. |
 
@@ -366,6 +366,7 @@ whitespace around each entry is ignored.
 | `token` | The token's groups claim. Correct for a container, which holds no account database. |
 | `system` | Unix groups for the mapped account, following this host's `nsswitch.conf`. |
 | `file:<path>` | An `/etc/group`-format file. |
+| `db` | This server's database access groups (`access:<name>`), a separate set matched only by `access:` entries of the access settings; combines with `token` or local sources. See [Provisional access](accounts.md#provisional-access). |
 
 Several **local** sources are a union, the way glibc merges NSS services --
 an account can hold directory groups and hand-maintained ones at once, and

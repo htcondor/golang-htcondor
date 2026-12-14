@@ -214,6 +214,13 @@
           "order": 100
         },
         {
+          "path": "operator/accounts.md",
+          "url": "/docs/operator/accounts",
+          "title": "Accounts on the schedd's records",
+          "audience": "operator",
+          "order": 102
+        },
+        {
           "path": "operator/scim.md",
           "url": "/docs/operator/scim",
           "title": "SCIM",

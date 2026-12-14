@@ -63,6 +63,17 @@ type PlacementAccountInfo struct {
 	MappingExpiresAt time.Time `json:"mapping_expires_at,omitzero"`
 	// CheckedAt is when the account was last read from the placementd.
 	CheckedAt time.Time `json:"checked_at"`
+	// Directory is where the account came from: "" for the placementd,
+	// directoryRecords for the schedd's owner records (userrec).
+	Directory string `json:"directory,omitempty"`
+}
+
+// identitySourceFor is the session identity source an account sets.
+func identitySourceFor(info *PlacementAccountInfo) string {
+	if info != nil && info.Directory == directoryRecords {
+		return identitySourceUserrec
+	}
+	return identitySourcePlacementd
 }
 
 // Levels are the HTCondor authorization levels among the account's grants.
@@ -271,12 +282,13 @@ func (h *Handler) startPlacementdSession(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	h.setSessionCookie(w, sessionID, h.sessionStore.cookieExpiry(sessionData))
-	h.logger.Info(logging.DestinationSecurity, "Signed in through the placementd mapping",
+	h.logger.Info(logging.DestinationSecurity, "Signed in through an account directory mapping",
+		"directory", identitySourceFor(m.placement),
 		"oidc_subject", oidcSubject, "identity", li.placementID, "account", m.placement.Account,
 		"levels", m.placement.Levels(), "project", m.placement.Project, "session_key", sessionLogID(sessionID))
 	mapped := audit.NewAppEvent(audit.AppIdentityMapped, li.placementID)
 	mapped.Outcome = audit.OutcomeSuccess
-	mapped.Reason = "placementd"
+	mapped.Reason = identitySourceFor(m.placement)
 	mapped.OnBehalfOf = m.placement.Account
 	mapped.Target = m.placement.Account
 	mapped.Details = map[string]any{
@@ -304,8 +316,11 @@ var errPlacementSessionEnded = errors.New("this sign-in no longer maps to the ac
 // or re-pointed identity ends the session; changed grants or projects are
 // taken up. It returns the session to mint for.
 func (h *Handler) revalidatePlacementSession(ctx context.Context, sessionID string, sd *SessionData) (*SessionData, error) {
-	if !sd.IsPlacementd() {
+	if !sd.IsDirectoryMapped() {
 		return sd, nil
+	}
+	if sd.IsUserrec() {
+		return h.revalidateUserrecSession(ctx, sessionID, sd)
 	}
 	if time.Since(sd.Placement.CheckedAt) < placementRevalidateEvery {
 		return sd, nil
@@ -332,11 +347,27 @@ func (h *Handler) revalidatePlacementSession(ctx context.Context, sessionID stri
 		h.recordApp(ctx, ended)
 		return nil, errPlacementSessionEnded
 	}
-	// Keep the selected project while the account still has it.
+	// Keep the selected project while the account still has it. A
+	// session bound to a project it no longer has ends: it never mints
+	// without the project, nor moves to another.
+	kept := false
 	for _, p := range info.Projects {
 		if strings.EqualFold(p, sd.Placement.Project) {
-			info.Project = p
+			info.Project, kept = p, true
 		}
+	}
+	if sd.Placement.Project != "" && !kept {
+		h.sessionStore.Delete(sessionID)
+		h.logger.Info(logging.DestinationSecurity, "Ended a placementd session whose project membership changed",
+			"identity", sd.PlacementIdentity, "account", sd.Placement.Account, "project", sd.Placement.Project)
+		ended := audit.NewAppEvent(audit.AppSessionEnded, sd.PlacementIdentity)
+		ended.Outcome = audit.OutcomeSuccess
+		ended.Reason = "project_membership_changed"
+		ended.OnBehalfOf = sd.Placement.Account
+		ended.Target = sd.Placement.Account
+		h.recordApp(ctx, ended)
+		return nil, fmt.Errorf("%w: %w: %s is no longer a member of project %s; sign in again",
+			errPlacementSessionEnded, errProjectMembershipChanged, sd.Placement.Account, sd.Placement.Project)
 	}
 	expires := sd.ExpiresAt
 	if !info.MappingExpiresAt.IsZero() && info.MappingExpiresAt.Before(expires) {
@@ -367,8 +398,12 @@ func (h *Handler) mintPlacementSessionToken(ctx context.Context, sessionID strin
 			sd.Placement.Account, errNoAuthorizationLimits)
 	}
 	now := time.Now()
+	exp, err := h.provisionalCap(ctx, sd.Placement.Account, now.Add(requestTokenLifetime))
+	if err != nil {
+		return "", "", err
+	}
 	token, err = generateMCPAccessJWTWithClaims(filepath.Dir(h.signingKeyPath), filepath.Base(h.signingKeyPath),
-		sd.Placement.Account, h.trustDomain, now.Unix(), now.Add(requestTokenLifetime).Unix(), levels,
+		sd.Placement.Account, h.trustDomain, now.Unix(), exp.Unix(), levels,
 		placementProjectClaim(sd.Placement.Project))
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for placementd account %s: %w", sd.Placement.Account, err)
@@ -391,6 +426,9 @@ func placementProjectClaim(project string) map[string]any {
 type placementMintBound struct {
 	Levels  []string
 	Project string
+	// Directory is where the bound came from: "" for the placementd,
+	// directoryRecords for the owner records.
+	Directory string
 }
 
 // errPlacementGrantIdentity refuses a grant of a placementd account that
@@ -405,7 +443,7 @@ var errPlacementGrantIdentity = errors.New("this grant does not name the sign-in
 // minted for the grants that identity authorizes is bounded by what it
 // holds. Each identity of an account keeps its own bound.
 func (h *Handler) recordPlacementSubject(ctx context.Context, sd *SessionData) error {
-	if !sd.IsPlacementd() || h.db == nil {
+	if !sd.IsDirectoryMapped() || h.db == nil {
 		return nil
 	}
 	authz, _ := json.Marshal(sd.Placement.Authorizations)
@@ -414,10 +452,12 @@ func (h *Handler) recordPlacementSubject(ctx context.Context, sd *SessionData) e
 		exp = sd.Placement.MappingExpiresAt.Unix()
 	}
 	_, err := h.db.ExecContext(ctx, `INSERT INTO placement_oauth_subjects
-		(subject, identity, authorizations, project, mapping_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+		(subject, identity, authorizations, project, mapping_expires_at, updated_at, directory) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(subject, identity) DO UPDATE SET authorizations = excluded.authorizations,
-		project = excluded.project, mapping_expires_at = excluded.mapping_expires_at, updated_at = excluded.updated_at`,
-		sd.Placement.Account, sd.PlacementIdentity, string(authz), sd.Placement.Project, exp, time.Now().Unix())
+		project = excluded.project, mapping_expires_at = excluded.mapping_expires_at, updated_at = excluded.updated_at,
+		directory = excluded.directory`,
+		sd.Placement.Account, sd.PlacementIdentity, string(authz), sd.Placement.Project, exp, time.Now().Unix(),
+		sd.Placement.Directory)
 	return err
 }
 
@@ -452,15 +492,19 @@ func (h *Handler) placementSubjectBound(ctx context.Context, subject, identity s
 	if identity == "" {
 		return nil, errPlacementGrantIdentity
 	}
-	var authz, project string
+	var authz, project, directory string
 	var exp int64
-	err = h.db.QueryRowContext(ctx, `SELECT authorizations, project, mapping_expires_at
-		FROM placement_oauth_subjects WHERE subject = ? AND identity = ?`, subject, identity).Scan(&authz, &project, &exp)
+	err = h.db.QueryRowContext(ctx, `SELECT authorizations, project, mapping_expires_at, directory
+		FROM placement_oauth_subjects WHERE subject = ? AND identity = ?`, subject, identity).Scan(&authz, &project, &exp, &directory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errPlacementGrantIdentity
 	}
 	if err != nil {
 		return nil, fmt.Errorf("reading the placementd bound for %s: %w", subject, err)
+	}
+	if directory == directoryRecords {
+		// The record decides, read now: every mint is checked against it.
+		return h.userrecGrantBound(ctx, subject, identity, project)
 	}
 	var grants []string
 	if authz != "" {
@@ -544,10 +588,10 @@ func boundPlacementAuthz(authz []string, bound *placementMintBound) []string {
 // up or act as. It reports whether it refused.
 func (h *Handler) refuseForPlacementdSession(w http.ResponseWriter, r *http.Request, what string) bool {
 	sd, ok := h.getSessionFromRequest(r)
-	if !ok || !sd.IsPlacementd() {
+	if !ok || !sd.IsDirectoryMapped() {
 		return false
 	}
-	h.writeError(w, http.StatusForbidden, what+" is not available to accounts assigned by the placement service.")
+	h.writeError(w, http.StatusForbidden, what+" is not available to accounts assigned by the placement service or the access point's account records.")
 	return true
 }
 
@@ -566,7 +610,7 @@ func (h *Handler) approvingPlacementIdentity(r *http.Request, username string) s
 // request, if any.
 func (h *Handler) placementdSession(r *http.Request) (*SessionData, bool) {
 	sd, ok := h.getSessionFromRequest(r)
-	if !ok || !sd.IsPlacementd() {
+	if !ok || !sd.IsDirectoryMapped() {
 		return nil, false
 	}
 	return sd, true

@@ -95,6 +95,9 @@ type placementStatusResponse struct {
 	// Reason explains an Available=false, so an operator sees why in the
 	// UI rather than only in the server log.
 	Reason string `json:"reason,omitempty"`
+	// Disabled reports that HTTP_API_PLACEMENT_DISABLE is true, as
+	// opposed to no placementd having been found.
+	Disabled bool `json:"disabled,omitempty"`
 	// APIVersion is the placementd's PlacementdApiVersion; 2 or more
 	// means the directory endpoints under /placement/admin work.
 	APIVersion int `json:"api_version,omitempty"`
@@ -146,6 +149,12 @@ func (s *Handler) handlePlacementStatus(w http.ResponseWriter, r *http.Request) 
 	}
 
 	resp := placementStatusResponse{Available: s.placementdReady(r.Context())}
+	if s.placementDisabled {
+		resp.Disabled = true
+		resp.Reason = placementOffReason
+		s.writeJSON(w, http.StatusOK, resp)
+		return
+	}
 	if resp.Available {
 		if p, ok := s.placementd.(*htcondor.Placementd); ok {
 			resp.Address = p.Address()
@@ -159,6 +168,15 @@ func (s *Handler) handlePlacementStatus(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	s.writeJSON(w, http.StatusOK, resp)
+}
+
+// placementUnavailable is why a placement endpoint cannot answer: turned
+// off, else noPlacementd.
+func (s *Handler) placementUnavailable(noPlacementd string) string {
+	if s.placementDisabled {
+		return placementOffReason
+	}
+	return noPlacementd
 }
 
 // placementContext is the context the placementd is called under: this
@@ -176,9 +194,9 @@ func (s *Handler) requirePlacementd(w http.ResponseWriter, r *http.Request) bool
 		return false
 	}
 	if !s.placementdReady(r.Context()) {
-		s.writeError(w, http.StatusServiceUnavailable,
+		s.writeError(w, http.StatusServiceUnavailable, s.placementUnavailable(
 			"No condor_placementd is available on this access point. Set PLACEMENTD_ADDRESS_FILE, "+
-				"run one here, or name one with HTTP_API_PLACEMENTD_NAME.")
+				"run one here, or name one with HTTP_API_PLACEMENTD_NAME."))
 		return false
 	}
 	return true

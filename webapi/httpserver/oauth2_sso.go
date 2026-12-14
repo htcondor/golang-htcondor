@@ -71,6 +71,11 @@ func (s *Handler) validateAccess(required *principalSet, actor string, userGroup
 	if required.allows(actor, userGroups) {
 		return nil
 	}
+	// The database access groups (HTTP_API_GROUP_SOURCE = db), read now:
+	// a membership past its expiry no longer counts.
+	if required.configured() && required.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor)) {
+		return nil
+	}
 	return fmt.Errorf("user is not named by any of the required access settings: %s", required)
 }
 
@@ -282,8 +287,9 @@ func (s *Handler) readScopeAllowed(actor string, userGroups []string) bool {
 	if s.mcpReadGroups.configured() {
 		return s.mcpReadGroups.allows(actor, userGroups)
 	}
-	// No specific read gate; fall back to the access gate (already validated).
-	return s.mcpAccessGroups.allows(actor, userGroups)
+	// No specific read gate; fall back to the access gate (already
+	// validated), which database access groups may pass.
+	return s.mcpAccessGroups.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor))
 }
 
 // writeScopeAllowed is the policy for a scope that grants WRITE: the
@@ -294,7 +300,7 @@ func (s *Handler) writeScopeAllowed(actor string, userGroups []string) bool {
 	if s.mcpWriteGroups.configured() {
 		return s.mcpWriteGroups.allows(actor, userGroups)
 	}
-	return s.mcpAccessGroups.allows(actor, userGroups)
+	return s.mcpAccessGroups.allowsWithAccess(actor, userGroups, s.dbAccessGroups(context.Background(), actor))
 }
 
 // fetchUserInfo fetches user information from the IDP user info endpoint
@@ -563,7 +569,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// agent, and the reverse.
 	accessErr, required, placementOnly := s.validateGroupAccess(subject, userGroups), s.mcpAccessGroups, false
 	if isBrowserFlow {
-		placementOnly, accessErr = s.webUILoginAccess(li, mapped)
+		placementOnly, accessErr = s.webUILoginAccess(li, &mapped)
 		required = s.webUIRequiredGroups()
 	}
 	if accessErr != nil {
@@ -905,6 +911,10 @@ type loginMapping struct {
 	// refused, when set, is why the sign-in maps to no account and may
 	// not have a placement-only session either.
 	refused error
+	// accessGroups are the database access groups the sign-in passed the
+	// web interface's access check with, when its site groups did not
+	// (webUILoginAccess); the session keeps them and is re-checked.
+	accessGroups []string
 	// local is set when a local strategy mapped the sign-in; hinted when
 	// it did so by confirming the identity cookie's hint, and remember
 	// when the mapping was made with full knowledge of the account
@@ -913,77 +923,96 @@ type loginMapping struct {
 }
 
 // mapLoginIdentity applies HTTP_API_IDENTITY_MAP to a sign-in: the local
-// strategies and condor_placementd, in the configured order. It decides
-// and does nothing else; the SSO callback and a placement-only session's
-// re-check (placement_session_upgrade.go) both act on its answer. hint is
-// a previously confirmed local account for li.subject, or "".
+// strategies, condor_placementd and the schedd's owner records, in the
+// configured order (identityOrder). It decides and does nothing else; the
+// SSO callback and a placement-only session's re-check
+// (placement_session_upgrade.go) both act on its answer. hint is a
+// previously confirmed local account for li.subject, or "".
+//
+// The first stage that maps the sign-in wins. An owner record that lists
+// the identity but refuses it (disabled, ambiguous, no levels) ends the
+// map there, so a suspension cannot be stepped around by a later stage.
 func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint string) loginMapping {
 	m := loginMapping{subject: li.subject, groups: li.groups}
 	mayPlacementOnly := func() bool {
 		return li.browser && li.placementID != "" && s.placementOnboardingEnabled(ctx)
 	}
-	// condor_placementd as a mapping (HTTP_API_IDENTITY_MAP = placementd):
-	// tried first when it is listed first, or when it is the only
-	// mapping; otherwise after the local strategies have failed.
-	po := &s.placementOnboard
-	if po.mapIdentity && (po.mapIdentityFirst || !s.localIdentity.mapsAccount()) {
-		m.placement = s.placementdMapLogin(ctx, li.placementID)
-	}
-	if m.placement == nil && po.mapIdentity && !s.localIdentity.mapsAccount() {
-		// placementd is the only mapping, and it maps nobody here.
+	unmapped := func(err error) loginMapping {
+		// Somebody with no local account may still be here for a
+		// placement token. They get a session that reaches only that
+		// (placement_session_gate.go), with no username, so nothing can
+		// treat them as a local user. Otherwise refused, not degraded:
+		// see localIdentity's comment on why there is no fallback to the
+		// token's own claims.
 		if mayPlacementOnly() {
-			m.placementOnly, m.unmapped = true, errNoPlacementAccount
+			m.placementOnly, m.unmapped = true, err
 		} else {
-			m.refused = errNoPlacementAccount
+			m.refused = err
 		}
 		return m
 	}
-	if m.placement == nil && s.localIdentity != nil {
-		// A previously confirmed mapping, if this browser has one. It is
-		// re-confirmed against the live account database below, never
-		// trusted; what it avoids is the enumeration needed to discover
-		// the account from scratch, which a just-restarted daemon cannot
-		// do until its directory is answering.
-		account, groups, hinted, err := s.localIdentity.resolveWithHint(ctx, li.subject, li.groups, hint)
-		if err != nil && po.mapIdentity && !po.mapIdentityFirst {
-			m.placement = s.placementdMapLogin(ctx, li.placementID)
-		}
-		switch {
-		case m.placement != nil:
-			// Mapped by the placementd after the local strategies.
-		case err != nil:
-			// Somebody with no local account may still be here for a
-			// placement token. They get a session that reaches only
-			// that (placement_session_gate.go), with no username, so
-			// nothing can treat them as a local user. Otherwise refused,
-			// not degraded: see localIdentity's comment on why there is
-			// no fallback to the token's own claims.
-			if mayPlacementOnly() {
-				m.placementOnly, m.unmapped = true, err
-			} else {
-				m.refused = err
+	steps := s.identityOrder()
+	if len(steps) == 0 {
+		return m
+	}
+	// localErr outranks a directory's "maps nobody": it says which of the
+	// local problems the operator has.
+	var localErr, directoryErr error
+	for _, st := range steps {
+		switch st {
+		case stepPlacementd:
+			if info := s.placementdMapLogin(ctx, li.placementID); info != nil {
+				m.placement = info
+			} else if directoryErr == nil {
+				directoryErr = errNoPlacementAccount
 			}
-			return m
-		default:
+		case stepUserrec:
+			info, stop, err := s.userrecMapLogin(ctx, li.placementID)
+			switch {
+			case info != nil:
+				m.placement = info
+			case stop:
+				return unmapped(err)
+			case directoryErr == nil:
+				directoryErr = err
+			}
+		case stepLocal:
+			// A previously confirmed mapping, if this browser has one.
+			// It is re-confirmed against the live account database,
+			// never trusted; what it avoids is the enumeration needed
+			// to discover the account from scratch, which a
+			// just-restarted daemon cannot do until its directory is
+			// answering.
+			account, groups, hinted, err := s.localIdentity.resolveWithHint(ctx, li.subject, li.groups, hint)
+			if err != nil {
+				localErr = err
+				continue
+			}
 			// Remember the mapping only when it was made with full
-			// knowledge of the account database. A hinted mapping is not
-			// re-issued: it was confirmed by name, which cannot rule out
-			// a second account claiming the same GECOS, so extending its
-			// life would launder a weaker check into a longer-lived claim.
+			// knowledge of the account database. A hinted mapping is
+			// not re-issued: it was confirmed by name, which cannot rule
+			// out a second account claiming the same GECOS, so extending
+			// its life would launder a weaker check into a longer-lived
+			// claim.
 			m.local, m.hinted = true, hinted
 			m.remember = !hinted && s.localIdentity.indexIsComplete()
 			m.subject, m.groups = account, groups
+			return m
+		}
+		if m.placement != nil {
+			// The account is the directory's answer for this identity
+			// and nothing else.
+			m.subject = m.placement.Account
+			if s.localIdentity.sourcesGroups() {
+				m.groups = s.placementAccountGroups(ctx, li, m.placement.Account)
+			}
+			return m
 		}
 	}
-	if m.placement != nil {
-		// The account is the placementd's answer for this identity and
-		// nothing else.
-		m.subject = m.placement.Account
-		if s.localIdentity.sourcesGroups() {
-			m.groups = s.placementAccountGroups(ctx, li, m.placement.Account)
-		}
+	if localErr != nil {
+		return unmapped(localErr)
 	}
-	return m
+	return unmapped(directoryErr)
 }
 
 // placementAccountGroups is a placementd account's groups where groups come
@@ -1033,7 +1062,7 @@ func (s *Handler) commitLoginMapping(ctx context.Context, w http.ResponseWriter,
 	}
 	return s.recordPlacementSubject(ctx, &SessionData{
 		Username: m.subject, PlacementIdentity: li.placementID,
-		IdentitySource: identitySourcePlacementd, Placement: m.placement,
+		IdentitySource: identitySourceFor(m.placement), Placement: m.placement,
 	})
 }
 
@@ -1042,9 +1071,15 @@ func (s *Handler) commitLoginMapping(ctx context.Context, w http.ResponseWriter,
 // sign-in may still have a placement-only session: an account from the
 // placementd is not entitled to the web interface by the placementd alone,
 // but it may still get its token.
-func (s *Handler) webUILoginAccess(li loginIdentity, m loginMapping) (placementOnly bool, accessErr error) {
+func (s *Handler) webUILoginAccess(li loginIdentity, m *loginMapping) (placementOnly bool, accessErr error) {
+	s.logAccessNamedSiteGroups(m.groups)
 	if err := s.validateWebUIAccess(m.subject, m.groups); err != nil {
 		return m.placement != nil && li.placementID != "", err
+	}
+	if required := s.webUIRequiredGroups(); !required.allows(m.subject, m.groups) {
+		// Admitted by database access groups alone: the session is
+		// re-checked at every lookup.
+		m.accessGroups = accessGroupsNamed(required, s.dbAccessGroups(context.Background(), m.subject))
 	}
 	return false, nil
 }
@@ -1057,9 +1092,10 @@ func browserSessionData(li loginIdentity, m loginMapping) SessionData {
 		PlacementIdentity: li.placementID,
 		DisplayName:       li.placementName,
 		Email:             li.email,
+		AccessGroups:      m.accessGroups,
 	}
 	if m.placement != nil {
-		sd.IdentitySource = identitySourcePlacementd
+		sd.IdentitySource = identitySourceFor(m.placement)
 		sd.Placement = m.placement
 	}
 	return sd

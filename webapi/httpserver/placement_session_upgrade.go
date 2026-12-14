@@ -75,7 +75,7 @@ func (t *placementUpgradeThrottle) allow(key string, now time.Time) bool {
 // cookie is set on w, and the new session is returned with r carrying the
 // new cookie. Otherwise nothing changes and it returns nil, r.
 func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request, sessionID string, sd *SessionData) (*SessionData, *http.Request) {
-	if !sd.IsPlacementOnly() || !h.placementOnboard.mapIdentity || h.sessionStore == nil {
+	if !sd.IsPlacementOnly() || (!h.placementOnboard.mapIdentity && !h.userrecMapping()) || h.sessionStore == nil {
 		return nil, r
 	}
 	// A session from before the subject was kept cannot be re-mapped; the
@@ -100,7 +100,7 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 	if m.placementOnly || m.refused != nil {
 		return nil, r
 	}
-	if _, err := h.webUILoginAccess(li, m); err != nil {
+	if _, err := h.webUILoginAccess(li, &m); err != nil {
 		h.logger.Debug(logging.DestinationHTTP, "A placement-only session maps to an account the web UI does not admit",
 			"identity", sd.PlacementIdentity, "account", m.subject, "error", err)
 		return nil, r
@@ -120,12 +120,12 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 	h.setSessionCookie(w, newID, h.sessionStore.cookieExpiry(newSD))
 	h.logger.Info(logging.DestinationSecurity, "Replaced a placement-only session with a full one after onboarding",
 		"oidc_subject", sd.IDPSubject, "identity", sd.PlacementIdentity, "account", newSD.Username,
-		"placementd", newSD.IsPlacementd(),
+		"directory", newSD.IdentitySource,
 		"old_session_key", sessionLogID(sessionID), "session_key", sessionLogID(newID))
 	upgraded := h.appEvent(r, audit.AppSessionUpgraded, sd.PlacementIdentity, audit.OutcomeSuccess)
 	upgraded.OnBehalfOf = newSD.Username
 	upgraded.Target = newSD.Username
-	upgraded.Details = map[string]any{"OIDCSubject": sd.IDPSubject, "Placementd": newSD.IsPlacementd()}
+	upgraded.Details = map[string]any{"OIDCSubject": sd.IDPSubject, "Placementd": newSD.IsPlacementd(), "Userrec": newSD.IsUserrec()}
 	h.recordApp(r.Context(), upgraded)
 	return newSD, requestWithSessionCookie(r, newID)
 }

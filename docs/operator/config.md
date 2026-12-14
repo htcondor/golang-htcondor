@@ -32,6 +32,21 @@ code uses rather than a second copy of them. Alphabetical by parameter.
 
 <!-- BEGIN GENERATED SETTINGS: edit webapi/knobs/knobs.yaml, then run `make knobs` -->
 
+### `HTTP_API_ACCOUNT_DIRECTORY`
+
+**String.** Default `placementd`. Changing it needs a restart.
+
+Where accounts, projects and access approvals are written: placementd
+(condor_placementd's directory) or records (the schedd's owner and
+project records). It decides where SCIM, the user and project pages
+and access approvals write, and where SCIM Groups and project
+membership are read from. With records, the placementd's directory is
+not written. Set it to records when `HTTP_API_PLACEMENT_DISABLE` is
+true: the server refuses to start with placement off and this at
+placementd. Any other value refuses to start.
+
+See [Accounts on the schedd's records](accounts.md).
+
 ### `HTTP_API_ADVERTISE`
 
 **Boolean.** Default `true`. Changing it needs a restart.
@@ -703,11 +718,16 @@ Where group membership comes from, as a comma-separated list: token
 the account database, and file:<path> reads a groups file. Local
 sources are unioned, but token may NOT be mixed with one: groups come
 either from the token or from this machine, and a list naming both
-refuses to start rather than picking. Unset means token, which is the
-default and the only option in a container, where there is no account
-database to read. Independent of `HTTP_API_IDENTITY_MAP`.
+refuses to start rather than picking. db adds the database access
+groups (access:<name>, provisional access among them) as a separate
+set, matched only by access: entries of `HTTP_API_WEBUI_ACCESS_GROUPS`
+and `HTTP_API_MCP_ACCESS_GROUPS`; it combines with token or with local
+sources. Unset means token, which is the default and the only option
+in a container, where there is no account database to read.
+Independent of `HTTP_API_IDENTITY_MAP`.
 
-See [Local identity mapping](auth.md#local-identity-mapping).
+See [Local identity mapping](auth.md#local-identity-mapping) and
+[Provisional access](accounts.md#provisional-access).
 
 ### `HTTP_API_HUB_ADDRESS`
 
@@ -815,11 +835,14 @@ when it is not a non-negative whole number.
 Ordered strategies for turning a token subject into a local account,
 separated by commas; the first to answer wins. gecos matches the
 subject against accounts' GECOS names, username treats it as a login
-name, and placementd asks condor_placementd. Unset does no mapping. An
-unparseable list refuses to start rather than falling back to an
-unmapped identity, which would own no jobs.
+name, placementd asks condor_placementd, and userrec finds the schedd
+owner record whose _htc_SignInIdentities lists the sign-in identity.
+Unset does no mapping. An unparseable list refuses to start rather
+than falling back to an unmapped identity, which would own no jobs.
 
-See [Local identity mapping](auth.md#local-identity-mapping).
+See [Local identity mapping](auth.md#local-identity-mapping) and
+[Mapping sign-ins through the
+records](accounts.md#mapping-sign-ins-userrec).
 
 ### `HTTP_API_IDENTITY_MAP_PASSWD_FILE`
 
@@ -1599,6 +1622,21 @@ provider's subject is not it. Unset uses the subject.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
 
+### `HTTP_API_OS_USER_MIN_UID`
+
+**Whole number.** Default `1000`. Changing it needs a restart.
+
+The lowest uid an OS account named for a user may have (a SCIM osUser,
+an approval's OS account): accounts below it are system accounts, and
+are refused, as are root, condor, condor_pool, nobody, the schedd's
+QUEUE_SUPER_USERS, and names this host does not know (looked up
+through SSSD, systemd-userdb and /etc/passwd). The default refuses
+typical macOS user accounts, whose uids start at 501; lower it there.
+A value that is not a positive integer is reported and the default
+kept.
+
+See [OS accounts](accounts.md#os-accounts).
+
 ### `HTTP_API_OTEL_ENDPOINT`
 
 **String.** Unset by default. Changing it needs a restart.
@@ -1731,6 +1769,22 @@ dropping it would turn away callers that work today.
 
 See [Placement](placement.md).
 
+### `HTTP_API_PLACEMENT_DISABLE`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Stop using the placementd, whether or not one is running: no
+placementd is looked for, the placement endpoints answer as they do
+with none, an unmapped sign-in is refused, and the admin Placement
+page is not offered. Tokens for accounts the schedd's records map stay
+on: the placement token endpoints, the device flow's placement scope
+and htcondor:idtoken grants, each checked against the record.
+`HTTP_API_IDENTITY_MAP` naming placementd, or
+`HTTP_API_ACCOUNT_DIRECTORY` at placementd (its default), refuses to
+start with this true. A value that is not a boolean refuses to start.
+
+See [Placement](placement.md#turning-placement-off).
+
 ### `HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS`
 
 **List, separated by commas or spaces.** Unset greets a user by name. Changing it needs a restart.
@@ -1779,6 +1833,19 @@ The SCHEDD_HOST shown to a user alongside their token, for
 so it is separate from how this server reaches the schedd.
 
 See [Placement](placement.md).
+
+### `HTTP_API_PLACEMENT_TOKEN_LIFETIME`
+
+**Duration.** Default `24h`. Changing it needs a restart.
+
+How long a placement token this server mints itself lives: one for an
+account the schedd's owner records map (`HTTP_API_IDENTITY_MAP` =
+userrec). The default is placementd's own token lifetime. A token
+never outlives the account's access. Tokens the placementd issues keep
+the placementd's lifetime.
+
+See [Placement tokens for records
+accounts](accounts.md#placement-tokens).
 
 ### `HTTP_API_POOL_QUERY_EXTRA_ATTRS`
 
@@ -1846,6 +1913,37 @@ pattern rather than a list, which is why it is one setting and not a
 groups-and-users pair.
 
 See [Project leads](auth.md#project-leads).
+
+### `HTTP_API_PROVISIONAL_DEFAULT_DURATION`
+
+**Duration.** Default `720h`. Changing it needs a restart.
+
+How long provisional access lasts from approval when no expiry is
+given. Longer than `HTTP_API_PROVISIONAL_MAX_DURATION` refuses to
+start.
+
+See [Provisional access](accounts.md#provisional-access).
+
+### `HTTP_API_PROVISIONAL_GROUP`
+
+**String.** Default `access:provisional`. Changing it needs a restart.
+
+The database access group an access approval grants, with a required
+expiry. It must be in the access: namespace. It admits somebody to the
+web interface only when `HTTP_API_WEBUI_ACCESS_GROUPS` (or
+`HTTP_API_MCP_ACCESS_GROUPS`) lists it, and only with db in
+`HTTP_API_GROUP_SOURCE`. A name outside access: refuses to start.
+
+See [Provisional access](accounts.md#provisional-access).
+
+### `HTTP_API_PROVISIONAL_MAX_DURATION`
+
+**Duration.** Default `2160h`. Changing it needs a restart.
+
+How far ahead provisional access may be set, at any time: a grant or
+extension past it is refused.
+
+See [Provisional access](accounts.md#provisional-access).
 
 ### `HTTP_API_READ_TIMEOUT`
 

@@ -2,6 +2,7 @@ package scim
 
 import (
 	"context"
+	"time"
 )
 
 // Directory is the component's view of an access point's users and
@@ -55,6 +56,44 @@ type UserWrite struct {
 	DisableReason string
 	// ClearReason removes a disabled user's reason (a PATCH remove).
 	ClearReason bool
+
+	// Identities, DefaultProject and Levels are the extension's
+	// identities, defaultProject and levels; nil leaves the record's
+	// value as it is, so a client that does not know the extension
+	// changes none of them.
+	Identities     *[]string
+	DefaultProject *string
+	Levels         *[]string
+	// OsUser is the extension's osUser, taken on create only: an
+	// account name, OsUserPool for one assigned from the pool, or "" for
+	// the schedd's default. Later writes may only repeat the current one.
+	OsUser string
+
+	// Access is the extension's access: the database access groups the
+	// user should hold, each with its expiry; nil leaves them as they
+	// are. Groups held and not listed end.
+	Access *[]AccessGrant
+
+	// curIdentities are the user's identities when a PATCH began, for an
+	// add to extend; curAccess likewise.
+	curIdentities []string
+	curAccess     []AccessGrant
+}
+
+// AccessGrant is one database access group membership.
+type AccessGrant struct {
+	Group   string
+	Expires time.Time
+}
+
+// AccessGroups is htcondor-api's database access groups, as SCIM reads and
+// writes them on a User.
+type AccessGroups interface {
+	// AccessOf is the memberships user (a full User value) holds now.
+	AccessOf(ctx context.Context, user string) ([]AccessGrant, error)
+	// SetAccess moves user's memberships to want: each listed group is
+	// granted or has its expiry moved; each held group not listed ends.
+	SetAccess(ctx context.Context, user string, want []AccessGrant) error
 }
 
 // GroupWrite is the state a group write asks for.
@@ -89,6 +128,10 @@ type WriteCaller struct {
 func withWriteCaller(ctx context.Context, c WriteCaller) context.Context {
 	return context.WithValue(ctx, writeCallerKey{}, c)
 }
+
+// WriteCallerFrom is the credential and holder of the SCIM write ctx
+// carries, for a Directory's own audit records.
+func WriteCallerFrom(ctx context.Context) WriteCaller { return writeCallerFrom(ctx) }
 
 func writeCallerFrom(ctx context.Context) WriteCaller {
 	c, _ := ctx.Value(writeCallerKey{}).(WriteCaller)

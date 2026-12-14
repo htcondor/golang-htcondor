@@ -786,7 +786,7 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 		if session, ok := h.getSessionFromRequest(r); ok {
 			username = session.Username
 			userGroups = session.Groups
-			if session.IsPlacementd() {
+			if session.IsDirectoryMapped() {
 				placementIdentity = session.PlacementIdentity
 			}
 			h.logger.Info(logging.DestinationHTTP, "User authenticated via session", "username", username)
@@ -2147,6 +2147,10 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 			"The placement scope cannot be combined with other scopes")
 		return
 	}
+	if h.placementDisabled && !h.userrecTokensEnabled() && isPlacementGrant(scopes) {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", placementOffReason)
+		return
+	}
 	if identityScopeMixError(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The "+identityScope+" scope can be combined only with openid")
@@ -2425,6 +2429,10 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 
 		// A placement request is approved by identity.
 		if placementOnlyScopes(request.GetRequestedScopes()) {
+			if h.placementDisabled && !h.userrecTokensEnabled() {
+				h.writeHTMLError(w, placementOffReason)
+				return
+			}
 			if !hasApprover {
 				h.writeHTMLError(w, "This request needs a sign-in the placement service knows")
 				return
@@ -2570,6 +2578,10 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 	// A placement request is approved by identity, with the
 	// form's token bound to that identity.
 	if placementOnlyScopes(request.GetRequestedScopes()) {
+		if h.placementDisabled && !h.userrecTokensEnabled() {
+			h.writeHTMLError(w, placementOffReason)
+			return
+		}
 		if !hasApprover {
 			h.writeHTMLError(w, "This request needs a sign-in the placement service knows")
 			return
@@ -3665,6 +3677,15 @@ func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, err
 		username = username + "@" + h.uidDomain
 	}
 
+	// A provisional account's token never outlives its access.
+	capped, err := h.provisionalCap(context.Background(), username, req.expiresAt)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", err, errNoAuthorizationLimits)
+	}
+	if !capped.After(req.issuedAt) {
+		return "", "", fmt.Errorf("the provisional access of %s has ended: %w", username, errNoAuthorizationLimits)
+	}
+	req.expiresAt = capped
 	iat := req.issuedAt.Unix()
 	exp := req.expiresAt.Unix()
 

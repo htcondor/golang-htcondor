@@ -8,6 +8,20 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 )
 
+// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY.
+//
+// Where accounts, projects and access approvals are written:
+// placementd (condor_placementd's directory) or records (the schedd's
+// owner and project records). It decides where SCIM, the user and
+// project pages and access approvals write, and where SCIM Groups and
+// project membership are read from. With records, the placementd's
+// directory is not written. Set it to records when
+// HTTP_API_PLACEMENT_DISABLE is true: the server refuses to start with
+// placement off and this at placementd. Any other value refuses to
+// start. See "Accounts on the schedd's records" in the operator guide.
+var AccountDirectory = config.DefineString("HTTP_API_ACCOUNT_DIRECTORY", "placementd", config.Startup,
+	"Where accounts, projects and access approvals are written: placementd (condor_placementd's directory) or records (the schedd's owner and project records). It decides where SCIM, the user and project pages and access approvals write, and where SCIM Groups and project membership are read from. With records, the placementd's directory is not written. Set it to records when HTTP_API_PLACEMENT_DISABLE is true: the server refuses to start with placement off and this at placementd. Any other value refuses to start. See \"Accounts on the schedd's records\" in the operator guide.")
+
 // Advertise is HTTP_API_ADVERTISE.
 //
 // Advertise this API server to the collector, as an HTCondorAPI ad
@@ -445,12 +459,17 @@ var EnableMCP = config.DefineBool("HTTP_API_ENABLE_MCP", false, config.Startup,
 // the account database, and file:<path> reads a groups file. Local
 // sources are unioned, but token may NOT be mixed with one: groups
 // come either from the token or from this machine, and a list naming
-// both refuses to start rather than picking. Unset means token, which
+// both refuses to start rather than picking. db adds the database
+// access groups (access:<name>, provisional access among them) as a
+// separate set, matched only by access: entries of
+// HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it
+// combines with token or with local sources. Unset means token, which
 // is the default and the only option in a container, where there is no
 // account database to read. Independent of HTTP_API_IDENTITY_MAP. See
-// "Local identity mapping" in the operator guide.
+// "Local identity mapping" in the operator guide. See "Provisional
+// access" in the operator guide.
 var GroupSource = config.DefineString("HTTP_API_GROUP_SOURCE", "", config.Startup,
-	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide.")
+	"Where group membership comes from, as a comma-separated list: token (or oidc) keeps the groups the token carried, system (or unix) reads the account database, and file:<path> reads a groups file. Local sources are unioned, but token may NOT be mixed with one: groups come either from the token or from this machine, and a list naming both refuses to start rather than picking. db adds the database access groups (access:<name>, provisional access among them) as a separate set, matched only by access: entries of HTTP_API_WEBUI_ACCESS_GROUPS and HTTP_API_MCP_ACCESS_GROUPS; it combines with token or with local sources. Unset means token, which is the default and the only option in a container, where there is no account database to read. Independent of HTTP_API_IDENTITY_MAP. See \"Local identity mapping\" in the operator guide. See \"Provisional access\" in the operator guide.")
 
 // HubAddress is HTTP_API_HUB_ADDRESS.
 //
@@ -549,12 +568,14 @@ var IdempotencyKeyTimeout = config.DefineInt("HTTP_API_IDEMPOTENCY_KEY_TIMEOUT",
 // Ordered strategies for turning a token subject into a local account,
 // separated by commas; the first to answer wins. gecos matches the
 // subject against accounts' GECOS names, username treats it as a login
-// name, and placementd asks condor_placementd. Unset does no mapping.
-// An unparseable list refuses to start rather than falling back to an
-// unmapped identity, which would own no jobs. See "Local identity
-// mapping" in the operator guide.
+// name, placementd asks condor_placementd, and userrec finds the
+// schedd owner record whose _htc_SignInIdentities lists the sign-in
+// identity. Unset does no mapping. An unparseable list refuses to
+// start rather than falling back to an unmapped identity, which would
+// own no jobs. See "Local identity mapping" in the operator guide. See
+// "Mapping sign-ins through the records" in the operator guide.
 var IdentityMap = config.DefineString("HTTP_API_IDENTITY_MAP", "", config.Startup,
-	"Ordered strategies for turning a token subject into a local account, separated by commas; the first to answer wins. gecos matches the subject against accounts' GECOS names, username treats it as a login name, and placementd asks condor_placementd. Unset does no mapping. An unparseable list refuses to start rather than falling back to an unmapped identity, which would own no jobs. See \"Local identity mapping\" in the operator guide.")
+	"Ordered strategies for turning a token subject into a local account, separated by commas; the first to answer wins. gecos matches the subject against accounts' GECOS names, username treats it as a login name, placementd asks condor_placementd, and userrec finds the schedd owner record whose _htc_SignInIdentities lists the sign-in identity. Unset does no mapping. An unparseable list refuses to start rather than falling back to an unmapped identity, which would own no jobs. See \"Local identity mapping\" in the operator guide. See \"Mapping sign-ins through the records\" in the operator guide.")
 
 // IdentityMapPasswdFile is HTTP_API_IDENTITY_MAP_PASSWD_FILE.
 //
@@ -1372,6 +1393,20 @@ var OAuth2UserinfoURL = config.DefineString("HTTP_API_OAUTH2_USERINFO_URL", "", 
 var OAuth2UsernameClaim = config.DefineString("HTTP_API_OAUTH2_USERNAME_CLAIM", "", config.Startup,
 	"Which claim names the account that owns the jobs, e.g. eppn, where the provider's subject is not it. Unset uses the subject. See \"Local identity mapping\" in the operator guide.")
 
+// OsUserMinUid is HTTP_API_OS_USER_MIN_UID.
+//
+// The lowest uid an OS account named for a user may have (a SCIM
+// osUser, an approval's OS account): accounts below it are system
+// accounts, and are refused, as are root, condor, condor_pool, nobody,
+// the schedd's QUEUE_SUPER_USERS, and names this host does not know
+// (looked up through SSSD, systemd-userdb and /etc/passwd). The
+// default refuses typical macOS user accounts, whose uids start at
+// 501; lower it there. A value that is not a positive integer is
+// reported and the default kept. See "OS accounts" in the operator
+// guide.
+var OsUserMinUid = config.DefineInt("HTTP_API_OS_USER_MIN_UID", 1000, config.Startup,
+	"The lowest uid an OS account named for a user may have (a SCIM osUser, an approval's OS account): accounts below it are system accounts, and are refused, as are root, condor, condor_pool, nobody, the schedd's QUEUE_SUPER_USERS, and names this host does not know (looked up through SSSD, systemd-userdb and /etc/passwd). The default refuses typical macOS user accounts, whose uids start at 501; lower it there. A value that is not a positive integer is reported and the default kept. See \"OS accounts\" in the operator guide.")
+
 // OTelEndpoint is HTTP_API_OTEL_ENDPOINT.
 //
 // The OTLP/HTTP base URL to send traces to, e.g.
@@ -1440,6 +1475,21 @@ var PlacementCollectorHost = config.DefineString("HTTP_API_PLACEMENT_COLLECTOR_H
 var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIENTS", "", config.Startup,
 	"The client_ids the placement device flow accepts, separated by commas only. Set it to the empty string to accept none. The default keeps pdwebapp's, trailing comma included: that empty entry admits a client that sends no client_id at all, which is what curl does by default, so dropping it would turn away callers that work today. See \"Placement\" in the operator guide.")
 
+// PlacementDisable is HTTP_API_PLACEMENT_DISABLE.
+//
+// Stop using the placementd, whether or not one is running: no
+// placementd is looked for, the placement endpoints answer as they do
+// with none, an unmapped sign-in is refused, and the admin Placement
+// page is not offered. Tokens for accounts the schedd's records map
+// stay on: the placement token endpoints, the device flow's placement
+// scope and htcondor:idtoken grants, each checked against the record.
+// HTTP_API_IDENTITY_MAP naming placementd, or
+// HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to
+// start with this true. A value that is not a boolean refuses to
+// start. See "Placement" in the operator guide.
+var PlacementDisable = config.DefineBool("HTTP_API_PLACEMENT_DISABLE", false, config.Startup,
+	"Stop using the placementd, whether or not one is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, and the admin Placement page is not offered. Tokens for accounts the schedd's records map stay on: the placement token endpoints, the device flow's placement scope and htcondor:idtoken grants, each checked against the record. HTTP_API_IDENTITY_MAP naming placementd, or HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
+
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //
 // The claims, in order, a placement user is greeted by. The first that
@@ -1482,6 +1532,17 @@ var PlacementRequestRetention = config.DefineDuration("HTTP_API_PLACEMENT_REQUES
 // "Placement" in the operator guide.
 var PlacementScheddHost = config.DefineString("HTTP_API_PLACEMENT_SCHEDD_HOST", "", config.Startup,
 	"The SCHEDD_HOST shown to a user alongside their token, for ~/.condor/user_config. It is what the user will put in a config file, so it is separate from how this server reaches the schedd. See \"Placement\" in the operator guide.")
+
+// PlacementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME.
+//
+// How long a placement token this server mints itself lives: one for
+// an account the schedd's owner records map (HTTP_API_IDENTITY_MAP =
+// userrec). The default is placementd's own token lifetime. A token
+// never outlives the account's access. Tokens the placementd issues
+// keep the placementd's lifetime. See "Placement tokens for records
+// accounts" in the operator guide.
+var PlacementTokenLifetime = config.DefineDuration("HTTP_API_PLACEMENT_TOKEN_LIFETIME", time.Duration(86400000000000) /* 24h */, config.Startup,
+	"How long a placement token this server mints itself lives: one for an account the schedd's owner records map (HTTP_API_IDENTITY_MAP = userrec). The default is placementd's own token lifetime. A token never outlives the account's access. Tokens the placementd issues keep the placementd's lifetime. See \"Placement tokens for records accounts\" in the operator guide.")
 
 // PoolQueryExtraAttrs is HTTP_API_POOL_QUERY_EXTRA_ATTRS.
 //
@@ -1545,6 +1606,33 @@ var ProjectLeadsFile = config.DefineString("HTTP_API_PROJECT_LEADS_FILE", "", co
 // operator guide.
 var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", config.Reconfig,
 	"A group-name pattern containing {project}, such as \"{project}-leads\": members of the group it names for a project lead that project. A pattern rather than a list, which is why it is one setting and not a groups-and-users pair. See \"Project leads\" in the operator guide.")
+
+// ProvisionalDefaultDuration is HTTP_API_PROVISIONAL_DEFAULT_DURATION.
+//
+// How long provisional access lasts from approval when no expiry is
+// given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to
+// start. See "Provisional access" in the operator guide.
+var ProvisionalDefaultDuration = config.DefineDuration("HTTP_API_PROVISIONAL_DEFAULT_DURATION", time.Duration(2592000000000000) /* 720h */, config.Startup,
+	"How long provisional access lasts from approval when no expiry is given. Longer than HTTP_API_PROVISIONAL_MAX_DURATION refuses to start. See \"Provisional access\" in the operator guide.")
+
+// ProvisionalGroup is HTTP_API_PROVISIONAL_GROUP.
+//
+// The database access group an access approval grants, with a required
+// expiry. It must be in the access: namespace. It admits somebody to
+// the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS (or
+// HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in
+// HTTP_API_GROUP_SOURCE. A name outside access: refuses to start. See
+// "Provisional access" in the operator guide.
+var ProvisionalGroup = config.DefineString("HTTP_API_PROVISIONAL_GROUP", "access:provisional", config.Startup,
+	"The database access group an access approval grants, with a required expiry. It must be in the access: namespace. It admits somebody to the web interface only when HTTP_API_WEBUI_ACCESS_GROUPS (or HTTP_API_MCP_ACCESS_GROUPS) lists it, and only with db in HTTP_API_GROUP_SOURCE. A name outside access: refuses to start. See \"Provisional access\" in the operator guide.")
+
+// ProvisionalMaxDuration is HTTP_API_PROVISIONAL_MAX_DURATION.
+//
+// How far ahead provisional access may be set, at any time: a grant or
+// extension past it is refused. See "Provisional access" in the
+// operator guide.
+var ProvisionalMaxDuration = config.DefineDuration("HTTP_API_PROVISIONAL_MAX_DURATION", time.Duration(7776000000000000) /* 2160h */, config.Startup,
+	"How far ahead provisional access may be set, at any time: a grant or extension past it is refused. See \"Provisional access\" in the operator guide.")
 
 // ReadTimeout is HTTP_API_READ_TIMEOUT.
 //
@@ -2935,6 +3023,7 @@ func (s SiteAppSettings) Icon() config.StringKnob {
 // that check the table against the code. A family's per-instance settings
 // are not here: they have no name until an instance does.
 var All = []config.Knob{
+	AccountDirectory.Knob,
 	Advertise.Knob,
 	Annex.Knob,
 	AnyUserReadGroups.Knob,
@@ -3069,22 +3158,28 @@ var All = []config.Knob{
 	OAuth2TokenURL.Knob,
 	OAuth2UserinfoURL.Knob,
 	OAuth2UsernameClaim.Knob,
+	OsUserMinUid.Knob,
 	OTelEndpoint.Knob,
 	OTelSampleRatio.Knob,
 	PingInterval.Knob,
 	PlacementdName.Knob,
 	PlacementCollectorHost.Knob,
 	PlacementDeviceClients.Knob,
+	PlacementDisable.Knob,
 	PlacementDisplayNameClaims.Knob,
 	PlacementIdentityClaims.Knob,
 	PlacementPrefillDomains.Knob,
 	PlacementRequestRetention.Knob,
 	PlacementScheddHost.Knob,
+	PlacementTokenLifetime.Knob,
 	PoolQueryExtraAttrs.Knob,
 	PoolQueryIdentity.Knob,
 	PprofListenAddr.Knob,
 	ProjectLeadsFile.Knob,
 	ProjectLeadsGroup.Knob,
+	ProvisionalDefaultDuration.Knob,
+	ProvisionalGroup.Knob,
+	ProvisionalMaxDuration.Knob,
 	ReadTimeout.Knob,
 	RequiredCredentials.Knob,
 	Reservations.Knob,

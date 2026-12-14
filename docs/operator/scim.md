@@ -70,7 +70,7 @@ mutability` to every state change, not only to membership changes.
 |---|---|
 | `GET /ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | The subset below, and nothing more |
 | `GET`, `POST /Users`; `GET`, `PUT`, `PATCH`, `DELETE /Users/{id}` | Owner records |
-| the same under `/Groups` | Projects; only with a placementd at API version 2 |
+| the same under `/Groups` | Projects; only with a placementd at API version 2 and `HTTP_API_ACCOUNT_DIRECTORY = placementd` |
 | `/Bulk`, `/Me`, `/.search` | 501 |
 
 `sortBy`, `attributes` and `excludedAttributes` are ignored; lists are
@@ -84,9 +84,11 @@ answers `400 tooMany`.
 |---|---|
 | `id`, `userName` | `User` without `@` and the domain (`HTTP_API_SCIM_UID_DOMAIN`, default `UID_DOMAIN`); immutable |
 | `active` | `Enabled`; absent is `true` |
-| `externalId` | `ScimExternalId` |
+| `externalId` | `_htc_ScimExternalId` (`ScimExternalId` on records written before the prefix, read until the next release) |
 | `groups` | the placementd account's projects; read-only, absent without a placementd |
 | extension `disableReason` | `DisableReason` |
+| extension `identities`, `defaultProject`, `levels`, `osUser` | `_htc_SignInIdentities`, `_htc_DefaultProject`, `_htc_TokenLevels`, `OsUser`; see [Accounts on the schedd's records](accounts.md#scim) |
+| extension `provisional`, `provisionalExpires` | read-only, from `_htc_ProvisionalExpires` |
 | extension `aps` | each access point's `Enabled` and `DisableReason`, in multi-AP mode |
 
 The extension is
@@ -95,13 +97,14 @@ Other core attributes (`name`, `emails`, ...) are accepted and not
 stored.
 
 - `POST` creates the record (`ENABLE_USERREC` with create) and, with a
-  placementd, an account of the same name with no grants. An existing
+  placementd and `HTTP_API_ACCOUNT_DIRECTORY = placementd`, an account
+  of the same name with no grants. An existing
   user is `409 uniqueness`. The schedd keys records on the user part
   case-sensitively, so `Alice` and `alice` are two accounts; filters
   compare them case-insensitively.
 - `active: false` with no `disableReason` writes `Disabled by SCIM
   provisioning`, or keeps the reason of a user already disabled.
-- `DELETE` disables the record and sets `ScimDeleted = true`, with the
+- `DELETE` disables the record and sets `_htc_ScimDeleted = true`, with the
   reason `Deleted by SCIM provisioning` (or the user's current one). The
   user is `404` from then on; jobs and history keep their owner. A later
   `POST` of the same `userName` takes the record back. `condor_qusers

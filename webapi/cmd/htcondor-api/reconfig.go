@@ -757,6 +757,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.OTelSampleRatio.Knob),
 
 	// Placement onboarding, read when the handler is built.
+	fromKnob(knobs.PlacementDisable.Knob),
 	fromKnob(knobs.PlacementIdentityClaims.Knob),
 	fromKnob(knobs.PlacementDisplayNameClaims.Knob),
 	fromKnob(knobs.PlacementDeviceClients.Knob),
@@ -764,6 +765,15 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.PlacementCollectorHost.Knob),
 	fromKnob(knobs.PlacementPrefillDomains.Knob),
 	fromKnob(knobs.PlacementRequestRetention.Knob),
+	fromKnob(knobs.PlacementTokenLifetime.Knob),
+	// Where accounts and projects are written, decided when the handler
+	// is built.
+	fromKnob(knobs.AccountDirectory.Knob),
+	// Provisional access, read when the handler is built.
+	fromKnob(knobs.ProvisionalGroup.Knob),
+	fromKnob(knobs.ProvisionalDefaultDuration.Knob),
+	fromKnob(knobs.ProvisionalMaxDuration.Knob),
+	fromKnob(knobs.OsUserMinUid.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
 	fromKnob(knobs.PlacementdName.Knob),

@@ -313,7 +313,7 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 	// policy or the other oracles speak to. Other grants a placementd-mapped
 	// session approved name an identity too, and are re-checked below.
 	if isPlacementGrant(granted) {
-		reason, err := h.reauthorizePlacementIdentity(ctx, sess.PlacementIdentity, "")
+		reason, err := h.reauthorizeGrantIdentity(ctx, sess.PlacementIdentity)
 		if err != nil {
 			return nil, fosite.ErrTemporarilyUnavailable.WithHint(err.Error())
 		}
@@ -342,7 +342,11 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 	}
 	if bound != nil {
 		ctx = withGrantIdentityContext(ctx, identity)
-		reason, err := h.reauthorizePlacementIdentity(ctx, identity, username)
+		reauthorize := h.reauthorizePlacementIdentity
+		if bound.Directory == directoryRecords {
+			reauthorize = h.reauthorizeUserrecIdentity
+		}
+		reason, err := reauthorize(ctx, identity, username)
 		if err != nil {
 			return nil, fosite.ErrTemporarilyUnavailable.WithHint(err.Error())
 		}
@@ -358,6 +362,25 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 		return nil, grantRevokedError(reason)
 	}
 	return granted, nil
+}
+
+// reauthorizeGrantIdentity re-checks a placement grant's identity with the
+// directory that maps it: the owner records when HTTP_API_IDENTITY_MAP's
+// order gives it to them, the placementd otherwise.
+func (h *Handler) reauthorizeGrantIdentity(ctx context.Context, identity string) (string, error) {
+	if identity != "" && h.userrecMapping() {
+		dir, ok, err := h.directoryForIdentity(ctx, identity)
+		if err != nil {
+			return "", fmt.Errorf("finding the account directory for %s: %w", identity, err)
+		}
+		if ok && dir == directoryRecords {
+			return h.reauthorizeUserrecIdentity(ctx, identity, "")
+		}
+		if !ok && !slices.Contains(h.identityOrder(), stepPlacementd) {
+			return "the sign-in identity is no longer mapped to an account on this access point", nil
+		}
+	}
+	return h.reauthorizePlacementIdentity(ctx, identity, "")
 }
 
 // reauthorizePlacementIdentity re-reads identity from the placementd and
@@ -420,6 +443,13 @@ func (h *Handler) reevaluateSubject(ctx context.Context, username string, groups
 // account for the system-groups oracle to find -- its absence there is not a
 // deletion -- and is checked against the placementd instead.
 func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, groups, granted []string, requestID string, placementdAccount bool) (scopes []string, refusal string) {
+	// An account whose provisional access ended holds nothing until it is
+	// renewed or promoted, whatever the groups stored with the grant say.
+	if _, ended := h.provisionalStanding(ctx, username); ended {
+		h.logger.Info(logging.DestinationHTTP, "Refusing grant: the account's provisional access has ended",
+			"username", username, "request_id", requestID)
+		return nil, "the account's provisional access has ended"
+	}
 	// --- group policy re-evaluation -------------------------------------
 	// IMPORTANT: for a stored grant, groups is the session's membership
 	// list as of consent, not a live reading. Re-running the policy against it therefore catches

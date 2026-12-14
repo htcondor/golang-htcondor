@@ -11,6 +11,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // The admin record views: the schedd's user and project records for the
@@ -214,10 +215,20 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 	var res *htcondor.UserRecordActionResult
 	var err error
 	state := "unsuspended"
-	if suspend {
+	switch {
+	case suspend && kind == htcondor.UserRecordOwner:
+		// The administrator's disable: the expiry sweeper's marker goes,
+		// so renewing provisional access never re-enables it.
+		state = "suspended"
+		off := false
+		res, err = records.UpdateUserRecordIf(ctx, kind, name, "", &off, htcondor.UserRecordAttrs{
+			"DisableReason":              state + " by " + adminName + " via web UI",
+			recattrs.ProvisionalDisabled: nil,
+		})
+	case suspend:
 		state = "suspended"
 		res, err = records.DisableUserRecord(ctx, kind, name, state+" by "+adminName+" via web UI")
-	} else {
+	default:
 		res, err = records.EnableUserRecord(ctx, kind, name)
 	}
 	if err != nil {

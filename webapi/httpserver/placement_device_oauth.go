@@ -39,7 +39,7 @@ func (h *Handler) placementDeviceApprover(r *http.Request) (*SessionData, bool) 
 // placementGrantSubject is the subject a placement grant gets.
 func placementGrantSubject(sd *SessionData) string {
 	switch {
-	case sd.IsPlacementd():
+	case sd.IsDirectoryMapped():
 		return sd.Placement.Account
 	case sd.IsPlacementOnly():
 		return ""

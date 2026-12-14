@@ -63,6 +63,18 @@ const (
 	AppSCIMUser  = "app.scim.user"
 	AppSCIMGroup = "app.scim.group"
 
+	// Database-managed access groups (access:<name>), provisional
+	// access among them: a membership granted, its expiry moved, moved
+	// to a standing group, ended at expiry, or ended by hand.
+	AppAccessGrant   = "app.access.grant"
+	AppAccessExtend  = "app.access.extend"
+	AppAccessPromote = "app.access.promote"
+	AppAccessExpire  = "app.access.expire"
+	AppAccessRevoke  = "app.access.revoke"
+	// An access group created or deleted.
+	AppAccessGroupCreate = "app.access.group_create"
+	AppAccessGroupDelete = "app.access.group_delete"
+
 	AppSiteAgentEnrollment     = "app.siteagent.enrollment"
 	AppSiteAgentSession        = "app.siteagent.session"
 	AppSiteAgentClusterRemoved = "app.siteagent.cluster_removed"

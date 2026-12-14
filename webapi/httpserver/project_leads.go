@@ -141,6 +141,8 @@ func (p *projectLeads) SetPattern(pattern string) {
 		case pattern == projectPlaceholder:
 			msg = "HTTP_API_PROJECT_LEADS_GROUP needs a fixed prefix or suffix around \"{project}\", " +
 				"or every group would name a project; ignoring it"
+		case isAccessGroupName(pattern):
+			msg = "HTTP_API_PROJECT_LEADS_GROUP names a database access group (access:); access groups never make anyone a lead; ignoring it"
 		}
 		if msg != "" {
 			if p.logger != nil {
@@ -270,6 +272,11 @@ func parseProjectLeads(r io.Reader) (map[string]*projectLeadEntry, []string, err
 			if group, isGroup := strings.CutPrefix(lead, "%"); isGroup {
 				if group == "" {
 					warnings = append(warnings, fmt.Sprintf("line %d: a bare %% names no group", lineNo))
+					continue
+				}
+				if isAccessGroupName(group) {
+					warnings = append(warnings, fmt.Sprintf(
+						"line %d: %%%s %s; skipping it", lineNo, group, accessLeadWarning))
 					continue
 				}
 				e.groups = append(e.groups, group)

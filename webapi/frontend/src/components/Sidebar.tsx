@@ -23,6 +23,9 @@ interface SidebarProps {
   // This server runs the reservation subsystem, so its admin page is
   // offered. Off unless configured.
   reservations?: boolean;
+  // The server has placement turned off (HTTP_API_PLACEMENT_DISABLE), so
+  // the admin Placement page is not offered.
+  placementDisabled?: boolean;
   // The built-in interactive applications this access point offers. None
   // of them, and the Interactive item goes: a link to a page that can
   // only explain that nothing can be started is worse than no link. The
@@ -123,6 +126,7 @@ export function Sidebar({
   superuserActive,
   multiAP,
   reservations,
+  placementDisabled,
   interactive,
   siteApps,
   appOnly,
@@ -140,7 +144,7 @@ export function Sidebar({
   const pendingRequests = useQuery({
     queryKey: ['placement', 'requests', 'count'],
     queryFn: placementAdmin.pendingRequests,
-    enabled: !!isAdmin && !multiAP,
+    enabled: !!isAdmin && !multiAP && !placementDisabled,
     refetchInterval: 60_000,
     retry: false,
   });
@@ -276,7 +280,7 @@ export function Sidebar({
               </div>
               {ADMIN_NAV.filter(
                 (item) =>
-                  (!multiAP || item.href !== '/admin/placement') &&
+                  ((!multiAP && !placementDisabled) || item.href !== '/admin/placement') &&
                   // Reservations are off unless the server runs them.
                   (reservations || item.href !== '/admin/reservations'),
               ).map((item) => (

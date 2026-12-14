@@ -14,6 +14,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // onboardFake is the placementd for onboarding tests. It records every
@@ -103,7 +104,9 @@ type fakeRecords struct {
 	disabled         []string
 	enabled          []string
 	reasons          []string
-	err              error
+	// updates is the attributes of each disable sent as an update.
+	updates []htcondor.UserRecordAttrs
+	err     error
 }
 
 func (f *fakeRecords) QueryUserRecords(context.Context, *htcondor.UserRecordQueryOptions) ([]htcondor.UserRecord, error) {
@@ -122,6 +125,21 @@ func (f *fakeRecords) EnableUserRecord(_ context.Context, kind htcondor.UserReco
 func (f *fakeRecords) DisableUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
 	f.disabled = append(f.disabled, string(kind)+":"+name)
 	f.reasons = append(f.reasons, reason)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) EditUserRecord(context.Context, htcondor.UserRecordKind, string, htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
+}
+
+func (f *fakeRecords) UpdateUserRecordIf(_ context.Context, kind htcondor.UserRecordKind, name, _ string, enabled *bool,
+	attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	if enabled != nil && !*enabled {
+		reason, _ := attrs["DisableReason"].(string)
+		f.disabled = append(f.disabled, string(kind)+":"+name)
+		f.reasons = append(f.reasons, reason)
+		f.updates = append(f.updates, attrs)
+	}
 	return &htcondor.UserRecordActionResult{NumAds: 1}, f.err
 }
 
@@ -432,6 +450,14 @@ func TestPlacementRecordsSuspendAccount(t *testing.T) {
 	if len(srv.records.disabled) != 1 || srv.records.disabled[0] != "Owner:"+aliceAcct ||
 		srv.records.reasons[0] != "suspended by root via web UI" {
 		t.Errorf("disabled=%v reasons=%v", srv.records.disabled, srv.records.reasons)
+	}
+	// The administrator's disable takes the record from the provisional
+	// expiry sweeper, in the same write.
+	if len(srv.records.updates) != 1 {
+		t.Fatalf("the suspend was not one update: %v", srv.records.updates)
+	}
+	if v, ok := srv.records.updates[0][recattrs.ProvisionalDisabled]; !ok || v != nil {
+		t.Errorf("the suspend left the sweeper's marker: %v", srv.records.updates[0])
 	}
 
 	rec = srv.do(t, admin, http.MethodPost, "/api/v1/placement/records/projects/ProjB/unsuspend", "")

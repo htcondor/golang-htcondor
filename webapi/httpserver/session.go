@@ -46,12 +46,20 @@ type SessionData struct {
 	Scope string
 	// IdentitySource is identitySourcePlacementd when the session's
 	// HTCondor identity is the account condor_placementd assigned to
-	// PlacementIdentity (HTTP_API_IDENTITY_MAP = placementd). Username is
-	// then that account, verbatim, and Placement describes it.
+	// PlacementIdentity (HTTP_API_IDENTITY_MAP = placementd), and
+	// identitySourceUserrec when it is the schedd owner record listing
+	// PlacementIdentity (userrec). Username is then that account,
+	// verbatim, and Placement describes it.
 	IdentitySource string
-	// Placement is the placementd account behind the session, for
-	// IdentitySource == identitySourcePlacementd; nil otherwise.
+	// Placement is the account behind the session for either source;
+	// nil otherwise.
 	Placement *PlacementAccountInfo
+	// AccessGroups are the database access groups (access:<name>) the
+	// sign-in passed the web interface's access check with; empty when
+	// its site groups were enough. While it is set, every lookup checks
+	// that the account still passes, and ends the session when it does
+	// not (access_groups.go).
+	AccessGroups []string
 	// IDPSubject is the provider's subject for the sign-in, kept on a
 	// placement-only session so the sign-in's identity mapping can be
 	// re-run for it (placement_session_upgrade.go). Empty on other
@@ -59,13 +67,40 @@ type SessionData struct {
 	IDPSubject string
 }
 
-// identitySourcePlacementd marks a session mapped through condor_placementd.
-const identitySourcePlacementd = "placementd"
+const (
+	// identitySourcePlacementd marks a session mapped through
+	// condor_placementd.
+	identitySourcePlacementd = "placementd"
+	// identitySourceUserrec marks a session mapped through the schedd's
+	// owner records (HTTP_API_IDENTITY_MAP = userrec).
+	identitySourceUserrec = "userrec"
+)
 
-// IsPlacementd reports whether the session's HTCondor identity came from
+// isDirectorySource reports whether src is an account directory: an
+// identity source whose account comes with bounds this server mints within.
+func isDirectorySource(src string) bool {
+	return src == identitySourcePlacementd || src == identitySourceUserrec
+}
+
+// IsDirectoryMapped reports whether the session's HTCondor identity is an
+// account an account directory assigned -- condor_placementd or the
+// schedd's owner records -- rather than a local account this server looked
+// up. Such an account is held to what the directory grants it, and has no
+// local account behind it for features that act as one.
+func (sd *SessionData) IsDirectoryMapped() bool {
+	return sd != nil && isDirectorySource(sd.IdentitySource) && sd.Placement != nil
+}
+
+// IsPlacementd reports whether the session's account came from
 // condor_placementd.
 func (sd *SessionData) IsPlacementd() bool {
-	return sd != nil && sd.IdentitySource == identitySourcePlacementd && sd.Placement != nil
+	return sd.IsDirectoryMapped() && sd.IdentitySource == identitySourcePlacementd
+}
+
+// IsUserrec reports whether the session's account came from the schedd's
+// owner records.
+func (sd *SessionData) IsUserrec() bool {
+	return sd.IsDirectoryMapped() && sd.IdentitySource == identitySourceUserrec
 }
 
 const (
@@ -183,7 +218,7 @@ func (s *SessionStore) createTable() error {
 	// Migrate existing tables: add groups_json column if it doesn't exist
 	_, _ = s.db.ExecContext(ctx, `ALTER TABLE http_sessions ADD COLUMN groups_json TEXT`)
 	// And the placement identity columns (migrations 0023, 0025 and 0026).
-	for _, col := range []string{"placement_identity", "display_name", "scope", "identity_source", "placement_json", "idp_subject", "email"} {
+	for _, col := range []string{"placement_identity", "display_name", "scope", "identity_source", "placement_json", "idp_subject", "email", "access_groups_json"} {
 		_, _ = s.db.ExecContext(ctx, `ALTER TABLE http_sessions ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`)
 	}
 
@@ -278,8 +313,8 @@ func (s *SessionStore) Rotate(oldID string, data SessionData) (string, *SessionD
 }
 
 const insertSessionSQL = `INSERT INTO http_sessions (session_id, username, created_at, expires_at, groups_json,
-	placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email, access_groups_json)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // newSession checks data and makes the session to store: its id, the
 // session, and the arguments to insertSessionSQL.
@@ -290,9 +325,9 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 	if data.Scope != sessionScopeFull && data.Scope != sessionScopePlacement {
 		return "", nil, nil, fmt.Errorf("unknown session scope %q", data.Scope)
 	}
-	if data.IdentitySource == identitySourcePlacementd &&
+	if isDirectorySource(data.IdentitySource) &&
 		(data.Placement == nil || data.Placement.Account == "" || data.Username != data.Placement.Account) {
-		return "", nil, nil, fmt.Errorf("a placementd session's username must be its placementd account")
+		return "", nil, nil, fmt.Errorf("a %s session's username must be its account", data.IdentitySource)
 	}
 	sessionID, err := generateSessionID()
 	if err != nil {
@@ -315,12 +350,13 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 		IdentitySource:    data.IdentitySource,
 		Placement:         data.Placement,
 		IDPSubject:        data.IDPSubject,
+		AccessGroups:      data.AccessGroups,
 	}
 	if !data.ExpiresAt.IsZero() && data.ExpiresAt.Before(session.ExpiresAt) {
 		session.ExpiresAt = data.ExpiresAt
 	}
 	// A placementd account is honored no longer than its mapping.
-	if session.IsPlacementd() && !session.Placement.MappingExpiresAt.IsZero() &&
+	if session.IsDirectoryMapped() && !session.Placement.MappingExpiresAt.IsZero() &&
 		session.Placement.MappingExpiresAt.Before(session.ExpiresAt) {
 		session.ExpiresAt = session.Placement.MappingExpiresAt
 	}
@@ -342,9 +378,17 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 	// The `token` column was dropped in migration 0002 — the field was
 	// reserved but never populated, and an unused secret-shaped column on
 	// disk was a footgun.
+	accessJSON := ""
+	if len(session.AccessGroups) > 0 {
+		raw, err := json.Marshal(session.AccessGroups)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("failed to serialize access groups: %w", err)
+		}
+		accessJSON = string(raw)
+	}
 	args := []any{sessionKey(sessionID), session.Username, session.CreatedAt, session.ExpiresAt, groupsJSON,
 		session.PlacementIdentity, session.DisplayName, session.Scope, session.IdentitySource, placementJSON,
-		session.IDPSubject, session.Email}
+		session.IDPSubject, session.Email, accessJSON}
 	return sessionID, session, args, nil
 }
 
@@ -372,16 +416,17 @@ func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 
 	var session SessionData
 	var groupsJSON sql.NullString
-	var placementJSON string
+	var placementJSON, accessJSON string
 
 	err := s.db.QueryRowContext(ctx,
 		`SELECT username, created_at, expires_at, groups_json,
-		        placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email
+		        placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email,
+		        access_groups_json
 		 FROM http_sessions
 		 WHERE session_id = ? AND expires_at > ?`,
 		key, now).Scan(&session.Username, &session.CreatedAt, &session.ExpiresAt, &groupsJSON,
 		&session.PlacementIdentity, &session.DisplayName, &session.Scope, &session.IdentitySource, &placementJSON,
-		&session.IDPSubject, &session.Email)
+		&session.IDPSubject, &session.Email, &accessJSON)
 
 	if err != nil {
 		// Session not found or expired. Whatever the cache remembers of
@@ -393,7 +438,15 @@ func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 	if groupsJSON.Valid && groupsJSON.String != "" {
 		_ = json.Unmarshal([]byte(groupsJSON.String), &session.Groups)
 	}
-	if session.IdentitySource == identitySourcePlacementd {
+	if accessJSON != "" {
+		if err := json.Unmarshal([]byte(accessJSON), &session.AccessGroups); err != nil || len(session.AccessGroups) == 0 {
+			// A session whose access rested on groups it can no
+			// longer name is no session: it would never be re-checked.
+			s.cache.forget(key)
+			return nil
+		}
+	}
+	if isDirectorySource(session.IdentitySource) {
 		info, err := decodePlacementAccount(placementJSON)
 		if err != nil || info == nil || info.Account != session.Username {
 			// A placementd session whose account cannot be read back is
@@ -421,8 +474,8 @@ func (s *SessionStore) UpdatePlacement(sessionID string, info *PlacementAccountI
 	defer s.cache.invalidate(sessionKey(sessionID))
 	_, err = s.db.ExecContext(context.Background(),
 		`UPDATE http_sessions SET placement_json = ?, expires_at = ?
-		 WHERE session_id = ? AND identity_source = ?`,
-		placementJSON, expiresAt, sessionKey(sessionID), identitySourcePlacementd)
+		 WHERE session_id = ? AND identity_source IN (?, ?)`,
+		placementJSON, expiresAt, sessionKey(sessionID), identitySourcePlacementd, identitySourceUserrec)
 	return err
 }
 
@@ -439,7 +492,7 @@ func (s *SessionStore) SetMaxLifetime(d time.Duration) {
 // account mapping, which UpdatePlacement keeps; both keep the expiry they
 // were created with.
 func (s *SessionStore) slides(sd *SessionData) bool {
-	return sd != nil && sd.Scope == sessionScopeFull && sd.IdentitySource != identitySourcePlacementd
+	return sd != nil && sd.Scope == sessionScopeFull && !isDirectorySource(sd.IdentitySource)
 }
 
 // cookieExpiry is when the browser should drop sd's cookie: the lifetime
@@ -490,6 +543,36 @@ func (s *SessionStore) Delete(sessionID string) {
 	ctx := context.Background()
 	defer s.cache.invalidate(sessionKey(sessionID))
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ?`, sessionKey(sessionID))
+}
+
+// DeleteAccessSessions ends every session of account whose sign-in passed
+// the access check through database access groups, and reports how many.
+func (s *SessionStore) DeleteAccessSessions(ctx context.Context, account string) (int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT session_id FROM http_sessions WHERE username = ? AND access_groups_json != ''`, account)
+	if err != nil {
+		return 0, err
+	}
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		keys = append(keys, k)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, k := range keys {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ?`, k); err != nil {
+			return 0, err
+		}
+		s.cache.invalidate(k)
+	}
+	return len(keys), nil
 }
 
 // Cleanup removes expired sessions
@@ -610,6 +693,9 @@ func (s *Handler) getAnySessionFromRequest(r *http.Request) (*SessionData, bool)
 
 	session := s.sessionStore.Get(sessionID)
 	if session == nil {
+		return nil, false
+	}
+	if !s.sessionAccessHolds(r.Context(), sessionID, session) {
 		return nil, false
 	}
 	if session = s.extendSessionIfDue(r.Context(), sessionID, session); session == nil {

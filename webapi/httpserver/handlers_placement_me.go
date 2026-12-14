@@ -119,25 +119,31 @@ func (s *Handler) handlePlacementMePath(w http.ResponseWriter, r *http.Request, 
 		s.writeError(w, http.StatusForbidden, "Missing X-Requested-With header")
 		return
 	}
-	if !s.placementOnboardingEnabled(r.Context()) {
+	placementdOn := s.placementOnboardingEnabled(r.Context())
+	if !placementdOn && !s.userrecTokensEnabled() {
 		s.writeError(w, http.StatusServiceUnavailable, "Placement tokens are not available on this server.")
 		return
 	}
+	// Which directory answers for this identity: the owner records mint
+	// here, the placementd mints through its login.
+	records := false
+	if rest == "" || rest == "token" {
+		dir, err := s.placementMeDirectory(r.Context(), session)
+		if err != nil {
+			s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read your account record: %v", err))
+			return
+		}
+		records = dir == directoryRecords
+	}
 
 	switch {
-	case rest == "":
-		if r.Method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-			return
-		}
-		s.handlePlacementMe(w, r, session)
-	case rest == "token":
-		if r.Method != http.MethodPost {
-			s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-			return
-		}
-		s.handlePlacementMeToken(w, r, session)
+	case rest == "" || rest == "token":
+		s.placementMeOrToken(w, r, session, rest, records, placementdOn)
 	case rest == "request":
+		if !placementdOn {
+			s.writeError(w, http.StatusServiceUnavailable, "Access requests are not available on this server.")
+			return
+		}
 		s.handlePlacementMeRequest(w, r, session)
 	case rest == "project":
 		if r.Method != http.MethodPost {
@@ -166,6 +172,34 @@ func (s *Handler) handlePlacementMePath(w http.ResponseWriter, r *http.Request, 
 		}
 	default:
 		s.writeError(w, http.StatusNotFound, "Placement endpoint not found")
+	}
+}
+
+// placementMeOrToken serves GET /me and POST /me/token, from the owner
+// records when records is set, else from the placementd when placementdOn.
+func (s *Handler) placementMeOrToken(w http.ResponseWriter, r *http.Request, session *SessionData, rest string, records, placementdOn bool) {
+	want := http.MethodGet
+	if rest == "token" {
+		want = http.MethodPost
+	}
+	if r.Method != want {
+		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	switch {
+	case rest == "token" && !records && !placementdOn:
+		s.writeError(w, http.StatusForbidden, "Your identity is not authorized to receive a token on this access point.")
+	case rest == "token":
+		s.handlePlacementMeToken(w, r, session, records)
+	case records:
+		s.handleUserrecPlacementMe(w, r, session)
+	case placementdOn:
+		s.handlePlacementMe(w, r, session)
+	default:
+		s.writeJSON(w, http.StatusOK, placementMeResponse{
+			Identity: session.PlacementIdentity, DisplayName: session.DisplayName,
+			Authorizations: []placementMeAuthorization{}, Projects: []placementMeProject{}, AccountEnabled: true,
+		})
 	}
 }
 
@@ -299,7 +333,7 @@ func (s *Handler) fillPlacementRecordFlags(r *http.Request, resp *placementMeRes
 	return ok
 }
 
-func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request, session *SessionData) {
+func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request, session *SessionData, records bool) {
 	identity := session.PlacementIdentity
 	if identity == "" {
 		s.writeError(w, http.StatusForbidden, "Your sign-in did not provide an identity the placement service knows.")
@@ -315,7 +349,7 @@ func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	project := sanitizePlacementProject(req.Project)
-	if project == "" {
+	if project == "" && !records {
 		s.writeError(w, http.StatusBadRequest, "Select a project.")
 		return
 	}
@@ -354,6 +388,11 @@ func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request,
 			s.writeError(w, http.StatusConflict, "That device request has already been answered or has expired.")
 			return
 		}
+	}
+
+	if records {
+		s.issueUserrecPlacementToken(w, r, identity, project, req.Authorizations, userCode)
+		return
 	}
 
 	self, err := s.lookupPlacementSelf(r, identity)
@@ -423,8 +462,17 @@ func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request,
 	}
 
 	jti, _ := claims["jti"].(string)
+	s.deliverPlacementToken(w, r, identity, result.Token, jti, expUnix, userCode, &resp)
+}
+
+// deliverPlacementToken answers a placement token request: the token goes
+// to the pending device request userCode, or into the response when there
+// is none. Logged and audited either way.
+func (s *Handler) deliverPlacementToken(w http.ResponseWriter, r *http.Request, identity, token, jti string,
+	expUnix int64, userCode string, resp *placementMeTokenResponse) {
+	project, authz := resp.Project, resp.Authorizations
 	if userCode != "" {
-		if err := s.placementOnboard.devices.approve(r.Context(), userCode, identity, result.Token, expUnix); err != nil {
+		if err := s.placementOnboard.devices.approve(r.Context(), userCode, identity, token, expUnix); err != nil {
 			if errors.Is(err, errPlacementDeviceGrantGone) {
 				s.writeError(w, http.StatusConflict, "That device request has already been answered or has expired.")
 				return
@@ -444,7 +492,7 @@ func (s *Handler) handlePlacementMeToken(w http.ResponseWriter, r *http.Request,
 			}
 		}
 	} else {
-		resp.Token = result.Token
+		resp.Token = token
 	}
 
 	s.logger.Info(logging.DestinationSecurity, "Placement token issued",
@@ -517,7 +565,7 @@ func jsonNumberClaim(claims map[string]any, name string) (int64, bool) {
 // selects the project a placementd session's tokens name. Only a project the
 // account has.
 func (s *Handler) handlePlacementMeProject(w http.ResponseWriter, r *http.Request, session *SessionData) {
-	if !session.IsPlacementd() {
+	if !session.IsDirectoryMapped() {
 		s.writeError(w, http.StatusConflict, "This sign-in has no account whose project can be selected.")
 		return
 	}

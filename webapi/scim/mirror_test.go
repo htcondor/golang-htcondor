@@ -118,7 +118,7 @@ func itoa(i int) string { return strconv.Itoa(i) }
 
 func TestMirrorFirstReads(t *testing.T) {
 	e := newEnv(t, envOpts{mirror: true})
-	e.schedd.addOwner(t, `[User = "alice@ap.example"; ScimExternalId = "x"]`)
+	e.schedd.addOwner(t, `[User = "alice@ap.example"; _htc_ScimExternalId = "x"]`)
 	e.mirror.sync()
 
 	// Never seen to advance: the schedd answers.

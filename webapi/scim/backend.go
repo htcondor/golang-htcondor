@@ -85,7 +85,7 @@ func (b *apBackend) scope(q recordQuery, atMirror bool) string {
 		parts = append(parts, "(isString(User) && regexp("+
 			ast.QuoteString("@"+regexp.QuoteMeta(b.domain)+"$")+`, User, "i"))`)
 		if !q.includeDeleted {
-			parts = append(parts, "!("+AttrDeleted+" =?= true || "+AttrDeleted+" =?= 1)")
+			parts = append(parts, "!"+deletedClause)
 		}
 	}
 	if q.filter != "" {

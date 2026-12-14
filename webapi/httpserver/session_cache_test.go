@@ -120,7 +120,7 @@ func TestSessionCacheUpdatePlacementIsImmediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := store.Get(sid)
-	if before == nil || !before.IsPlacementd() {
+	if before == nil || !before.IsDirectoryMapped() {
 		t.Fatal("placementd session not found")
 	}
 

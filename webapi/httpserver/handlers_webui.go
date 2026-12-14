@@ -80,6 +80,10 @@ type AuthMeResponse struct {
 	MultiAP bool `json:"multi_ap,omitempty"`
 	// Assignment is where this session's new work goes, in multi-AP mode.
 	Assignment *APAssignmentInfo `json:"assignment,omitempty"`
+	// Access is the database access groups the account holds, each with
+	// its expiry, when HTTP_API_GROUP_SOURCE lists db; the pages show a
+	// provisional expiry from 14 days before it.
+	Access []AuthMeAccess `json:"access,omitempty"`
 	// PlacementOnly reports a session that maps to no local account and
 	// reaches only the placement pages.
 	PlacementOnly bool `json:"placement_only,omitempty"`
@@ -93,6 +97,10 @@ type AuthMeResponse struct {
 	// Advisory, for rendering only. The restriction is enforced on every
 	// collector read regardless of what the SPA does with this.
 	PoolIdentityRestricted bool `json:"pool_identity_restricted,omitempty"`
+	// PlacementDisabled reports HTTP_API_PLACEMENT_DISABLE, so the
+	// SPA leaves the admin Placement page out of its navigation.
+	// Advisory: the endpoints refuse regardless.
+	PlacementDisabled bool `json:"placement_disabled,omitempty"`
 	// Reservations reports that this server runs the reservation
 	// subsystem, so the SPA offers the admin page for it. Advisory: the
 	// endpoints refuse regardless when it is off.
@@ -194,9 +202,10 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
 	} else if ok {
 		resp.Authenticated = true
-		if session.PlacementIdentity != "" && s.placementOnboardingEnabled(r.Context()) {
+		if session.PlacementIdentity != "" &&
+			(s.placementOnboardingEnabled(r.Context()) || (session.IsUserrec() && s.userrecTokensEnabled())) {
 			resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
-			if session.IsPlacementd() {
+			if session.IsDirectoryMapped() {
 				resp.Placement.Account = session.Placement.Account
 				resp.Placement.Levels = session.Placement.Levels()
 				resp.Placement.Projects = session.Placement.Projects
@@ -209,6 +218,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 			resp.IsAdmin = s.webuiAdminGroups.allows(session.Groups)
 		}
 		resp.SiteApps = s.siteAppsFor(session.Groups)
+		resp.Access = s.authMeAccess(r.Context(), session.Username)
 		if s.siteAgentsOffered() && s.siteAgentGroupsAllow(session.Groups) {
 			resp.SiteAgentInstallURL = s.siteAgentServerURL() + siteagent.PathInstallScript
 		}
@@ -243,6 +253,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	// the same policy the collector reads go through, so the page and
 	// the data it renders cannot disagree about what is withheld.
 	resp.Reservations = s.reservationsEnabled
+	resp.PlacementDisabled = s.placementDisabled
 	resp.Annexes = resp.Authenticated && !resp.PlacementOnly && s.annexEnabled && s.multi == nil
 	resp.Interactive = s.interactive.offered()
 	resp.SSHToJob = s.sshToJobEnabled()

@@ -24,7 +24,8 @@ import (
 func mapWith(s *onboardingServer, strategies ...idmap.Strategy) {
 	local, first, on := splitPlacementdStrategy(strategies)
 	s.placementOnboard.mapIdentity, s.placementOnboard.mapIdentityFirst = on, first
-	if len(local) == 0 {
+	s.identityStepsCfg = identitySteps(strategies)
+	if !slices.ContainsFunc(local, func(st idmap.Strategy) bool { return st != idmap.StrategyUserrec }) {
 		s.localIdentity = nil
 	}
 }
@@ -49,7 +50,7 @@ func TestPlacementdMappingSignsInAsTheAccount(t *testing.T) {
 	s := placementSSOServer(t, map[string]any{"sub": "x", "eppn": aliceIdentity, "name": "Alice"})
 	mapWith(s, idmap.StrategyPlacementd)
 	_, sd := sessionOf(t, s, s.ssoCallback(t, "/jobs"))
-	if !sd.IsPlacementd() || sd.IsPlacementOnly() || sd.Username != aliceAcct || sd.PlacementIdentity != aliceIdentity {
+	if !sd.IsDirectoryMapped() || sd.IsPlacementOnly() || sd.Username != aliceAcct || sd.PlacementIdentity != aliceIdentity {
 		t.Fatalf("session = %+v", sd)
 	}
 	if sd.Placement.Project != "ProjA" || !slices.Equal(sd.Placement.Levels(), []string{"READ", "WRITE"}) {
@@ -100,7 +101,7 @@ func TestPlacementdMappingOrder(t *testing.T) {
 	identityFake(s)
 	s.placementOnboard.identityClaims = []string{"sub"}
 	mapWith(s, idmap.StrategyGecos, idmap.StrategyPlacementd)
-	if _, sd := sessionOf(t, s, s.ssoCallback(t, "/")); sd.Username != "tannenba" || sd.IsPlacementd() {
+	if _, sd := sessionOf(t, s, s.ssoCallback(t, "/")); sd.Username != "tannenba" || sd.IsDirectoryMapped() {
 		t.Errorf("gecos,placementd chose %+v", sd)
 	}
 
@@ -189,6 +190,9 @@ func TestPlacementdSessionRevalidation(t *testing.T) {
 		{"removed", func(s *onboardingServer) { s.fake.users = s.fake.users[1:] }, true, nil},
 		{"re-pointed", func(s *onboardingServer) { s.fake.users[0].APUserID = "other@ap.example" }, true, nil},
 		{"expired", func(s *onboardingServer) { s.fake.users[0].MappingExpiration = time.Now().Add(-time.Minute) }, true, nil},
+		// Out of the session's project (ProjA), still in ProjB: the
+		// session ends rather than minting with no claim or with ProjB.
+		{"project left", func(s *onboardingServer) { s.fake.users[0].Projects = []string{"ProjB"} }, true, nil},
 		{"grants narrowed", func(s *onboardingServer) { s.fake.users[0].Authorizations = []string{"READ"} }, false,
 			func(t *testing.T, sd *SessionData) {
 				if !slices.Equal(sd.Placement.Levels(), []string{"READ"}) {
@@ -366,7 +370,7 @@ func sharedAccountServer(t *testing.T) (*onboardingServer, func(identity string)
 		t.Helper()
 		claims["eppn"] = identity
 		_, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-		if !sd.IsPlacementd() || sd.PlacementIdentity != identity || sd.Username != aliceAcct {
+		if !sd.IsDirectoryMapped() || sd.PlacementIdentity != identity || sd.Username != aliceAcct {
 			t.Fatalf("%s signed in as %+v", identity, sd)
 		}
 		return sessionCookieFrom(s.ssoCallback(t, "/"))

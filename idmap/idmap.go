@@ -156,6 +156,10 @@ const (
 	// it: the web server does, because it holds the placementd client. A
 	// Resolver given it ignores it.
 	StrategyPlacementd Strategy = "placementd"
+	// StrategyUserrec looks the sign-in identity up in the schedd's owner
+	// records (_htc_SignInIdentities). As with placementd, the web server
+	// implements it, and a Resolver given it ignores it.
+	StrategyUserrec Strategy = "userrec"
 )
 
 // ParseStrategies reads an ordered, comma-separated list such as
@@ -169,11 +173,11 @@ func ParseStrategies(spec string) ([]Strategy, error) {
 			continue
 		}
 		switch name {
-		case StrategyGecos, StrategyUsername, StrategyPlacementd:
+		case StrategyGecos, StrategyUsername, StrategyPlacementd, StrategyUserrec:
 			out = append(out, name)
 		default:
-			return nil, fmt.Errorf("unknown identity-map strategy %q (want %q, %q or %q)",
-				raw, StrategyGecos, StrategyUsername, StrategyPlacementd)
+			return nil, fmt.Errorf("unknown identity-map strategy %q (want %q, %q, %q or %q)",
+				raw, StrategyGecos, StrategyUsername, StrategyPlacementd, StrategyUserrec)
 		}
 	}
 	if len(out) == 0 {
