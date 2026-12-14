@@ -254,15 +254,20 @@ func (sf *SubmitFile) setSimpleSubmitKeywords(ad *classad.ClassAd) error {
 // simpleKeywordParam is SubmitHash::submit_param(name, alt_name) for one table
 // row: the submit command's own name first, the job attribute's name second,
 // and a value that expands to nothing treated as if the file had not set it.
+//
+// submitCommandAlt, not submitCommand twice. submit_param asks whether the
+// primary name EXISTS before it considers the alternate, and judges emptiness
+// only afterwards, on whichever name it picked. Written as two submitCommand
+// calls -- which is how this used to read -- an empty primary looks absent and
+// the alternate answers in its place, so
+//
+//	requestmemory = 7
+//	request_memory =
+//
+// came out as 7 where condor_submit leaves RequestMemory unset and the job
+// takes the configured default instead.
 func (sf *SubmitFile) simpleKeywordParam(key, attr string) (string, bool) {
-	value, ok := sf.submitCommand(key)
-	if !ok {
-		value, ok = sf.submitCommand(attr)
-	}
-	if !ok || value == "" {
-		return "", false
-	}
-	return value, true
+	return sf.submitCommandAlt(key, attr)
 }
 
 // assignSimpleKeyword writes one keyword's value onto the ad in the shape its
