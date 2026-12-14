@@ -36,10 +36,10 @@ for example `HTTP_API_PLACEMENT_IDENTITY_CLAIMS = eppn, sub`.
 **People with no local account.** With [local identity
 mapping](auth.md#local-identity-mapping) on, a sign-in that maps to no account is
 normally refused. While a placementd is reachable it instead gets a
-*placement-only* session: no username, and it reaches only `/placement`,
-`/placement/device`, `GET /api/v1/auth/me`, `/api/v1/placement/me*`, the
+*placement-only* session: no username, and it reaches only `/access`,
+`/placement`, `/placement/device`, `GET /api/v1/auth/me`, `/api/v1/placement/me*`, the
 device-flow paths and sign-out. Every other route answers 403 (or sends a
-page load to `/placement`). `HTTP_API_WEBUI_ACCESS_GROUPS` is not applied
+page load to `/access`). `HTTP_API_WEBUI_ACCESS_GROUPS` is not applied
 to these sessions; whether they get a token is the placementd map file's
 decision.
 
