@@ -238,13 +238,18 @@ HTCondor's own attributes.
 | Project | `_htc_Members` | members, as full `User` values |
 | Project | `_htc_MembersVersion` | integer bumped by every membership write, for compare-and-set |
 | Project | `_htc_Description` | description |
+| Owner, Project | `_htc_CreateTime`, `_htc_CreatedBy` | when and by whom htcondor-api created the record: `admin:<account>`, `lead:<project>:<account>`, `scim:<credential>` or `self` |
+| Owner | `_htc_ApprovedBy`, `_htc_ApprovedTime`, `_htc_AccessRequest` | the approval that created the account and its request id |
 
 **Creating a record.** The schedd's create on an existing record enables
 it without applying the command's attributes. So htcondor-api creates a
 record disabled, carrying a fresh `_htc_CreateNonce`, then enables it
 with a compare-and-set on that nonce, which it removes in the same
 write. A create that finds the record already there leaves it alone and
-answers 409 (a SCIM `uniqueness` conflict).
+answers 409 (a SCIM `uniqueness` conflict). The create and approval
+stamps are written in the disabled create and never by an edit; SCIM
+shows them read-only (`created`, `createdBy`, `approved`, `approvedBy`,
+`meta.created`). Every project create goes through the same path.
 
 Checked against HTCondor main:
 
@@ -310,7 +315,10 @@ file an access request, and once approved hold provisional access.
 - The schedd accepts any `ProjectName` that is a string with no `"`
   (`qmgmt.cpp:5428-5434`), so no character is excluded there.
 - Projects created through htcondor-api (SCIM, the project pages,
-  approvals) use the placement token path's character set: Unicode word
+  approvals) go through the create path above and compare names
+  case-insensitively, as the schedd's project map does, so a case
+  variant of an existing project is a conflict. They use the placement
+  token path's character set: Unicode word
   characters, `_` and `-`, at most 64 (`sanitizePlacementProject`,
   `handlers_placement_me.go:470`; placement-webapp's rule). `:` is not
   in it, and every `access:` name contains it. SCIM Group create and the
@@ -360,6 +368,12 @@ file an access request, and once approved hold provisional access.
   another reason stays disabled. Suspending a user, and SCIM enable,
   disable or delete, clear the marker. A record disabled by hand while
   provisional keeps the membership (which still expires on time).
+- **`condor_qusers -disable` without `-reason`** on a record the
+  sweeper disabled cannot be told apart from the sweeper's own disable:
+  `DISABLE_USERREC` writes only `Enabled` and an optional
+  `DisableReason`. A renewal can then re-enable it. Admins pass
+  `-reason`, or suspend through the users page or SCIM, which clear the
+  marker.
 - **Membership states**: `active`, `expired`, `revoked`, `promoted`.
   Each membership records `granted_projects`, the projects named by the
   approval that granted it.
@@ -448,8 +462,11 @@ account.
   ranges), and never assigns a name in it. If it cannot read that knob,
   it assigns nothing.
 - **Which accounts qualify**, for a pool account and for any explicit
-  `OsUser` (approval or SCIM): known through NSS, with a uid of at least
-  `HTTP_API_OS_USER_MIN_UID` (default 1000); not root, condor,
+  `OsUser` (approval or SCIM): resolvable on the host through the
+  server's own account lookup (SSSD, systemd-userdb, `/etc/passwd`), so
+  builds without cgo see directory users; a uid of at least
+  `HTTP_API_OS_USER_MIN_UID` (default 1000, which refuses macOS user
+  uids such as 501); not root, condor,
   condor_pool, nobody or a `QUEUE_SUPER_USERS` name; not the `OsUser` of
   another record. An explicit SCIM `osUser` may not be a pool account:
   pool accounts are assigned only with `"pool"`.
@@ -501,6 +518,10 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   that project only, and needs `db` in `HTTP_API_GROUP_SOURCE` and an
   account that is either the person's own (found by the identity
   strategies) or a pool account.
+- **The OS account** must be one of: the identity mapping's account, a
+  pool account, or one an admin names and confirms with
+  `os_user_verified` (audited). The identity's local part is never used
+  as a fallback, and every OS account must resolve on the host.
 - **The account.** The approval form proposes, in order:
   1. **Site account**: the account `gecos` or `username` finds for the
      identity (the strategies already configured). Shown to admins and
@@ -550,10 +571,15 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   for a placement token, or `_htc_DefaultProject`. Membership in that
   project, and the project record being enabled, are verified at every
   mint and refresh.
-- **`HTTP_API_TOKEN_REQUIRE_PROJECT`** (default false) refuses a mint
-  that would carry no project. It does not cover the server's own
-  one-minute request tokens for its schedd calls. A placementd account
+- **`HTTP_API_TOKEN_REQUIRE_PROJECT`** (default false) refuses every
+  mint that would carry no project, including web session and request
+  tokens, for records and local accounts alike. Turning it on requires
+  every account to have a resolvable project. A placementd account
   keeps the placementd's project, as today.
+- **Bound to the project.** A session or grant bound to a project ends
+  ("your project membership changed") when that membership ends. It is
+  never re-minted without the claim and never moved to another
+  project.
 - **How HTCondor applies the claim.** The schedd puts the token's
   project in the session (`AuthTokenProject`) and sets each new cluster's
   `ProjectName` from it (`qmgmt.cpp:7286-7288`). Its check that a later
@@ -595,6 +621,8 @@ shows `osUser`, and may show uid/gid looked up through NSS (Still open,
   Owner record ≈ passwd entry, project record ≈ group entry. Both are in
   the htcondordb mirror's `users` table, so project reads go mirror-first
   and membership is filterable.
+- **Names.** Project names compare case-insensitively; members compare
+  exactly, as the schedd compares owner names.
 - **What only htcondor-api uses lives in its database**: per member,
   role (`member` or `lead`), expiry, who added them and when. A member
   in `_htc_Members` with no row is a plain member with no expiry (added by
@@ -659,8 +687,9 @@ union:
 - `HTTP_API_PROJECT_LEADS_GROUP`: a pattern containing `{project}`
   (fixed text required around it); members of the group it names for P
   lead P.
-- Users compare case-insensitively; a bare name matches that name in any
-  domain, a qualified one only that identity. Groups are the session's,
+- A bare name in the file matches only the account of that name in
+  `UID_DOMAIN`; a qualified one only that account. Leads count only
+  under their full account name. Groups are the session's,
   from `HTTP_API_GROUP_SOURCE`, as of login. Leadership is re-checked on
   every action.
 - What a lead can do today: superuser mode confined to jobs whose
@@ -742,7 +771,7 @@ and for the placementd's own directory.
 
 | Today | Becomes | Notes |
 |---|---|---|
-| Page `/placement` (token, access request) | `/access` (onboarding: request status, provisional expiry) and `/placement` (Placement token, unchanged) | onboarding sessions land on `/access` |
+| Page `/placement` (token, access request) | `/access` (onboarding: request status, provisional expiry) and `/placement` (Placement token, unchanged) | onboarding sessions land on `/access` with either directory |
 | Page `/placement/device` | unchanged | token issuance |
 | Admin page `/admin/placement`, nav label "Placement" | `/admin/users` ("Users": accounts, Requests tab), `/projects` ("Projects"), `/admin/placement` ("Placement tokens": tokens, authorizations, placementd directory; shown only with a placementd) | |
 | Sidebar "Placement token" | unchanged | |
@@ -877,8 +906,8 @@ Approved:
 - IDTOKENs carry `project` when known (`htcondor:project.<name>` scope,
   the placement token's chosen project, or `_htc_DefaultProject`),
   membership is verified at every mint, and
-  `HTTP_API_TOKEN_REQUIRE_PROJECT` (default false) refuses mints with
-  none.
+  `HTTP_API_TOKEN_REQUIRE_PROJECT` (default false) refuses every mint
+  with none.
 
 ## Still open
 
