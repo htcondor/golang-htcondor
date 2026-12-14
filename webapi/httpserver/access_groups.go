@@ -151,6 +151,9 @@ type accessMembership struct {
 	RequestID   string    `json:"request_id,omitempty"`
 	EndedAt     time.Time `json:"ended_at,omitzero"`
 	RecordState string    `json:"-"`
+	// GrantedProjects are the projects of the access request whose
+	// approval granted it: the projects whose leads may renew it.
+	GrantedProjects []string `json:"granted_projects,omitempty"`
 }
 
 // current reports whether the membership counts at now.
@@ -189,13 +192,15 @@ func timeOrZero(v int64) time.Time {
 	return time.Unix(v, 0).UTC()
 }
 
-const accessMembershipColumns = `group_name, account, expires_at, state, granted_by, granted_at, request_id, ended_at, record_state`
+const accessMembershipColumns = `group_name, account, expires_at, state, granted_by, granted_at, request_id, ended_at, record_state, granted_projects`
 
 func scanAccessMembership(scan func(...any) error) (accessMembership, error) {
 	var m accessMembership
 	var exp, granted, ended int64
-	err := scan(&m.Group, &m.Account, &exp, &m.State, &m.GrantedBy, &granted, &m.RequestID, &ended, &m.RecordState)
+	var projects string
+	err := scan(&m.Group, &m.Account, &exp, &m.State, &m.GrantedBy, &granted, &m.RequestID, &ended, &m.RecordState, &projects)
 	m.ExpiresAt, m.GrantedAt, m.EndedAt = timeOrZero(exp), timeOrZero(granted), timeOrZero(ended)
+	m.GrantedProjects = strings.Fields(projects)
 	return m, err
 }
 
@@ -352,14 +357,23 @@ func (h *Handler) checkProvisionalExpiry(expires time.Time) (time.Time, error) {
 // default, or no expiry for a standing group. It re-enables an owner
 // record this server disabled at an earlier expiry.
 func (h *Handler) grantAccess(ctx context.Context, by accessActor, group, account string, expires time.Time, requestID string) (accessMembership, error) {
-	m, err := h.grantAccessOnce(ctx, by, group, account, expires, requestID)
+	return h.grantAccessForProjects(ctx, by, group, account, expires, requestID, nil)
+}
+
+// grantAccessForProjects is grantAccess for an approval naming projects:
+// they are recorded as the membership's GrantedProjects. With none, a
+// membership keeps those it has.
+func (h *Handler) grantAccessForProjects(ctx context.Context, by accessActor, group, account string, expires time.Time,
+	requestID string, projects []string) (accessMembership, error) {
+	m, err := h.grantAccessOnce(ctx, by, group, account, expires, requestID, projects)
 	if err != nil {
 		h.auditAccessRefused(ctx, by, audit.AppAccessGrant, group, h.accessAccount(account), err)
 	}
 	return m, err
 }
 
-func (h *Handler) grantAccessOnce(ctx context.Context, by accessActor, group, account string, expires time.Time, requestID string) (accessMembership, error) {
+func (h *Handler) grantAccessOnce(ctx context.Context, by accessActor, group, account string, expires time.Time, requestID string,
+	projects []string) (accessMembership, error) {
 	if !h.access.enabled || h.db == nil {
 		return accessMembership{}, errAccessDisabled
 	}
@@ -396,13 +410,14 @@ func (h *Handler) grantAccessOnce(ctx context.Context, by accessActor, group, ac
 		recordState = recordEnable
 	}
 	_, err = h.db.ExecContext(ctx, `INSERT INTO access_memberships
-		(group_name, account, expires_at, state, granted_by, granted_at, request_id, ended_at, record_state)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+		(group_name, account, expires_at, state, granted_by, granted_at, request_id, ended_at, record_state, granted_projects)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		ON CONFLICT(group_name, account) DO UPDATE SET expires_at = excluded.expires_at, state = excluded.state,
 		granted_by = excluded.granted_by, granted_at = excluded.granted_at,
 		request_id = CASE WHEN excluded.request_id != '' THEN excluded.request_id ELSE request_id END,
-		ended_at = 0, record_state = excluded.record_state`,
-		group, account, epochOrZero(expires), accessActive, by.Name, now.Unix(), requestID, recordState)
+		ended_at = 0, record_state = excluded.record_state,
+		granted_projects = CASE WHEN excluded.granted_projects != '' THEN excluded.granted_projects ELSE granted_projects END`,
+		group, account, epochOrZero(expires), accessActive, by.Name, now.Unix(), requestID, recordState, strings.Join(projects, " "))
 	if err != nil {
 		return accessMembership{}, fmt.Errorf("storing the membership: %w", err)
 	}

@@ -359,18 +359,25 @@ func (d *APDirectory) updateRecordGroup(ctx context.Context, cur *Group, w Group
 
 // casProject writes w's members and description by compare-and-set on
 // _htc_MembersVersion. A conditional write tries once, from the version
-// cur was read at; an unconditional one re-reads and retries.
+// cur was read at. An unconditional one re-reads and retries, applying
+// the request's change -- the members it added and removed against cur,
+// and the description when it changed it -- to the group as read again,
+// so a member added or removed meanwhile is kept so.
 func (d *APDirectory) casProject(ctx context.Context, cur *Group, w GroupWrite, conditional bool) error {
-	members, err := d.fullMembers(ctx, w.Members)
-	if err != nil {
-		return err
-	}
+	added, removed := memberDiff(cur.Members, w.Members)
 	g := cur
+	var err error
 	for attempt := 0; attempt < projectMembersRetries; attempt++ {
 		if attempt > 0 {
 			if g, err = d.getRecordGroup(ctx, cur.ID); err != nil {
 				return err
 			}
+		}
+		want := slices.DeleteFunc(slices.Clone(g.Members), func(m string) bool { return slices.Contains(removed, m) })
+		want = sortedUnique(append(want, added...))
+		members, err := d.fullMembers(ctx, want)
+		if err != nil {
+			return err
 		}
 		// Members outside this domain are kept as they are.
 		full := slices.Clone(members)
@@ -390,7 +397,7 @@ func (d *APDirectory) casProject(ctx context.Context, cur *Group, w GroupWrite, 
 			cond = fmt.Sprintf("TARGET.%s =?= %d", recattrs.MembersVersion, g.membersVersion)
 		}
 		attrs := htcondor.UserRecordAttrs{recattrs.Members: full, recattrs.MembersVersion: g.membersVersion + 1}
-		if w.Description != g.Description {
+		if w.Description != cur.Description && w.Description != g.Description {
 			if w.Description == "" {
 				attrs[recattrs.Description] = nil
 			} else {

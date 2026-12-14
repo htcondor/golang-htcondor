@@ -7584,6 +7584,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }
@@ -7725,6 +7730,11 @@
                     "ended_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "granted_projects": {
+                      "type": "array",
+                      "items": {"type": "string"},
+                      "description": "The projects of the access request whose approval granted it; their leads may renew it."
                     }
                   }
                 }
@@ -7949,6 +7959,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }

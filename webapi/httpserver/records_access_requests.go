@@ -278,8 +278,8 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record", map[string]any{"OsUser": osUser, "Attached": existing != nil, "Role": by.Role})
 
 	if h.access.enabled {
-		if _, err := h.grantAccess(ctx, by, h.access.provisionalGroup, a.account, a.expires,
-			fmt.Sprint(id)); err != nil {
+		if _, err := h.grantAccessForProjects(ctx, by, h.access.provisionalGroup, a.account, a.expires,
+			fmt.Sprint(id), a.projects); err != nil {
 			fail(http.StatusBadGateway, fmt.Sprintf("Could not grant provisional access: %v", err), created)
 			return
 		}

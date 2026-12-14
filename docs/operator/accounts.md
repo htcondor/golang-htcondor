@@ -314,7 +314,7 @@ lead.
 | Set or extend a member's expiry | yes | yes, within the maximum | — |
 | Appoint or remove leads | yes | — | — |
 | Approve requests naming the project | yes | yes | — |
-| Extend provisional access of the project's members | yes | yes, within the maximum | — |
+| Extend provisional access of the project's members | yes | yes, within the maximum, when an approval naming the project granted it and no administrator ended it | — |
 | Read members | yes | yes | the list only |
 
 A lead may never grant administrator, superuser or anyuser powers; grant
@@ -324,7 +324,11 @@ who held it); promote; appoint leads; create, delete or disable projects;
 attach an identity to an existing account, choose an account name or an
 OS account; or disable, enable or delete a user record. A lead's approval
 uses the proposed account and an automatically assigned OS account, and
-adds the person to that project only. Every lead action is audited with
+adds the person to that project only. It needs provisional access
+(`HTTP_API_GROUP_SOURCE` lists `db`), and an OS account that is the
+person's own, as the local identity strategies find it, or one from the
+generic pool; otherwise an administrator approves. A lead's renewal never
+re-enables a record an administrator suspended. Every lead action is audited with
 the role `lead:<project>`, refused attempts included.
 
 ### SCIM Groups

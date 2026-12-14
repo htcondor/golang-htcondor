@@ -598,8 +598,19 @@ func (h *Handler) extendMemberAccess(w http.ResponseWriter, r *http.Request, rec
 		h.writeError(w, http.StatusInternalServerError, "Could not read the membership.")
 		return
 	}
-	if prev == nil {
+	switch {
+	case prev == nil:
 		h.refuseProject(w, r, c, project, account, "access_extend", fmt.Sprintf("%s has never held provisional access.", account))
+		return
+	case c.admin:
+	case prev.State != accessActive && prev.State != accessExpired:
+		// Revoked, or promoted: only an administrator grants it again.
+		h.refuseProject(w, r, c, project, account, "access_extend",
+			fmt.Sprintf("The provisional access of %s was ended by an administrator; an administrator renews it.", account))
+		return
+	case !containsFold(prev.GrantedProjects, project):
+		h.refuseProject(w, r, c, project, account, "access_extend",
+			fmt.Sprintf("The provisional access of %s was not granted for %s; an administrator renews it.", account, project))
 		return
 	}
 	var expires time.Time
@@ -713,6 +724,12 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 		h.writeError(w, http.StatusServiceUnavailable, "Access requests are not approved on the records here.")
 		return
 	}
+	if !c.admin && !h.access.enabled {
+		// A lead's approval grants provisional access, nothing longer.
+		h.refuseProject(w, r, c, project, "", "approve",
+			"Leads approve requests only with provisional access (HTTP_API_GROUP_SOURCE lists db); an administrator approves it.")
+		return
+	}
 	var body struct {
 		ExpiresAt *time.Time `json:"expires_at"`
 		Comment   string     `json:"comment"`
@@ -741,6 +758,14 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 	if proposal.ExistingAccount {
 		h.refuseProject(w, r, c, project, req.Identity, "approve",
 			fmt.Sprintf("The account %s exists already; an administrator decides whether to attach this identity to it.", proposal.Account))
+		return
+	}
+	if !c.admin && proposal.SiteAccount == "" && !h.genericOS.configured() {
+		// The OS account is the person's own, as the local identity
+		// strategies find it, or a generic one; never one named after
+		// the identity.
+		h.refuseProject(w, r, c, project, req.Identity, "approve",
+			"No site account is known for this identity and there is no generic account pool; an administrator approves it.")
 		return
 	}
 	a := recordsApproval{account: proposal.Account, projects: []string{project}, defaultProject: project}
