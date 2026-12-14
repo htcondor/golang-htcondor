@@ -69,9 +69,9 @@ test('placement requests: approve opens the onboarding form pre-filled, deny tak
   });
 
   await page.goto('/admin/placement');
-  // The pending count, beside the tab and in the sidebar.
+  // The pending count, beside the tab and beside Users in the sidebar.
   await expect(page.getByRole('button', { name: /^Requests/ }).getByLabel('1 pending')).toBeVisible();
-  await expect(page.getByRole('link', { name: /Placement/ }).getByLabel('1 pending access requests')).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Users/ }).getByLabel('1 pending access requests')).toBeVisible();
   await page.getByRole('button', { name: /^Requests/ }).click();
 
   const row = page.getByTestId('request-row-3');
