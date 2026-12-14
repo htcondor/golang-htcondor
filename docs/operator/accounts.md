@@ -294,9 +294,11 @@ way.
 |---|---|
 | [`HTTP_API_PLACEMENT_TOKEN_LIFETIME`](config.md#http_api_placement_token_lifetime) | How long such a token lives. Default `24h`, placementd's own lifetime. A token never outlives the account's access. A value without a unit refuses to start. Read at startup. |
 
-With `HTTP_API_PLACEMENT_DISABLE = true` the placement endpoints stay
-off for records accounts too; `htcondor-api token fetch --idtoken` gives
-an HTCondor token instead.
+`HTTP_API_PLACEMENT_DISABLE = true` turns off the placementd, not these:
+for records accounts the placement token endpoints, the device flow,
+`htcondor:idtoken` grants and `htcondor-api token fetch --idtoken` stay
+on. Every mint reads the record; a disabled or SCIM-deleted record gets
+no token of any kind.
 
 ## SCIM
 
