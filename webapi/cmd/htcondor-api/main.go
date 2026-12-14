@@ -3171,6 +3171,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		VSCodeImage:                 knobs.VSCodeImage.Get(cfg),
 		Build:                       loadBuildConfig(cfg, logger),
 		DBMirrorTokenSubject:        firstConfigValue(cfg, knobs.DBMirrorTokenSubject.Name()),
+		ScheddAdminIdentity:         firstConfigValue(cfg, knobs.ScheddAdminIdentity.Name()),
 		SubmitFileDefaults:          loadSubmitFileLines(cfg, knobs.SubmitFileDefaults),
 		SubmitFileOverrides:         loadSubmitFileLines(cfg, knobs.SubmitFileOverrides),
 		IdempotencyKeyCheck:         knobs.IdempotencyKeyCheck.Get(cfg),

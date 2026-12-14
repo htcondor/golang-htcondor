@@ -2117,6 +2117,21 @@ The largest job sandbox the +jobs file service will serve, in GiB. A
 negative number means no limit. Refused the same way as above when it
 is not a whole number.
 
+### `HTTP_API_SCHEDD_ADMIN_IDENTITY`
+
+**String.** Unset uses condor@$(UID_DOMAIN). Changing it needs a restart.
+
+The identity this server presents to its schedd when it reads or
+writes user and project records, in a token it mints with
+`HTTP_API_SIGNING_KEY` limited to READ and ADMINISTRATOR. The schedd
+must grant it both: ADMINISTRATOR for ENABLE_USERREC, EDIT_USERREC and
+DISABLE_USERREC. A name with no domain gets UID_DOMAIN. Without a
+signing key and TRUST_DOMAIN, the records are read and written with
+the daemon's own credential instead.
+
+See [Accounts on the schedd's
+records](accounts.md#what-the-schedd-must-allow).
+
 ### `HTTP_API_SCHEDD_CONSTRAINT`
 
 **String.** Unset serves one schedd, which is single-AP mode. Changing it needs a restart.

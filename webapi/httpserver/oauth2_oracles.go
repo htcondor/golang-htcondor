@@ -447,8 +447,16 @@ func (h *Handler) buildRevocationOracles(names []string) []RevocationOracle {
 	return oracles
 }
 
-// userRecordLookup adapts the handler's schedd accessor to UserRecordLookup.
-func (h *Handler) userRecordLookup() UserRecordLookup { return h.identitySchedd() }
+// userRecordLookup adapts the handler's schedd accessor to UserRecordLookup,
+// reading with the schedd administrator credential when there is one.
+func (h *Handler) userRecordLookup() UserRecordLookup {
+	if h.multi == nil && h.scheddAdmin != nil {
+		if s := h.getSchedd(); s != nil {
+			return adminUserRecordLookup{h: h, s: s}
+		}
+	}
+	return h.identitySchedd()
+}
 
 // scheddACLOracle returns the configured schedd-ACL oracle, or nil.
 //

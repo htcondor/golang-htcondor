@@ -29,6 +29,31 @@ both settings and says to set `HTTP_API_ACCOUNT_DIRECTORY = records`.
 The schedd keeps project records only with
 `PERSISTENT_PROJECT_RECORDS = true` in its configuration.
 
+## What the schedd must allow
+
+The server reads records with `QUERY_USERREC_ADS`, which the schedd
+authorizes at READ. It writes them with `ENABLE_USERREC`,
+`EDIT_USERREC` and `DISABLE_USERREC`, which the schedd authorizes at
+ADMINISTRATOR.
+
+These calls are not made with the daemon's own credential. The server
+mints a ten-minute IDTOKEN with
+[`HTTP_API_SIGNING_KEY`](config.md#http_api_signing_key), limited to
+READ and ADMINISTRATOR, for the identity
+[`HTTP_API_SCHEDD_ADMIN_IDENTITY`](config.md#http_api_schedd_admin_identity)
+names. The default is `condor@$(UID_DOMAIN)`. The schedd's
+`ALLOW_READ` and `ALLOW_ADMINISTRATOR` must both admit that identity,
+and the signing key must be one the schedd verifies. At startup the
+server logs the identity it uses.
+
+Without a signing key and `TRUST_DOMAIN`, the server makes these calls
+with the daemon's own credential, and the schedd must grant that
+identity READ and ADMINISTRATOR instead.
+
+A refusal appears on the Users and Projects pages as
+`command 540 refused by the peer (DENIED)`, naming the identity the
+schedd authenticated.
+
 ## Record attributes
 
 Every attribute this server creates on a schedd record starts with

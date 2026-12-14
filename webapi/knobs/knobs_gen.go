@@ -1800,6 +1800,19 @@ var SandboxCacheMB = config.DefineInt("HTTP_API_SANDBOX_CACHE_MB", 0, config.Sta
 var SandboxMaxGB = config.DefineInt("HTTP_API_SANDBOX_MAX_GB", 0, config.Startup,
 	"The largest job sandbox the +jobs file service will serve, in GiB. A negative number means no limit. Refused the same way as above when it is not a whole number.")
 
+// ScheddAdminIdentity is HTTP_API_SCHEDD_ADMIN_IDENTITY.
+//
+// The identity this server presents to its schedd when it reads or
+// writes user and project records, in a token it mints with
+// HTTP_API_SIGNING_KEY limited to READ and ADMINISTRATOR. The schedd
+// must grant it both: ADMINISTRATOR for ENABLE_USERREC, EDIT_USERREC
+// and DISABLE_USERREC. A name with no domain gets UID_DOMAIN. Without
+// a signing key and TRUST_DOMAIN, the records are read and written
+// with the daemon's own credential instead. See "Accounts on the
+// schedd's records" in the operator guide.
+var ScheddAdminIdentity = config.DefineString("HTTP_API_SCHEDD_ADMIN_IDENTITY", "", config.Startup,
+	"The identity this server presents to its schedd when it reads or writes user and project records, in a token it mints with HTTP_API_SIGNING_KEY limited to READ and ADMINISTRATOR. The schedd must grant it both: ADMINISTRATOR for ENABLE_USERREC, EDIT_USERREC and DISABLE_USERREC. A name with no domain gets UID_DOMAIN. Without a signing key and TRUST_DOMAIN, the records are read and written with the daemon's own credential instead. See \"Accounts on the schedd's records\" in the operator guide.")
+
 // ScheddConstraint is HTTP_API_SCHEDD_CONSTRAINT.
 //
 // A ScheddAd constraint selecting the access points this server
@@ -3253,6 +3266,7 @@ var All = []config.Knob{
 	SandboxCacheDir.Knob,
 	SandboxCacheMB.Knob,
 	SandboxMaxGB.Knob,
+	ScheddAdminIdentity.Knob,
 	ScheddConstraint.Knob,
 	ScimAPIKeyMaxLifetime.Knob,
 	ScimEnable.Knob,

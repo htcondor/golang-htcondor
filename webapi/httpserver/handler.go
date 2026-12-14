@@ -124,6 +124,10 @@ type Handler struct {
 	// asserts. Empty means "condor@<trust domain>". Configurable because
 	// the mirror's ALLOW_READ is the operator's, not ours.
 	dbMirrorTokenSubject string
+	// scheddAdmin mints the credential user and project records are read
+	// and written with; nil when this server cannot mint one. See
+	// schedd_admin_credential.go.
+	scheddAdmin *scheddAdminCredential
 
 	// placementd is the condor_placementd client, or nil when the pool
 	// runs none. Unlike the schedd and credd it is entirely optional:
@@ -1028,6 +1032,10 @@ type HandlerConfig struct {
 	// asserts, default "condor@<trust domain>". Configure via
 	// HTTP_API_DBMIRROR_TOKEN_SUBJECT.
 	DBMirrorTokenSubject string
+	// ScheddAdminIdentity is the identity of the credential user and
+	// project records are read and written with, default
+	// "condor@<UID_DOMAIN>". HTTP_API_SCHEDD_ADMIN_IDENTITY.
+	ScheddAdminIdentity string
 
 	// SubmitFileDefaults are submit-file lines applied to every
 	// submission ONLY where the submit file is silent, so a user who
@@ -2603,6 +2611,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.placementOnboard.mapIdentityFirst = placementdFirst
 	h.identityStepsCfg = identitySteps(cfg.IdentityMapStrategies)
 	h.accountDirectory, _ = ParseAccountDirectory(cfg.AccountDirectory)
+	h.initScheddAdminCredential(cfg.ScheddAdminIdentity)
 	if h.placementTokenLifetime <= 0 {
 		h.placementTokenLifetime = DefaultPlacementTokenLifetime
 	}
