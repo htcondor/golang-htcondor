@@ -168,3 +168,95 @@ func TestPlacementTokenProjectRule(t *testing.T) {
 		t.Errorf("no project known, one required = %d", code)
 	}
 }
+
+// With every token required to name a project, the per-request tokens of
+// a session do too: a records session with no project, and a local
+// account with no resolvable project, get none; one with a default project
+// carries it.
+func TestR2RequireProjectSessionToken(t *testing.T) {
+	t.Parallel()
+	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+	s.placementd = nil
+	s.accountDirectory = AccountDirectoryRecords
+	s.tokenRequireProject = true
+	recs.set(recAcct, "_htc_DefaultProject", `""`)
+	recs.set("lab", "_htc_Members", `{}`)
+	recs.set("other", "_htc_Members", `{}`)
+	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if _, _, err := s.mintPlacementSessionToken(context.Background(), sid, sd); !errors.Is(err, errProjectRequired) {
+		t.Errorf("records session with no project = %v", err)
+	}
+
+	e := newProjectsEnv(t)
+	e.s.tokenRequireProject = true
+	if _, _, err := e.s.mintRequestToken("nia", "session"); !errors.Is(err, errProjectRequired) {
+		t.Errorf("request token with no project = %v", err)
+	}
+	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
+	tok, _, err := e.s.mintRequestToken("mo", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := mintedClaims(t, tok); c["project"] != "lab" || c["sub"] != mo {
+		t.Errorf("request token claims = %v", c)
+	}
+	// With the placementd as the directory, the default project is read
+	// only because one is required.
+	e.s.accountDirectory = AccountDirectoryPlacementd
+	tok, _, err = e.s.mintRequestToken("mo", "session")
+	if err != nil || mintedClaims(t, tok)["project"] != "lab" {
+		t.Errorf("request token, placementd directory = %v", err)
+	}
+	e.s.accountDirectory = AccountDirectoryRecords
+	e.s.tokenRequireProject = false
+	tok, _, err = e.s.mintRequestToken("nia", "session")
+	if err != nil || mintedClaims(t, tok)["project"] != nil {
+		t.Errorf("request token, project not required = %v", err)
+	}
+}
+
+// A lead named in UID_DOMAIN does not make the same local part in another
+// domain a lead.
+func TestR2LeadLocalPartOtherDomain(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.recs.add(t, `[User = "lena@other.example"]`)
+	if got, err := e.s.checkTokenProject(context.Background(), "lena@other.example", "lab"); !errors.Is(err, errProjectRefused) {
+		t.Errorf("lena@other.example carries %q, %v", got, err)
+	}
+	if got, err := e.s.checkTokenProject(context.Background(), lena, "lab"); err != nil || got != "lab" {
+		t.Errorf("lena@ap.example, the lead: %q, %v", got, err)
+	}
+}
+
+// Owner names are exact at the schedd: Mo@ap.example is not the listed
+// member mo@ap.example.
+func TestR2CaseVariantAccountMembership(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.recs.add(t, `[User = "Mo@ap.example"]`)
+	if got, err := e.s.checkTokenProject(context.Background(), "Mo@ap.example", "lab"); !errors.Is(err, errProjectRefused) {
+		t.Errorf("Mo@ap.example carries %q, %v", got, err)
+	}
+}
+
+// An htcondor:idtoken grant bound to a project the account left is refused
+// at the token endpoint, not handed an opaque token.
+func TestGrantRefusedAfterProjectMembershipChanged(t *testing.T) {
+	t.Parallel()
+	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+	s.placementd = nil
+	sessionOf(t, s, s.ssoCallback(t, "/")) // records the grant bound, project lab
+	recs.set("lab", "_htc_Members", `{}`)
+	ctx := context.Background()
+	session := DefaultOpenIDConnectSession(recAcct)
+	session.PlacementIdentity = recIdentity
+	ar := fosite.NewAccessRequest(session)
+	ar.Client = &fosite.DefaultClient{ID: "c", Scopes: []string{"mcp:read", idTokenScope}}
+	ar.GrantScope("mcp:read")
+	ar.GrantScope(idTokenScope)
+	setStandardTokenExpiries(ctx, s.oauth2Provider.config, session)
+	if _, _, err := s.oauth2Provider.GetStrategy().GenerateAccessToken(ctx, ar); !errors.Is(err, fosite.ErrAccessDenied) {
+		t.Errorf("GenerateAccessToken = %v, want access denied", err)
+	}
+}

@@ -76,10 +76,11 @@ func (s *idTokenAccessStrategy) GenerateAccessToken(ctx context.Context, r fosit
 			if err == nil {
 				return token, s.AccessTokenSignature(ctx, token), nil
 			}
-			// A project the token may not name, or none where one is
-			// required, refuses the grant: an opaque token in its place
-			// would hide why.
-			if errors.Is(err, errProjectRequired) || errors.Is(err, errProjectRefused) {
+			// A project the token may not name, a grant bound to a
+			// project the account left, or none where one is required,
+			// refuses the grant: an opaque token in its place would hide
+			// why.
+			if errors.Is(err, errProjectRequired) || errors.Is(err, errProjectRefused) || errors.Is(err, errProjectMembershipChanged) {
 				return "", "", fosite.ErrAccessDenied.WithWrap(err).WithHint(err.Error())
 			}
 			// mint logged why; the grant still gets a working,

@@ -2713,12 +2713,15 @@ to condor and does not need widening.
 
 **Boolean.** Default `false`. Changing it needs a restart.
 
-Refuse to issue an IDTOKEN -- a placement token, an htcondor:idtoken
-grant's token, htcondor-api token fetch --idtoken -- that names no
-project. A token names the project the caller asked for, else the
-account's _htc_DefaultProject, always after checking the account is an
-enabled member. With false, a token with no project known carries no
-project claim. A value that is not a boolean refuses to start.
+Refuse every token that names no project: placement tokens,
+htcondor:idtoken grants' tokens (htcondor-api token fetch --idtoken),
+and the short-lived tokens presented to the schedd for each web
+request, for records and local accounts alike. A token names the
+project the caller asked for, else the session's, else the account's
+_htc_DefaultProject, always after checking the account is an enabled
+member. Turn it on only when every account has such a project. With
+false, a token with no project known carries no project claim. A value
+that is not a boolean refuses to start.
 
 See [The project claim](accounts.md#the-project-claim).
 

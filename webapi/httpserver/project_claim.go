@@ -88,7 +88,7 @@ func projectScopeError(scopes []string) error {
 func (h *Handler) tokenProject(ctx context.Context, account, asked string) (string, error) {
 	account = h.accessAccount(account)
 	project := asked
-	if project == "" && h.accountDirectory == AccountDirectoryRecords {
+	if project == "" && (h.accountDirectory == AccountDirectoryRecords || h.tokenRequireProject) {
 		def, err := h.defaultProjectOf(ctx, account)
 		if err != nil {
 			return "", err
@@ -149,7 +149,8 @@ func (h *Handler) checkTokenProject(ctx context.Context, account, project string
 	if rec.IsDisabled() {
 		return "", fmt.Errorf("%w: project %s is disabled", errProjectRefused, name)
 	}
-	member := containsFold(recattrs.MembersOf(rec.Ad), account) && !h.expiredProjectMember(ctx, name, account)
+	// Owner names are exact at the schedd, as userrecProjects compares.
+	member := slices.Contains(recattrs.MembersOf(rec.Ad), account) && !h.expiredProjectMember(ctx, name, account)
 	if !member && !h.leadsProject(account, name) {
 		return "", fmt.Errorf("%w: %s is not a member of project %s", errProjectRefused, account, name)
 	}
@@ -196,17 +197,12 @@ func (h *Handler) writeProjectRefusal(w http.ResponseWriter, err error) {
 }
 
 // leadsProject reports whether account leads project by a source that
-// names accounts: the leads file or the database. A group-sourced lead is
-// a member too, or carries no claim.
+// names accounts: the leads file or the database. account is compared
+// whole: a bare name in either names an account in UID_DOMAIN only. A
+// group-sourced lead is a member too, or carries no claim.
 func (h *Handler) leadsProject(account, project string) bool {
 	if h.projectLeads == nil {
 		return false
 	}
-	local, _, _ := strings.Cut(account, "@")
-	for _, who := range []string{account, local} {
-		if slices.ContainsFunc(h.projectLeads.LedProjects(who, nil), func(p string) bool { return strings.EqualFold(p, project) }) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(h.projectLeads.LedProjects(account, nil), func(p string) bool { return strings.EqualFold(p, project) })
 }
