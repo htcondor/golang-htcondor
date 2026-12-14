@@ -17,7 +17,7 @@ import { Field, Modal, inputClass } from './directoryShared';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type OsChoice = 'site' | 'pool' | 'pick';
+type OsChoice = 'site' | 'pool' | 'pick' | 'named';
 
 // daysUntil is how many whole days from now until iso, at least 1.
 function daysUntil(iso: string, now: number): number {
@@ -91,20 +91,32 @@ function ApproveFields({
   const maxDays = daysUntil(proposal.provisional_max_expires_at, now);
   const hasPool = !!proposal.pool;
   const [account, setAccount] = useState(proposal.account ?? '');
-  const [osChoice, setOsChoice] = useState<OsChoice>(proposal.site_account ? 'site' : 'pool');
+  const [osChoice, setOsChoice] = useState<OsChoice>(proposal.site_account ? 'site' : hasPool ? 'pool' : 'named');
   const [picked, setPicked] = useState(proposal.pool?.free_names?.[0] ?? '');
+  const [named, setNamed] = useState('');
+  const [verified, setVerified] = useState(false);
   const [projects, setProjects] = useState(req.projects.join(', '));
   const [defaultProject, setDefaultProject] = useState(req.projects[0] ?? '');
   const [days, setDays] = useState(daysUntil(proposal.provisional_expires_at, now));
   const [comment, setComment] = useState('');
   const [attach, setAttach] = useState(false);
 
-  const osUser = osChoice === 'site' ? (proposal.site_account ?? '') : osChoice === 'pick' ? picked : hasPool ? 'pool' : '';
+  const osUser =
+    osChoice === 'site'
+      ? (proposal.site_account ?? '')
+      : osChoice === 'pick'
+        ? picked
+        : osChoice === 'named'
+          ? named.trim()
+          : hasPool
+            ? 'pool'
+            : '';
   const approve = useMutation({
     mutationFn: () =>
       placementAdmin.approveRecordsRequest(req.id, {
         account: account.trim(),
         os_user: osUser,
+        os_user_verified: osChoice === 'named' && verified,
         projects: splitProjects(projects),
         default_project: defaultProject.trim(),
         expires_at: new Date(now + days * DAY_MS).toISOString(),
@@ -182,9 +194,29 @@ function ApproveFields({
             </label>
           </>
         )}
+        <label className="flex items-center gap-2">
+          <input type="radio" name="os" checked={osChoice === 'named'} onChange={() => setOsChoice('named')} />
+          Their own account, named:
+          <input
+            aria-label="Their own account"
+            className={inputClass + ' w-auto'}
+            value={named}
+            onChange={(e) => {
+              setNamed(e.target.value);
+              setOsChoice('named');
+            }}
+          />
+        </label>
+        {osChoice === 'named' && (
+          <label className="flex items-center gap-2 pl-6 text-xs">
+            <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} required />
+            I have verified this is this person&apos;s own account
+          </label>
+        )}
         {!hasPool && !proposal.site_account && (
           <p className="text-xs text-gray-500">
-            No generic account pool is configured; the schedd uses the account name&apos;s user part.
+            No generic account pool is configured and the site maps this identity to no account: name the person&apos;s own
+            account and confirm it.
           </p>
         )}
         {proposal.pool_error && <p className="text-xs text-red-600">The pool could not be read: {proposal.pool_error}</p>}

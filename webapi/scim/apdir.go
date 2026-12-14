@@ -608,7 +608,8 @@ func (d *APDirectory) GetGroup(ctx context.Context, id string, opt ReadOptions) 
 
 func pickProject(ads []*classad.ClassAd, name string) *classad.ClassAd {
 	for _, ad := range ads {
-		if n, ok := ad.EvaluateAttrString("Name"); ok && n == name {
+		// The schedd keeps project names regardless of case.
+		if n, ok := ad.EvaluateAttrString("Name"); ok && strings.EqualFold(n, name) {
 			return ad
 		}
 	}
