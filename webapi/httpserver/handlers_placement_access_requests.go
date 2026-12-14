@@ -620,7 +620,9 @@ func (s *Handler) writeIdentityExists(w http.ResponseWriter, identity string) {
 
 func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
 	if s.recordsOnboardingEnabled() {
-		body, in, comment, ok := s.decodeApproval(w, r)
+		body, in, comment, ok := s.decodeApproval(w, r, func(msg string) {
+			s.auditApprovalRefused(r, accessActor{Name: s.sessionAdmin(r), Role: "admin"}, id, "", "", msg)
+		})
 		if !ok {
 			return
 		}
@@ -639,7 +641,7 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	body, in, comment, ok := s.decodeApproval(w, r)
+	body, in, comment, ok := s.decodeApproval(w, r, nil)
 	if !ok {
 		return
 	}
@@ -769,38 +771,44 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 
 // decodeApproval reads and checks an approval's body, writing the error
 // response when it is refused.
-func (s *Handler) decodeApproval(w http.ResponseWriter, r *http.Request) (placementApproveBody, approveInput, string, bool) {
+func (s *Handler) decodeApproval(w http.ResponseWriter, r *http.Request, refused func(msg string)) (placementApproveBody, approveInput, string, bool) {
 	setBodyLimit(w, r, 1<<16)
+	writeError := func(w http.ResponseWriter, code int, msg string) {
+		if refused != nil {
+			refused(msg)
+		}
+		s.writeError(w, code, msg)
+	}
 	var body placementApproveBody
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
 		return body, approveInput{}, "", false
 	}
 	account := strings.TrimSpace(body.Account)
 	if account == "" {
-		s.writeError(w, http.StatusBadRequest, "account is required")
+		writeError(w, http.StatusBadRequest, "account is required")
 		return body, approveInput{}, "", false
 	}
 	if err := s.checkPlacementAccountName(account); err != nil {
-		s.writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
+		writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
 		return body, approveInput{}, "", false
 	}
 	comment, err := cleanAccessRequestText("comment", body.Comment)
 	if err != nil {
-		s.writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
+		writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
 		return body, approveInput{}, "", false
 	}
 	var expires any
 	if len(body.ExpiresAt) > 0 && strings.TrimSpace(string(body.ExpiresAt)) != "null" {
 		expires, err = placementFieldValue(placementFieldSpec{attr: "ExpiresAt", kind: placementFieldTime}, body.ExpiresAt)
 		if err != nil {
-			s.writeError(w, http.StatusBadRequest, "expires_at "+err.Error())
+			writeError(w, http.StatusBadRequest, "expires_at "+err.Error())
 			return body, approveInput{}, "", false
 		}
 		if t, ok := expires.(time.Time); ok && !t.After(time.Now()) {
-			s.writeError(w, http.StatusBadRequest, "expires_at is in the past")
+			writeError(w, http.StatusBadRequest, "expires_at is in the past")
 			return body, approveInput{}, "", false
 		}
 	}

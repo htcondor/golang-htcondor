@@ -116,7 +116,13 @@ func (s *Handler) retireAccount(w http.ResponseWriter, r *http.Request, account 
 	}
 	admin := s.sessionAdmin(r)
 	osUser := recordString(*rec, "OsUser")
-	generic := osUser != "" && s.genericOS.configured() && s.inGenericPool(ctx, osUser)
+	generic := false
+	if osUser != "" && s.genericOS.configured() {
+		if generic, err = s.genericPoolHolds(ctx, osUser); err != nil {
+			s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the generic account pool: %v", err))
+			return
+		}
+	}
 
 	// Memberships end and sessions go first: the account is leaving.
 	if s.access.enabled {
@@ -132,6 +138,15 @@ func (s *Handler) retireAccount(w http.ResponseWriter, r *http.Request, account 
 			s.writeError(w, http.StatusInternalServerError, "Could not quarantine the generic account.")
 			return
 		}
+	}
+	// Disabled for the retire first: the schedd keeps a record jobs still
+	// name, disabled with no reason of its own, and a later retry deletes
+	// only a record still disabled for this retire.
+	off := false
+	if _, err := s.placementRecords().UpdateUserRecord(htcondor.WithDaemonCredential(ctx, "retire: disable the owner record"),
+		htcondor.UserRecordOwner, account, &off, htcondor.UserRecordAttrs{"DisableReason": retireReason}); err != nil {
+		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("The schedd refused the disable: %v", err))
+		return
 	}
 	deleted, err := s.deleteRetiredRecord(ctx, account)
 	if err != nil {
@@ -195,6 +210,17 @@ func (s *Handler) retryRetirements(ctx context.Context) {
 	}
 	_ = rows.Close()
 	for _, a := range accounts {
+		// Only a record still disabled for the retire is deleted: one
+		// enabled again, or disabled since for another reason, keeps its
+		// record and the retire is dropped.
+		rec, err := s.ownerRecord(ctx, a)
+		if err != nil {
+			continue
+		}
+		if rec != nil && (!rec.IsDisabled() || rec.DisableReason != retireReason) {
+			s.cancelRetirement(ctx, a, "the record changed since the retire")
+			continue
+		}
 		gone, err := s.deleteRetiredRecord(ctx, a)
 		if err != nil || !gone {
 			continue
@@ -202,6 +228,30 @@ func (s *Handler) retryRetirements(ctx context.Context) {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM account_retirements WHERE account = ?`, a)
 		s.logger.Info(logging.DestinationSecurity, "A retired account's record is deleted now that no job refers to it", "account", a)
 	}
+}
+
+// cancelRetirement drops account's pending retire, if it has one: the
+// record was enabled or written again since.
+func (s *Handler) cancelRetirement(ctx context.Context, account, why string) {
+	if s.db == nil {
+		return
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM account_retirements WHERE account = ?`, account)
+	if err != nil {
+		s.logger.Warn(logging.DestinationHTTP, "Could not drop a pending retire", "account", account, "error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	s.logger.Info(logging.DestinationSecurity, "Dropped a pending retire", "account", account, "reason", why)
+	ev := audit.NewAppEvent(audit.AppPlacementRecord, "system")
+	ev.Outcome = audit.OutcomeSuccess
+	ev.Target = account
+	ev.Subject = account
+	ev.Reason = why
+	ev.Details = map[string]any{"Kind": "Owner", "State": "retire_cancelled"}
+	s.recordApp(ctx, ev)
 }
 
 func (s *Handler) handleAdminGenericAccounts(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +322,7 @@ func (s *Handler) userViewOf(ctx context.Context, rec *htcondor.UserRecord, pool
 	v.OsUser = recordString(*rec, "OsUser")
 	v.Identities = recattrs.Identities(rec.Ad)
 	v.DefaultProject = recordString(*rec, recattrs.DefaultProject)
-	if exp := s.provisionalExpiry(ctx, name); !exp.IsZero() {
+	if exp, _ := s.provisionalStanding(ctx, name); !exp.IsZero() {
 		v.ProvisionalExpires = &exp
 	}
 	v.Generic = pool[v.OsUser]
@@ -324,8 +374,10 @@ func (s *Handler) writeUserView(w http.ResponseWriter, r *http.Request, account 
 		return
 	}
 	pool := map[string]bool{}
-	if s.genericOS.configured() && s.inGenericPool(r.Context(), recordString(*rec, "OsUser")) {
-		pool[recordString(*rec, "OsUser")] = true
+	if s.genericOS.configured() {
+		if in, _ := s.genericPoolHolds(r.Context(), recordString(*rec, "OsUser")); in {
+			pool[recordString(*rec, "OsUser")] = true
+		}
 	}
 	s.writeJSON(w, http.StatusOK, s.userViewOf(r.Context(), rec, pool))
 }

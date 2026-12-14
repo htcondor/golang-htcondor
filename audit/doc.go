@@ -224,8 +224,11 @@
 //     ended, ended at expiry, or ended by hand. Target is the account,
 //     Details carry Group, Role ("admin", "lead:<project>", "scim",
 //     "system"), OldExpires and NewExpires (epoch seconds, 0 for none)
-//     and RequestID where a request led to it. A refused attempt is
-//     recorded with Outcome "denied" and the reason.
+//     and RequestID where a request led to it. A refused or failed
+//     attempt is recorded with Outcome "denied" and the reason.
+//   - app.access.group_create, app.access.group_delete: an access group
+//     created or deleted through the admin API. Subject is the group;
+//     a refused attempt is recorded with Outcome "denied" and the reason.
 //   - app.project, app.project.member: a project on the schedd's records
 //     created, edited, disabled, enabled or deleted (Details.Op), and a
 //     member or lead added, changed, removed or expired, with the

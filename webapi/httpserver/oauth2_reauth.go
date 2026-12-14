@@ -443,6 +443,13 @@ func (h *Handler) reevaluateSubject(ctx context.Context, username string, groups
 // account for the system-groups oracle to find -- its absence there is not a
 // deletion -- and is checked against the placementd instead.
 func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, groups, granted []string, requestID string, placementdAccount bool) (scopes []string, refusal string) {
+	// An account whose provisional access ended holds nothing until it is
+	// renewed or promoted, whatever the groups stored with the grant say.
+	if _, ended := h.provisionalStanding(ctx, username); ended {
+		h.logger.Info(logging.DestinationHTTP, "Refusing grant: the account's provisional access has ended",
+			"username", username, "request_id", requestID)
+		return nil, "the account's provisional access has ended"
+	}
 	// --- group policy re-evaluation -------------------------------------
 	// IMPORTANT: for a stored grant, groups is the session's membership
 	// list as of consent, not a live reading. Re-running the policy against it therefore catches

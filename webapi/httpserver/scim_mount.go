@@ -114,6 +114,7 @@ func (h *Handler) newSCIMHandler() http.Handler {
 			MemberDetails: details,
 			AssignOsUser:  assign,
 			Access:        access,
+			CheckOsUser:   h.scimCheckOsUser,
 			Records:       scimRecords{h: h},
 			Mirror:        mirror,
 			Domain:        domain,
@@ -195,12 +196,22 @@ func (s scimRecords) QueryProjectRecords(ctx context.Context, opts *htcondor.Use
 	return sc.QueryProjectRecords(ctx, opts)
 }
 
+// CreateUserRecord creates user's record only when there is none: one
+// created meanwhile -- by another replica, by hand -- is a uniqueness
+// conflict, and left as it was.
 func (s scimRecords) CreateUserRecord(ctx context.Context, user string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
-	sc, err := s.schedd()
-	if err != nil {
+	records := s.h.placementRecords()
+	if records == nil {
+		return nil, errNoSchedd
+	}
+	switch err := createRecordOnce(ctx, records, htcondor.UserRecordOwner, user, enabled, attrs); {
+	case errors.Is(err, errRecordExists):
+		return nil, &scim.Error{Status: http.StatusConflict, ScimType: scim.ScimTypeUniqueness,
+			Detail: fmt.Sprintf("a record for %s was created meanwhile", user)}
+	case err != nil:
 		return nil, err
 	}
-	return sc.CreateUserRecord(ctx, user, enabled, attrs)
+	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
 func (s scimRecords) CreateProjectRecord(ctx context.Context, name string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
@@ -216,7 +227,9 @@ func (s scimRecords) UpdateUserRecord(ctx context.Context, kind htcondor.UserRec
 	if err != nil {
 		return nil, err
 	}
-	return sc.UpdateUserRecord(ctx, kind, name, enabled, attrs)
+	res, err := sc.UpdateUserRecord(ctx, kind, name, enabled, attrs)
+	s.wrote(ctx, kind, name, err)
+	return res, err
 }
 
 func (s scimRecords) DisableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
@@ -224,7 +237,9 @@ func (s scimRecords) DisableUserRecord(ctx context.Context, kind htcondor.UserRe
 	if err != nil {
 		return nil, err
 	}
-	return sc.DisableUserRecord(ctx, kind, name, reason)
+	res, err := sc.DisableUserRecord(ctx, kind, name, reason)
+	s.wrote(ctx, kind, name, err)
+	return res, err
 }
 
 func (s scimRecords) DeleteUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
@@ -232,7 +247,17 @@ func (s scimRecords) DeleteUserRecord(ctx context.Context, kind htcondor.UserRec
 	if err != nil {
 		return nil, err
 	}
-	return sc.DeleteUserRecord(ctx, kind, name, reason)
+	res, err := sc.DeleteUserRecord(ctx, kind, name, reason)
+	s.wrote(ctx, kind, name, err)
+	return res, err
+}
+
+// wrote drops a pending retire of a user SCIM has just written: the
+// directory's write supersedes it.
+func (s scimRecords) wrote(ctx context.Context, kind htcondor.UserRecordKind, name string, err error) {
+	if err == nil && kind == htcondor.UserRecordOwner {
+		s.h.cancelRetirement(ctx, name, "written through SCIM")
+	}
 }
 
 func (s scimRecords) EditUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
@@ -507,3 +532,24 @@ func (h *Handler) startSCIMHeartbeat(ctx context.Context) {
 
 // scimHeartbeatEvery is how often the mirror heartbeat is read.
 const scimHeartbeatEvery = 5 * time.Second
+
+// scimCheckOsUser refuses an explicit SCIM osUser this server will not put
+// on a record: one osUserRefusal refuses, or an account of the generic
+// pool, which is assigned only through "pool".
+func (h *Handler) scimCheckOsUser(ctx context.Context, osUser string) error {
+	if err := h.osUserRefusal(osUser); err != nil {
+		return &scim.Error{Status: http.StatusBadRequest, ScimType: scim.ScimTypeInvalidValue, Detail: "osUser " + err.Error()}
+	}
+	if !h.genericOS.configured() {
+		return nil
+	}
+	in, err := h.genericPoolHolds(ctx, osUser)
+	if err != nil {
+		return fmt.Errorf("checking osUser against the generic account pool: %w", err)
+	}
+	if in {
+		return &scim.Error{Status: http.StatusBadRequest, ScimType: scim.ScimTypeInvalidValue,
+			Detail: fmt.Sprintf("osUser %q is a generic account; ask for %q to be assigned one", osUser, scim.OsUserPool)}
+	}
+	return nil
+}

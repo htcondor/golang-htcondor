@@ -52,6 +52,11 @@ const (
 	Description = "_htc_Description"
 )
 
+// CreateNonce is on an owner or project record only while this server
+// creates it: the record is created disabled with it, then enabled through
+// it, so a create that found the record already there is told apart.
+const CreateNonce = "_htc_CreateNonce"
+
 // The levels a record may hold, in the order they are minted.
 var mintableLevels = []string{"READ", "WRITE"}
 
@@ -103,9 +108,34 @@ func Identities(ad *classad.ClassAd) []string {
 	return ids
 }
 
-// HasIdentity reports whether the record lists identity, exactly.
+// NormalizeIdentity is the form a sign-in identity is stored and compared
+// in. Identity providers treat the domain of a scoped identity
+// (user@domain) and the scheme and host of a URL identity
+// (https://host/...) without regard to case, so those parts are
+// lower-cased; the rest -- the user part, the URL's path -- is kept as it
+// is, since providers differ on it.
+func NormalizeIdentity(identity string) string {
+	identity = strings.TrimSpace(identity)
+	if scheme, rest, ok := strings.Cut(identity, "://"); ok {
+		host, path, _ := strings.Cut(rest, "/")
+		out := strings.ToLower(scheme) + "://" + strings.ToLower(host)
+		if strings.Contains(rest, "/") {
+			out += "/" + path
+		}
+		return out
+	}
+	if at := strings.LastIndexByte(identity, '@'); at > 0 {
+		return identity[:at+1] + strings.ToLower(identity[at+1:])
+	}
+	return identity
+}
+
+// HasIdentity reports whether the record lists identity, compared in
+// NormalizeIdentity's form.
 func HasIdentity(ad *classad.ClassAd, identity string) bool {
+	identity = NormalizeIdentity(identity)
 	for _, id := range Identities(ad) {
+		id = NormalizeIdentity(id)
 		if id == identity {
 			return true
 		}

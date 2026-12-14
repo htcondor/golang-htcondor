@@ -216,3 +216,37 @@ func urlQuery(s string) string {
 }
 
 var _ = htcondor.UserRecordProject
+
+// An unconditional membership write that loses the compare-and-set applies
+// its own change to the group as read again: a member added meanwhile is
+// kept, and the request's additions and removals still apply.
+func TestUnconditionalMemberWriteKeepsConcurrentChanges(t *testing.T) {
+	e, _ := newRecordsGroupEnv(t)
+	ctx := context.Background()
+	cur, err := e.dir.getRecordGroup(ctx, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cur.Members, "alice") {
+		t.Fatalf("lab members = %q", cur.Members)
+	}
+	// Meanwhile bob is added on the projects page, moving the version.
+	e.schedd.mu.Lock()
+	ad := e.schedd.projects["lab"]
+	v, _ := ad.EvaluateAttrInt(recattrs.MembersVersion)
+	applyAttrs(ad, map[string]any{
+		recattrs.Members:        append(recattrs.MembersOf(ad), "bob@ap.example"),
+		recattrs.MembersVersion: v + 1,
+	}, true)
+	e.schedd.mu.Unlock()
+	// SCIM adds pat and removes alice, from its stale read.
+	want := slices.DeleteFunc(slices.Clone(cur.Members), func(m string) bool { return m == "alice" })
+	w := GroupWrite{ID: "lab", Members: sortedUnique(append(want, "pat")), Description: cur.Description, Enabled: cur.Enabled}
+	if _, err := e.dir.updateRecordGroup(ctx, cur, w, false); err != nil {
+		t.Fatal(err)
+	}
+	got := recattrs.MembersOf(e.schedd.projects["lab"])
+	if !slices.Contains(got, "bob@ap.example") || !slices.Contains(got, "pat@ap.example") || slices.Contains(got, "alice@ap.example") {
+		t.Errorf("members = %q", got)
+	}
+}

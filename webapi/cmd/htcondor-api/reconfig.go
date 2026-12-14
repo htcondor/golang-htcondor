@@ -778,6 +778,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.ProvisionalGroup.Knob),
 	fromKnob(knobs.ProvisionalDefaultDuration.Knob),
 	fromKnob(knobs.ProvisionalMaxDuration.Knob),
+	fromKnob(knobs.OsUserMinUid.Knob),
 	// Which placementd discovery accepts, decided when the handler is
 	// built.
 	fromKnob(knobs.PlacementdName.Knob),

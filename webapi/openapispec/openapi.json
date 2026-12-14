@@ -7567,7 +7567,8 @@
                             "enum": [
                               "active",
                               "expired",
-                              "revoked"
+                              "revoked",
+                              "promoted"
                             ]
                           },
                           "granted_by": {
@@ -7583,6 +7584,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }
@@ -7707,7 +7713,8 @@
                       "enum": [
                         "active",
                         "expired",
-                        "revoked"
+                        "revoked",
+                        "promoted"
                       ]
                     },
                     "granted_by": {
@@ -7723,6 +7730,11 @@
                     "ended_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "granted_projects": {
+                      "type": "array",
+                      "items": {"type": "string"},
+                      "description": "The projects of the access request whose approval granted it; their leads may renew it."
                     }
                   }
                 }
@@ -7930,7 +7942,8 @@
                             "enum": [
                               "active",
                               "expired",
-                              "revoked"
+                              "revoked",
+                              "promoted"
                             ]
                           },
                           "granted_by": {
@@ -7946,6 +7959,11 @@
                           "ended_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "granted_projects": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The projects of the access request whose approval granted it; their leads may renew it."
                           }
                         }
                       }

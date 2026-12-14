@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
@@ -276,6 +277,10 @@ func TestProjectLeadApproval(t *testing.T) {
 	if len(grants) == 0 || grants[len(grants)-1].Details["Role"] != "lead:lab" {
 		t.Errorf("provisional grant audited as %+v", grants)
 	}
+	// Granted for lab: lab's lead may renew it.
+	if rec := e.as(t, lena, false, http.MethodPost, projectsPath+"/lab/members/new@ap.example/access", `{"days":10}`); rec.Code != http.StatusOK {
+		t.Errorf("renewing access the lead's approval granted = %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 // A lead extends provisional access of their members, within the maximum,
@@ -284,7 +289,7 @@ func TestProjectLeadExtendsProvisionalAccess(t *testing.T) {
 	t.Parallel()
 	e := newProjectsEnv(t)
 	ctx := context.Background()
-	if _, err := e.s.grantAccess(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, ""); err != nil {
+	if _, err := e.s.grantAccessForProjects(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, "", []string{"lab"}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.as(t, lena, false, http.MethodPost, projectsPath+"/lab/members/mo@ap.example/access", `{"days":60}`); rec.Code != http.StatusOK {
@@ -312,4 +317,97 @@ func itoa64(n int64) string { return strconvFormat(n) }
 func strconvFormat(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// A lead renews only provisional access granted for their project, current
+// or expired; access an administrator revoked, or granted otherwise, is
+// renewed by an administrator. A renewal never re-enables a record an
+// administrator suspended.
+func TestProjectLeadExtensionLimits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	extend := func(e *projectsEnv, who string, admin bool) int {
+		return e.as(t, who, admin, http.MethodPost, projectsPath+"/lab/members/mo@ap.example/access", `{"days":30}`).Code
+	}
+	t.Run("revoked", func(t *testing.T) {
+		e := newProjectsEnv(t)
+		if _, err := e.s.grantAccessForProjects(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, "", []string{"lab"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.s.revokeAccess(ctx, accessActor{Name: "root", Role: "admin"}, "access:provisional", mo); err != nil {
+			t.Fatal(err)
+		}
+		if code := extend(e, lena, false); code != http.StatusForbidden {
+			t.Errorf("a lead renewing revoked access = %d", code)
+		}
+		if got := e.s.dbAccessGroups(ctx, mo); len(got) != 0 {
+			t.Errorf("groups = %v", got)
+		}
+		if code := extend(e, "root", true); code != http.StatusOK {
+			t.Errorf("an administrator renewing revoked access = %d", code)
+		}
+	})
+	t.Run("granted for another project", func(t *testing.T) {
+		e := newProjectsEnv(t)
+		if _, err := e.s.grantAccessForProjects(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, "", []string{"other"}); err != nil {
+			t.Fatal(err)
+		}
+		if code := extend(e, lena, false); code != http.StatusForbidden {
+			t.Errorf("a lead renewing access granted for another project = %d", code)
+		}
+		// A grant with no projects keeps those recorded.
+		if _, err := e.s.grantAccess(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if code := extend(e, lena, false); code != http.StatusForbidden {
+			t.Errorf("after a renewal with no projects = %d", code)
+		}
+	})
+	t.Run("expired, then suspended", func(t *testing.T) {
+		e := newProjectsEnv(t)
+		if _, err := e.s.grantAccessForProjects(ctx, accessActor{Role: "admin"}, "access:provisional", mo, time.Time{}, "", []string{"lab"}); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.advance(DefaultProvisionalDuration + time.Second)
+		e.s.sweepAccess(ctx)
+		if recordEnabled(e.recs.owners[mo]) {
+			t.Fatal("the sweeper did not disable the record")
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+		w := httptest.NewRecorder()
+		e.s.handlePlacementRecordSuspend(w, req, htcondor.UserRecordOwner, mo, true, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("suspend = %d %s", w.Code, w.Body.String())
+		}
+		if code := extend(e, lena, false); code != http.StatusOK {
+			t.Fatalf("a lead renewing expired access = %d", code)
+		}
+		if recordEnabled(e.recs.owners[mo]) {
+			t.Error("a lead's renewal re-enabled a record an administrator suspended")
+		}
+	})
+}
+
+// A lead's approval needs provisional access to grant, and an OS account
+// that is the person's own or a generic one.
+func TestProjectLeadApprovalNeeds(t *testing.T) {
+	t.Parallel()
+	approve := func(e *projectsEnv, id int64) *httptest.ResponseRecorder {
+		return e.as(t, lena, false, http.MethodPost, projectsPath+"/lab/requests/"+itoa64(id)+"/approve", "{}")
+	}
+	e := newProjectsEnv(t)
+	e.s.placementOnboard.prefillDomains = map[string]bool{"uni.example": true}
+	e.s.access.enabled = false
+	id := e.request(t, "a@uni.example", "lab")
+	if rec := approve(e, id); rec.Code != http.StatusForbidden {
+		t.Errorf("without provisional access = %d %s", rec.Code, rec.Body.String())
+	}
+	e.s.access.enabled = true
+	e.s.genericOS.spec = ""
+	if rec := approve(e, id); rec.Code != http.StatusForbidden {
+		t.Errorf("with no pool and no site account = %d %s", rec.Code, rec.Body.String())
+	}
+	if e.recs.owners["a@ap.example"] != nil {
+		t.Error("a refused approval wrote a record")
+	}
 }

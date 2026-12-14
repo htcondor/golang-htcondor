@@ -75,6 +75,10 @@ type APDirectoryConfig struct {
 	// and on a duplicate calls undo and chooses again. It returns the
 	// account the record holds.
 	AssignOsUser OsUserAssigner
+	// CheckOsUser refuses an explicit osUser this server will not put on
+	// a record (a system account, say), with the reason; nil checks only
+	// the reserved names and that no other record holds it.
+	CheckOsUser func(ctx context.Context, osUser string) error
 }
 
 // OsUserAssigner chooses a generic OS account for user and creates the
@@ -90,7 +94,8 @@ type APDirectory struct {
 	assignOsUser OsUserAssigner
 	access       AccessGroups
 	// rg is set when Groups are the records' (recgroups.go).
-	rg *recordGroups
+	rg          *recordGroups
+	checkOsUser func(ctx context.Context, osUser string) error
 }
 
 var _ Directory = (*APDirectory)(nil)
@@ -118,6 +123,7 @@ func NewAPDirectory(cfg APDirectoryConfig) *APDirectory {
 		assignOsUser: cfg.AssignOsUser,
 		access:       cfg.Access,
 		rg:           recordGroupsFor(cfg),
+		checkOsUser:  cfg.CheckOsUser,
 	}
 }
 
@@ -315,7 +321,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		if err := refuseOsUserChange(cur, w); err != nil && w.OsUser != OsUserPool {
 			return WriteResult{}, err
 		}
-		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil, legacyAttrDeleted: nil}
+		attrs := htcondor.UserRecordAttrs{AttrDeleted: nil, legacyAttrDeleted: nil, recattrs.ProvisionalDisabled: nil}
 		withExternalID(attrs, w.ExternalID)
 		accountAttrs(attrs, nil, w)
 		if !w.Active {
@@ -357,6 +363,11 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 				return WriteResult{}, err
 			}
 		default:
+			if w.OsUser != "" {
+				if err := d.explicitOsUserAllowed(ctx, w.ID, w.OsUser); err != nil {
+					return WriteResult{}, err
+				}
+			}
 			if err := create(wctx, w.OsUser); err != nil {
 				return WriteResult{}, err
 			}
@@ -430,6 +441,12 @@ func (d *APDirectory) UpdateUser(ctx context.Context, cur *User, w UserWrite) (W
 	case !w.Active && enabled != nil:
 		attrs["DisableReason"] = disableReason("", cur.Active, "")
 	}
+	if _, reason := attrs["DisableReason"]; enabled != nil || reason {
+		// The directory's own enable or disable: a record the expiry
+		// sweeper disabled is the directory's now, and renewing
+		// provisional access leaves it as it is.
+		attrs[recattrs.ProvisionalDisabled] = nil
+	}
 	if enabled != nil || len(attrs) > 0 {
 		if _, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: update user"),
 			htcondor.UserRecordOwner, d.b.fullUser(cur.ID), enabled, attrs); err != nil {
@@ -451,7 +468,7 @@ func (d *APDirectory) DeleteUser(ctx context.Context, cur *User, reason string) 
 	off := false
 	_, err := d.b.records.UpdateUserRecord(d.b.asDaemon(ctx, "scim: delete user"),
 		htcondor.UserRecordOwner, d.b.fullUser(cur.ID), &off,
-		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason})
+		htcondor.UserRecordAttrs{AttrDeleted: true, legacyAttrDeleted: nil, "DisableReason": reason, recattrs.ProvisionalDisabled: nil})
 	return WriteResult{}, err
 }
 
@@ -1066,4 +1083,37 @@ func effectiveLevels(u *User) []string {
 		return []string{"READ", "WRITE"}
 	}
 	return u.Levels
+}
+
+// explicitOsUserAllowed refuses an explicit osUser for user id that another
+// record already runs jobs as, or that the server's CheckOsUser refuses.
+func (d *APDirectory) explicitOsUserAllowed(ctx context.Context, id, osUser string) error {
+	if d.checkOsUser != nil {
+		if err := d.checkOsUser(ctx, osUser); err != nil {
+			var se *Error
+			if errors.As(err, &se) {
+				return se
+			}
+			return errorf(http.StatusBadRequest, ScimTypeInvalidValue, "osUser %q: %v", osUser, err)
+		}
+	}
+	recs, err := d.b.records.QueryUserRecords(d.b.asDaemon(ctx, "scim: osUser uniqueness"),
+		&htcondor.UserRecordQueryOptions{Constraint: "true", Projection: []string{"User", "OsUser"}})
+	if err != nil {
+		return err
+	}
+	self := d.b.fullUser(id)
+	for _, r := range recs {
+		if r.Ad == nil {
+			continue
+		}
+		held, _ := r.Ad.EvaluateAttrString("OsUser")
+		if at := strings.IndexByte(held, '@'); at > 0 {
+			held = held[:at]
+		}
+		if user, _ := r.Ad.EvaluateAttrString("User"); held == osUser && user != self {
+			return errorf(http.StatusConflict, ScimTypeUniqueness, "osUser %q is already the account of %s", osUser, user)
+		}
+	}
+	return nil
 }
