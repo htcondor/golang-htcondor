@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
@@ -477,7 +478,7 @@ func TestProjectMembersCompareAndSet(t *testing.T) {
 	// Somebody else writes between our read and our write, once: the
 	// write is retried on the fresh version and keeps their change.
 	raced := false
-	err := e.s.editProjectMembers(ctx, "lab", func(members []string) ([]string, bool) {
+	err := e.s.editProjectMembers(ctx, "lab", "admin:root@ap.example", func(members []string) ([]string, bool) {
 		if !raced {
 			raced = true
 			e.recs.set("lab", "_htc_Members", `{"a@ap.example", "z@ap.example"}`)
@@ -496,7 +497,7 @@ func TestProjectMembersCompareAndSet(t *testing.T) {
 	}
 	// Adding a member already there writes nothing.
 	before := e.recs.writes
-	if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil || e.recs.writes != before {
+	if err := e.s.addProjectMember(ctx, "lab", "a@ap.example", "admin:root@ap.example"); err != nil || e.recs.writes != before {
 		t.Errorf("re-adding: %v, %d writes", err, e.recs.writes-before)
 	}
 }
@@ -569,7 +570,7 @@ func TestRecordCreatesFindExistingRecords(t *testing.T) {
 	t.Run("project in another case", func(t *testing.T) {
 		e := newRecordsEnv(t, "gen01")
 		e.recs.add(t, `[Name = "Lab"; Enabled = 0; _htc_Members = {"x@ap.example"}; _htc_MembersVersion = 1]`)
-		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example", "admin:root@ap.example"); err != nil {
 			t.Fatal(err)
 		}
 		lab := e.recs.projects["Lab"]
@@ -582,7 +583,7 @@ func TestRecordCreatesFindExistingRecords(t *testing.T) {
 		e.recs.beforeCreate = func() {
 			e.recs.add(t, `[Name = "lab"; Enabled = 0; _htc_Members = {"x@ap.example"}; _htc_MembersVersion = 3]`)
 		}
-		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example", "admin:root@ap.example"); err != nil {
 			t.Fatal(err)
 		}
 		lab := e.recs.projects["lab"]
@@ -595,7 +596,7 @@ func TestRecordCreatesFindExistingRecords(t *testing.T) {
 	})
 	t.Run("new project", func(t *testing.T) {
 		e := newRecordsEnv(t, "gen01")
-		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example", "admin:root@ap.example"); err != nil {
 			t.Fatal(err)
 		}
 		lab := e.recs.projects["lab"]
@@ -777,5 +778,59 @@ func TestRecordsApprovalRefusalsAreAudited(t *testing.T) {
 		if !strings.Contains(got[i], want) {
 			t.Errorf("event %d = %q, want it to mention %q", i, got[i], want)
 		}
+	}
+}
+
+// An approval stamps the records it creates with who created and approved
+// them and when, and the request; attaching to an existing record, and
+// later edits, change none of it.
+func TestApprovalCreationMetadata(t *testing.T) {
+	t.Parallel()
+	e := newRecordsEnv(t, "gen%02d:1-3")
+	id := e.request(t, "zoe@uni.example", "physics")
+	if rec := e.approve(t, id, `{"account":"zoe@ap.example","projects":["physics"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body.String())
+	}
+	zoe := e.recs.owners["zoe@ap.example"]
+	at, by := recattrs.Created(zoe)
+	appAt, appBy := recattrs.Approved(zoe)
+	if at.IsZero() || by != "admin:root" || appAt.IsZero() || appBy != "admin:root" {
+		t.Errorf("owner record: created %v %q, approved %v %q", at, by, appAt, appBy)
+	}
+	if v, _ := zoe.EvaluateAttrInt(recattrs.AccessRequest); v != id {
+		t.Errorf("_htc_AccessRequest = %d, want %d", v, id)
+	}
+	if pat, pby := recattrs.Created(e.recs.projects["physics"]); pat.IsZero() || pby != "admin:root" {
+		t.Errorf("the project the approval created: %v %q", pat, pby)
+	}
+	// A second identity attached to the account, and a project member
+	// added later: the metadata stays.
+	id2 := e.request(t, "z2@uni.example", "physics")
+	if rec := e.approve(t, id2, `{"account":"zoe@ap.example","attach_to_existing":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("attach = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := e.s.addProjectMember(context.Background(), "physics", "x@ap.example", "admin:other"); err != nil {
+		t.Fatal(err)
+	}
+	at2, by2 := recattrs.Created(zoe)
+	appAt2, appBy2 := recattrs.Approved(zoe)
+	if !at2.Equal(at) || by2 != by || !appAt2.Equal(appAt) || appBy2 != appBy {
+		t.Errorf("after attach: created %v %q, approved %v %q", at2, by2, appAt2, appBy2)
+	}
+	if _, pby := recattrs.Created(e.recs.projects["physics"]); pby != "admin:root" {
+		t.Errorf("project creator after a member was added = %q", pby)
+	}
+}
+
+func TestRecordViewShowsCreationMetadata(t *testing.T) {
+	t.Parallel()
+	ad, err := classad.Parse(`[User = "z@ap.example"; _htc_CreateTime = 1900000000; _htc_CreatedBy = "admin:root"; _htc_ApprovedTime = 1900000001; _htc_ApprovedBy = "lead:lab:lena@ap.example"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := placementRecordView(htcondor.UserRecordOwner, "z@ap.example", &htcondor.UserRecord{User: "z@ap.example", Ad: ad}, nil)
+	if v.CreatedBy != "admin:root" || v.CreatedAt == nil || v.CreatedAt.Unix() != 1900000000 ||
+		v.ApprovedBy != "lead:lab:lena@ap.example" || v.ApprovedAt == nil {
+		t.Errorf("view = %+v", v)
 	}
 }

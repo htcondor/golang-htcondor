@@ -14,6 +14,11 @@ export interface UserRow {
   identities?: string[];
   default_project?: string;
   provisional_expires?: string;
+  // The record's creation and approval metadata, when htcondor-api made it.
+  created_at?: string;
+  created_by?: string;
+  approved_at?: string;
+  approved_by?: string;
   generic?: boolean;
 }
 

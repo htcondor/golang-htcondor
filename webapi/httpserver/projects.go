@@ -161,8 +161,9 @@ func validNewProjectName(name string) bool {
 }
 
 // addMember adds account to project (record and metadata). by and role
-// are recorded; expires zero is none.
-func (h *Handler) addMember(ctx context.Context, project, account, role string, expires time.Time, by string) error {
+// are recorded; expires zero is none. creator is the creatorStamp a
+// project record created on the way is stamped with.
+func (h *Handler) addMember(ctx context.Context, project, account, role string, expires time.Time, by, creator string) error {
 	if rec, err := h.ownerRecord(ctx, account); err != nil {
 		return err
 	} else if rec == nil {
@@ -171,7 +172,7 @@ func (h *Handler) addMember(ctx context.Context, project, account, role string, 
 	if role == "" {
 		role = projectRoleMember
 	}
-	if err := h.addProjectMember(ctx, project, account); err != nil {
+	if err := h.addProjectMember(ctx, project, account, creator); err != nil {
 		return err
 	}
 	return h.setMemberMeta(ctx, project, account, role, expires, by)
@@ -187,7 +188,7 @@ func (h *Handler) setMemberMeta(ctx context.Context, project, account, role stri
 
 // removeMember takes account out of project (record and metadata).
 func (h *Handler) removeMember(ctx context.Context, project, account string) error {
-	err := h.editProjectMembers(ctx, project, func(members []string) ([]string, bool) {
+	err := h.editProjectMembers(ctx, project, "", func(members []string) ([]string, bool) {
 		if !slices.Contains(members, account) {
 			return members, false
 		}
@@ -266,6 +267,10 @@ type projectView struct {
 	Idle          int64           `json:"idle"`
 	Expiring      int             `json:"expiring"`
 	MemberList    []projectMember `json:"member_list,omitempty"`
+	// CreatedAt and CreatedBy are the record's creation metadata, when
+	// htcondor-api created it.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	CreatedBy string     `json:"created_by,omitempty"`
 	// InvalidName flags a record a job created with a name in the
 	// access: namespace, which no page or SCIM client could have made: it
 	// is shown so an administrator can disable or delete it, and grants
@@ -285,6 +290,12 @@ func projectViewOf(rec *htcondor.UserRecord) projectView {
 	v.Running, _ = rec.Ad.EvaluateAttrInt("NumRunning")
 	v.Idle, _ = rec.Ad.EvaluateAttrInt("NumIdle")
 	v.InvalidName = isAccessGroupName(v.Name)
+	if at, by := recattrs.Created(rec.Ad); !at.IsZero() || by != "" {
+		v.CreatedBy = by
+		if !at.IsZero() {
+			v.CreatedAt = &at
+		}
+	}
 	return v
 }
 

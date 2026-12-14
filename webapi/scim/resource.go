@@ -111,6 +111,12 @@ type User struct {
 	// Access are the database access groups the user holds; nil when the
 	// directory serves none.
 	Access []AccessGrant
+	// Created and CreatedBy are the record's creation metadata, Approved
+	// and ApprovedBy its approval's; zero when it carries none.
+	Created    time.Time
+	CreatedBy  string
+	Approved   time.Time
+	ApprovedBy string
 
 	// deleted marks a record carrying ScimDeleted.
 	deleted bool
@@ -145,6 +151,10 @@ type Group struct {
 	accounts map[string]placementAccount
 	// recordExists is whether the schedd has a project record.
 	recordExists bool
+	// Created and CreatedBy are the project record's creation metadata;
+	// zero when it carries none.
+	Created   time.Time
+	CreatedBy string
 }
 
 // placementAccount is the part of a placementd account membership edits use.
@@ -209,6 +219,18 @@ func userRepresentation(u *User) map[string]any {
 		ext["provisional"] = true
 		ext["provisionalExpires"] = u.ProvisionalExpires.UTC().Format(time.RFC3339)
 	}
+	if !u.Created.IsZero() {
+		ext["created"] = u.Created.UTC().Format(time.RFC3339)
+	}
+	if u.CreatedBy != "" {
+		ext["createdBy"] = u.CreatedBy
+	}
+	if !u.Approved.IsZero() {
+		ext["approved"] = u.Approved.UTC().Format(time.RFC3339)
+	}
+	if u.ApprovedBy != "" {
+		ext["approvedBy"] = u.ApprovedBy
+	}
 	if len(ext) > 0 {
 		m[SchemaUserExtension] = ext
 	}
@@ -240,6 +262,12 @@ func groupRepresentation(g *Group) map[string]any {
 	ext := map[string]any{"enabled": g.Enabled}
 	if g.Description != "" {
 		ext["description"] = g.Description
+	}
+	if !g.Created.IsZero() {
+		ext["created"] = g.Created.UTC().Format(time.RFC3339)
+	}
+	if g.CreatedBy != "" {
+		ext["createdBy"] = g.CreatedBy
 	}
 	if g.DisableReason != "" {
 		ext["disableReason"] = g.DisableReason
@@ -351,6 +379,8 @@ func userFromRecord(ad *classad.ClassAd, domain string) (*User, bool) {
 	}
 	u.OsUser, _ = ad.EvaluateAttrString("OsUser")
 	u.ProvisionalExpires = recattrs.ProvisionalExpiry(ad)
+	u.Created, u.CreatedBy = recattrs.Created(ad)
+	u.Approved, u.ApprovedBy = recattrs.Approved(ad)
 	return u, true
 }
 
@@ -365,6 +395,7 @@ func applyProjectRecord(g *Group, ad *classad.ClassAd) {
 	}
 	g.Enabled = recordEnabled(ad)
 	g.DisableReason, _ = ad.EvaluateAttrString("DisableReason")
+	g.Created, g.CreatedBy = recattrs.Created(ad)
 }
 
 func sortedUnique(in []string) []string {

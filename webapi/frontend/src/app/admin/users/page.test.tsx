@@ -49,7 +49,19 @@ describe('the Users page', () => {
 
   it('lists users on the records and suspends, retires and releases', async () => {
     me.mockResolvedValue({ authenticated: true, is_admin: true, username: 'root', account_directory: 'records' });
-    list.mockResolvedValue([{ name: 'u@ap.example', found: true, enabled: true, os_user: 'gen01', generic: true, identities: ['u@uni.example'] }]);
+    list.mockResolvedValue([
+      {
+        name: 'u@ap.example',
+        found: true,
+        enabled: true,
+        os_user: 'gen01',
+        generic: true,
+        identities: ['u@uni.example'],
+        created_at: '2026-12-01T00:00:00Z',
+        created_by: 'lead:lab:lena@ap.example',
+        approved_by: 'lead:lab:lena@ap.example',
+      },
+    ]);
     setSuspended.mockResolvedValue({});
     retire.mockResolvedValue({ pending: false, quarantined: true });
     genericAccounts.mockResolvedValue({ pool: { size: 3, free: 1, quarantined: 1 }, quarantine: [{ os_user: 'gen02', account: 'old@ap.example', retired_at: '2026-12-01T00:00:00Z' }] });
@@ -58,6 +70,7 @@ describe('the Users page', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('tab', { name: 'Users' }));
     expect(await screen.findByText('(generic)')).toBeTruthy();
+    expect(screen.getByTestId('user-created-u@ap.example').textContent).toContain('approved by lead:lab:lena@ap.example');
     fireEvent.click(screen.getByRole('button', { name: 'Suspend' }));
     await waitFor(() => expect(setSuspended).toHaveBeenCalledWith('u@ap.example', true));
     fireEvent.click(screen.getByRole('button', { name: 'Retire' }));

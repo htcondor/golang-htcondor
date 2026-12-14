@@ -295,7 +295,8 @@ func (d *APDirectory) createRecordGroup(ctx context.Context, w GroupWrite) (Writ
 	if err != nil {
 		return WriteResult{}, err
 	}
-	attrs := htcondor.UserRecordAttrs{recattrs.Members: members, recattrs.MembersVersion: 1}
+	attrs := d.creationAttrs(ctx)
+	attrs[recattrs.Members], attrs[recattrs.MembersVersion] = members, 1
 	if w.Description != "" {
 		attrs[recattrs.Description] = w.Description
 	}

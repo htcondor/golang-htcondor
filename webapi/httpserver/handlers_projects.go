@@ -285,8 +285,9 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	if desc != "" {
 		attrs[recattrs.Description] = desc
 	}
+	creator := c.actor(req.Name)
 	err = createRecordOnce(htcondor.WithDaemonCredential(ctx, "projects: create"), h.placementRecords(),
-		htcondor.UserRecordProject, req.Name, true, attrs)
+		htcondor.UserRecordProject, req.Name, true, attrs, creatorStamp(creator.Role, creator.Name))
 	switch {
 	case errors.Is(err, errRecordExists):
 		h.writeError(w, http.StatusConflict, fmt.Sprintf("Project %q exists.", req.Name))
@@ -474,7 +475,8 @@ func (h *Handler) addProjectMemberHTTP(w http.ResponseWriter, r *http.Request, p
 		h.writeError(w, http.StatusBadRequest, capitalize(why)+".")
 		return
 	}
-	if err := h.addMember(r.Context(), project, account, role, expires, c.session.Username); err != nil {
+	actor := c.actor(project)
+	if err := h.addMember(r.Context(), project, account, role, expires, c.session.Username, creatorStamp(actor.Role, actor.Name)); err != nil {
 		if errors.Is(err, errNotProjectUser) {
 			h.writeError(w, http.StatusBadRequest, fmt.Sprintf("%s is not a user of this access point.", account))
 			return

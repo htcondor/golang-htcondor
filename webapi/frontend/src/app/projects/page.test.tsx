@@ -63,13 +63,14 @@ describe('Projects page', () => {
 
   it('offers administrators creation and every action', async () => {
     list.mockResolvedValue({ projects: [lab('admin')], admin: true });
-    get.mockResolvedValue(lab('admin'));
+    get.mockResolvedValue({ ...lab('admin'), created_at: '2026-12-01T00:00:00Z', created_by: 'admin:root@ap.example' });
     renderPage();
     expect(await screen.findByLabelText('New project name')).toBeTruthy();
     expect(screen.getByText('(1 expiring)')).toBeTruthy();
     fireEvent.click(screen.getByTestId('project-lab'));
     expect(await screen.findByRole('button', { name: 'Disable' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Appoint lead' })).toBeTruthy();
+    expect(screen.getByTestId('project-created').textContent).toContain('admin:root@ap.example');
   });
 
   it('gives a lead membership powers and the requests naming the project, not the administrator ones', async () => {
