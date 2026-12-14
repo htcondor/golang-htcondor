@@ -571,3 +571,14 @@ func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
 		t.Errorf("refresh after leaving lab = %q, %v", reason, err)
 	}
 }
+
+// The OS account check finds accounts through the server's user lookup.
+func TestLookupOsUID(t *testing.T) {
+	t.Parallel()
+	if uid, err := lookupOsUID("root"); err != nil || uid != 0 {
+		t.Errorf("root = %d, %v", uid, err)
+	}
+	if _, err := lookupOsUID("no-such-user-zz9"); err == nil {
+		t.Error("an unknown account was found")
+	}
+}

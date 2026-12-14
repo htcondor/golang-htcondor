@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/user"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/droppriv"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
@@ -523,11 +522,16 @@ func (h *Handler) osUserRefusal(osUser string) error {
 	return nil
 }
 
-// lookupOsUID is the uid of a local account, through NSS.
+// lookupOsUID is the uid of an account this host knows, through the same
+// lookup the rest of the server uses: SSSD and systemd-userdb as well as
+// /etc/passwd, so directory users are found in builds without cgo, where
+// os/user reads only /etc/passwd.
 func lookupOsUID(name string) (int, error) {
-	u, err := user.Lookup(name)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	u, err := droppriv.LookupUser(ctx, name)
 	if err != nil {
 		return 0, err
 	}
-	return strconv.Atoi(u.Uid)
+	return int(u.UID), nil
 }

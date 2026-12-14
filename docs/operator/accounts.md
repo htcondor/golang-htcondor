@@ -103,11 +103,14 @@ compares exactly, case included.
 ## OS accounts
 
 An OS account named for a user -- a SCIM `osUser` -- must be one this
-host knows, with a uid of at least
+host knows (looked up through SSSD, systemd-userdb and `/etc/passwd`),
+with a uid of at least
 [`HTTP_API_OS_USER_MIN_UID`](config.md#http_api_os_user_min_uid)
 (default 1000), and not root, condor, condor_pool, nobody or one of the
 schedd's `QUEUE_SUPER_USERS`. One no other record already runs jobs as:
-a second user naming it is `409 uniqueness`.
+a second user naming it is `409 uniqueness`. The default minimum refuses
+typical macOS user accounts, whose uids start at 501; lower it on such
+hosts.
 
 ## Placement tokens
 

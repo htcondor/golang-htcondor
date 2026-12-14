@@ -1572,8 +1572,11 @@ See [Local identity mapping](auth.md#local-identity-mapping).
 The lowest uid an OS account named for a user may have (a SCIM osUser,
 an approval's OS account): accounts below it are system accounts, and
 are refused, as are root, condor, condor_pool, nobody, the schedd's
-QUEUE_SUPER_USERS, and names this host does not know. A value that is
-not a positive integer is reported and the default kept.
+QUEUE_SUPER_USERS, and names this host does not know (looked up
+through SSSD, systemd-userdb and /etc/passwd). The default refuses
+typical macOS user accounts, whose uids start at 501; lower it there.
+A value that is not a positive integer is reported and the default
+kept.
 
 See [OS accounts](accounts.md#os-accounts).
 
