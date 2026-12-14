@@ -103,6 +103,7 @@ function UsersTab() {
             <th className="px-3 py-2 font-medium">OS account</th>
             <th className="px-3 py-2 font-medium">Sign-in identities</th>
             <th className="px-3 py-2 font-medium">State</th>
+            <th className="px-3 py-2 font-medium">Created</th>
             <th className="px-3 py-2">
               <span className="sr-only">Actions</span>
             </th>
@@ -131,6 +132,16 @@ function UserLine({ row: r, act }: { row: UserRow; act: (f: () => Promise<unknow
         {r.enabled ? 'enabled' : `disabled${r.disable_reason ? `: ${r.disable_reason}` : ''}`}
         {r.provisional_expires && (
           <span className="block text-gray-500">provisional until {new Date(r.provisional_expires).toLocaleDateString()}</span>
+        )}
+      </td>
+      <td className="px-3 py-2 text-xs text-gray-600" data-testid={`user-created-${r.name}`}>
+        {r.created_by ? (
+          <>
+            {r.created_at && new Date(r.created_at).toLocaleDateString()} by {r.created_by}
+            {r.approved_by && <span className="block text-gray-500">approved by {r.approved_by}</span>}
+          </>
+        ) : (
+          '—'
         )}
       </td>
       <td className="whitespace-nowrap px-3 py-2 text-right text-xs">
