@@ -92,6 +92,8 @@ func TestChatToolsOnReadOnlyPages(t *testing.T) {
 		// This access point's addresses and sign-in options, read from
 		// configuration.
 		"get_access_point_info": true,
+		// The guides under /docs, embedded in the binary.
+		"read_user_guide": true,
 	}
 	for page, want := range map[string][]string{
 		"issues":      {"analyze_issues", "set_constraint", "query_slots", "analyze_utilization"},

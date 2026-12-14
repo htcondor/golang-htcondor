@@ -726,6 +726,8 @@ func (s *Handler) buildChatTools() []chat.Tool {
 		// Universal: addresses and how to reach this access point from
 		// outside, with the guide MCP serves as doc_guide("access").
 		s.toolChatAccessPointInfo(),
+		// Universal: the guides under /docs, as MCP's doc_page reads them.
+		s.toolChatReadUserGuide(),
 		// Universal: the user's own finished jobs, analysed.
 		s.toolAnalyzeUtilization(),
 	}

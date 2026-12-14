@@ -12,7 +12,8 @@ import (
 )
 
 // chatAccessDocs is how the chat reads a page the access guide names.
-const chatAccessDocs = "each is in the web console at /docs/<page>, e.g. /docs/user/tokens: link the person to it."
+const chatAccessDocs = "read one with read_user_guide, e.g. page \"user/tokens\", adding section for a named section, " +
+	"or link the person to it in the web console at /docs/<page>."
 
 // toolChatAccessPointInfo answers "how do I reach this access point
 // from my laptop, from SSH, from CI": the same report as the MCP
