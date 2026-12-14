@@ -231,15 +231,18 @@ func (s *OAuth2Storage) GetClient(ctx context.Context, clientID string) (fosite.
 // present exactly when allowed says so. Every client in the table may
 // hold it unless an admin turned it off, whatever it registered: it is
 // unadvertised, so a client asks for it only when it means to.
+//
+// projectScopeRoot goes with it: a client that may ask for an IDTOKEN may
+// ask for it to name a project.
 func withIDTokenScope(scopes []string, allowed bool) []string {
-	out := make([]string, 0, len(scopes)+1)
+	out := make([]string, 0, len(scopes)+2)
 	for _, scope := range scopes {
-		if scope != idTokenScope {
+		if scope != idTokenScope && scope != projectScopeRoot {
 			out = append(out, scope)
 		}
 	}
 	if allowed {
-		out = append(out, idTokenScope)
+		out = append(out, idTokenScope, projectScopeRoot)
 	}
 	return out
 }

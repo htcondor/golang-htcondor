@@ -1690,7 +1690,12 @@ func reservationsEnabled(cfg *config.Config) bool {
 // placementDisabled reads HTTP_API_PLACEMENT_DISABLE, false when unset; a
 // value that is not a boolean is fatal, as HTTP_API_RESERVATIONS's is.
 func placementDisabled(cfg *config.Config) bool {
-	key := knobs.PlacementDisable.Name()
+	return startupBool(cfg, knobs.PlacementDisable.Name())
+}
+
+// startupBool reads a boolean setting, false when unset; any other value
+// than a boolean is fatal.
+func startupBool(cfg *config.Config, key string) bool {
 	raw, ok := cfg.Get(key)
 	if !ok || strings.TrimSpace(raw) == "" {
 		return false
@@ -3018,6 +3023,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		PlacementRequestRetention:  configDurationSetting(cfg, knobs.PlacementRequestRetention.Name(), logger),
 		PlacementdName:             placementdName,
 		PlacementDisabled:          placementOff,
+		TokenRequireProject:        startupBool(cfg, knobs.TokenRequireProject.Name()),
 		AccountDirectory:           accountDirectory(cfg),
 		PlacementTokenLifetime:     configDurationSetting(cfg, knobs.PlacementTokenLifetime.Name(), logger),
 		ProjectMemberMaxDuration:   configDurationSetting(cfg, knobs.ProjectMemberMaxDuration.Name(), logger),

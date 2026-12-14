@@ -2706,6 +2706,19 @@ only by the account that OWNS it: it is read through the privileged
 path, like the KEK, so a root-owned key works with the daemon dropped
 to condor and does not need widening.
 
+### `HTTP_API_TOKEN_REQUIRE_PROJECT`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Refuse to issue an IDTOKEN -- a placement token, an htcondor:idtoken
+grant's token, htcondor-api token fetch --idtoken -- that names no
+project. A token names the project the caller asked for, else the
+account's _htc_DefaultProject, always after checking the account is an
+enabled member. With false, a token with no project known carries no
+project claim. A value that is not a boolean refuses to start.
+
+See [The project claim](accounts.md#the-project-claim).
+
 ### `HTTP_API_TOKEN_RETENTION`
 
 **String.** Unset keeps dead token rows for 90 days. Changing it needs a restart.

@@ -3431,6 +3431,22 @@ knobs:
       never outlives the account's access. Tokens the placementd issues
       keep the placementd's lifetime.
 
+  - name: HTTP_API_TOKEN_REQUIRE_PROJECT
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: The project claim
+        url: accounts.md#the-project-claim
+    doc: >
+      Refuse to issue an IDTOKEN -- a placement token, an htcondor:idtoken
+      grant's token, htcondor-api token fetch --idtoken -- that names no
+      project. A token names the project the caller asked for, else the
+      account's _htc_DefaultProject, always after checking the account is
+      an enabled member. With false, a token with no project known
+      carries no project claim. A value that is not a boolean refuses to
+      start.
+
   - name: HTTP_API_PLACEMENT_PREFILL_DOMAINS
     type: list
     default: ""

@@ -28,6 +28,14 @@ export const privilegedScopes = new Set([
   "mcp:superuser",
 ]);
 
+/** The prefix of the scope that has a grant's IDTOKENs name a project. */
+export const projectScopePrefix = "htcondor:project.";
+
+/** How a scope reads on a chip: a project scope as the project it names. */
+export function scopeText(scope: string): string {
+  return scope.startsWith(projectScopePrefix) ? `project ${scope.slice(projectScopePrefix.length)}` : scope;
+}
+
 export function ScopeChips({
   scopes,
   authorizedScopes,
@@ -65,7 +73,7 @@ export function ScopeChips({
             : "bg-blue-100 text-blue-800";
         const body = (
           <>
-            {scope}
+            {scopeText(scope)}
             {privileged && on && (
               <span className="text-[10px] font-semibold uppercase tracking-wide">
                 other users

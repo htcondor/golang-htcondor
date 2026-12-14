@@ -125,6 +125,12 @@ func (s *Handler) issueUserrecPlacementToken(w http.ResponseWriter, r *http.Requ
 		s.writeError(w, http.StatusBadRequest, "Select a project.")
 		return
 	}
+	// The project is checked again at the mint, and a token with none is
+	// refused where every token must name one.
+	if chosen, err = s.tokenProject(r.Context(), info.Account, chosen); err != nil {
+		s.writeProjectRefusal(w, err)
+		return
+	}
 	if s.trustDomain == "" || s.signingKeyPath == "" {
 		s.writeError(w, http.StatusServiceUnavailable, "Token issuance is not configured on this server.")
 		return

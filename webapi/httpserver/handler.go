@@ -133,6 +133,9 @@ type Handler struct {
 	// placementDisabled is HTTP_API_PLACEMENT_DISABLE: placementd
 	// stays nil whatever is running.
 	placementDisabled bool
+	// tokenRequireProject is HTTP_API_TOKEN_REQUIRE_PROJECT; see
+	// project_claim.go.
+	tokenRequireProject bool
 	// accountDirectory is HTTP_API_ACCOUNT_DIRECTORY: where directory
 	// writes go (SCIM, the user and project pages, access approvals)
 	// and where project membership is read from.
@@ -1758,6 +1761,9 @@ type HandlerConfig struct {
 	// "discover one", and a failed discovery simply leaves the
 	// placement endpoints disabled. Tests inject a fake here.
 	Placementd htcondor.PlacementdClient
+	// TokenRequireProject is HTTP_API_TOKEN_REQUIRE_PROJECT: an IDTOKEN
+	// this server issues must name a project.
+	TokenRequireProject bool
 	// PlacementDisabled turns every placement feature off
 	// (HTTP_API_PLACEMENT_DISABLE): no placementd is looked for and
 	// Placementd is ignored, so the server behaves as one with no
@@ -2015,6 +2021,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		credd:                     cfg.Credd,
 		placementd:                cfg.Placementd,
 		placementDisabled:         cfg.PlacementDisabled,
+		tokenRequireProject:       cfg.TokenRequireProject,
 		placementTokenLifetime:    cfg.PlacementTokenLifetime,
 		osUserMinUID:              cfg.OsUserMinUID,
 		dbMirrorTokenSubject:      cfg.DBMirrorTokenSubject,

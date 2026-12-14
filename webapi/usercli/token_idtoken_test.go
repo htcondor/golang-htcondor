@@ -117,3 +117,19 @@ func TestStoreFetchedIDTokenReportsAnOpaqueToken(t *testing.T) {
 		t.Errorf("IDTOKEN with --idtoken: %v", err)
 	}
 }
+
+// --project asks for an IDTOKEN naming the project.
+func TestTokenFetchProjectFlag(t *testing.T) {
+	cfg, _, err := parseTokenFetchArgs([]string{"https://ap.example.edu", "--project", "lab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Project != "lab" || !cfg.IDToken || !slices.Contains(cfg.Scopes, "htcondor:project.lab") || !slices.Contains(cfg.Scopes, idTokenScope) {
+		t.Errorf("config = %+v", cfg)
+	}
+	for _, bad := range []string{"", "a.b", "a b"} {
+		if _, _, err := parseTokenFetchArgs([]string{"https://ap.example.edu", "--project", bad}); err == nil {
+			t.Errorf("--project %q accepted", bad)
+		}
+	}
+}

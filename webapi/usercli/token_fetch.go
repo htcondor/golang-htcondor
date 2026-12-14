@@ -46,6 +46,8 @@ type TokenFetchConfig struct {
 	ClientSecret string
 	// IDToken asks for the access token as an HTCondor IDTOKEN.
 	IDToken bool
+	// Project asks for the IDTOKEN to name this project.
+	Project string
 }
 
 // printTokenFetchHelp prints comprehensive help for the token fetch command
@@ -90,6 +92,12 @@ OPTIONS:
                     can use. It expires with the access token; run this
                     command again to refresh it. Adds htcondor:idtoken and
                     offline_access to the requested scopes.
+
+    --project NAME  Ask for the IDTOKEN to name project NAME, which must be one
+                    of your projects on the access point. The schedd then
+                    requires every job the token submits to belong to it.
+                    Without it the token names your default project, if
+                    you have one. Implies --idtoken.
 
     --protect MODE
                     How to protect the token store: keychain (macOS only),
@@ -155,6 +163,7 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 	scopes := fs.String("scopes", "", "")
 	protect := fs.String("protect", "", "")
 	idToken := fs.Bool("idtoken", false, "")
+	project := fs.String("project", "", "")
 	help := fs.Bool("help", false, "")
 	fs.BoolVar(help, "h", false, "")
 	positional, err := parseCommandFlags(fs, args)
@@ -165,7 +174,7 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 		return nil, "", nil
 	}
 	if len(positional) != 1 {
-		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--idtoken] [--protect MODE]")
+		return nil, "", errors.New("usage: htcondor-api token fetch <issuer-url> [--trust-domain DOMAIN] [--scopes SCOPES] [--idtoken] [--project NAME] [--protect MODE]")
 	}
 
 	cfg := &TokenFetchConfig{IssuerURL: positional[0], TrustDomain: *trustDomain, Scopes: defaultFetchScopes}
@@ -176,6 +185,14 @@ func parseTokenFetchArgs(args []string) (*TokenFetchConfig, tokenProtection, err
 		if len(cfg.Scopes) == 0 {
 			return nil, "", errors.New("--scopes names no scopes")
 		}
+	}
+	if set["project"] {
+		cfg.Project = strings.TrimSpace(*project)
+		if cfg.Project == "" || strings.ContainsAny(cfg.Project, " \t.") {
+			return nil, "", fmt.Errorf("--project %q is not a project name", *project)
+		}
+		cfg.Scopes = append(slices.Clone(cfg.Scopes), projectScopePrefix+cfg.Project)
+		*idToken = true
 	}
 	if *idToken {
 		cfg.IDToken = true
@@ -241,6 +258,10 @@ func runTokenFetch(args []string) error {
 		// not be the issuer URL's host that checkExistingToken compares.
 		hasValidToken = validAccessIDTokenAt(trustDomain)
 	}
+	if config.Project != "" && hasValidToken && !strings.EqualFold(storedTokenProject(trustDomain), config.Project) {
+		// The token on disk names another project, or none.
+		hasValidToken = false
+	}
 	if hasValidToken && !store.needsRewrite() {
 		tokenPath, err := getAccessTokenPath(trustDomain)
 		if err != nil {
@@ -278,10 +299,14 @@ func runTokenFetch(args []string) error {
 	// so asking for an IDTOKEN means signing in again -- through a new
 	// registration, since a client registered by an older version of
 	// this command lacks offline_access and would get no refresh token.
-	if exists && config.IDToken && !slices.Contains(tokenInfo.Scopes, idTokenScope) {
+	switch {
+	case exists && config.IDToken && !slices.Contains(tokenInfo.Scopes, idTokenScope):
 		fmt.Println("The stored sign-in was made without --idtoken; signing in again")
 		exists = false
-	} else if exists && tokenInfo.RefreshToken != "" {
+	case exists && config.Project != "" && !slices.Contains(tokenInfo.Scopes, projectScopePrefix+config.Project):
+		fmt.Printf("The stored sign-in was not made for project %s; signing in again\n", config.Project)
+		exists = false
+	case exists && tokenInfo.RefreshToken != "":
 		// Try to refresh the token
 		fmt.Println("Found existing refresh token, attempting to refresh...")
 		newTokenInfo, err := refreshToken(tokenInfo)
@@ -761,6 +786,32 @@ func isAccessIDToken(token string) bool {
 		return false
 	}
 	return slices.Contains(strings.Fields(claims.Scope), idTokenScope)
+}
+
+// projectScopePrefix starts the scope asking for an IDTOKEN naming a
+// project.
+const projectScopePrefix = "htcondor:project."
+
+// storedTokenProject is the project claim of the token this command saved
+// for trustDomain, or "".
+func storedTokenProject(trustDomain string) string {
+	path, err := getAccessTokenPath(trustDomain)
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // G304: our own file in the user's token directory
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Project string `json:"project"`
+		jwt.RegisteredClaims
+	}
+	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
+	if _, _, err := parser.ParseUnverified(strings.TrimSpace(string(data)), &claims); err != nil {
+		return ""
+	}
+	return claims.Project
 }
 
 // validAccessIDTokenAt reports whether the token this command saved for

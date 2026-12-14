@@ -2347,6 +2347,18 @@ var TLSCert = config.DefineString("HTTP_API_TLS_CERT", "", config.Startup,
 var TLSKey = config.DefineString("HTTP_API_TLS_KEY", "", config.Startup,
 	"Private key for HTTP_API_TLS_CERT, re-read with it. Keep it readable only by the account that OWNS it: it is read through the privileged path, like the KEK, so a root-owned key works with the daemon dropped to condor and does not need widening.")
 
+// TokenRequireProject is HTTP_API_TOKEN_REQUIRE_PROJECT.
+//
+// Refuse to issue an IDTOKEN -- a placement token, an htcondor:idtoken
+// grant's token, htcondor-api token fetch --idtoken -- that names no
+// project. A token names the project the caller asked for, else the
+// account's _htc_DefaultProject, always after checking the account is
+// an enabled member. With false, a token with no project known carries
+// no project claim. A value that is not a boolean refuses to start.
+// See "The project claim" in the operator guide.
+var TokenRequireProject = config.DefineBool("HTTP_API_TOKEN_REQUIRE_PROJECT", false, config.Startup,
+	"Refuse to issue an IDTOKEN -- a placement token, an htcondor:idtoken grant's token, htcondor-api token fetch --idtoken -- that names no project. A token names the project the caller asked for, else the account's _htc_DefaultProject, always after checking the account is an enabled member. With false, a token with no project known carries no project claim. A value that is not a boolean refuses to start. See \"The project claim\" in the operator guide.")
+
 // TokenRetention is HTTP_API_TOKEN_RETENTION.
 //
 // How long rows for dead OAuth2 tokens are kept before being swept, as
@@ -3230,6 +3242,7 @@ var All = []config.Knob{
 	TLSCACert.Knob,
 	TLSCert.Knob,
 	TLSKey.Knob,
+	TokenRequireProject.Knob,
 	TokenRetention.Knob,
 	ToolStatsFlushInterval.Knob,
 	ToolStatsMaxLabelValues.Knob,

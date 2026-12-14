@@ -382,6 +382,38 @@ for records accounts the placement token endpoints, the device flow,
 on. Every mint reads the record; a disabled or SCIM-deleted record gets
 no token of any kind.
 
+## The project claim
+
+An IDTOKEN this server issues -- a placement token, the token of an
+`htcondor:idtoken` grant, so `htcondor-api token fetch --idtoken` --
+carries a `project` claim when a project is known:
+
+- the one the caller asked for: the placement token's project, or a
+  grant's `htcondor:project.<name>` scope, which `token fetch --project
+  <name>` adds; else
+- with `HTTP_API_ACCOUNT_DIRECTORY = records`, the account's
+  `_htc_DefaultProject`.
+
+Every mint checks the project: its record is enabled and lists the
+account in `_htc_Members` with a membership that has not expired, or the
+account leads it (by the leads file or the projects page), and the
+account's own record is enabled. A project that fails the check refuses
+the mint, and a grant asking for it is refused at the token endpoint.
+With no project known the token carries no claim. An account the
+placementd maps carries the placementd's project; a project scope may
+only repeat it. The short-lived tokens this server presents to the
+schedd for each web request carry no claim beyond the session's own.
+
+| Setting | Meaning |
+|---|---|
+| [`HTTP_API_TOKEN_REQUIRE_PROJECT`](config.md#http_api_token_require_project) | `true` refuses to issue an IDTOKEN that names no project. Default `false`. A value that is not a boolean refuses to start. Read at startup. |
+
+HTCondor enforces the claim: `condor_auth_passwd` reads it into the
+connection's `TokenProject`, and the schedd requires a job's
+`ProjectName` to match it. The check of `ProjectName` after submit needs
+`PERSISTENT_PROJECT_RECORDS = true` on the schedd, which these access
+points should set.
+
 ## SCIM
 
 SCIM Users read and write the owner attributes through the extension

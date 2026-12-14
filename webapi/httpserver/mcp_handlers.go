@@ -670,7 +670,7 @@ func (h *Handler) filterRequestedScopes(ctx context.Context, r *http.Request) (*
 	// Filter to only allowed scopes
 	filteredScopes := make([]string, 0, len(requestedScopes))
 	for _, scope := range requestedScopes {
-		if allowedScopeMap[scope] {
+		if allowedScopeMap[scope] || (strings.HasPrefix(scope, projectScopePrefix) && allowedScopeMap[projectScopeRoot]) {
 			filteredScopes = append(filteredScopes, scope)
 		} else {
 			h.logger.Info(logging.DestinationHTTP, "Filtering out unavailable scope for client",
@@ -716,6 +716,10 @@ func (h *Handler) handleOAuth2Authorize(w http.ResponseWriter, r *http.Request) 
 
 	// An identity grant is for whoami and nothing else. Checked on the
 	// request as made, before the client's scope list filters it.
+	if err := projectScopeError(strings.Fields(r.FormValue("scope"))); err != nil {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
+		return
+	}
 	if identityScopeMixError(strings.Fields(r.FormValue("scope"))) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope",
 			"The "+identityScope+" scope can be combined only with openid")
@@ -973,6 +977,9 @@ func getScopeDescription(scope string) string {
 
 	if desc, ok := descriptions[scope]; ok {
 		return desc
+	}
+	if p, ok := strings.CutPrefix(scope, projectScopePrefix); ok {
+		return fmt.Sprintf("Name project %s in the HTCondor tokens this sign-in gets; jobs they submit must belong to it", p)
 	}
 
 	// Handle custom condor:/* scopes
@@ -2143,6 +2150,10 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 	}
 	if h.placementDisabled && !h.userrecTokensEnabled() && isPlacementGrant(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", placementOffReason)
+		return
+	}
+	if err := projectScopeError(scopes); err != nil {
+		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return
 	}
 	if identityScopeMixError(scopes) {
@@ -3695,15 +3706,18 @@ func (h *Handler) mintGrantIDToken(req grantIDTokenRequest) (string, string, err
 	if err != nil {
 		return "", "", err
 	}
-	var extra map[string]any
 	if bound != nil {
 		authz = boundPlacementAuthz(authz, bound)
 		if len(authz) == 0 {
 			return "", "", fmt.Errorf("account %s holds none of the permissions this grant asks for: %w",
 				username, errNoAuthorizationLimits)
 		}
-		extra = placementProjectClaim(bound.Project)
 	}
+	project, err := h.grantProject(context.Background(), username, scopes, bound)
+	if err != nil {
+		return "", "", err
+	}
+	extra := placementProjectClaim(project)
 
 	h.logger.Info(logging.DestinationHTTP, "Generating HTCondor token",
 		"username", username,

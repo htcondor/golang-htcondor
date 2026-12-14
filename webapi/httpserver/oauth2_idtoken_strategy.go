@@ -72,8 +72,15 @@ func wantsAccessIDToken(r fosite.Requester) bool {
 func (s *idTokenAccessStrategy) GenerateAccessToken(ctx context.Context, r fosite.Requester) (string, string, error) {
 	if wantsAccessIDToken(r) {
 		if hooks := s.hooks.Load(); hooks != nil {
-			if token, err := hooks.mint(ctx, r); err == nil {
+			token, err := hooks.mint(ctx, r)
+			if err == nil {
 				return token, s.AccessTokenSignature(ctx, token), nil
+			}
+			// A project the token may not name, or none where one is
+			// required, refuses the grant: an opaque token in its place
+			// would hide why.
+			if errors.Is(err, errProjectRequired) || errors.Is(err, errProjectRefused) {
+				return "", "", fosite.ErrAccessDenied.WithWrap(err).WithHint(err.Error())
 			}
 			// mint logged why; the grant still gets a working,
 			// opaque access token.

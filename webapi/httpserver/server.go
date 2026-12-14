@@ -579,6 +579,8 @@ type Config struct {
 	Placementd htcondor.PlacementdClient
 	// PlacementDisabled turns placement off; see HandlerConfig.
 	PlacementDisabled bool
+	// TokenRequireProject; see HandlerConfig.
+	TokenRequireProject bool
 	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
 	AccountDirectory       string
 	PlacementTokenLifetime time.Duration
@@ -825,6 +827,7 @@ func NewServer(cfg Config) (*Server, error) {
 		Credd:                       cfg.Credd,
 		Placementd:                  cfg.Placementd,
 		PlacementDisabled:           cfg.PlacementDisabled,
+		TokenRequireProject:         cfg.TokenRequireProject,
 		AccountDirectory:            cfg.AccountDirectory,
 		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
 		ProjectMemberMaxDuration:    cfg.ProjectMemberMaxDuration,
