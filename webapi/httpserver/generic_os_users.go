@@ -136,9 +136,6 @@ func ParseGenericOSUsers(spec string) ([]string, error) {
 	return out, nil
 }
 
-// reservedOsUserNames are never generic accounts.
-var reservedOsUserNames = map[string]bool{"root": true, "condor": true, "condor_pool": true, "nobody": true}
-
 // genericPool is the Handler's generic account settings.
 type genericPool struct {
 	// spec is HTTP_API_GENERIC_OS_USERS; knob is

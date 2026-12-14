@@ -3026,6 +3026,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		ProvisionalGroup:           strings.TrimSpace(knobs.ProvisionalGroup.Get(cfg)),
 		ProvisionalDefaultDuration: configDurationSetting(cfg, knobs.ProvisionalDefaultDuration.Name(), logger),
 		ProvisionalMaxDuration:     configDurationSetting(cfg, knobs.ProvisionalMaxDuration.Name(), logger),
+		OsUserMinUID:               positiveConfigInt(cfg, knobs.OsUserMinUid.Name(), logger),
 		OAuth2Requirements:         mcpCfg.oauth2Requirements,
 		OAuth2GroupsClaim:          mcpCfg.oauth2GroupsClaim,
 		IdentityMapStrategies:      mcpCfg.identityMapStrategies,

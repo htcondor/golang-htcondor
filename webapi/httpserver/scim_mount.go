@@ -102,6 +102,12 @@ func (h *Handler) newSCIMHandler() http.Handler {
 		apDir := scim.NewAPDirectory(scim.APDirectoryConfig{
 			AssignOsUser: assign,
 			Access:       access,
+			CheckOsUser: func(_ context.Context, osUser string) error {
+				if err := h.osUserRefusal(osUser); err != nil {
+					return &scim.Error{Status: http.StatusBadRequest, ScimType: scim.ScimTypeInvalidValue, Detail: "osUser " + err.Error()}
+				}
+				return nil
+			},
 			Records:      scimRecords{h: h},
 			Mirror:       mirror,
 			Domain:       domain,
