@@ -87,9 +87,13 @@ compares exactly, case included.
 - The records are read at every mint, for request tokens, OAuth2 grants
   the session approves, and placement tokens. A record that is disabled,
   deleted, no longer lists the identity, or names another account ends
-  the session at the next mint; changed levels and projects apply at
-  once. When the schedd cannot be asked, the mint fails and the session
-  stays.
+  the session at the next mint; changed levels apply at once. A session
+  or grant bound to a project the account is no longer a member of (or
+  whose record is disabled) is refused and ended with "your project
+  membership changed": it never mints without its project, which the
+  schedd would read as any project, nor moves to another. Sign in again
+  to choose one. When the schedd cannot be asked, the mint fails and the
+  session stays.
 - Groups come from the system, as for a placementd account, when
   `HTTP_API_GROUP_SOURCE` reads them there.
 - Such an account has no local account behind it here, so features that

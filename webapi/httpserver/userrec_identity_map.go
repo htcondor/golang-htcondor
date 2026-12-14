@@ -329,15 +329,7 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		} else if userrecStops(err) {
 			reason = "account_refused"
 		}
-		h.sessionStore.Delete(sessionID)
-		h.logger.Info(logging.DestinationSecurity, "Ended a userrec session whose record changed",
-			"identity", sd.PlacementIdentity, "account", sd.Placement.Account, "reason", reason)
-		ended := audit.NewAppEvent(audit.AppSessionEnded, sd.PlacementIdentity)
-		ended.Outcome = audit.OutcomeSuccess
-		ended.Reason = reason
-		ended.OnBehalfOf = sd.Placement.Account
-		ended.Target = sd.Placement.Account
-		h.recordApp(ctx, ended)
+		h.endUserrecSession(ctx, sessionID, sd, reason)
 		return nil, errPlacementSessionEnded
 	}
 	info.Project = ""
@@ -345,6 +337,13 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		if strings.EqualFold(p, sd.Placement.Project) {
 			info.Project = p
 		}
+	}
+	if sd.Placement.Project != "" && info.Project == "" {
+		// A session bound to a project never mints without it, and is
+		// never moved to another: it ends.
+		h.endUserrecSession(ctx, sessionID, sd, "project_membership_changed")
+		return nil, fmt.Errorf("%w: %w: %s is no longer a member of project %s; sign in again",
+			errPlacementSessionEnded, errProjectMembershipChanged, sd.Placement.Account, sd.Placement.Project)
 	}
 	if info.Project == "" && sd.Placement.Project == "" && len(info.Projects) > 0 {
 		info.Project = info.Projects[0]
@@ -362,6 +361,23 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 	updated.Placement = info
 	updated.ExpiresAt = expires
 	return &updated, nil
+}
+
+// errProjectMembershipChanged is a session or grant bound to a project the
+// account may no longer use.
+var errProjectMembershipChanged = errors.New("your project membership changed")
+
+// endUserrecSession ends a userrec session whose record changed, with why.
+func (h *Handler) endUserrecSession(ctx context.Context, sessionID string, sd *SessionData, reason string) {
+	h.sessionStore.Delete(sessionID)
+	h.logger.Info(logging.DestinationSecurity, "Ended a userrec session whose record changed",
+		"identity", sd.PlacementIdentity, "account", sd.Placement.Account, "reason", reason)
+	ended := audit.NewAppEvent(audit.AppSessionEnded, sd.PlacementIdentity)
+	ended.Outcome = audit.OutcomeSuccess
+	ended.Reason = reason
+	ended.OnBehalfOf = sd.Placement.Account
+	ended.Target = sd.Placement.Account
+	h.recordApp(ctx, ended)
 }
 
 // sameAccountBounds reports whether two reads of an account bound a token
@@ -390,6 +406,10 @@ func (h *Handler) userrecGrantBound(ctx context.Context, subject, identity, proj
 			bound.Project = p
 		}
 	}
+	if project != "" && bound.Project == "" {
+		// A grant bound to a project never mints without it.
+		return nil, fmt.Errorf("%w: %s is no longer a member of project %s", errProjectMembershipChanged, subject, project)
+	}
 	return bound, nil
 }
 
@@ -414,9 +434,24 @@ func (h *Handler) reauthorizeUserrecIdentity(ctx context.Context, identity, want
 		return "the sign-in identity now maps to a different account", nil
 	}
 	if wantAccount != "" {
+		if project := h.placementSubjectProject(ctx, wantAccount, identity); project != "" && !containsFold(info.Projects, project) {
+			return fmt.Sprintf("%s: %s is no longer a member of project %s", errProjectMembershipChanged, wantAccount, project), nil
+		}
 		h.updatePlacementSubject(ctx, wantAccount, identity, info)
 	}
 	return "", nil
+}
+
+// placementSubjectProject is the project a grant for subject through
+// identity was bound to, or "".
+func (h *Handler) placementSubjectProject(ctx context.Context, subject, identity string) string {
+	if h.db == nil {
+		return ""
+	}
+	var project string
+	_ = h.db.QueryRowContext(ctx, `SELECT project FROM placement_oauth_subjects WHERE subject = ? AND identity = ?`,
+		subject, identity).Scan(&project)
+	return project
 }
 
 // directoryForIdentity is the account directory that maps identity, by
