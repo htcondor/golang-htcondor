@@ -245,10 +245,12 @@ keep theirs (see the last paragraph).
 - No placementd is looked for: no address file, no collector query.
 - `GET /api/v1/placement/status` answers `available: false`,
   `disabled: true` and a reason naming the knob; every other
-  `/api/v1/placement/*` endpoint answers 503. The admin Placement page
+  `/api/v1/placement/*` endpoint answers 503, but for the token
+  endpoints records accounts use. The admin Placement page
   leaves the navigation, and `/placement` is not offered to anyone.
-- A sign-in that maps to no local account is refused, as it is with no
-  placementd; no placement-only session is created.
+- A sign-in that maps to no account gets an onboarding session and may
+  file an access request, which is approved on the records
+  ([Accounts on the schedd's records](accounts.md#access-requests-on-the-records)).
 - With no records mapping, the device flow refuses the `placement`
   scope, and a pending placement device request can no longer be
   approved.

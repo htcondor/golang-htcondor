@@ -135,3 +135,65 @@ func TestUserRecordHTCAttributesRealSchedd(t *testing.T) {
 	}
 	check(s, "after restart")
 }
+
+// A create of a record that exists, asked to leave it disabled, changes
+// nothing: no attribute is applied and a disabled record stays disabled.
+// htcondor-api creates records that way with a one-time marker and enables
+// them through it, so a create that found the record is told apart.
+func TestUserRecordCreateOnExistingRealSchedd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	h := SetupCondorHarnessWithConfig(t, "PERSISTENT_PROJECT_RECORDS = true\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	loc, err := NewCollector(h.GetCollectorAddr()).LocateDaemon(ctx, DaemonSchedd, "")
+	if err != nil {
+		t.Fatalf("locating the schedd: %v", err)
+	}
+	s := NewSchedd(loc.Name, loc.Address)
+	for _, kind := range []UserRecordKind{UserRecordOwner, UserRecordProject} {
+		name, create := "dora@test.example", s.CreateUserRecord
+		query := s.QueryUserRecords
+		if kind == UserRecordProject {
+			name, create, query = "Lab2", s.CreateProjectRecord, s.QueryProjectRecords
+		}
+		read := func() *UserRecord {
+			t.Helper()
+			key := "User"
+			if kind == UserRecordProject {
+				key = "Name"
+			}
+			recs, err := query(ctx, &UserRecordQueryOptions{Constraint: key + " == " + QuoteClassAdString(name)})
+			if err != nil || len(recs) != 1 {
+				t.Fatalf("%s: read %v %v", kind, recs, err)
+			}
+			return &recs[0]
+		}
+		if _, err := create(ctx, name, false, UserRecordAttrs{"_htc_CreateNonce": "first"}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.UpdateUserRecordIf(ctx, kind, name, `TARGET._htc_CreateNonce =?= "first"`, nil, UserRecordAttrs{"_htc_CreateNonce": nil})
+		if err != nil || res.NumAds != 1 {
+			t.Fatalf("%s: clearing the marker: %+v %v", kind, res, err)
+		}
+		if !read().IsDisabled() {
+			t.Fatalf("%s: created enabled", kind)
+		}
+		// The second create finds it: nothing applied, still disabled.
+		if _, err := create(ctx, name, false, UserRecordAttrs{"_htc_CreateNonce": "second", "_htc_Description": "x"}); err != nil {
+			t.Fatal(err)
+		}
+		rec := read()
+		if !rec.IsDisabled() {
+			t.Errorf("%s: a create left disabled enabled an existing record", kind)
+		}
+		if _, ok := rec.Ad.Lookup("_htc_Description"); ok {
+			t.Errorf("%s: a create applied attributes to an existing record", kind)
+		}
+		res, err = s.UpdateUserRecordIf(ctx, kind, name, `TARGET._htc_CreateNonce =?= "second"`, nil, UserRecordAttrs{"_htc_CreateNonce": nil})
+		if err != nil || res.NumAds != 0 {
+			t.Errorf("%s: the second marker matched: %+v %v", kind, res, err)
+		}
+	}
+}

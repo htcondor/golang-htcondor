@@ -52,6 +52,58 @@ const (
 	Description = "_htc_Description"
 )
 
+// CreateNonce is on an owner or project record only while this server
+// creates it: the record is created disabled with it, then enabled through
+// it, so a create that found the record already there is told apart.
+const CreateNonce = "_htc_CreateNonce"
+
+// Creation metadata, on every owner and project record htcondor-api
+// creates, written with the record and never changed after.
+const (
+	// CreateTime is when the record was created, in Unix seconds.
+	CreateTime = "_htc_CreateTime"
+	// CreatedBy is who created it, as the audit log names the actor, and
+	// how: "admin:<account>", "lead:<project>:<account>",
+	// "scim:<credential>", or "self".
+	CreatedBy = "_htc_CreatedBy"
+	// ApprovedBy and ApprovedTime are, on an owner record an access
+	// approval created, the approver ("admin:<account>" or
+	// "lead:<project>:<account>") and when, in Unix seconds;
+	// AccessRequest is the request's id.
+	ApprovedBy    = "_htc_ApprovedBy"
+	ApprovedTime  = "_htc_ApprovedTime"
+	AccessRequest = "_htc_AccessRequest"
+)
+
+// CreationAttrs are the creation metadata attributes: no edit writes them.
+var CreationAttrs = []string{CreateTime, CreatedBy, ApprovedBy, ApprovedTime, AccessRequest}
+
+// Created is a record's creation time and creator; zero and "" when it
+// carries none.
+func Created(ad *classad.ClassAd) (time.Time, string) {
+	if ad == nil {
+		return time.Time{}, ""
+	}
+	by, _ := ad.EvaluateAttrString(CreatedBy)
+	if v, ok := ad.EvaluateAttrInt(CreateTime); ok && v > 0 {
+		return time.Unix(v, 0).UTC(), by
+	}
+	return time.Time{}, by
+}
+
+// Approved is an owner record's approval time and approver; zero and ""
+// when it carries none.
+func Approved(ad *classad.ClassAd) (time.Time, string) {
+	if ad == nil {
+		return time.Time{}, ""
+	}
+	by, _ := ad.EvaluateAttrString(ApprovedBy)
+	if v, ok := ad.EvaluateAttrInt(ApprovedTime); ok && v > 0 {
+		return time.Unix(v, 0).UTC(), by
+	}
+	return time.Time{}, by
+}
+
 // The levels a record may hold, in the order they are minted.
 var mintableLevels = []string{"READ", "WRITE"}
 

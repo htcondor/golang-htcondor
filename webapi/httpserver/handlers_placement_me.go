@@ -120,7 +120,7 @@ func (s *Handler) handlePlacementMePath(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	placementdOn := s.placementOnboardingEnabled(r.Context())
-	if !placementdOn && !s.userrecTokensEnabled() {
+	if !placementdOn && !s.userrecTokensEnabled() && !s.recordsOnboardingEnabled() {
 		s.writeError(w, http.StatusServiceUnavailable, "Placement tokens are not available on this server.")
 		return
 	}
@@ -140,7 +140,7 @@ func (s *Handler) handlePlacementMePath(w http.ResponseWriter, r *http.Request, 
 	case rest == "" || rest == "token":
 		s.placementMeOrToken(w, r, session, rest, records, placementdOn)
 	case rest == "request":
-		if !placementdOn {
+		if !placementdOn && !s.recordsOnboardingEnabled() {
 			s.writeError(w, http.StatusServiceUnavailable, "Access requests are not available on this server.")
 			return
 		}

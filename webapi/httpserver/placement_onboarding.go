@@ -224,6 +224,11 @@ type placementRecordClient interface {
 	DisableUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error)
 	EditUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
 	UpdateUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	EditUserRecordIf(ctx context.Context, kind htcondor.UserRecordKind, name, requirements string, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	UpdateUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name string, enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	CreateUserRecord(ctx context.Context, user string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	CreateProjectRecord(ctx context.Context, name string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error)
+	DeleteUserRecord(ctx context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error)
 }
 
 // placementRecords returns the client for schedd user and project records,

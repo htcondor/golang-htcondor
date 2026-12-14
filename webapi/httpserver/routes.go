@@ -365,6 +365,10 @@ func (h *Handler) setupRoutes() {
 	// Database access groups and provisional access (access_groups.go).
 	mux.Handle(accessGroupsAdminPath, cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
 	mux.Handle(accessGroupsAdminPath+"/", cors(http.HandlerFunc(h.handleAccessGroupsAdmin)))
+	// Retiring accounts and the generic account pool (generic_os_users.go).
+	mux.Handle(adminUsersPath, cors(http.HandlerFunc(h.handleAdminUsersPath)))
+	mux.Handle(adminGenericAccountsPath, cors(http.HandlerFunc(h.handleAdminGenericAccounts)))
+	mux.Handle(adminGenericAccountsPath+"/", cors(http.HandlerFunc(h.handleAdminGenericAccounts)))
 	// Exact paths first: neither "health" nor "windows" is a
 	// reservation ID. The draft preview sits here rather than under an
 	// ID because the draft has not been saved and so has none.

@@ -103,10 +103,16 @@ func TestPlacementDisableKnob(t *testing.T) {
 				t.Errorf("users: %d %s", rec.Code, rec.Body.String())
 			}
 
-			// The user-facing endpoints.
+			// The user-facing endpoints. With placement off the records
+			// still answer for onboarding, but issue no placement token.
 			rec = s.do(t, user, http.MethodGet, "/api/v1/placement/me", "")
-			if want := map[bool]int{false: http.StatusOK, true: http.StatusServiceUnavailable}[tc.disabled]; rec.Code != want {
-				t.Errorf("me: %d, want %d: %s", rec.Code, want, rec.Body.String())
+			if rec.Code != http.StatusOK {
+				t.Errorf("me: %d: %s", rec.Code, rec.Body.String())
+			}
+			if tc.disabled {
+				if rec := s.do(t, user, http.MethodPost, "/api/v1/placement/me/token", `{"project":"p","authorizations":["READ"]}`); rec.Code != http.StatusForbidden {
+					t.Errorf("token with placement off: %d %s", rec.Code, rec.Body.String())
+				}
 			}
 
 			// What the SPA is told.
@@ -119,14 +125,11 @@ func TestPlacementDisableKnob(t *testing.T) {
 				t.Errorf("auth/me placement_disabled=%v placement=%+v", me.PlacementDisabled, me.Placement)
 			}
 
-			// An unmapped sign-in: a placement-only session, or refused.
+			// An unmapped sign-in: an onboarding (placement-only) session,
+			// from the placementd or, with placement off, the records.
 			rec = s.ssoCallback(t, "/")
 			c := sessionCookieFrom(rec)
-			if tc.disabled {
-				if rec.Code != http.StatusForbidden || c != nil {
-					t.Errorf("unmapped login: %d cookie=%v", rec.Code, c)
-				}
-			} else {
+			{
 				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 				if c != nil {
 					req.AddCookie(c)

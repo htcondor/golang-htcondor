@@ -688,6 +688,7 @@ func (h *Handler) runAccessSweeper(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		h.sweepAccess(ctx)
+		h.retryRetirements(ctx)
 		select {
 		case <-ctx.Done():
 			return

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
@@ -52,6 +53,12 @@ type placementRecordResponse struct {
 	// Members are the placementd identities (accounts) or AP accounts
 	// (projects) attached to this name.
 	Members []string `json:"members,omitempty"`
+	// The record's creation and approval metadata, when htcondor-api
+	// created it.
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+	CreatedBy  string     `json:"created_by,omitempty"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy string     `json:"approved_by,omitempty"`
 }
 
 func (s *Handler) handlePlacementRecordsPath(w http.ResponseWriter, r *http.Request, rest string) {
@@ -183,6 +190,18 @@ func placementRecordView(kind htcondor.UserRecordKind, name string, rec *htcondo
 		out.DisableReason = rec.DisableReason
 	}
 	if rec.Ad != nil {
+		if at, by := recattrs.Created(rec.Ad); !at.IsZero() || by != "" {
+			out.CreatedBy = by
+			if !at.IsZero() {
+				out.CreatedAt = &at
+			}
+		}
+		if at, by := recattrs.Approved(rec.Ad); !at.IsZero() || by != "" {
+			out.ApprovedBy = by
+			if !at.IsZero() {
+				out.ApprovedAt = &at
+			}
+		}
 		out.Stats = map[string]int64{}
 		for _, attr := range placementRecordStats {
 			if v, ok := rec.Ad.EvaluateAttrInt(attr); ok {
@@ -245,6 +264,9 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 		s.writeError(w, http.StatusNotFound,
 			fmt.Sprintf("The schedd has no record for %q; nothing has been submitted under it yet.", name))
 		return
+	}
+	if !suspend && kind == htcondor.UserRecordOwner {
+		s.cancelRetirement(ctx, name, "unsuspended by "+adminName)
 	}
 	s.logger.Info(logging.DestinationSecurity, "Placement record "+state,
 		"kind", string(kind), "name", name, "admin", adminName)

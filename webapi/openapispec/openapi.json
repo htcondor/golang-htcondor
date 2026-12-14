@@ -21,6 +21,10 @@
   ],
   "tags": [
     {
+      "name": "users",
+      "description": "Accounts on the schedd's owner records (HTTP_API_ACCOUNT_DIRECTORY = records): retiring an account, and the generic OS account pool and its quarantine."
+    },
+    {
       "name": "access",
       "description": "Access to this server for people outside the site's login groups: database access groups (access:<name>, with HTTP_API_GROUP_SOURCE = db), provisional access with its expiry, and their administration. A database access group admits somebody only where HTTP_API_WEBUI_ACCESS_GROUPS or HTTP_API_MCP_ACCESS_GROUPS names it, and grants nothing else."
     },
@@ -3113,7 +3117,11 @@
           "enabled": {"type": "boolean"},
           "disable_reason": {"type": "string"},
           "stats": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "NumIdle, NumRunning, NumHeld, NumSuspended, NumScheduler*, TotalCompletedJobs, TotalRemovedJobs, when published."},
-          "members": {"type": "array", "items": {"type": "string"}, "description": "Identities mapped to the account, or accounts in the project."}
+          "members": {"type": "array", "items": {"type": "string"}, "description": "Identities mapped to the account, or accounts in the project."},
+          "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the record (_htc_CreateTime)."},
+          "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy): admin:<account>, lead:<project>:<account>, scim:<credential> or self."},
+          "approved_at": {"type": "string", "format": "date-time", "description": "When an access approval created it (_htc_ApprovedTime)."},
+          "approved_by": {"type": "string", "description": "Who approved it (_htc_ApprovedBy)."}
         }
       }
     }
@@ -8233,6 +8241,400 @@
         }
       }
     },
+    "/placement/admin/requests/{id}/proposal": {
+      "get": {
+        "summary": "Propose an approval on the records",
+        "operationId": "proposePlacementAccessRequest",
+        "tags": [
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: what the approval form offers for a pending request -- the person's own account when the local identity strategies find one, the AP account proposed, the OS account proposed, the generic account pool, and the provisional expiry default and maximum.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "site_account": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "string"
+                    },
+                    "os_user": {
+                      "type": "string"
+                    },
+                    "existing_account": {
+                      "type": "boolean"
+                    },
+                    "pool": {
+                      "type": "object",
+                      "properties": {
+                        "size": {
+                          "type": "integer"
+                        },
+                        "free": {
+                          "type": "integer"
+                        },
+                        "free_names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The free accounts, at most the first 200."
+                        },
+                        "quarantined": {
+                          "type": "integer"
+                        },
+                        "overlap": {
+                          "type": "integer",
+                          "description": "Pool names left out because the schedd's AP_GENERIC_OS_USERS holds them."
+                        }
+                      }
+                    },
+                    "pool_error": {
+                      "type": "string"
+                    },
+                    "provisional_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "provisional_max_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "provisional_group": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such pending request, or approvals do not write the records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users/{account}/retire": {
+      "post": {
+        "summary": "Retire an account",
+        "operationId": "retireAccount",
+        "tags": [
+          "users"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: deletes the account's owner record, ends its access group memberships, and puts its generic OS account (when it has one from the pool) in quarantine. The schedd disables a record jobs still refer to instead of deleting it; the delete is then retried until it is taken, and pending says so. Reserved accounts are refused.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "string"
+                    },
+                    "os_user": {
+                      "type": "string"
+                    },
+                    "quarantined": {
+                      "type": "boolean"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    },
+                    "pending": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A reserved account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No record for the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account directory is not the records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/generic-accounts": {
+      "get": {
+        "summary": "The generic account pool",
+        "operationId": "listGenericAccounts",
+        "tags": [
+          "users"
+        ],
+        "description": "The generic OS account pool (HTTP_API_GENERIC_OS_USERS): its size, the free accounts, and the accounts in quarantine after their users were retired.",
+        "responses": {
+          "200": {
+            "description": "The pool",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pool": {
+                      "type": "object",
+                      "properties": {
+                        "size": {
+                          "type": "integer"
+                        },
+                        "free": {
+                          "type": "integer"
+                        },
+                        "free_names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The free accounts, at most the first 200."
+                        },
+                        "quarantined": {
+                          "type": "integer"
+                        },
+                        "overlap": {
+                          "type": "integer",
+                          "description": "Pool names left out because the schedd's AP_GENERIC_OS_USERS holds them."
+                        }
+                      }
+                    },
+                    "quarantine": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "os_user": {
+                            "type": "string"
+                          },
+                          "account": {
+                            "type": "string"
+                          },
+                          "retired_by": {
+                            "type": "string"
+                          },
+                          "retired_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "release_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The pool or the records could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No pool is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/generic-accounts/{os_user}/cleaned": {
+      "post": {
+        "summary": "Release a quarantined generic account",
+        "operationId": "releaseGenericAccount",
+        "tags": [
+          "users"
+        ],
+        "description": "Marks a retired user's generic account cleaned, returning it to the pool.",
+        "parameters": [
+          {
+            "name": "os_user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Released"
+          },
+          "404": {
+            "description": "Not in quarantine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No pool is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/placement/status": {
       "get": {
         "summary": "Placement feature status",
@@ -8575,6 +8977,8 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["account"], "properties": {
           "account": {"type": "string", "description": "user@domain. The user part may not be root, condor, condor_pool or a QUEUE_SUPER_USERS name."},
           "attach_to_existing": {"type": "boolean", "description": "Confirms mapping the identity to an account that already exists. The account is never changed: authorizations, projects and default_project are then not used."},
+          "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members."},
+          "os_user_verified": {"type": "boolean", "description": "Confirms that os_user, a name that is not the account the site's identity mapping gives this identity, is the person's own account. Without it such a name is refused, and with no site account and no pool the approval is refused. Audited."},
           "authorizations": {"type": "array", "items": {"type": "string"}},
           "projects": {"type": "array", "items": {"type": "string"}},
           "default_project": {"type": "string"},

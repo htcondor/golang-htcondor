@@ -68,3 +68,16 @@ func scimAccessError(group string, err error) error {
 	}
 	return err
 }
+
+// scimPoolError is a generic account assignment error as a SCIM error.
+func scimPoolError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errPoolExhausted):
+		return &scim.Error{Status: http.StatusConflict, Detail: err.Error()}
+	case errors.Is(err, errNoPool), errors.Is(err, errNotFree):
+		return &scim.Error{Status: http.StatusBadRequest, ScimType: scim.ScimTypeInvalidValue, Detail: err.Error()}
+	}
+	return err
+}

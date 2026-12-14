@@ -152,6 +152,8 @@ type Handler struct {
 	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
 	// long a placement token minted here (for a userrec account) lives.
 	placementTokenLifetime time.Duration
+	// genericOS is the generic OS account pool (generic_os_users.go).
+	genericOS genericPool
 	// access is the database access groups (HTTP_API_GROUP_SOURCE = db)
 	// and provisional access; see access_groups.go.
 	access accessConfig
@@ -1768,6 +1770,12 @@ type HandlerConfig struct {
 	// AccountDirectory is HTTP_API_ACCOUNT_DIRECTORY: AccountDirectoryPlacementd
 	// (the default, for "") or AccountDirectoryRecords.
 	AccountDirectory string
+	// GenericOSUsers is HTTP_API_GENERIC_OS_USERS, GenericOSUsersKnob
+	// HTTP_API_GENERIC_OS_USERS_KNOB and GenericOSUserQuarantine
+	// HTTP_API_GENERIC_OS_USER_QUARANTINE (zero: until marked cleaned).
+	GenericOSUsers          string
+	GenericOSUsersKnob      string
+	GenericOSUserQuarantine time.Duration
 	// ProvisionalGroup, ProvisionalDefaultDuration and
 	// ProvisionalMaxDuration are HTTP_API_PROVISIONAL_GROUP,
 	// _DEFAULT_DURATION and _MAX_DURATION; zero values mean the defaults.
@@ -1901,6 +1909,14 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	}
 	if err := checkAccessGroupSettings(cfg); err != nil {
 		return nil, err
+	}
+	if spec := strings.TrimSpace(cfg.GenericOSUsers); spec != "" {
+		if strings.TrimSpace(cfg.GenericOSUsersKnob) != "" {
+			return nil, errors.New("set HTTP_API_GENERIC_OS_USERS or HTTP_API_GENERIC_OS_USERS_KNOB, not both")
+		}
+		if _, err := ParseGenericOSUsers(spec); err != nil {
+			return nil, fmt.Errorf("HTTP_API_GENERIC_OS_USERS: %w", err)
+		}
 	}
 
 	// Initialize logger if not provided
@@ -2575,6 +2591,11 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		h.placementTokenLifetime = DefaultPlacementTokenLifetime
 	}
 	h.configureAccessGroups(cfg)
+	h.genericOS = genericPool{
+		spec:       strings.TrimSpace(cfg.GenericOSUsers),
+		knob:       strings.TrimSpace(cfg.GenericOSUsersKnob),
+		quarantine: cfg.GenericOSUserQuarantine,
+	}
 	if li := newLocalIdentity(localStrategies, localGroupSources(cfg.IdentityGroupSources),
 		cfg.IdentityMapPasswdFile, cfg.IdentityMapTTL, cfg.IdentityMapStripDomain, logger); li != nil {
 		h.localIdentity = li
@@ -3752,7 +3773,7 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 
 	// Expire database access group memberships and settle the owner
 	// records that follow from them (access_groups.go).
-	if h.access.enabled {
+	if h.access.enabled || h.accountDirectory == AccountDirectoryRecords {
 		h.background(func() { h.runAccessSweeper(h.ctx) })
 	}
 

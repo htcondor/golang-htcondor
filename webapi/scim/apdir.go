@@ -59,19 +59,29 @@ type APDirectoryConfig struct {
 	// AssignOsUser picks a generic OS account for a new user whose
 	// osUser is OsUserPool; nil means there is no pool, and such a
 	// request is refused.
-	AssignOsUser func(ctx context.Context, user string) (string, error)
+	//
+	// It owns the record's creation, so the choice and the write happen
+	// under its lock: it calls create with the account it chose, re-reads,
+	// and on a duplicate calls undo and chooses again. It returns the
+	// account the record holds.
+	AssignOsUser OsUserAssigner
 	// CheckOsUser refuses an explicit osUser this server will not put on
 	// a record (a system account, say), with the reason; nil checks only
 	// the reserved names and that no other record holds it.
 	CheckOsUser func(ctx context.Context, osUser string) error
 }
 
+// OsUserAssigner chooses a generic OS account for user and creates the
+// record with create; see APDirectoryConfig.AssignOsUser.
+type OsUserAssigner func(ctx context.Context, user string,
+	create func(ctx context.Context, osUser string) error, undo func(ctx context.Context) error) (string, error)
+
 // APDirectory is one access point's directory.
 type APDirectory struct {
 	b            *apBackend
 	placement    Placement
 	groupsServed func(ctx context.Context) bool
-	assignOsUser func(ctx context.Context, user string) (string, error)
+	assignOsUser OsUserAssigner
 	access       AccessGroups
 	checkOsUser  func(ctx context.Context, osUser string) error
 }
@@ -300,7 +310,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		}
 		res.Retaken = true
 	default:
-		attrs := htcondor.UserRecordAttrs{}
+		attrs := d.creationAttrs(ctx)
 		if w.ExternalID != "" {
 			attrs[AttrExternalID] = w.ExternalID
 		}
@@ -308,26 +318,36 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 			attrs["DisableReason"] = disableReason(w.DisableReason, true, "")
 		}
 		accountAttrs(attrs, nil, w)
+		create := func(ctx context.Context, osUser string) error {
+			if osUser != "" {
+				attrs["OsUser"] = osUser
+			}
+			_, err := d.b.records.CreateUserRecord(d.b.asDaemon(ctx, "scim: create user"), d.b.fullUser(w.ID), w.Active, attrs)
+			return err
+		}
 		switch w.OsUser {
-		case "":
 		case OsUserPool:
 			if d.assignOsUser == nil {
 				return WriteResult{}, errorf(http.StatusBadRequest, ScimTypeInvalidValue,
 					"osUser %q asks for a generic account, and this server has no generic account pool", OsUserPool)
 			}
-			osUser, err := d.assignOsUser(ctx, d.b.fullUser(w.ID))
-			if err != nil {
+			undo := func(ctx context.Context) error {
+				_, err := d.b.records.DeleteUserRecord(d.b.asDaemon(ctx, "scim: undo duplicate generic account"),
+					htcondor.UserRecordOwner, d.b.fullUser(w.ID), "duplicate generic account")
+				return err
+			}
+			if _, err := d.assignOsUser(ctx, d.b.fullUser(w.ID), create, undo); err != nil {
 				return WriteResult{}, err
 			}
-			attrs["OsUser"] = osUser
 		default:
-			if err := d.explicitOsUserAllowed(ctx, w.ID, w.OsUser); err != nil {
+			if w.OsUser != "" {
+				if err := d.explicitOsUserAllowed(ctx, w.ID, w.OsUser); err != nil {
+					return WriteResult{}, err
+				}
+			}
+			if err := create(wctx, w.OsUser); err != nil {
 				return WriteResult{}, err
 			}
-			attrs["OsUser"] = w.OsUser
-		}
-		if _, err := d.b.records.CreateUserRecord(wctx, d.b.fullUser(w.ID), w.Active, attrs); err != nil {
-			return WriteResult{}, err
 		}
 	}
 	if d.GroupsServed(ctx) {
@@ -1047,4 +1067,15 @@ func (d *APDirectory) explicitOsUserAllowed(ctx context.Context, id, osUser stri
 		}
 	}
 	return nil
+}
+
+// creationAttrs is the creation metadata of a record SCIM creates: now,
+// and the SCIM credential that asked. Only a new record gets them; no edit
+// writes them.
+func (d *APDirectory) creationAttrs(ctx context.Context) htcondor.UserRecordAttrs {
+	by := "scim"
+	if c := writeCallerFrom(ctx); c.Credential != "" {
+		by += ":" + c.Credential
+	}
+	return htcondor.UserRecordAttrs{recattrs.CreateTime: d.b.fresh.now().Unix(), recattrs.CreatedBy: by}
 }

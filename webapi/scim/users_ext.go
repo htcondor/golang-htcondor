@@ -191,7 +191,7 @@ func applyUserExtAttr(uw *UserWrite, attr string, v any, op string) (bool, *Erro
 			grants = []AccessGrant{}
 		}
 		uw.Access = &grants
-	case "provisional", "provisionalexpires", "aps":
+	case "provisional", "provisionalexpires", "aps", "created", "createdby", "approved", "approvedby":
 		if op == "body" {
 			// Read-only attributes echoed in a full representation.
 			return true, nil

@@ -19,6 +19,7 @@ import {
 import { ChipList } from '@/components/ChipList';
 import { ScrollableTable } from '@/components/SortableTable';
 import { OnboardWizard, type OnboardInput } from './OnboardWizard';
+import { RecordsApproveForm } from './RecordsApproveForm';
 import { Field, Modal, formatWhen, inputClass } from './directoryShared';
 
 type Filter = AccessRequestStatus | 'all';
@@ -92,27 +93,30 @@ export function Requests() {
     queryFn: () => placementAdmin.requests(filter),
   });
   const canApprove = requests.data?.can_approve === true;
+  // Approvals on the records need none of the placementd's pick lists.
+  const onRecords = requests.data?.directory === 'records';
+  const needLists = canApprove && !onRecords;
 
   // The directory's pick lists, for the approval form.
   const authz = useQuery({
     queryKey: ['placement', 'directory', 'authorizations', ''],
     queryFn: () => placementAdmin.list('authorizations'),
-    enabled: canApprove,
+    enabled: needLists,
   });
   const projects = useQuery({
     queryKey: ['placement', 'directory', 'projects', ''],
     queryFn: () => placementAdmin.list('projects'),
-    enabled: canApprove,
+    enabled: needLists,
   });
   const accounts = useQuery({
     queryKey: ['placement', 'directory', 'accounts', ''],
     queryFn: () => placementAdmin.list('accounts'),
-    enabled: canApprove,
+    enabled: needLists,
   });
   const authzList = useMemo(() => (authz.data ?? []) as DirAuthorization[], [authz.data]);
   const projectNames = useMemo(() => ((projects.data ?? []) as DirProject[]).map((p) => p.name), [projects.data]);
   const accountList = useMemo(() => (accounts.data ?? []) as DirAccount[], [accounts.data]);
-  const formReady = authz.isSuccess && projects.isSuccess && accounts.isSuccess;
+  const formReady = onRecords || (authz.isSuccess && projects.isSuccess && accounts.isSuccess);
 
   const done = (text: string) => {
     setNotice({ tone: 'ok', text });
@@ -264,7 +268,16 @@ export function Requests() {
         </ScrollableTable>
       )}
 
-      {approving && (
+      {approving && onRecords && (
+        <RecordsApproveForm
+          req={approving}
+          onClose={() => setApproving(null)}
+          onDone={() => done('Request approved.')}
+          onResolve={() => resolve.mutate(approving.id)}
+          resolving={resolve.isPending}
+        />
+      )}
+      {approving && !onRecords && (
         <ApproveForm
           req={approving}
           accounts={accountList}

@@ -46,6 +46,16 @@ Every attribute this server creates on a schedd record starts with
 | Project | `_htc_Members` | members, as full `User` values (list) |
 | Project | `_htc_MembersVersion` | integer bumped by every membership write |
 | Project | `_htc_Description` | description |
+| Owner, project | `_htc_CreateTime`, `_htc_CreatedBy` | when this server created the record (epoch seconds), and who and how: `admin:<account>`, `lead:<project>:<account>`, `scim:<credential>`, or `self` |
+| Owner | `_htc_ApprovedBy`, `_htc_ApprovedTime`, `_htc_AccessRequest` | on a record an access approval created: the approver (`admin:<account>` or `lead:<project>:<account>`), when, and the request's id |
+| Owner, project | `_htc_CreateNonce` | present only while this server creates the record |
+
+The creation and approval attributes are written in the same command
+that creates the record, so a record this server made never lacks them,
+and no later edit changes them. SCIM shows them read-only as the
+extension's `created`, `createdBy`, `approved` and `approvedBy`, and
+`created` as `meta.created`; a SCIM write that sets them is refused. The
+admin pages show them.
 
 Records written before the prefix carry `ScimExternalId` and
 `ScimDeleted`. They are read under those names where the prefixed name
@@ -193,6 +203,97 @@ Administrators manage memberships at `/api/v1/admin/access-groups`:
 
 SCIM writes memberships through the User extension's `access` attribute.
 
+## Access requests on the records
+
+With `HTTP_API_ACCOUNT_DIRECTORY = records`, onboarding needs no
+placementd: somebody whose sign-in maps to no account gets an onboarding
+session and files an access request, which an administrator approves on
+the admin page's Requests tab or with
+`POST /api/v1/placement/admin/requests/{id}/approve`.
+
+`GET /api/v1/placement/admin/requests/{id}/proposal` is what the form
+proposes: the person's own account when the local identity strategies
+(`gecos`, `username`) find one for the sign-in, else an account name
+suggested from the identity
+([`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains))
+with a generic OS account, and how many generic accounts are free.
+
+The approval's body names the AP account (`account`, `user@domain`), the
+OS account (`os_user`: a name, `"pool"`, or empty for the person's own
+account or else the pool; `os_user_verified` confirms a name),
+`projects`, `default_project`, the provisional expiry (`expires_at`), and `attach_to_existing` to add the identity to an
+account that exists already. Reserved accounts (root, condor,
+`QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`)
+are refused. The OS account is never an existing account of this host
+for somebody it may not belong to: it is the one the site's identity
+mapping (`gecos`, `username`) gives this identity, a generic account, or
+one the administrator names and confirms is the person's own
+(`os_user_verified`, audited). It must also pass the rules under
+[OS accounts](#os-accounts). With none of these, the approval is refused;
+the account name's local part is not used. A refused or incomplete
+approval is audited with the reason. The approval writes, in order:
+
+1. the owner record, with `_htc_SignInIdentities`, `OsUser`,
+   `_htc_DefaultProject` and `_htc_ProvisionalExpires` (refused when the
+   record exists, unless attaching);
+2. the provisional access membership with its expiry;
+3. the project memberships, added to each project record's
+   `_htc_Members` by compare-and-set on `_htc_MembersVersion`. A project
+   with no record gets one, which needs `PERSISTENT_PROJECT_RECORDS =
+   true`.
+
+The request is approved when all three have committed. A failure after
+the record is written leaves the record disabled and the request
+pending, with the error shown. A record the approval did not create --
+one created meanwhile -- is left as it was and the approval answers
+`409`. Project names match whatever their case, as the schedd keeps them,
+and adding a member never enables a disabled project.
+
+## Generic accounts
+
+| Setting | Meaning |
+|---|---|
+| [`HTTP_API_GENERIC_OS_USERS`](config.md#http_api_generic_os_users) | The pool: names and ranges, e.g. `gen%04d:1-500`. The accounts must exist on the access point. At most 100000 names in all, each at most 64 characters. A value that does not parse refuses to start. Read at startup. |
+| [`HTTP_API_GENERIC_OS_USERS_KNOB`](config.md#http_api_generic_os_users_knob) | Read the pool from this knob of the access point's configuration instead. Not with the one above. Read at startup. |
+| [`HTTP_API_GENERIC_OS_USER_QUARANTINE`](config.md#http_api_generic_os_user_quarantine) | How long a retired account stays out of the pool when nobody marks it cleaned. Unset: until marked cleaned. Read at startup. |
+
+- **Free accounts** are the pool minus every owner record's `OsUser`
+  minus the quarantine. The record holds the assignment, so it is
+  visible to `condor_qusers` and SCIM at once; the database holds only
+  the quarantine.
+- **Never the schedd's.** Names in the schedd's own
+  `AP_GENERIC_OS_USERS` (a plain list) are never assigned (logged). While
+  that knob cannot be read from the access point, no generic account is
+  assigned and the approval form says why. Set that knob unset
+  or disjoint on these access points, and set
+  `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true` so every submitter was
+  provisioned.
+- **Assignment** happens in the approval's write (or for a SCIM User with
+  `osUser: "pool"`), under a lease in the database, so replicas sharing
+  it never hand out the same account. Afterwards the records are read
+  again; a duplicate (an `OsUser` set by hand, which bypasses the lease)
+  removes the new record and picks again, and is audited. On these
+  access points administrators assign accounts through the pages or SCIM
+  rather than `condor_qusers -add` with an explicit `OsUser`.
+- **Exhaustion** answers `409` with the pool's size; the approval form
+  shows how many are free.
+- **Only through the pool.** A SCIM `osUser` naming a pool account is
+  refused; ask for `"pool"`. An administrator may pick a free one on the
+  approval form.
+- **Release.** Expiry and disable keep the account, so a renewal finds the
+  user's files where they were. Only retiring the user frees it:
+  `POST /api/v1/admin/users/{account}/retire` deletes the record (the
+  schedd disables it instead while jobs refer to it, and the delete is
+  retried while the record stays disabled for the retire; unsuspending
+  it, enabling it with `condor_qusers`, disabling it for another reason
+  or writing it through SCIM drops the retire), ends the account's access
+  memberships and puts the generic
+  account in quarantine. `GET /api/v1/admin/generic-accounts` lists the
+  pool and the quarantine; `POST
+  /api/v1/admin/generic-accounts/{os_user}/cleaned` releases an account
+  once its files are dealt with. A SCIM `DELETE` is a deactivation and
+  releases nothing.
+
 ## OS accounts
 
 An OS account named for a user -- a SCIM `osUser` -- must be one this
@@ -235,7 +336,7 @@ SCIM Users read and write the owner attributes through the extension
 | `identities` | `_htc_SignInIdentities`. An identity maps to one account: naming one another record holds, in any domain, is `409 uniqueness`. |
 | `defaultProject` | `_htc_DefaultProject` |
 | `levels` | `_htc_TokenLevels`; absent means READ and WRITE. Only READ and WRITE are accepted. |
-| `osUser` | `OsUser`, set when the User is created; without it the schedd chooses. Later writes may only repeat it. `"pool"` asks for a generic account from a pool this server assigns from, and is refused while none is configured. |
+| `osUser` | `OsUser`, set when the User is created; without it the schedd chooses. Later writes may only repeat it. `"pool"` assigns a generic account (see [Generic accounts](#generic-accounts)), and is refused while no pool is configured. |
 | `provisional`, `provisionalExpires` | read-only, from `_htc_ProvisionalExpires` |
 | `access` | the database access groups the user holds, each `{"group", "expires"}`, with `db` in `HTTP_API_GROUP_SOURCE`. Writing `{"group": "access:provisional", "expires": ...}` grants or extends provisional access (no `expires` is the default); a held group left out ends. The rules above apply. |
 
