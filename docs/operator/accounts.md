@@ -87,9 +87,13 @@ compares exactly, case included.
 - The records are read at every mint, for request tokens, OAuth2 grants
   the session approves, and placement tokens. A record that is disabled,
   deleted, no longer lists the identity, or names another account ends
-  the session at the next mint; changed levels and projects apply at
-  once. When the schedd cannot be asked, the mint fails and the session
-  stays.
+  the session at the next mint; changed levels apply at once. A session
+  or grant bound to a project the account is no longer a member of (or
+  whose record is disabled) is refused and ended with "your project
+  membership changed": it never mints without its project, which the
+  schedd would read as any project, nor moves to another. Sign in again
+  to choose one. When the schedd cannot be asked, the mint fails and the
+  session stays.
 - Groups come from the system, as for a placementd account, when
   `HTTP_API_GROUP_SOURCE` reads them there.
 - Such an account has no local account behind it here, so features that
@@ -148,10 +152,16 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
 - **Renewal** (a new expiry within the maximum) re-enables the record
   only when it still carries `_htc_ProvisionalDisabled` and the sweeper's
   `DisableReason`. Suspending a user here, or disabling, enabling or
-  deleting one through SCIM, removes `_htc_ProvisionalDisabled`; give
-  `condor_qusers -disable` a reason of its own. A record an administrator
-  disabled stays disabled. A renewal that lands while the sweeper is
-  disabling the record has the disable undone.
+  deleting one through SCIM, removes `_htc_ProvisionalDisabled`, and so
+  does `condor_qusers -disable -reason "..."` by replacing the reason. A
+  record an administrator disabled that way stays disabled. A renewal
+  that lands while the sweeper is disabling the record has the disable
+  undone.
+- **Limitation.** `condor_qusers -disable` *without* `-reason` on a record
+  the sweeper already disabled changes nothing the schedd keeps, so it
+  cannot be told apart from the sweeper's disable, and a renewal (by an
+  administrator or a lead) re-enables the record. To suspend such an
+  account, pass `-reason`, or use the users page or SCIM.
 - **Promotion** moves provisional access to a standing group with no
   expiry, or ends it once a site login group admits the account;
   `_htc_ProvisionalExpires` is removed. Provisional access that expired or
@@ -274,11 +284,14 @@ and adding a member never enables a disabled project.
 ## OS accounts
 
 An OS account named for a user -- a SCIM `osUser` -- must be one this
-host knows, with a uid of at least
+host knows (looked up through SSSD, systemd-userdb and `/etc/passwd`),
+with a uid of at least
 [`HTTP_API_OS_USER_MIN_UID`](config.md#http_api_os_user_min_uid)
 (default 1000), and not root, condor, condor_pool, nobody or one of the
 schedd's `QUEUE_SUPER_USERS`. One no other record already runs jobs as:
-a second user naming it is `409 uniqueness`.
+a second user naming it is `409 uniqueness`. The default minimum refuses
+typical macOS user accounts, whose uids start at 501; lower it on such
+hosts.
 
 ## Placement tokens
 
