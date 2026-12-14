@@ -243,27 +243,33 @@ restarting this server.
 ## Turning placement off
 
 Set `HTTP_API_PLACEMENT_DISABLE = true` and restart. The server then
-behaves as if no placementd existed, whether or not one is running:
+behaves as if no placementd existed, whether or not one is running. It
+turns off the placementd, not tokens: accounts the schedd's records map
+keep theirs (see the last paragraph).
 
 - No placementd is looked for: no address file, no collector query.
 - `GET /api/v1/placement/status` answers `available: false`,
   `disabled: true` and a reason naming the knob; every other
-  `/api/v1/placement/*` endpoint answers 503 (onboarding excepted; see
-  below). The admin Placement tokens page leaves the navigation, and
-  `/placement` is not offered to anyone.
+  `/api/v1/placement/*` endpoint answers 503 (onboarding and the token
+  endpoints records accounts use excepted; see below). The admin
+  Placement tokens page leaves the navigation, and `/placement` is not
+  offered to anyone.
 - A sign-in that maps to no account gets an onboarding session and may
   file an access request, which is approved on the records
   ([Accounts on the schedd's records](accounts.md#access-requests-on-the-records)).
-- The device flow refuses the `placement` scope, and a pending placement
-  device request can no longer be approved. A placement token issued
-  earlier reaches nothing.
+- With no records mapping, the device flow refuses the `placement`
+  scope, and a pending placement device request can no longer be
+  approved.
 
 `HTTP_API_IDENTITY_MAP` naming `placementd` with the knob `true`
 refuses to start, and so does
 [`HTTP_API_ACCOUNT_DIRECTORY`](config.md#http_api_account_directory) at
 `placementd`, set or by default: set it to `records` (see
-[Accounts on the schedd's records](accounts.md)). Placement tokens stay
-off for accounts the records map, too.
+[Accounts on the schedd's records](accounts.md)). For accounts the
+records map, placement tokens (`/api/v1/placement/me/token` and the
+device flow), `htcondor:idtoken` grants and `htcondor-api token fetch
+--idtoken` stay on, each mint checked against the record: a disabled or
+SCIM-deleted record gets no token.
 
 ## API endpoints
 

@@ -1754,11 +1754,12 @@ See [Placement](placement.md).
 
 **Boolean.** Default `false`. Changing it needs a restart.
 
-Turn every placement feature off, whether or not a placementd is
-running: no placementd is looked for, no placement token is issued,
-the device flow grants no placement scope, and the admin Placement
-page is not offered. Onboarding (onboarding sessions and access
-requests) runs on the schedd's records instead.
+Stop using the placementd, whether or not one is running: no
+placementd is looked for, the admin Placement page is not offered, and
+onboarding (onboarding sessions and access requests) runs on the
+schedd's records instead. Tokens for accounts the schedd's records map
+stay on: the placement token endpoints, the device flow's placement
+scope and htcondor:idtoken grants, each checked against the record.
 `HTTP_API_IDENTITY_MAP` naming placementd, or
 `HTTP_API_ACCOUNT_DIRECTORY` at placementd (its default), refuses to
 start with this true. A value that is not a boolean refuses to start.

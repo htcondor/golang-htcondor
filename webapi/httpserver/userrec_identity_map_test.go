@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -602,19 +603,53 @@ func TestUserrecPlacementToken(t *testing.T) {
 	}
 }
 
-// With placement turned off, the placement token endpoints stay off for
-// records accounts too.
-func TestUserrecPlacementTokenOffWithPlacementDisabled(t *testing.T) {
+// HTTP_API_PLACEMENT_DISABLE turns off the placementd, not tokens for
+// records accounts: the placement token endpoints and the device flow's
+// placement scope stay on for them, every mint gated by the record. A
+// disabled or SCIM-deleted record gets no token.
+func TestUserrecTokensUnderPlacementDisable(t *testing.T) {
 	t.Parallel()
-	s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
 	s.placementd = nil
 	s.placementDisabled = true
-	if s.userrecTokensEnabled() {
-		t.Error("placement tokens are enabled with HTTP_API_PLACEMENT_DISABLE")
-	}
-	s.placementDisabled = false
 	if !s.userrecTokensEnabled() {
-		t.Error("placement tokens are off for userrec with placement on")
+		t.Fatal("placement tokens are off for records accounts with HTTP_API_PLACEMENT_DISABLE")
+	}
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	mint := func() int {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/placement/me/token",
+			strings.NewReader(`{"project":"lab","authorizations":["READ"]}`))
+		req.AddCookie(testSessionCookie(sid))
+		req.Header.Set("X-Requested-With", "test")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := mint(); code != http.StatusCreated {
+		t.Fatalf("placement token with placement off = %d", code)
+	}
+	// The device flow's placement scope is offered.
+	rec := s.form(t, nil, s.oauth2EndpointPath("device/authorize"),
+		url.Values{"client_id": {placementClientID}, "scope": {"placement"}})
+	if rec.Code != http.StatusOK {
+		t.Errorf("device authorize for placement = %d %s", rec.Code, rec.Body.String())
+	}
+
+	recs.set(recAcct, "Enabled", "0")
+	if code := mint(); code == http.StatusCreated {
+		t.Error("a disabled record got a placement token")
+	}
+	recs.set(recAcct, "Enabled", "1")
+	recs.set(recAcct, "_htc_ScimDeleted", "true")
+	if code := mint(); code == http.StatusCreated {
+		t.Error("a SCIM-deleted record got a placement token")
+	}
+
+	// Without the records as a mapping there is nothing to mint for.
+	mapWith(s, idmap.StrategyGecos)
+	if s.userrecTokensEnabled() {
+		t.Error("placement tokens are on with no records mapping")
 	}
 }
 
