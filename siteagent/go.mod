@@ -3,7 +3,7 @@ module github.com/htcondor/golang-htcondor/siteagent
 go 1.26.0
 
 require (
-	github.com/PelicanPlatform/classad v0.47.2
+	github.com/PelicanPlatform/classad v0.55.0
 	github.com/bbockelm/golang-gahp v0.2.0
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 	github.com/klauspost/compress v1.20.2

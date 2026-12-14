@@ -1,7 +1,7 @@
-github.com/PelicanPlatform/classad v0.47.2 h1:NiaCWvmd7AqAR/lx2Ay7LDTLD9Y19RBvIwBwGGK0t6U=
-github.com/PelicanPlatform/classad v0.47.2/go.mod h1:PEBQZp1N+KqUcAPMWhHqdCq+P5OSEYT2V14SeiXVM04=
-github.com/PelicanPlatform/classad/collections v0.46.1 h1:ev4vhmJb2agX06mTi1nJfkNmcrpMyFtqeCfghb0MumI=
-github.com/PelicanPlatform/classad/collections v0.46.1/go.mod h1:V5tnYyaH0MVIOsqODgo9OAtjvd2iDa88xMu+xMJa3oQ=
+github.com/PelicanPlatform/classad v0.55.0 h1:GyyuOg7SPaZmoTsF1coaAW1CXn9+nflHZm5bX5bm/kw=
+github.com/PelicanPlatform/classad v0.55.0/go.mod h1:PEBQZp1N+KqUcAPMWhHqdCq+P5OSEYT2V14SeiXVM04=
+github.com/PelicanPlatform/classad/collections v0.55.0 h1:pExIzGmILq2kCWeTlv5SGBiiL55lC2kBiFe6OSDLac4=
+github.com/PelicanPlatform/classad/collections v0.55.0/go.mod h1:V5tnYyaH0MVIOsqODgo9OAtjvd2iDa88xMu+xMJa3oQ=
 github.com/RoaringBitmap/roaring/v2 v2.29.0 h1:jSjxqZEqiF9W5dHUFsemupb9bnLaQJwZVe5yMetbsZg=
 github.com/RoaringBitmap/roaring/v2 v2.29.0/go.mod h1:BZufmFbox589n3j5eOmyTaLSGXbRLc2LmQvjKjzSEGU=
 github.com/bbockelm/gosssd v0.0.4 h1:VfPc8eqINew99vwq3+si4FC+tpcauXrSntGmaii4zqY=
