@@ -2141,7 +2141,7 @@ func (h *Handler) handleOAuth2DeviceAuthorize(w http.ResponseWriter, r *http.Req
 			"The placement scope cannot be combined with other scopes")
 		return
 	}
-	if h.placementDisabled && isPlacementGrant(scopes) {
+	if h.placementDisabled && !h.userrecTokensEnabled() && isPlacementGrant(scopes) {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", placementOffReason)
 		return
 	}
@@ -2423,7 +2423,7 @@ func (h *Handler) deviceVerifyGet(w http.ResponseWriter, r *http.Request) {
 
 		// A placement request is approved by identity.
 		if placementOnlyScopes(request.GetRequestedScopes()) {
-			if h.placementDisabled {
+			if h.placementDisabled && !h.userrecTokensEnabled() {
 				h.writeHTMLError(w, placementOffReason)
 				return
 			}
@@ -2572,7 +2572,7 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 	// A placement request is approved by identity, with the
 	// form's token bound to that identity.
 	if placementOnlyScopes(request.GetRequestedScopes()) {
-		if h.placementDisabled {
+		if h.placementDisabled && !h.userrecTokensEnabled() {
 			h.writeHTMLError(w, placementOffReason)
 			return
 		}

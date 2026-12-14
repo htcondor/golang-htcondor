@@ -1469,16 +1469,18 @@ var PlacementDeviceClients = config.DefineString("HTTP_API_PLACEMENT_DEVICE_CLIE
 
 // PlacementDisable is HTTP_API_PLACEMENT_DISABLE.
 //
-// Turn every placement feature off, whether or not a placementd is
-// running: no placementd is looked for, the placement endpoints answer
-// as they do with none, an unmapped sign-in is refused, the device
-// flow grants no placement scope, and the admin Placement page is not
-// offered. HTTP_API_IDENTITY_MAP naming placementd, or
+// Stop using the placementd, whether or not one is running: no
+// placementd is looked for, the placement endpoints answer as they do
+// with none, an unmapped sign-in is refused, and the admin Placement
+// page is not offered. Tokens for accounts the schedd's records map
+// stay on: the placement token endpoints, the device flow's placement
+// scope and htcondor:idtoken grants, each checked against the record.
+// HTTP_API_IDENTITY_MAP naming placementd, or
 // HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to
 // start with this true. A value that is not a boolean refuses to
 // start. See "Placement" in the operator guide.
 var PlacementDisable = config.DefineBool("HTTP_API_PLACEMENT_DISABLE", false, config.Startup,
-	"Turn every placement feature off, whether or not a placementd is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, the device flow grants no placement scope, and the admin Placement page is not offered. HTTP_API_IDENTITY_MAP naming placementd, or HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
+	"Stop using the placementd, whether or not one is running: no placementd is looked for, the placement endpoints answer as they do with none, an unmapped sign-in is refused, and the admin Placement page is not offered. Tokens for accounts the schedd's records map stay on: the placement token endpoints, the device flow's placement scope and htcondor:idtoken grants, each checked against the record. HTTP_API_IDENTITY_MAP naming placementd, or HTTP_API_ACCOUNT_DIRECTORY at placementd (its default), refuses to start with this true. A value that is not a boolean refuses to start. See \"Placement\" in the operator guide.")
 
 // PlacementDisplayNameClaims is HTTP_API_PLACEMENT_DISPLAY_NAME_CLAIMS.
 //

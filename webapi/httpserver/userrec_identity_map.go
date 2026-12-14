@@ -306,9 +306,10 @@ func (h *Handler) userrecMapping() bool {
 
 // userrecTokensEnabled reports whether the placement token endpoints are
 // served for accounts the owner records map, with no placementd: userrec is
-// listed, this is not a multi-AP server, and placement is not turned off.
+// listed and this is not a multi-AP server. HTTP_API_PLACEMENT_DISABLE
+// turns off the placementd, not these: every mint is gated by the record.
 func (h *Handler) userrecTokensEnabled() bool {
-	return h.userrecMapping() && h.multi == nil && !h.placementDisabled && h.placementRecords() != nil
+	return h.userrecMapping() && h.multi == nil && h.placementRecords() != nil
 }
 
 // revalidateUserrecSession re-reads a userrec session's record, at every
