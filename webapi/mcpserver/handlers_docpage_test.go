@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/webapi/userdocs"
 )
 
 func docPageServer() *Server {
@@ -30,7 +32,7 @@ func docPageCall(t *testing.T, s *Server, args map[string]interface{}) (string, 
 // TestDocPageIndexListsEveryGuide: the list is read from nav.json, so
 // every page the console serves is reachable.
 func TestDocPageIndexListsEveryGuide(t *testing.T) {
-	pages, err := docPages()
+	pages, err := userdocs.Pages()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func TestDocPageFillsTheAddressInCommands(t *testing.T) {
 	if !strings.Contains(text, "export AP=https://ap2001.chtc.wisc.edu") {
 		t.Errorf("the token block was not filled in:\n%.600s", text)
 	}
-	if strings.Contains(sc["content"].(string), "export AP="+docPagePlaceholder) {
+	if strings.Contains(sc["content"].(string), "export AP="+userdocs.Placeholder) {
 		t.Error("the placeholder survived inside a code block")
 	}
 	if !strings.Contains(text, "GATEWAY=ssh.chtc.wisc.edu GATEWAY_PORT=2222") {
@@ -71,18 +73,6 @@ func TestDocPageFillsTheAddressInCommands(t *testing.T) {
 	}
 }
 
-// TestDocPageProseKeepsThePlaceholder: only code blocks are filled in.
-func TestDocPageProseKeepsThePlaceholder(t *testing.T) {
-	in := "See " + docPagePlaceholder + " here.\n\n```bash\ncurl " + docPagePlaceholder + "/x\n```\n"
-	got := fillDocPlaceholders(in, "https://real.example")
-	if !strings.Contains(got, "See "+docPagePlaceholder+" here.") {
-		t.Errorf("prose was rewritten: %q", got)
-	}
-	if !strings.Contains(got, "curl https://real.example/x") {
-		t.Errorf("code was not rewritten: %q", got)
-	}
-}
-
 // TestDocPageLongPageAnswersWithItsOutline: the configuration reference
 // is far over the cap, so it comes back as headings to choose from.
 func TestDocPageLongPageAnswersWithItsOutline(t *testing.T) {
@@ -90,7 +80,7 @@ func TestDocPageLongPageAnswersWithItsOutline(t *testing.T) {
 	if sc["truncated"] != true || sc["outline"] == nil {
 		t.Fatalf("operator/config returned whole: %d bytes", len(text))
 	}
-	if len(text) > docPageMaxBytes {
+	if len(text) > userdocs.MaxBytes {
 		t.Errorf("outline is %d bytes, over the cap", len(text))
 	}
 	if !strings.Contains(text, "HTTP_API_MCP_TOKEN_EXCHANGE_ISSUERS") {
@@ -118,32 +108,6 @@ func TestDocPageSection(t *testing.T) {
 	if _, err := s.toolDocPage(context.Background(), map[string]interface{}{"page": "operator/auth", "section": "no such heading"}); err == nil ||
 		!strings.Contains(err.Error(), "Token exchange") {
 		t.Errorf("unknown section: got %v, want an error listing the headings", err)
-	}
-}
-
-func TestDocPageNames(t *testing.T) {
-	for in, want := range map[string]string{
-		"user/ssh":         "user/ssh",
-		"user/ssh.md":      "user/ssh",
-		"/docs/user/ssh":   "user/ssh",
-		"user":             "user/index",
-		"operator/":        "operator/index",
-		"docs/user/tokens": "user/tokens",
-	} {
-		if got, _ := normalizeDocPageID(in); got != want {
-			t.Errorf("normalizeDocPageID(%q) = %q, want %q", in, got, want)
-		}
-	}
-	if _, err := docPageServer().toolDocPage(context.Background(), map[string]interface{}{"page": "user/nope"}); err == nil {
-		t.Error("an unknown page was answered")
-	}
-	pages, _ := docPages()
-	if p := findDocPage(pages, "site-jobs"); p == nil || p.ID != "user/site-jobs" {
-		t.Errorf("a link by file name alone did not find its page: %+v", p)
-	}
-	// index.md is in every guide, so the name alone is ambiguous.
-	if p := findDocPage(pages, "index"); p != nil {
-		t.Errorf("an ambiguous name found %s", p.ID)
 	}
 }
 

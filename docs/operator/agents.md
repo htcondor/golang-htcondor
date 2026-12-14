@@ -618,3 +618,8 @@ skills published by `HTTP_API_MCP_SKILLS_DIR`, which it reads with a
 to the checkout reaches web users and agents together, and both describe
 it the same way. Both are read on every turn, so a `condor_reconfig` --
 or the skills reload poll -- lands on sessions already open.
+
+On every page it also has `get_access_point_info`, which reports what the
+MCP tool of that name does and carries the same guide to signing in from
+outside as MCP's `doc_guide("access")`, and `read_user_guide`, which reads
+these guides as MCP's `doc_page` does.

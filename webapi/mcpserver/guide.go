@@ -79,6 +79,13 @@ func guideTopicNames() []string {
 var guideAppendix = map[string]func() string{
 	"submit_files": agentguide.SubmitOutput,
 	"rest_api":     agentguide.RESTAPI,
+	"access":       accessAppendix,
+}
+
+// accessAppendix is the shared access guide in this surface's terms.
+func accessAppendix() string {
+	return agentguide.Access("get_access_point_info",
+		"read one with doc_page, e.g. doc_page(page=\"user/tokens\"), adding section for a named section.")
 }
 
 // guideHostPlaceholder is how the guide names this access point's URL.

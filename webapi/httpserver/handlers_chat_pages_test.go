@@ -89,6 +89,11 @@ func TestChatToolsOnReadOnlyPages(t *testing.T) {
 		// the same reason the doc lookups are: a site skill about the
 		// local GPU partition is as relevant here as anywhere.
 		"get_site_skill": true,
+		// This access point's addresses and sign-in options, read from
+		// configuration.
+		"get_access_point_info": true,
+		// The guides under /docs, embedded in the binary.
+		"read_user_guide": true,
 	}
 	for page, want := range map[string][]string{
 		"issues":      {"analyze_issues", "set_constraint", "query_slots", "analyze_utilization"},

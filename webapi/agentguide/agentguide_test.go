@@ -70,3 +70,27 @@ func TestRESTAPIStatesTheTraps(t *testing.T) {
 		t.Error("the block should end with a single newline; the caller adds the separation")
 	}
 }
+
+// TestAccessFillsInTheSurface: each surface names its own tools, and
+// nothing of the template is left for a model to read.
+func TestAccessFillsInTheSurface(t *testing.T) {
+	text := Access("the_info_tool", "read them with the_docs_tool.")
+	for _, want := range []string{
+		"the_info_tool lists",
+		"read them with the_docs_tool.",
+		"Never ask a person to paste a token",
+		"https://token.actions.githubusercontent.com",
+		"urn:ietf:params:oauth:grant-type:token-exchange",
+		"Idempotency-Key",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the access guide does not say %q", want)
+		}
+	}
+	if strings.Contains(text, "@INFO@") || strings.Contains(text, "@DOCS@") {
+		t.Error("a placeholder survived")
+	}
+	if !strings.HasPrefix(text, "## ") {
+		t.Errorf("the access guide should start as a section; starts %q", text[:min(40, len(text))])
+	}
+}
