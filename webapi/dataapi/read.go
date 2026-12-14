@@ -62,6 +62,40 @@ func (s *Service) Open(ctx context.Context, name, objectPath string) (*Download,
 	return &Download{Entry: entry, Body: obj.Body}, nil
 }
 
+// Check is whether ctx's caller can download objectPath in the source
+// called name: as one object, or with collection as everything under a
+// collection. It asks the origin about objectPath alone, reading and
+// listing nothing, so a URL for a download can be refused when it is
+// asked for rather than when it is used. The entry's Path is the path
+// objectPath resolves to.
+func (s *Service) Check(ctx context.Context, name, objectPath string, collection bool) (pelican.Entry, error) {
+	a, err := s.access(ctx, name, objectPath)
+	if err != nil {
+		return pelican.Entry{}, err
+	}
+	token, err := a.token(ctx)
+	if err != nil {
+		return pelican.Entry{}, err
+	}
+	verb := "read"
+	if collection {
+		verb = "list"
+	}
+	entry, err := s.lister().StatWithToken(ctx, a.source.Federation, a.path, token)
+	if err != nil {
+		return pelican.Entry{}, a.refused(err, verb)
+	}
+	switch {
+	case entry.Collection && !collection:
+		return pelican.Entry{}, &refusal{ErrBadPath, fmt.Sprintf(
+			"%s is a collection; download it as an archive instead", a.path)}
+	case !entry.Collection && collection:
+		return pelican.Entry{}, &refusal{ErrBadPath, fmt.Sprintf(
+			"%s is an object, not a collection; download it as one object instead", a.path)}
+	}
+	return entry, nil
+}
+
 // Archive is a collection, listed but none of its objects read yet.
 type Archive struct {
 	// Path is the collection's.

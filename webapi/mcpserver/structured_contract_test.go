@@ -525,6 +525,12 @@ func emptyCases(t *testing.T) []emptyCase {
 		{"create_output_download_url", map[string]interface{}{
 			"cluster_id": 0, "owner": "", "expires_at": "", "ttl_seconds": 0,
 			"count": 0, "downloads": []map[string]interface{}(nil)}},
+		// A data URL always names one path; the emptiest is an empty
+		// object. An archive is checked in
+		// TestCreateDataDownloadURLMintsAnArchiveURL.
+		{"create_data_download_url", map[string]interface{}{
+			"url": "", "source": "", "path": "", "archive": false, "size": 0,
+			"owner": "", "expires_at": "", "ttl_seconds": 0}},
 
 		{"list_service_credentials", map[string]interface{}{
 			"credentials": []map[string]interface{}(nil), "count": 0}},

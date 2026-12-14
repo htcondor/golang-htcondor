@@ -81,6 +81,7 @@ turned off or is not `oauth2` makes the source answer 503.
 | `GET /api/v1/data/<name>/list?path=...` | One collection's entries, each with its `pelican://` URL; `path` defaults to the root |
 | `GET /api/v1/data/<name>/object?path=...` | One object's content, as an attachment |
 | `GET /api/v1/data/<name>/archive?path=...` | Every object under a collection, as a zip of at most 5000; with `format=tar.gz`, as a tar.gz of any number |
+| `GET /api/v1/share/data?t=...` | The object or tar.gz a `create_data_download_url` URL names, with no other credential |
 
 `path` may be a path in the federation, a path relative to the root, or
 a `pelican://` URL in the source's federation, such as an entry's `url`;
@@ -97,6 +98,17 @@ point fetches it with the Pelican transfer plugin.
 
 The MCP tool `list_data` answers the first two. It is offered
 while at least one data source is configured, and is allowed on a
+read-only token.
+
+The MCP tool `create_data_download_url` returns a URL for one object,
+or for everything under a collection as a tar.gz, that downloads with
+no credential. The path is checked when the URL is made, and checked
+again when it is used, as the user who made it and with their grant of
+the source's connector at that time. The source, path and format are
+signed into the URL. It is valid for 10 minutes by default and at most
+an hour; a download started before then runs to the end. The tool is
+offered while a data source is configured, the pool signing key is
+readable and `HTTP_API_BASE_URL` is set, and is not allowed on a
 read-only token.
 
 Data sources are not served in [multi-AP mode](multi-ap.md).

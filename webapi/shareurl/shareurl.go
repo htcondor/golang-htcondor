@@ -1,7 +1,8 @@
 // Package shareurl mints and verifies the short-lived signed URLs that
-// let a caller act on one job without an authenticated session:
-// downloading its output sandbox, or uploading its input into the
-// spool. Possession of the URL is the authorization.
+// let a caller act without an authenticated session: downloading one
+// job's output sandbox, uploading its input into the spool, waiting on a
+// watch, or downloading from a data source. Possession of the URL is the
+// authorization.
 //
 // The signing lives here, rather than inside the HTTP server, because
 // two processes need it. htcondor-api serves the redeem endpoints, but
@@ -45,6 +46,10 @@ const (
 	// other two: it names a single watch, and answers only about that
 	// watch's own outcome.
 	KindWatch Kind = "watch"
+	// KindData authorizes downloading one object, or everything under
+	// one collection, from a data source, read with its owner's own
+	// access to that source.
+	KindData Kind = "data"
 )
 
 // Lifetimes. Downloads default short -- the URL is meant for "drop this
@@ -70,6 +75,10 @@ const (
 	// that died first would strand a poller holding it.
 	DefaultWatchTTL = 24 * time.Hour
 	MaxWatchTTL     = 7 * 24 * time.Hour
+	// A data URL is checked only when a download starts, so these bound
+	// how long it can be used to start one, not how long one may run.
+	DefaultDataTTL = 10 * time.Minute
+	MaxDataTTL     = 1 * time.Hour
 )
 
 // Defaults returns the default and maximum lifetime for a kind.
@@ -79,6 +88,8 @@ func Defaults(k Kind) (defaultTTL, maxTTL time.Duration) {
 		return DefaultInputTTL, MaxInputTTL
 	case KindWatch:
 		return DefaultWatchTTL, MaxWatchTTL
+	case KindData:
+		return DefaultDataTTL, MaxDataTTL
 	}
 	return DefaultOutputTTL, MaxOutputTTL
 }
@@ -128,8 +139,16 @@ type Payload struct {
 	// Authz is the HTCondor authorization the redeemed URL acts with, as
 	// granted by GrantAuthz when it was minted: never more than the
 	// minter's own credential carried, nor more than the kind needs.
-	// Empty for KindWatch, which reaches no daemon.
+	// Empty for KindWatch and KindData, which reach no daemon.
 	Authz []string `json:"a,omitempty"`
+	// Source and Path are the data source and the path in its federation
+	// a KindData token names, as resolved when it was minted. Empty for
+	// every other kind.
+	Source string `json:"ds,omitempty"`
+	Path   string `json:"dp,omitempty"`
+	// Archive is the format a KindData token downloads a collection in;
+	// empty downloads Path as one object.
+	Archive string `json:"df,omitempty"`
 }
 
 // Expired reports whether the payload's expiry has passed.
@@ -246,6 +265,10 @@ func (s *Signer) Verify(tok string, want Kind) (*Payload, error) {
 	if (p.Kind == KindWatch) != (p.Watch != "") {
 		return nil, fmt.Errorf("token does not name a subject for its kind")
 	}
+	isData := p.Kind == KindData
+	if isData != (p.Source != "") || isData != (p.Path != "") || (!isData && p.Archive != "") {
+		return nil, fmt.Errorf("token does not name a subject for its kind")
+	}
 	return &p, nil
 }
 
@@ -253,7 +276,7 @@ func (s *Signer) Verify(tok string, want Kind) (*Payload, error) {
 // schedd. Both job kinds need WRITE: the schedd registers the sandbox
 // download (TRANSFER_DATA_WITH_PERMS) and the input spool
 // (SPOOL_JOB_FILES_WITH_PERMS) at WRITE. READ covers the job lookups around
-// them. KindWatch reaches no daemon and needs nothing.
+// them. KindWatch and KindData reach no daemon and need nothing.
 func NeededAuthz(k Kind) []string {
 	switch k {
 	case KindOutput, KindInput:

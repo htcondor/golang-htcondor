@@ -380,6 +380,7 @@ var routePatterns = []routePattern{
 	{exact: "/api/v1/share/output", template: "/api/v1/share/output"},
 	{exact: "/api/v1/share/input", template: "/api/v1/share/input"},
 	{exact: "/api/v1/share/watch", template: "/api/v1/share/watch"},
+	{exact: "/api/v1/share/data", template: "/api/v1/share/data"},
 	{re: regexp.MustCompile(`^/api/v1/admin/.*$`), template: "/api/v1/admin/*"},
 
 	// MCP / IDP — bucket aggressively; these aren't user-facing flows.

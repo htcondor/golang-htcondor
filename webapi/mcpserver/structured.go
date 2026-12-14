@@ -510,6 +510,20 @@ var outputSchemas = map[string]map[string]interface{}{
 		"note":            strSchema,
 	}, "cluster_id", "count", "downloads"),
 
+	// One URL: a data source path is one object or one collection, and
+	// an archive is the whole collection in one download.
+	"create_data_download_url": obj(map[string]interface{}{
+		"url":         strSchema,
+		"source":      strSchema,
+		"path":        strSchema,
+		"archive":     boolSchema,
+		"format":      strSchema,
+		"size":        intSchema,
+		"owner":       strSchema,
+		"expires_at":  strSchema,
+		"ttl_seconds": intSchema,
+	}, "url", "source", "path", "archive"),
+
 	// --- credentials --------------------------------------------------
 	"list_service_credentials": obj(map[string]interface{}{
 		"credentials": arr(obj(map[string]interface{}{

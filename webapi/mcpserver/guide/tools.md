@@ -31,6 +31,8 @@ manager, a job history database, site skills, embedded documentation).
 - exec_in_job -- run one command inside a running job.
 - get_job_stdout / get_job_stderr / get_job_output -- a FINISHED job's output.
 - create_output_download_url -- a URL that GETs a tar of a job's sandbox.
+- create_data_download_url -- a URL that GETs an object, or a tar.gz of a
+  collection, from a data source.
 
 ## Changing jobs
 - hold_job / release_job -- pause and resume jobs.

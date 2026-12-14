@@ -228,6 +228,7 @@ var routesDescribedInProseOnly = []string{
 	"/api/v1/jobs/watch",
 	"/api/v1/ping",
 	"/api/v1/schedd/ping",
+	"/api/v1/share/data",
 	"/api/v1/share/input",
 	"/api/v1/share/output",
 	"/api/v1/share/watch",

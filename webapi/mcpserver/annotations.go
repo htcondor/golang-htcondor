@@ -160,6 +160,10 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	// read-only capability naming it. Minting a second URL for the same
 	// watch neither replaces the first nor changes anything.
 	"create_watch_url": writeAnn("Create a watch link", false, true),
+	// create_data_download_url changes nothing in the source -- it hands
+	// back a capability to read from it, as create_output_download_url
+	// does for a sandbox.
+	"create_data_download_url": writeAnn("Create a data download link", false, true),
 	// storing a credential overwrites any prior one for the service/handle;
 	// deleting one removes it. Both are idempotent on a repeat.
 	"store_service_credential":  writeAnn("Store a credential", true, true),
