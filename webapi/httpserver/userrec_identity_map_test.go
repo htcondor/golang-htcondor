@@ -371,7 +371,7 @@ func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
-	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
 
 	recs.set(recAcct, "_htc_TokenLevels", `{"READ"}`)
 	token, _, err := s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
@@ -393,7 +393,7 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	}
 	// Signing in again selects a project the account is still in; a
 	// disabled project is not offered.
-	sid, sd = sessionOf(t, s, s.ssoCallback(t, "/"))
+	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
 	if sd.Placement.Project != "other" {
 		t.Errorf("project after signing in again = %q", sd.Placement.Project)
 	}
