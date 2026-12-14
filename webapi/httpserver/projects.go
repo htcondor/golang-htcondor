@@ -144,8 +144,9 @@ func (h *Handler) projectRecord(ctx context.Context, project string) (*htcondor.
 	if err != nil {
 		return nil, err
 	}
+	// The schedd keeps project names regardless of case.
 	for i := range recs {
-		if recordString(recs[i], "Name") == project {
+		if strings.EqualFold(recordString(recs[i], "Name"), project) {
 			return &recs[i], nil
 		}
 	}

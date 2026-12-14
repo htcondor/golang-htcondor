@@ -331,7 +331,14 @@ func entryNamesUser(configured, actor, uidDomain string) bool {
 		return false
 	}
 	if !strings.Contains(configured, "@") {
-		return strings.EqualFold(configured, ownerFromActor(actor))
+		// A bare name is an account in UID_DOMAIN: it names a bare actor
+		// or one qualified with UID_DOMAIN, never the same local part in
+		// another domain.
+		if !strings.EqualFold(configured, ownerFromActor(actor)) {
+			return false
+		}
+		at := strings.LastIndexByte(actor, '@')
+		return at < 0 || (uidDomain != "" && strings.EqualFold(actor[at+1:], uidDomain))
 	}
 	if strings.EqualFold(configured, actor) {
 		return true

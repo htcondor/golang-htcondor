@@ -81,7 +81,12 @@ const (
 )
 
 // provisionalDisabledByUs selects an owner record the sweeper disabled at
-// expiry and nobody disabled again since.
+// expiry that still carries its marker and its reason. Disables through
+// this server remove the marker, and a disable with its own reason
+// replaces the reason. `condor_qusers -disable` without -reason changes
+// nothing the schedd keeps (DISABLE_USERREC sets Enabled and, when given,
+// DisableReason; nothing else), so such a disable cannot be told apart
+// and a renewal re-enables the record.
 var provisionalDisabledByUs = "TARGET." + recattrs.ProvisionalDisabled + " =?= true && TARGET.DisableReason =?= " +
 	htcondor.QuoteClassAdString(provisionalDisableReason)
 
@@ -672,10 +677,9 @@ func (h *Handler) reconcileAccessRecord(ctx context.Context, group, account stri
 			return
 		}
 	case recordEnable:
-		// Only a record this server disabled, with nothing since: the
-		// sweeper's marker and its reason both still there. Every other
-		// disable here removes the marker, and one elsewhere (condor_qusers)
-		// writes its own reason.
+		// Only a record still carrying the sweeper's marker and reason;
+		// see provisionalDisabledByUs for the one disable this cannot
+		// see.
 		on := true
 		if _, err := records.UpdateUserRecordIf(rctx, htcondor.UserRecordOwner, account,
 			provisionalDisabledByUs, &on,

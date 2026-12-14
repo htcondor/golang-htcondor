@@ -140,8 +140,9 @@ func (f *fakeSchedd) create(m map[string]*classad.ClassAd, key, keyAttr string, 
 	f.commands++
 	ad, ok := m[key]
 	if ok {
-		// The schedd's create is an enable when the record exists.
-		if !recordEnabled(ad) {
+		// The schedd's create is an enable when the record exists,
+		// unless it asks to leave it disabled; no attribute applies.
+		if enabled && !recordEnabled(ad) {
 			ad.InsertAttr("Enabled", 1)
 			ad.Delete("DisableReason")
 		}
@@ -169,7 +170,21 @@ func (f *fakeSchedd) CreateUserRecord(_ context.Context, user string, enabled bo
 }
 
 func (f *fakeSchedd) CreateProjectRecord(_ context.Context, name string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
+	f.mu.Lock()
+	name = f.projectKey(name)
+	f.mu.Unlock()
 	return f.create(f.projects, name, "Name", enabled, attrs)
+}
+
+// projectKey is the key a project named name is kept under: an existing
+// one's, whatever its case, as the schedd keeps project names.
+func (f *fakeSchedd) projectKey(name string) string {
+	for k := range f.projects {
+		if strings.EqualFold(k, name) {
+			return k
+		}
+	}
+	return name
 }
 
 func (f *fakeSchedd) UpdateUserRecord(_ context.Context, kind htcondor.UserRecordKind, name string, enabled *bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
@@ -181,7 +196,7 @@ func (f *fakeSchedd) UpdateUserRecord(_ context.Context, kind htcondor.UserRecor
 	f.commands++
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	ad, ok := m[name]
 	if !ok {
@@ -216,7 +231,7 @@ func (f *fakeSchedd) EditUserRecordIf(_ context.Context, kind htcondor.UserRecor
 	f.commands++
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	ad, ok := m[name]
 	if !ok {
@@ -240,7 +255,7 @@ func (f *fakeSchedd) DeleteUserRecord(_ context.Context, kind htcondor.UserRecor
 	defer f.mu.Unlock()
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	delete(m, name)
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
@@ -255,7 +270,7 @@ func (f *fakeSchedd) DisableUserRecord(_ context.Context, kind htcondor.UserReco
 	f.commands++
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	ad, ok := m[name]
 	if !ok {

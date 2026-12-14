@@ -93,11 +93,27 @@ describe('approving on the records', () => {
     approveRecordsRequest.mockResolvedValue({ committed: true });
     renderRequests();
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    await screen.findByText(/Their own account/);
+    await screen.findAllByText(/Their own account/);
     fireEvent.change(screen.getByLabelText('Generic account'), { target: { value: 'gen03' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!);
     await waitFor(() => expect(approveRecordsRequest).toHaveBeenCalled());
     expect(approveRecordsRequest.mock.calls[0][1].os_user).toBe('gen03');
+  });
+
+  // With no pool and no site account, the administrator names the
+  // person's own account and confirms it is theirs.
+  it('asks to confirm a named account is the person\'s own', async () => {
+    requestProposal.mockResolvedValue(proposal({ pool: undefined, os_user: '' }));
+    approveRecordsRequest.mockResolvedValue({ committed: true });
+    renderRequests();
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    fireEvent.change(await screen.findByLabelText('Their own account'), { target: { value: 'zoe' } });
+    fireEvent.click(screen.getByLabelText(/I have verified/));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!);
+    await waitFor(() => expect(approveRecordsRequest).toHaveBeenCalled());
+    const input = approveRecordsRequest.mock.calls[0][1];
+    expect(input.os_user).toBe('zoe');
+    expect(input.os_user_verified).toBe(true);
   });
 
   it('asks to confirm attaching to an existing account', async () => {

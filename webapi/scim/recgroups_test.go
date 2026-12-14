@@ -250,3 +250,19 @@ func TestUnconditionalMemberWriteKeepsConcurrentChanges(t *testing.T) {
 		t.Errorf("members = %q", got)
 	}
 }
+
+// Project names are the schedd's, regardless of case: creating "LAB" while
+// "lab" exists is a conflict, and lab -- disabled -- stays as it is.
+func TestCreateProjectGroupInAnotherCase(t *testing.T) {
+	e, _ := newRecordsGroupEnv(t)
+	e.schedd.mu.Lock()
+	e.schedd.projects["lab"].InsertAttr("Enabled", 0)
+	e.schedd.mu.Unlock()
+	e.must(e.do("POST", "/Groups", `{"displayName":"LAB"}`), 409)
+	if recordEnabled(e.schedd.projects["lab"]) || len(e.schedd.projects) != 2 {
+		t.Errorf("lab = %v; %d project records", e.schedd.projects["lab"], len(e.schedd.projects))
+	}
+	if g := e.must(e.do("GET", "/Groups/LAB", ""), 200).body; g["displayName"] != "lab" {
+		t.Errorf("GET /Groups/LAB = %v", g)
+	}
+}

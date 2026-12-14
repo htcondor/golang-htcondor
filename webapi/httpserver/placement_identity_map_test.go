@@ -190,6 +190,9 @@ func TestPlacementdSessionRevalidation(t *testing.T) {
 		{"removed", func(s *onboardingServer) { s.fake.users = s.fake.users[1:] }, true, nil},
 		{"re-pointed", func(s *onboardingServer) { s.fake.users[0].APUserID = "other@ap.example" }, true, nil},
 		{"expired", func(s *onboardingServer) { s.fake.users[0].MappingExpiration = time.Now().Add(-time.Minute) }, true, nil},
+		// Out of the session's project (ProjA), still in ProjB: the
+		// session ends rather than minting with no claim or with ProjB.
+		{"project left", func(s *onboardingServer) { s.fake.users[0].Projects = []string{"ProjB"} }, true, nil},
 		{"grants narrowed", func(s *onboardingServer) { s.fake.users[0].Authorizations = []string{"READ"} }, false,
 			func(t *testing.T, sd *SessionData) {
 				if !slices.Equal(sd.Placement.Levels(), []string{"READ"}) {
