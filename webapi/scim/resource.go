@@ -111,6 +111,12 @@ type User struct {
 	// Access are the database access groups the user holds; nil when the
 	// directory serves none.
 	Access []AccessGrant
+	// Created and CreatedBy are the record's creation metadata, Approved
+	// and ApprovedBy its approval's; zero when it carries none.
+	Created    time.Time
+	CreatedBy  string
+	Approved   time.Time
+	ApprovedBy string
 
 	// deleted marks a record carrying ScimDeleted.
 	deleted bool
@@ -199,6 +205,18 @@ func userRepresentation(u *User) map[string]any {
 	if !u.ProvisionalExpires.IsZero() {
 		ext["provisional"] = true
 		ext["provisionalExpires"] = u.ProvisionalExpires.UTC().Format(time.RFC3339)
+	}
+	if !u.Created.IsZero() {
+		ext["created"] = u.Created.UTC().Format(time.RFC3339)
+	}
+	if u.CreatedBy != "" {
+		ext["createdBy"] = u.CreatedBy
+	}
+	if !u.Approved.IsZero() {
+		ext["approved"] = u.Approved.UTC().Format(time.RFC3339)
+	}
+	if u.ApprovedBy != "" {
+		ext["approvedBy"] = u.ApprovedBy
 	}
 	if len(ext) > 0 {
 		m[SchemaUserExtension] = ext
@@ -317,6 +335,8 @@ func userFromRecord(ad *classad.ClassAd, domain string) (*User, bool) {
 	}
 	u.OsUser, _ = ad.EvaluateAttrString("OsUser")
 	u.ProvisionalExpires = recattrs.ProvisionalExpiry(ad)
+	u.Created, u.CreatedBy = recattrs.Created(ad)
+	u.Approved, u.ApprovedBy = recattrs.Approved(ad)
 	return u, true
 }
 

@@ -205,7 +205,7 @@ func TestUserLifecycle(t *testing.T) { //nolint:gocyclo // one story, told in or
 		t.Errorf("after qusers -disable: %v", g)
 	}
 	e.schedd.enable("alice@ap.example")
-	if g := e.must(e.do("GET", "/Users/alice", ""), 200).body; g["active"] != true || ext(g) != nil {
+	if g := e.must(e.do("GET", "/Users/alice", ""), 200).body; g["active"] != true || ext(g)["disableReason"] != nil {
 		t.Errorf("after qusers -enable: %v", g)
 	}
 

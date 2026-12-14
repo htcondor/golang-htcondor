@@ -3103,7 +3103,11 @@
           "enabled": {"type": "boolean"},
           "disable_reason": {"type": "string"},
           "stats": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "NumIdle, NumRunning, NumHeld, NumSuspended, NumScheduler*, TotalCompletedJobs, TotalRemovedJobs, when published."},
-          "members": {"type": "array", "items": {"type": "string"}, "description": "Identities mapped to the account, or accounts in the project."}
+          "members": {"type": "array", "items": {"type": "string"}, "description": "Identities mapped to the account, or accounts in the project."},
+          "created_at": {"type": "string", "format": "date-time", "description": "When htcondor-api created the record (_htc_CreateTime)."},
+          "created_by": {"type": "string", "description": "Who created it, and how (_htc_CreatedBy): admin:<account>, lead:<project>:<account>, scim:<credential> or self."},
+          "approved_at": {"type": "string", "format": "date-time", "description": "When an access approval created it (_htc_ApprovedTime)."},
+          "approved_by": {"type": "string", "description": "Who approved it (_htc_ApprovedBy)."}
         }
       }
     }

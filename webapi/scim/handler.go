@@ -344,11 +344,20 @@ func noCache(r *http.Request) bool {
 // withMeta adds meta to a representation, returning it and its ETag.
 func (h *Handler) withMeta(r *http.Request, rep map[string]any, resourceType, id string) (map[string]any, string) {
 	etag := computeETag(rep)
-	rep["meta"] = map[string]any{
+	meta := map[string]any{
 		"resourceType": resourceType,
 		"location":     h.urlFor(r, resourceType+"s/"+url.PathEscape(id)),
 		"version":      etag,
 	}
+	// meta.created is the record's creation time, where it carries one.
+	for _, schema := range []string{SchemaUserExtension, SchemaGroupExtension} {
+		if ext, ok := rep[schema].(map[string]any); ok {
+			if created, ok := ext["created"].(string); ok {
+				meta["created"] = created
+			}
+		}
+	}
+	rep["meta"] = meta
 	return rep, etag
 }
 

@@ -192,7 +192,7 @@ func (s scimRecords) CreateUserRecord(ctx context.Context, user string, enabled 
 	if records == nil {
 		return nil, errNoSchedd
 	}
-	switch err := createRecordOnce(ctx, records, htcondor.UserRecordOwner, user, enabled, attrs); {
+	switch err := createRecordOnce(ctx, records, htcondor.UserRecordOwner, user, enabled, attrs, ""); {
 	case errors.Is(err, errRecordExists):
 		return nil, &scim.Error{Status: http.StatusConflict, ScimType: scim.ScimTypeUniqueness,
 			Detail: fmt.Sprintf("a record for %s was created meanwhile", user)}
