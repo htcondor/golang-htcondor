@@ -92,3 +92,18 @@ func TestInstructionsPointAtTheRESTAPI(t *testing.T) {
 		}
 	}
 }
+
+// TestAccessTopicCarriesTheSharedGuide: the access topic ends with the
+// block the browser chat serves too.
+func TestAccessTopicCarriesTheSharedGuide(t *testing.T) {
+	text, ok := guideText("access")
+	if !ok {
+		t.Fatal("no access topic")
+	}
+	if !strings.Contains(text, accessAppendix()) {
+		t.Error("the access topic does not include agentguide.Access")
+	}
+	if !strings.Contains(text, "get_access_point_info lists") {
+		t.Error("the shared block does not name this surface's tool")
+	}
+}

@@ -723,6 +723,9 @@ func (s *Handler) buildChatTools() []chat.Tool {
 		// Universal (read-only site documentation and pool data; no page tag).
 		s.toolGetSiteSkill(),
 		s.toolQuerySlots(),
+		// Universal: addresses and how to reach this access point from
+		// outside, with the guide MCP serves as doc_guide("access").
+		s.toolChatAccessPointInfo(),
 		// Universal: the user's own finished jobs, analysed.
 		s.toolAnalyzeUtilization(),
 	}

@@ -20,7 +20,10 @@
 // doc_guide topic and an LLM system prompt.
 package agentguide
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+)
 
 //go:embed submit_output.md
 var submitOutput string
@@ -47,3 +50,19 @@ var restAPI string
 //
 // The MCP guide's rest_api topic and /llms.txt both serve it.
 func RESTAPI() string { return restAPI }
+
+//go:embed access.md
+var access string
+
+// Access is the guide to reaching this access point from outside the
+// conversation: which credential to use for a terminal, SSH, CI, cron
+// or a web application, and site agents, annexes and connectors.
+//
+// infoTool names the surface's tool that reports this access point's
+// addresses and options; docs says how that surface reads a page of
+// the user guide, which the text names as e.g. "(user/tokens)". Both
+// differ between surfaces and nothing else does, as with
+// skills.Library.Instructions.
+func Access(infoTool, docs string) string {
+	return strings.NewReplacer("@INFO@", infoTool, "@DOCS@", docs).Replace(access)
+}
