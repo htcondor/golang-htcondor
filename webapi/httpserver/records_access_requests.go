@@ -175,6 +175,9 @@ func (h *Handler) accountProtected(ctx context.Context, account string) string {
 type recordsApproval struct {
 	account string
 	osUser  string
+	// by is the approver as creatorStamp writes it, for the creation and
+	// approval metadata.
+	by string
 	// osUserVerified is the administrator's confirmation that osUser,
 	// named by them, is this person's own account.
 	osUserVerified bool
@@ -209,6 +212,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	a recordsApproval, by accessActor, comment string, dryRun bool) {
 	ctx := r.Context()
 	admin := by.Name
+	a.by = creatorStamp(by.Role, by.Name)
 	refused := func(why string) { h.auditApprovalRefused(r, by, id, req.Identity, a.account, why) }
 
 	// The identity must not be mapped already: onboarded some other way,
@@ -289,7 +293,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	for _, p := range a.projects {
-		if err := h.addProjectMember(ctx, p, a.account); err != nil {
+		if err := h.addProjectMember(ctx, p, a.account, a.by); err != nil {
 			fail(http.StatusBadGateway, fmt.Sprintf("Could not add the account to project %s: %v", p, err), created)
 			return
 		}
@@ -385,8 +389,13 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 		if os != "" {
 			cattrs["OsUser"] = os
 		}
+		now := time.Now().Unix()
+		cattrs[recattrs.CreateTime] = now
+		cattrs[recattrs.ApprovedBy] = a.by
+		cattrs[recattrs.ApprovedTime] = now
+		cattrs[recattrs.AccessRequest] = req.ID
 		err := createRecordOnce(htcondor.WithDaemonCredential(ctx, "access approval: owner record"), records,
-			htcondor.UserRecordOwner, a.account, true, cattrs)
+			htcondor.UserRecordOwner, a.account, true, cattrs, a.by)
 		switch {
 		case errors.Is(err, errRecordExists):
 			return fmt.Errorf("the account %s was created meanwhile; review the request again: %w", a.account, err)
@@ -459,6 +468,16 @@ var errRecordExists = errors.New("the record exists already")
 // record: a project record with PERSISTENT_PROJECT_RECORDS off.
 var errRecordNotKept = errors.New("the schedd kept no record")
 
+// creatorStamp is _htc_CreatedBy's (and _htc_ApprovedBy's) form of an
+// actor: role then account, "admin:alice@ap.example" or
+// "lead:lab:lena@ap.example".
+func creatorStamp(role, account string) string {
+	if account == "" {
+		return role
+	}
+	return role + ":" + account
+}
+
 // createRecordOnce creates the owner or project record name with attrs,
 // enabled or not, only when there is none. The schedd's create enables a
 // record that exists and applies no attributes, so the record is created
@@ -466,7 +485,7 @@ var errRecordNotKept = errors.New("the schedd kept no record")
 // through it: errRecordExists when a record was there already, left as it
 // was.
 func createRecordOnce(ctx context.Context, records placementRecordClient, kind htcondor.UserRecordKind, name string,
-	enabled bool, attrs htcondor.UserRecordAttrs) error {
+	enabled bool, attrs htcondor.UserRecordAttrs, createdBy string) error {
 	nonce, err := generateSessionID()
 	if err != nil {
 		return err
@@ -474,6 +493,14 @@ func createRecordOnce(ctx context.Context, records placementRecordClient, kind h
 	cattrs := htcondor.UserRecordAttrs{recattrs.CreateNonce: nonce}
 	for k, v := range attrs {
 		cattrs[k] = v
+	}
+	// The creation metadata goes on with the record, in the same
+	// command: no record of ours exists without it.
+	if _, ok := cattrs[recattrs.CreateTime]; !ok {
+		cattrs[recattrs.CreateTime] = time.Now().Unix()
+	}
+	if createdBy != "" {
+		cattrs[recattrs.CreatedBy] = createdBy
 	}
 	var res *htcondor.UserRecordActionResult
 	if kind == htcondor.UserRecordProject {
@@ -545,8 +572,8 @@ const projectMembersRetries = 5
 // addProjectMember adds account to project's _htc_Members by
 // compare-and-set on _htc_MembersVersion, creating the project record when
 // the schedd has none.
-func (h *Handler) addProjectMember(ctx context.Context, project, account string) error {
-	return h.editProjectMembers(ctx, project, func(members []string) ([]string, bool) {
+func (h *Handler) addProjectMember(ctx context.Context, project, account, by string) error {
+	return h.editProjectMembers(ctx, project, by, func(members []string) ([]string, bool) {
 		if slices.Contains(members, account) {
 			return members, false
 		}
@@ -558,7 +585,7 @@ func (h *Handler) addProjectMember(ctx context.Context, project, account string)
 // compare-and-set: read the record, write the new list with the version
 // bumped only while the record still holds the version read, retry on a
 // lost race. change reports whether it changed anything.
-func (h *Handler) editProjectMembers(ctx context.Context, project string, change func([]string) ([]string, bool)) error {
+func (h *Handler) editProjectMembers(ctx context.Context, project, by string, change func([]string) ([]string, bool)) error {
 	records := h.placementRecords()
 	if records == nil {
 		return errNoSchedd
@@ -579,10 +606,13 @@ func (h *Handler) editProjectMembers(ctx context.Context, project string, change
 			}
 		}
 		if rec == nil {
-			members, _ := change(nil)
+			members, changed := change(nil)
+			if !changed {
+				return nil // nothing to remove from a project with no record
+			}
 			err := createRecordOnce(rctx, records, htcondor.UserRecordProject, project, true, htcondor.UserRecordAttrs{
 				recattrs.Members: members, recattrs.MembersVersion: 1,
-			})
+			}, by)
 			switch {
 			case errors.Is(err, errRecordExists):
 				continue // created meanwhile: edit it

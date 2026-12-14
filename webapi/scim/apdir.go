@@ -333,7 +333,7 @@ func (d *APDirectory) CreateUser(ctx context.Context, w UserWrite) (WriteResult,
 		}
 		res.Retaken = true
 	default:
-		attrs := htcondor.UserRecordAttrs{}
+		attrs := d.creationAttrs(ctx)
 		if w.ExternalID != "" {
 			attrs[AttrExternalID] = w.ExternalID
 		}
@@ -746,6 +746,9 @@ func (d *APDirectory) writeProjectRecord(ctx context.Context, cur *Group, w Grou
 		if w.Enabled {
 			return nil
 		}
+		for k, v := range d.creationAttrs(ctx) {
+			attrs[k] = v
+		}
 		res, err := d.records().CreateProjectRecord(ctx, w.ID, false, attrs)
 		if err != nil {
 			return err
@@ -1117,4 +1120,15 @@ func (d *APDirectory) explicitOsUserAllowed(ctx context.Context, id, osUser stri
 		}
 	}
 	return nil
+}
+
+// creationAttrs is the creation metadata of a record SCIM creates: now,
+// and the SCIM credential that asked. Only a new record gets them; no edit
+// writes them.
+func (d *APDirectory) creationAttrs(ctx context.Context) htcondor.UserRecordAttrs {
+	by := "scim"
+	if c := writeCallerFrom(ctx); c.Credential != "" {
+		by += ":" + c.Credential
+	}
+	return htcondor.UserRecordAttrs{recattrs.CreateTime: d.b.fresh.now().Unix(), recattrs.CreatedBy: by}
 }

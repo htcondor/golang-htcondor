@@ -27,6 +27,9 @@ export interface Project {
   expiring: number;
   member_list?: ProjectMember[];
   invalid_name?: boolean;
+  // When and by whom htcondor-api created the project record.
+  created_at?: string;
+  created_by?: string;
   role: "admin" | "lead" | "member";
 }
 

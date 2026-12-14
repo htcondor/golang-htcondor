@@ -46,6 +46,16 @@ Every attribute this server creates on a schedd record starts with
 | Project | `_htc_Members` | members, as full `User` values (list) |
 | Project | `_htc_MembersVersion` | integer bumped by every membership write |
 | Project | `_htc_Description` | description |
+| Owner, project | `_htc_CreateTime`, `_htc_CreatedBy` | when this server created the record (epoch seconds), and who and how: `admin:<account>`, `lead:<project>:<account>`, `scim:<credential>`, or `self` |
+| Owner | `_htc_ApprovedBy`, `_htc_ApprovedTime`, `_htc_AccessRequest` | on a record an access approval created: the approver (`admin:<account>` or `lead:<project>:<account>`), when, and the request's id |
+| Owner, project | `_htc_CreateNonce` | present only while this server creates the record |
+
+The creation and approval attributes are written in the same command
+that creates the record, so a record this server made never lacks them,
+and no later edit changes them. SCIM shows them read-only as the
+extension's `created`, `createdBy`, `approved` and `approvedBy`, and
+`created` as `meta.created`; a SCIM write that sets them is refused. The
+admin pages show them.
 
 Records written before the prefix carry `ScimExternalId` and
 `ScimDeleted`. They are read under those names where the prefixed name

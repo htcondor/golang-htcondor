@@ -266,3 +266,27 @@ func TestCreateProjectGroupInAnotherCase(t *testing.T) {
 		t.Errorf("GET /Groups/LAB = %v", g)
 	}
 }
+
+// A project SCIM creates carries its creation metadata, read-only; later
+// writes leave it as it was.
+func TestProjectGroupCreationMetadata(t *testing.T) {
+	e, _ := newRecordsGroupEnv(t)
+	g := e.must(e.do("POST", "/Groups", `{"displayName":"physics","members":[{"value":"alice"}]}`), 201).body
+	at, by := recattrs.Created(e.schedd.projects["physics"])
+	if at.IsZero() || by != "scim:apikey:k1" {
+		t.Fatalf("creation metadata = %v %q", at, by)
+	}
+	gext, _ := g[SchemaGroupExtension].(map[string]any)
+	if gext["createdBy"] != by || g["meta"].(map[string]any)["created"] != at.Format(time.RFC3339) {
+		t.Errorf("representation = %v", g)
+	}
+	if r := e.must(e.do("PATCH", "/Groups/physics", `{"Operations":[{"op":"replace","path":"`+SchemaGroupExtension+`:createdBy","value":"x"}]}`), 400); !strings.Contains(r.raw, "read-only") {
+		t.Errorf("PATCH createdBy: %s", r.raw)
+	}
+	e.clock.advance(time.Hour)
+	e.must(e.do("PATCH", "/Groups/physics", `{"Operations":[{"op":"add","path":"members","value":[{"value":"bob"}]},
+		{"op":"replace","path":"`+SchemaGroupExtension+`:description","value":"P2"}]}`), 200)
+	if at2, by2 := recattrs.Created(e.schedd.projects["physics"]); !at2.Equal(at) || by2 != by {
+		t.Errorf("after edits: %v %q", at2, by2)
+	}
+}
