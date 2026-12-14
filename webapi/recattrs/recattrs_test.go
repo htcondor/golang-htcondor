@@ -79,7 +79,7 @@ func TestNormalizeIdentity(t *testing.T) {
 		"a@b@C.org":                            "a@b@c.org",
 		"HTTP://CILogon.Org/serverA/users/ABC": "http://cilogon.org/serverA/users/ABC",
 		"https://Host.Example":                 "https://host.example",
-		" plain ":                              "plain",
+		" plain ":                              "plain", //nolint:gocritic // the spaces are the input
 	} {
 		if got := NormalizeIdentity(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
