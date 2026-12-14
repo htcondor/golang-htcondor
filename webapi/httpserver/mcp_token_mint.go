@@ -115,6 +115,10 @@ type poolJWTRequest struct {
 	// authzLimits does not.
 	extraScopes []string
 	extraClaims map[string]any
+	// unlimited allows no authzLimits: a token carrying every
+	// authorization its subject holds. Only the short-lived per-request
+	// token a session presents to the schedd is minted so.
+	unlimited bool
 }
 
 // errNotPoolJWT is a token verifyPoolJWT cannot have signed: wrong
@@ -167,7 +171,7 @@ func poolJWTKey(keyDir, keyID string) ([]byte, error) {
 
 // mintPoolJWT signs req and returns the token and its jti.
 func mintPoolJWT(req poolJWTRequest) (string, string, error) {
-	if len(req.authzLimits) == 0 {
+	if len(req.authzLimits) == 0 && !req.unlimited {
 		return "", "", fmt.Errorf("refusing to mint an IDTOKEN for %s: %w; "+
 			"it would carry every authorization %s holds", req.subject, errNoAuthorizationLimits, req.subject)
 	}
@@ -227,7 +231,9 @@ func mintPoolJWT(req poolJWTRequest) (string, string, error) {
 		}
 		payload[k] = v
 	}
-	payload["scope"] = strings.Join(scopes, " ")
+	if len(scopes) > 0 {
+		payload["scope"] = strings.Join(scopes, " ")
+	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		return "", "", fmt.Errorf("marshal payload: %w", err)

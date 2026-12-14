@@ -397,6 +397,9 @@ func (h *Handler) mintPlacementSessionToken(ctx context.Context, sessionID strin
 		return "", "", fmt.Errorf("account %s holds no permission on this access point's jobs: %w",
 			sd.Placement.Account, errNoAuthorizationLimits)
 	}
+	if sd.Placement.Project == "" && h.tokenRequireProject {
+		return "", "", fmt.Errorf("%w: the session for %s has no project", errProjectRequired, sd.Placement.Account)
+	}
 	now := time.Now()
 	exp, err := h.provisionalCap(ctx, sd.Placement.Account, now.Add(requestTokenLifetime))
 	if err != nil {

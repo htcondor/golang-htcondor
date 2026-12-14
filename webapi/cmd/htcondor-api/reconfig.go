@@ -766,6 +766,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.PlacementPrefillDomains.Knob),
 	fromKnob(knobs.PlacementRequestRetention.Knob),
 	fromKnob(knobs.PlacementTokenLifetime.Knob),
+	fromKnob(knobs.TokenRequireProject.Knob),
 	// Where accounts and projects are written, decided when the handler
 	// is built.
 	fromKnob(knobs.AccountDirectory.Knob),

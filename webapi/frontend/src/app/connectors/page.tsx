@@ -132,6 +132,8 @@ export default function ConnectorsPage() {
         <TerminalSignIn
           installURL={session?.client_install_url}
           htcondorTools={session?.client_idtoken}
+          projects={session?.placement?.projects}
+          defaultProject={session?.placement?.project}
         />
 
         {minted && (

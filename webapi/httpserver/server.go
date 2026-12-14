@@ -583,6 +583,8 @@ type Config struct {
 	Placementd htcondor.PlacementdClient
 	// PlacementDisabled turns placement off; see HandlerConfig.
 	PlacementDisabled bool
+	// TokenRequireProject; see HandlerConfig.
+	TokenRequireProject bool
 	// AccountDirectory and PlacementTokenLifetime; see HandlerConfig.
 	AccountDirectory       string
 	PlacementTokenLifetime time.Duration
@@ -830,6 +832,7 @@ func NewServer(cfg Config) (*Server, error) {
 		Credd:                       cfg.Credd,
 		Placementd:                  cfg.Placementd,
 		PlacementDisabled:           cfg.PlacementDisabled,
+		TokenRequireProject:         cfg.TokenRequireProject,
 		AccountDirectory:            cfg.AccountDirectory,
 		PlacementTokenLifetime:      cfg.PlacementTokenLifetime,
 		ProjectMemberMaxDuration:    cfg.ProjectMemberMaxDuration,
@@ -1507,8 +1510,24 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		s.logger.Debug(logging.DestinationSecurity, "Generating token for user", "username", username,
 			"source", source, "issuer", issuer, "key", kid)
 	}
-	token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
-		now.Unix(), exp.Unix(), nil)
+	if !s.tokenRequireProject {
+		token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
+			now.Unix(), exp.Unix(), nil)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
+		}
+		return token, username, nil
+	}
+	// Every token must name a project: this one too, the account's own.
+	project, err := s.tokenProject(context.Background(), username, "")
+	if err != nil {
+		return "", "", err
+	}
+	token, _, err = mintPoolJWT(poolJWTRequest{
+		keyDir: filepath.Dir(s.signingKeyPath), keyID: kid, subject: username, issuer: issuer,
+		issuedAt: now.Unix(), expiration: exp.Unix(), unlimited: true,
+		extraClaims: placementProjectClaim(project),
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
 	}

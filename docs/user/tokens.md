@@ -182,6 +182,12 @@ It expires with the access token, an hour by default. Run
 the API accepting it within a minute, but the HTCondor tools keep
 working with it until it expires.
 
+`--project <name>` has the token name one of your projects (and implies
+`--idtoken`); jobs it submits must belong to that project. Without it
+the token names your default project, if you have one. Run the command
+again with another `--project` to switch. The Connectors page shows the
+command for each of your projects.
+
 If the access point does not issue IDTOKENs, or your administrator has
 turned them off for this client, `token fetch --idtoken` saves the token
 it did get and exits with an error saying so.

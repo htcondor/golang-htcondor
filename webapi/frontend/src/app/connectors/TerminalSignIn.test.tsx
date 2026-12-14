@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { TerminalSignIn } from './TerminalSignIn';
 
@@ -21,5 +21,23 @@ describe('signing in from a terminal', () => {
   it('renders nothing where the server serves no install script', () => {
     const { container } = render(<TerminalSignIn />);
     expect(container.textContent).toBe('');
+  });
+
+  // Several projects: a picker, and the command that fetches a token
+  // naming the one picked. One project: said, with nothing to pick.
+  it('offers a project picker for several projects', () => {
+    render(
+      <TerminalSignIn installURL="https://ap.example.edu/install.sh" htcondorTools projects={['lab', 'other']} defaultProject="other" />,
+    );
+    const picker = screen.getByTestId('token-project-picker');
+    expect(picker.textContent).toContain('--project other');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'lab' } });
+    expect(screen.getByTestId('token-project-picker').textContent).toContain('--project lab');
+  });
+
+  it('names the one project with nothing to pick', () => {
+    render(<TerminalSignIn installURL="https://ap.example.edu/install.sh" htcondorTools projects={['lab']} />);
+    expect(screen.queryByTestId('token-project-picker')).toBeNull();
+    expect(screen.getByTestId('token-project').textContent).toContain('lab');
   });
 });
