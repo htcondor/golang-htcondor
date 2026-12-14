@@ -773,42 +773,42 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 // response when it is refused.
 func (s *Handler) decodeApproval(w http.ResponseWriter, r *http.Request, refused func(msg string)) (placementApproveBody, approveInput, string, bool) {
 	setBodyLimit(w, r, 1<<16)
-	writeError := func(w http.ResponseWriter, code int, msg string) {
+	badRequest := func(msg string) {
 		if refused != nil {
 			refused(msg)
 		}
-		s.writeError(w, code, msg)
+		s.writeError(w, http.StatusBadRequest, msg)
 	}
 	var body placementApproveBody
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		badRequest(fmt.Sprintf("Invalid request body: %v", err))
 		return body, approveInput{}, "", false
 	}
 	account := strings.TrimSpace(body.Account)
 	if account == "" {
-		writeError(w, http.StatusBadRequest, "account is required")
+		badRequest("account is required")
 		return body, approveInput{}, "", false
 	}
 	if err := s.checkPlacementAccountName(account); err != nil {
-		writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
+		badRequest(capitalize(err.Error()) + ".")
 		return body, approveInput{}, "", false
 	}
 	comment, err := cleanAccessRequestText("comment", body.Comment)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
+		badRequest(capitalize(err.Error()) + ".")
 		return body, approveInput{}, "", false
 	}
 	var expires any
 	if len(body.ExpiresAt) > 0 && strings.TrimSpace(string(body.ExpiresAt)) != "null" {
 		expires, err = placementFieldValue(placementFieldSpec{attr: "ExpiresAt", kind: placementFieldTime}, body.ExpiresAt)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "expires_at "+err.Error())
+			badRequest("expires_at " + err.Error())
 			return body, approveInput{}, "", false
 		}
 		if t, ok := expires.(time.Time); ok && !t.After(time.Now()) {
-			writeError(w, http.StatusBadRequest, "expires_at is in the past")
+			badRequest("expires_at is in the past")
 			return body, approveInput{}, "", false
 		}
 	}
