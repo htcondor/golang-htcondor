@@ -249,7 +249,7 @@ func (f *recordsFake) CreateProjectRecord(_ context.Context, name string, enable
 	return f.create(f.projects, name, "Name", enabled, attrs)
 }
 
-func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, reason string) (*htcondor.UserRecordActionResult, error) {
+func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserRecordKind, name, _ string) (*htcondor.UserRecordActionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes++
