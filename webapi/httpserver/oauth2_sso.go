@@ -848,10 +848,12 @@ func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, r *http.Reque
 		"oidc_subject", oidcSubject, "identity", li.placementID,
 		"reason", describeUnmapped(reason), "session_key", sessionLogID(sessionID))
 
-	redirectURL := "/placement"
+	// An onboarding session lands on /access, whichever directory
+	// answers, unless it was on its way to a page it may open.
+	redirectURL := "/access"
 	originalURL := li.originalURL
-	if isSafeLocalRedirect(originalURL) && (originalURL == "/placement" ||
-		strings.HasPrefix(originalURL, "/placement/") || strings.HasPrefix(originalURL, "/placement?")) {
+	if isSafeLocalRedirect(originalURL) && (originalURL == "/access" || strings.HasPrefix(originalURL, "/access?") ||
+		originalURL == "/placement" || strings.HasPrefix(originalURL, "/placement/") || strings.HasPrefix(originalURL, "/placement?")) {
 		redirectURL = originalURL
 	}
 	s.finishBrowserLogin(w, redirectURL)

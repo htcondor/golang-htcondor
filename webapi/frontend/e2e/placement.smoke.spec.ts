@@ -47,9 +47,9 @@ test('placement: a token is requested and offered for download', async ({ page }
   expect(errors).toEqual([]);
 });
 
-test('placement: any other page sends a placement-only session to /placement', async ({ page }) => {
+test('placement: any other page sends an onboarding session to /access', async ({ page }) => {
   await page.goto('/jobs');
-  await expect(page).toHaveURL(/\/placement\/?$/);
+  await expect(page).toHaveURL(/\/access\/?$/);
 });
 
 test('placement: onboarded while signed in, the full navigation appears', async ({ page }) => {
