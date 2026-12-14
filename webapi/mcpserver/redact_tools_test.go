@@ -119,7 +119,7 @@ func TestURLMintingToolsAreExempt(t *testing.T) {
 	url := "https://ap.example.edu/api/v1/share/output?t=" +
 		"eyJDbHVzdGVyIjoxMjM0LCJQcm9jIjowLCJPd25lciI6ImJib2NrZWxtIn0.c2lnbmF0dXJlYnl0ZXNoZXJl"
 
-	for _, tool := range []string{"create_output_download_url", "create_input_upload_url", "create_watch_url"} {
+	for _, tool := range []string{"create_output_download_url", "create_input_upload_url", "create_watch_url", "create_data_download_url"} {
 		in := map[string]interface{}{
 			"content":           []map[string]interface{}{{"type": "text", "text": "Download: " + url}},
 			"structuredContent": map[string]interface{}{"url": url},

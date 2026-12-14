@@ -122,6 +122,7 @@ model treats them as reads.
 | --- | --- |
 | `advertise_to_collector` | Advertise to the collector |
 | `build_container` | Build a container image |
+| `create_data_download_url` | Create a data download link |
 | `create_input_upload_url` | Create an input upload link |
 | `create_output_download_url` | Create an output download link |
 | `create_watch_url` | Create a watch link |

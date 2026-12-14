@@ -47,6 +47,13 @@ truncates or does not fit, and fetch it with a shell command
 credentials, so it can also just be handed to the person to click. Sandboxes
 are per proc, and they exist only while the job is in the queue.
 
+create_data_download_url -- for data in one of the access point's data
+sources (an OSDF or Pelican collection; find paths with list_data). It returns
+a short-lived URL for one object, or with archive=true a tar.gz of a whole
+collection, so you need no job to fetch it. Fetch it with a shell command
+(`curl -fsSL '<url>' -o file`, or `curl -fsSL '<url>' | tar xz -C ./dir`)
+rather than reading it in. The URL needs no credentials and reads as the user.
+
 ## Waiting outside this conversation
 
 create_watch_url -- to have something OUTSIDE this conversation do the

@@ -39,7 +39,7 @@ import (
 // redactionExemptTools are the tools whose results are NOT masked.
 //
 // Not a policy setting, which is why it is here and not in the operator's
-// configuration. The entire output of these three is a credential this
+// configuration. The entire output of each is a credential this
 // server has just minted for the caller, and masking it does not protect
 // anything -- the caller is the party it was minted for -- while handing
 // back a URL that cannot be redeemed. The failure would surface later and
@@ -48,6 +48,7 @@ var redactionExemptTools = []string{
 	"create_output_download_url",
 	"create_input_upload_url",
 	"create_watch_url",
+	"create_data_download_url",
 }
 
 // redactionState is what a reconfigure swaps in.

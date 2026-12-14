@@ -367,6 +367,9 @@ func (h *Handler) setupRoutes() {
 	// its siblings: an MCP-only deployment mints these too, and the
 	// redeem has to land somewhere.
 	mux.Handle("/api/v1/share/watch", cors(http.HandlerFunc(h.handleSharedWatch)))
+	// Public data-source download via the same kind of URL, minted by
+	// create_data_download_url and read as the URL's owner.
+	mux.Handle("/api/v1/share/data", cors(http.HandlerFunc(h.handleSharedData)))
 
 	// Admin endpoints (gated on WebUIAdminGroup membership). The
 	// gating is enforced inside each handler via requireAdmin so we

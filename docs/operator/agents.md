@@ -466,8 +466,9 @@ GitLab, Slack, AWS, Google, OpenAI, Anthropic, Hugging Face, Docker Hub,
 npm, PyPI, Stripe, SendGrid, Atlassian, DigitalOcean, age.
 
 Two things are deliberately left alone. `create_output_download_url`,
-`create_input_upload_url` and `create_watch_url` return URLs this server
-has just minted for the caller; masking those would hand back a link that
+`create_input_upload_url`, `create_watch_url` and
+`create_data_download_url` return URLs this server has just minted for the
+caller; masking those would hand back a link that
 cannot be redeemed. And a credential the job transformed before printing
 it is not recognised, by construction.
 

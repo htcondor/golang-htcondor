@@ -11,15 +11,19 @@ import (
 	"strings"
 	"time"
 
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 	"github.com/htcondor/golang-htcondor/webapi/dataapi"
 	"github.com/htcondor/golang-htcondor/webapi/pelican"
+	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 )
 
 // The data API over HTTP: GET /api/v1/data, and for one source
 // GET /api/v1/data/{source}/list, .../object and .../archive. What they
 // answer is dataapi's, which the list_data MCP tool answers from too.
+// GET /api/v1/share/data serves the last two for a signed URL that
+// create_data_download_url mints.
 
 // newDataService is the data API for this server's configuration.
 func (s *Handler) newDataService() *dataapi.Service {
@@ -177,7 +181,8 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 	return p.w.Write(b)
 }
 
-// serveDataObject answers GET /api/v1/data/{source}/object?path=...
+// serveDataObject answers GET /api/v1/data/{source}/object?path=...,
+// and a share URL for one object, as ctx's caller.
 func (s *Handler) serveDataObject(ctx context.Context, w http.ResponseWriter, name, objectPath string) {
 	obj, err := s.data.Open(ctx, name, objectPath)
 	if err != nil {
@@ -202,10 +207,11 @@ func (s *Handler) serveDataObject(ctx context.Context, w http.ResponseWriter, na
 	}
 }
 
-// serveDataArchive answers GET /api/v1/data/{source}/archive?path=...
-// with format zip, the default, or tar.gz. A zip's objects are all found
-// before it is sent, so it is bounded; a tar.gz is listed as it is
-// written, and is not.
+// serveDataArchive answers GET /api/v1/data/{source}/archive?path=...,
+// and a share URL for a collection, as ctx's caller, with format zip,
+// the default, or tar.gz. A zip's objects are all found before it is
+// sent, so it is bounded; a tar.gz is listed as it is written, and is
+// not.
 func (s *Handler) serveDataArchive(ctx context.Context, w http.ResponseWriter, name, objectPath, format string) {
 	if format != "" && format != "zip" && format != "tar.gz" {
 		s.writeError(w, http.StatusBadRequest, "format must be zip or tar.gz")
@@ -266,4 +272,50 @@ func (s *Handler) writeReconnect(w http.ResponseWriter, status int, source strin
 		}
 	}
 	s.writeJSON(w, status, out)
+}
+
+// handleSharedData handles GET /api/v1/share/data?t=<token>: the
+// download a create_data_download_url token names, read as its owner.
+//
+// Possession of the URL is the only auth; any session cookie on the
+// request is ignored. The token fixes the source, the path and the
+// format, and nothing else in the request is read, so a holder cannot
+// turn it to anything its owner did not ask for. The path goes through
+// the same checks as an authenticated download, against the owner's
+// root and with the owner's grant as they are now: a grant revoked
+// since the URL was minted refuses it.
+//
+// HEAD is refused rather than answered: the body is an origin's read
+// or a whole archive, which a HEAD would start only to throw away.
+func (s *Handler) handleSharedData(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	if s.shareSigner == nil {
+		s.writeError(w, http.StatusNotImplemented, "Share URLs are not configured")
+		return
+	}
+	tok := r.URL.Query().Get("t")
+	if tok == "" {
+		s.writeError(w, http.StatusBadRequest, "Missing token")
+		return
+	}
+	payload, err := s.verifyShareToken(tok, shareurl.KindData)
+	if err != nil {
+		// Don't leak which check failed (signature vs expiry vs kind).
+		s.logger.Info(logging.DestinationHTTP, "Data share token rejected", "error", err)
+		s.writeError(w, http.StatusUnauthorized, "Invalid or expired token")
+		return
+	}
+
+	// The owner is the data API's caller, named as an MCP bearer caller
+	// is: by name, with a placementd account's own scope.
+	ctx := htcondor.WithAuthenticatedUser(r.Context(), payload.Owner)
+	ctx = s.withPlacementOwnerScope(ctx, nil, payload.Owner)
+	if payload.Archive == "" {
+		s.serveDataObject(ctx, w, payload.Source, payload.Path)
+		return
+	}
+	s.serveDataArchive(ctx, w, payload.Source, payload.Path, payload.Archive)
 }

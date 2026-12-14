@@ -29,13 +29,19 @@ func dataFederation(t *testing.T, listings map[string][]string) (string, *pelica
 		case strings.HasPrefix(r.URL.Path, "/origin/"):
 			collection := strings.TrimPrefix(r.URL.Path, "/origin")
 			children, ok := listings[collection]
-			if !ok {
+			var hrefs []string
+			switch {
+			case ok:
+				hrefs = append([]string{collection + "/"}, children...)
+			case isObjectIn(listings, collection):
+				// An object is described on its own, as a PROPFIND of it is.
+				hrefs = []string{collection}
+			default:
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			var b strings.Builder
 			b.WriteString(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">`)
-			hrefs := append([]string{collection + "/"}, children...)
 			for _, href := range hrefs {
 				rt := "<D:resourcetype/>"
 				if strings.HasSuffix(href, "/") {
@@ -58,6 +64,18 @@ func dataFederation(t *testing.T, listings map[string][]string) (string, *pelica
 	self = srv.URL
 	u, _ := url.Parse(srv.URL)
 	return u.Host, pelican.NewWithClient(srv.Client())
+}
+
+// isObjectIn reports whether objectPath is an object some listing holds.
+func isObjectIn(listings map[string][]string, objectPath string) bool {
+	for _, children := range listings {
+		for _, c := range children {
+			if c == objectPath {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dataServer is a server with two sources over a loopback federation:

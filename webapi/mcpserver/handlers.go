@@ -968,6 +968,9 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 	if s.offersListData() {
 		tools = append(tools, listDataTool())
 	}
+	if s.offersDataDownloadURL() {
+		tools = append(tools, dataDownloadURLTool())
+	}
 
 	// Workflows. A DAG is submitted and tracked differently enough from
 	// a job that it gets its own pair rather than more arguments on
@@ -1239,6 +1242,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (interfac
 		result, err = s.toolDocPage(ctx, request.Arguments)
 	case "list_data":
 		result, err = s.toolListData(ctx, request.Arguments)
+	case "create_data_download_url":
+		result, err = s.toolCreateDataDownloadURL(ctx, request.Arguments)
 	case "tail_job_output":
 		result, err = s.toolTailJobOutput(ctx, request.Arguments)
 	case "exec_in_job":

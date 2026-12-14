@@ -323,3 +323,150 @@ func TestScheddIsSigned(t *testing.T) {
 		t.Errorf("a single-AP token carries s: %s", raw)
 	}
 }
+
+func dataPayload() Payload {
+	return Payload{Owner: "alice@test.domain", Exp: time.Now().Add(time.Hour).Unix(), Kind: KindData,
+		Source: "osdf", Path: "/pub/data/runs", Archive: "tar.gz"}
+}
+
+func TestDataTokenRoundTrip(t *testing.T) {
+	s := testSigner(t)
+	want := dataPayload()
+	tok, err := s.Sign(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Verify(tok, KindData)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !reflect.DeepEqual(*got, want) {
+		t.Fatalf("round trip changed the payload: got %+v want %+v", *got, want)
+	}
+}
+
+// A data token is not redeemable as any other kind, and no other kind
+// is redeemable as one.
+func TestDataTokenIsOnlyADataToken(t *testing.T) {
+	s := testSigner(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	data, err := s.Sign(dataPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []Kind{KindOutput, KindInput, KindWatch} {
+		if _, err := s.Verify(data, k); err == nil {
+			t.Errorf("a data token verified as kind %q", k)
+		}
+	}
+	for _, p := range []Payload{
+		{Cluster: 1, Owner: "alice", Exp: exp, Kind: KindOutput},
+		{Cluster: 1, Owner: "alice", Exp: exp, Kind: KindInput},
+		{Owner: "alice", Exp: exp, Kind: KindWatch, Watch: "w1"},
+	} {
+		tok, err := s.Sign(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Verify(tok, KindData); err == nil {
+			t.Errorf("a %q token verified as a data token", p.Kind)
+		}
+	}
+}
+
+// A data token names a source and a path, and only a data token names
+// either, or an archive format.
+func TestDataTokenRequiresItsSubject(t *testing.T) {
+	s := testSigner(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	for name, c := range map[string]struct {
+		p    Payload
+		kind Kind
+	}{
+		"data without a source":     {Payload{Owner: "alice", Exp: exp, Kind: KindData, Path: "/pub/data/a.txt"}, KindData},
+		"data without a path":       {Payload{Owner: "alice", Exp: exp, Kind: KindData, Source: "osdf"}, KindData},
+		"output naming a source":    {Payload{Owner: "alice", Exp: exp, Source: "osdf"}, KindOutput},
+		"output naming a path":      {Payload{Owner: "alice", Exp: exp, Path: "/pub/data/a.txt"}, KindOutput},
+		"watch naming an archive":   {Payload{Owner: "alice", Exp: exp, Kind: KindWatch, Watch: "w1", Archive: "tar.gz"}, KindWatch},
+		"input naming data subject": {Payload{Owner: "alice", Exp: exp, Kind: KindInput, Source: "osdf", Path: "/x"}, KindInput},
+	} {
+		tok, err := s.Sign(c.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Verify(tok, c.kind); err == nil {
+			t.Errorf("%s verified", name)
+		}
+	}
+}
+
+// Source, path and format are signed: changing any of them breaks the
+// signature, and so does expiry.
+func TestDataTokenIsTamperProof(t *testing.T) {
+	s := testSigner(t)
+	tok, err := s.Sign(dataPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, sig, _ := strings.Cut(tok, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, swap := range [][2]string{
+		{`"ds":"osdf"`, `"ds":"home"`},
+		{`"dp":"/pub/data/runs"`, `"dp":"/pub"`},
+		{`"df":"tar.gz"`, `"df":"zip"`},
+		{`,"df":"tar.gz"`, ``},
+		{`"o":"alice@test.domain"`, `"o":"bob@test.domain"`},
+	} {
+		changed := strings.Replace(string(raw), swap[0], swap[1], 1)
+		if changed == string(raw) {
+			t.Fatalf("payload does not carry %s: %s", swap[0], raw)
+		}
+		forged := base64.RawURLEncoding.EncodeToString([]byte(changed)) + "." + sig
+		if _, err := s.Verify(forged, KindData); err == nil {
+			t.Errorf("a token with %s changed to %s verified", swap[0], swap[1])
+		}
+	}
+
+	expired := dataPayload()
+	expired.Exp = time.Now().Add(-time.Second).Unix()
+	tok, err = s.Sign(expired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Verify(tok, KindData); err == nil {
+		t.Fatal("an expired data token verified")
+	}
+}
+
+// The data members are omitted from every other kind's token, so the
+// wire form of those is unchanged.
+func TestOtherKindsCarryNoDataMembers(t *testing.T) {
+	s := testSigner(t)
+	tok, err := s.Sign(Payload{Cluster: 1, Owner: "alice", Exp: time.Now().Add(time.Hour).Unix(),
+		Authz: []string{"READ", "WRITE"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, _, _ := strings.Cut(tok, ".")
+	raw, _ := base64.RawURLEncoding.DecodeString(enc)
+	for _, member := range []string{`"ds"`, `"dp"`, `"df"`} {
+		if strings.Contains(string(raw), member) {
+			t.Errorf("an output token carries %s: %s", member, raw)
+		}
+	}
+}
+
+func TestDataTTLs(t *testing.T) {
+	if got := ClampTTL(KindData, 0); got != DefaultDataTTL {
+		t.Fatalf("default data TTL = %v", got)
+	}
+	if got := ClampTTL(KindData, 24*time.Hour); got != MaxDataTTL {
+		t.Fatalf("an over-long data TTL clamped to %v", got)
+	}
+	if NeededAuthz(KindData) != nil {
+		t.Fatalf("a data token needs %v; it reaches no daemon", NeededAuthz(KindData))
+	}
+}
