@@ -232,16 +232,17 @@ type placementRecordClient interface {
 }
 
 // placementRecords returns the client for schedd user and project records,
-// or nil when there is no schedd.
+// or nil when there is no schedd. Its calls carry the schedd administrator
+// credential when this server can mint one.
 func (h *Handler) placementRecords() placementRecordClient {
 	if h.placementOnboard.records != nil {
-		return h.placementOnboard.records
+		return h.adminRecordsFor(h.placementOnboard.records)
 	}
 	if h.multi != nil {
 		return nil
 	}
 	if s := h.getSchedd(); s != nil {
-		return s
+		return h.adminRecordsFor(s)
 	}
 	return nil
 }

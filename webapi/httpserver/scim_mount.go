@@ -173,9 +173,11 @@ type scimRecords struct{ h *Handler }
 
 var errNoSchedd = errors.New("no schedd is available")
 
-func (s scimRecords) schedd() (*htcondor.Schedd, error) {
+// schedd returns the schedd's record calls, with the administrator
+// credential when there is one.
+func (s scimRecords) schedd() (placementRecordClient, error) {
 	if sc := s.h.getSchedd(); sc != nil {
-		return sc, nil
+		return s.h.adminRecordsFor(sc), nil
 	}
 	return nil, errNoSchedd
 }

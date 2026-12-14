@@ -122,6 +122,23 @@ knobs:
       with placement off and this at placementd. Any other value
       refuses to start.
 
+  - name: HTTP_API_SCHEDD_ADMIN_IDENTITY
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset uses condor@$(UID_DOMAIN).
+    see:
+      - text: Accounts on the schedd's records
+        url: accounts.md#what-the-schedd-must-allow
+    doc: >
+      The identity this server presents to its schedd when it reads or
+      writes user and project records, in a token it mints with
+      HTTP_API_SIGNING_KEY limited to READ and ADMINISTRATOR. The
+      schedd must grant it both: ADMINISTRATOR for ENABLE_USERREC,
+      EDIT_USERREC and DISABLE_USERREC. A name with no domain gets
+      UID_DOMAIN. Without a signing key and TRUST_DOMAIN, the records
+      are read and written with the daemon's own credential instead.
+
   - name: HTTP_API_OS_USER_MIN_UID
     type: int
     default: "1000"

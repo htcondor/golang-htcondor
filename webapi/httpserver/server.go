@@ -242,6 +242,9 @@ type Config struct {
 	// DBMirrorTokenSubject overrides the identity the htcondordb token
 	// asserts. See HandlerConfig.
 	DBMirrorTokenSubject string
+	// ScheddAdminIdentity is the identity the record calls are made as.
+	// See HandlerConfig.
+	ScheddAdminIdentity string
 
 	SubmitFileDefaults  string
 	SubmitFileOverrides string
@@ -716,6 +719,7 @@ func NewServer(cfg Config) (*Server, error) {
 		VSCodeImage:                 cfg.VSCodeImage,
 		Build:                       cfg.Build,
 		DBMirrorTokenSubject:        cfg.DBMirrorTokenSubject,
+		ScheddAdminIdentity:         cfg.ScheddAdminIdentity,
 		SubmitFileDefaults:          cfg.SubmitFileDefaults,
 		SubmitFileOverrides:         cfg.SubmitFileOverrides,
 		IdempotencyKeyCheck:         cfg.IdempotencyKeyCheck,

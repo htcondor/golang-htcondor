@@ -741,6 +741,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.Advertise.Knob),
 	fromKnob(knobs.CreddAddress.Knob),
 	fromKnob(knobs.DBMirrorTokenSubject.Knob),
+	fromKnob(knobs.ScheddAdminIdentity.Knob),
 	fromKnob(knobs.DBPath.Knob),
 	fromKnob(knobs.EnableMCP.Knob),
 	fromKnob(knobs.MetricsPublic.Knob),
