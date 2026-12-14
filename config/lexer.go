@@ -611,6 +611,30 @@ func queueTailHasQualifier(rest string) bool {
 	return false
 }
 
+// queueVarName reports whether kw, read inside a queue statement, is one of
+// that statement's loop variable names rather than a keyword.
+//
+// condor_submit never tokenizes a queue line with the configuration grammar:
+// parse_q_args hands the whole line to parse_queue_args, which looks for
+// `from`, `in` and `matching` and splits everything before them on
+// whitespace and commas. A word that is a keyword anywhere else is an
+// ordinary name there, so `queue use in (a b)` loops twice over a variable
+// called "use", and `queue if in (a b)` is not a syntax error.
+//
+// The three queue keywords keep their meaning, because parse_queue_args
+// looks for them too. QUEUE itself is excluded so that the keyword opening
+// the statement is still the keyword.
+func (l *Lexer) queueVarName(kw int) bool {
+	if !l.inQueue || l.queueItems != queueItemsNone {
+		return false
+	}
+	switch kw {
+	case QUEUE, FROM, IN, MATCHING:
+		return false
+	}
+	return true
+}
+
 // readQueueItemList consumes a queue statement's parenthesised item list and
 // returns its members, already split. l.ch must be the opening '('. ok is
 // false when a multi-line list ran to end of file without its closing ')'.
@@ -1074,7 +1098,7 @@ func (l *Lexer) NextToken() *TokenInfo {
 				return tok
 			}
 			// Check if it's a keyword
-			if kw, ok := keywords[strings.ToLower(tok.Lit)]; ok {
+			if kw, ok := keywords[strings.ToLower(tok.Lit)]; ok && !l.queueVarName(kw) {
 				tok.Token = kw
 				// Set flags for special keyword handling
 				switch kw {
