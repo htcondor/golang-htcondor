@@ -285,14 +285,18 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	if desc != "" {
 		attrs[recattrs.Description] = desc
 	}
-	res, err := h.placementRecords().CreateProjectRecord(htcondor.WithDaemonCredential(ctx, "projects: create"), req.Name, true, attrs)
-	if err != nil {
-		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("The schedd refused the project: %v", err))
+	err = createRecordOnce(htcondor.WithDaemonCredential(ctx, "projects: create"), h.placementRecords(),
+		htcondor.UserRecordProject, req.Name, true, attrs)
+	switch {
+	case errors.Is(err, errRecordExists):
+		h.writeError(w, http.StatusConflict, fmt.Sprintf("Project %q exists.", req.Name))
 		return
-	}
-	if res != nil && res.NumAds == 0 {
+	case errors.Is(err, errRecordNotKept):
 		h.writeError(w, http.StatusInternalServerError,
 			"The schedd did not keep the project record; it keeps project records only with PERSISTENT_PROJECT_RECORDS = true.")
+		return
+	case err != nil:
+		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("The schedd refused the project: %v", err))
 		return
 	}
 	h.auditProject(ctx, c.actor(req.Name), audit.AppProject, req.Name, req.Name, "create", nil, audit.OutcomeSuccess, "")

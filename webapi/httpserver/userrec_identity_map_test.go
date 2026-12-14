@@ -381,20 +381,29 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	if c := mintedClaims(t, token); c["scope"] != "condor:/READ" {
 		t.Errorf("narrowed levels not taken up at once: %v", c["scope"])
 	}
-	// Dropped from the selected project: the claim goes.
+	// Dropped from the selected project: the session ends rather than
+	// minting with no claim or moving to another project.
 	recs.set("lab", "_htc_Members", `{"x@ap.example"}`)
-	token, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
-	if err != nil {
-		t.Fatal(err)
+	if _, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid)); !errors.Is(err, errProjectMembershipChanged) ||
+		!errors.Is(err, errPlacementSessionEnded) {
+		t.Fatalf("mint after leaving the project = %v", err)
 	}
-	if c := mintedClaims(t, token); c["project"] != nil {
-		t.Errorf("a project the account left is still claimed: %v", c["project"])
+	if s.sessionStore.Get(sid) != nil {
+		t.Fatal("the session outlived its project membership")
 	}
-	// A disabled project is not offered either.
+	// Signing in again selects a project the account is still in; a
+	// disabled project is not offered.
+	sid, sd = sessionOf(t, s, s.ssoCallback(t, "/"))
+	if sd.Placement.Project != "other" {
+		t.Errorf("project after signing in again = %q", sd.Placement.Project)
+	}
 	recs.set("other", "Enabled", "0")
-	if sd2, err := s.revalidatePlacementSession(context.Background(), sid, s.sessionStore.Get(sid)); err != nil || len(sd2.Placement.Projects) != 0 {
-		t.Errorf("projects after disabling other = %+v, %v", sd2, err)
+	sid2, sd2 := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if len(sd2.Placement.Projects) != 0 {
+		t.Errorf("projects after disabling other = %+v", sd2.Placement.Projects)
 	}
+	_ = sid2
+	recs.set("other", "Enabled", "1")
 
 	// A schedd that cannot be asked refuses the mint and keeps the session.
 	recs.err = errors.New("schedd down")
@@ -739,5 +748,46 @@ func TestOsUserRefusal(t *testing.T) {
 	h.osUserMinUID = 20002
 	if h.osUserRefusal("alice") == nil {
 		t.Error("the minimum uid is not applied")
+	}
+}
+
+// A session or grant bound to a project the account leaves is refused and
+// ended, never re-minted with no project claim (which the schedd reads as
+// any project).
+func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+	s.placementd = nil
+	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+	tok, _, err := s.mintPlacementSessionToken(ctx, sid, sd)
+	if err != nil || mintedClaims(t, tok)["project"] != "lab" {
+		t.Fatalf("before: %v", err)
+	}
+	recs.set("lab", "_htc_Members", `{}`) // still in other
+	if _, _, err := s.mintPlacementSessionToken(ctx, sid, s.sessionStore.Get(sid)); !errors.Is(err, errProjectMembershipChanged) {
+		t.Errorf("session token after leaving lab = %v", err)
+	}
+	if s.sessionStore.Get(sid) != nil {
+		t.Error("the session was not ended")
+	}
+	// The grant this session approved is bound to lab too.
+	if _, _, err := s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity, scopes: []string{"mcp:read"},
+		issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, errProjectMembershipChanged) {
+		t.Errorf("grant token after leaving lab = %v", err)
+	}
+	if reason, err := s.reauthorizeUserrecIdentity(ctx, recIdentity, recAcct); err != nil || reason == "" {
+		t.Errorf("refresh after leaving lab = %q, %v", reason, err)
+	}
+}
+
+// The OS account check finds accounts through the server's user lookup.
+func TestLookupOsUID(t *testing.T) {
+	t.Parallel()
+	if uid, err := lookupOsUID("root"); err != nil || uid != 0 {
+		t.Errorf("root = %d, %v", uid, err)
+	}
+	if _, err := lookupOsUID("no-such-user-zz9"); err == nil {
+		t.Error("an unknown account was found")
 	}
 }

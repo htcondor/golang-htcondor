@@ -411,3 +411,30 @@ func TestProjectLeadApprovalNeeds(t *testing.T) {
 		t.Error("a refused approval wrote a record")
 	}
 }
+
+// Creating a project that exists in another case -- found first, or
+// created meanwhile -- is a conflict, and never enables the one there.
+func TestR2AdminCreateCaseVariantReenables(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.recs.set("lab", "Enabled", "0")
+	e.recs.set("lab", "DisableReason", `"abuse"`)
+	if rec := e.do(t, http.MethodPost, projectsPath, `{"name":"LAB"}`); rec.Code != http.StatusConflict {
+		t.Errorf("create LAB = %d %s", rec.Code, rec.Body.String())
+	}
+	if recordEnabled(e.recs.projects["lab"]) {
+		t.Error("creating LAB enabled the disabled project lab")
+	}
+	// Found under either case.
+	if rec := e.do(t, http.MethodGet, projectsPath+"/LAB", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"lab"`) {
+		t.Errorf("GET LAB = %d %s", rec.Code, rec.Body.String())
+	}
+	// Created meanwhile, between the check and the create.
+	e.recs.beforeCreate = func() { e.recs.add(t, `[Name = "Fresh"; Enabled = 0; DisableReason = "held"]`) }
+	if rec := e.do(t, http.MethodPost, projectsPath, `{"name":"fresh"}`); rec.Code != http.StatusConflict {
+		t.Errorf("create fresh = %d %s", rec.Code, rec.Body.String())
+	}
+	if recordEnabled(e.recs.projects["Fresh"]) || len(e.recs.projects) != 3 {
+		t.Errorf("Fresh = %v; %d project records", e.recs.projects["Fresh"], len(e.recs.projects))
+	}
+}

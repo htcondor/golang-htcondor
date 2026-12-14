@@ -153,7 +153,10 @@ func TestProjectLeadUserEntryDomain(t *testing.T) {
 		// Bare bob qualifies to bob@example.org, which is not the entry.
 		{"Qualified", "bob", false},
 		{"Bare", "bob@example.org", true},
-		{"Bare", "bob@other.org", true},
+		{"Bare", "bob@EXAMPLE.org", true},
+		// A bare name is an account in UID_DOMAIN, not the same local
+		// part anywhere.
+		{"Bare", "bob@other.org", false},
 		{"Bare", "bob", true},
 		// After local identity mapping the session name is bare.
 		{"Local", "alice", true},
@@ -168,8 +171,8 @@ func TestProjectLeadUserEntryDomain(t *testing.T) {
 	if got := p.LedProjects("bob@example.org", nil); !reflect.DeepEqual(got, []string{"Bare"}) {
 		t.Errorf("LedProjects(bob@example.org) = %v, want [Bare]", got)
 	}
-	if got := p.LedProjects("bob@other.org", nil); !reflect.DeepEqual(got, []string{"Bare", "Qualified"}) {
-		t.Errorf("LedProjects(bob@other.org) = %v, want [Bare Qualified]", got)
+	if got := p.LedProjects("bob@other.org", nil); !reflect.DeepEqual(got, []string{"Qualified"}) {
+		t.Errorf("LedProjects(bob@other.org) = %v, want [Qualified]", got)
 	}
 
 	// With no UID_DOMAIN a bare name cannot be qualified, so it never
