@@ -148,10 +148,16 @@ HTTP_API_WEBUI_ACCESS_GROUPS = ap-login, access:provisional
 - **Renewal** (a new expiry within the maximum) re-enables the record
   only when it still carries `_htc_ProvisionalDisabled` and the sweeper's
   `DisableReason`. Suspending a user here, or disabling, enabling or
-  deleting one through SCIM, removes `_htc_ProvisionalDisabled`; give
-  `condor_qusers -disable` a reason of its own. A record an administrator
-  disabled stays disabled. A renewal that lands while the sweeper is
-  disabling the record has the disable undone.
+  deleting one through SCIM, removes `_htc_ProvisionalDisabled`, and so
+  does `condor_qusers -disable -reason "..."` by replacing the reason. A
+  record an administrator disabled that way stays disabled. A renewal
+  that lands while the sweeper is disabling the record has the disable
+  undone.
+- **Limitation.** `condor_qusers -disable` *without* `-reason` on a record
+  the sweeper already disabled changes nothing the schedd keeps, so it
+  cannot be told apart from the sweeper's disable, and a renewal (by an
+  administrator or a lead) re-enables the record. To suspend such an
+  account, pass `-reason`, or use the users page or SCIM.
 - **Promotion** moves provisional access to a standing group with no
   expiry, or ends it once a site login group admits the account;
   `_htc_ProvisionalExpires` is removed. Provisional access that expired or
