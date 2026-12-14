@@ -80,13 +80,55 @@ var genericRangeRE = regexp.MustCompile(`^([^:%]*)%(0?)(\d*)d([^:%]*):(\d+)-(\d+
 // genericNameRE is what a generic account's name may be.
 var genericNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]{0,63}$`)
 
+// maxGenericNameLen is the longest generic account name.
+const maxGenericNameLen = 64
+
 // ParseGenericOSUsers reads a pool: account names and ranges, separated by
 // commas or whitespace. A range is a format with one integer verb, then
 // :lo-hi -- gen%04d:1-500 is gen0001 to gen0500. The result is sorted and
-// has each name once.
+// has each name once. Every item is checked before any range is expanded:
+// together they name at most maxGenericPool accounts, and a range's names
+// fit maxGenericNameLen.
 func ParseGenericOSUsers(spec string) ([]string, error) {
-	seen := map[string]bool{}
-	var out []string
+	type rng struct {
+		prefix, suffix string
+		zero           bool
+		width, lo, hi  int
+	}
+	var plain []string
+	var ranges []rng
+	total := 0
+	for _, item := range strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+		m := genericRangeRE.FindStringSubmatch(item)
+		if m == nil {
+			if strings.ContainsAny(item, "%:") {
+				return nil, fmt.Errorf("%q is not a name or a range like gen%%04d:1-500", item)
+			}
+			plain = append(plain, item)
+			total++
+		} else {
+			r := rng{prefix: m[1], suffix: m[4], zero: m[2] == "0"}
+			var err1, err2, err3 error
+			if m[3] != "" {
+				r.width, err1 = strconv.Atoi(m[3])
+			}
+			r.lo, err2 = strconv.Atoi(m[5])
+			r.hi, err3 = strconv.Atoi(m[6])
+			if err1 != nil || err2 != nil || err3 != nil || r.lo > r.hi || r.hi-r.lo >= maxGenericPool {
+				return nil, fmt.Errorf("range %q is not lo-hi with lo <= hi and at most %d names", item, maxGenericPool)
+			}
+			if len(r.prefix)+max(r.width, len(m[6]))+len(r.suffix) > maxGenericNameLen {
+				return nil, fmt.Errorf("range %q makes names longer than %d characters", item, maxGenericNameLen)
+			}
+			ranges = append(ranges, r)
+			total += r.hi - r.lo + 1
+		}
+		if total > maxGenericPool {
+			return nil, fmt.Errorf("the pool names more than %d accounts", maxGenericPool)
+		}
+	}
+	seen := make(map[string]bool, total)
+	out := make([]string, 0, total)
 	add := func(name string) error {
 		if !genericNameRE.MatchString(name) {
 			return fmt.Errorf("%q is not an account name", name)
@@ -97,43 +139,41 @@ func ParseGenericOSUsers(spec string) ([]string, error) {
 		if !seen[name] {
 			seen[name] = true
 			out = append(out, name)
-			if len(out) > maxGenericPool {
-				return fmt.Errorf("the pool expands to more than %d names", maxGenericPool)
-			}
 		}
 		return nil
 	}
-	for _, item := range strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
-		m := genericRangeRE.FindStringSubmatch(item)
-		if m == nil {
-			if strings.ContainsAny(item, "%:") {
-				return nil, fmt.Errorf("%q is not a name or a range like gen%%04d:1-500", item)
-			}
-			if err := add(item); err != nil {
-				return nil, err
-			}
-			continue
+	for _, name := range plain {
+		if err := add(name); err != nil {
+			return nil, err
 		}
-		lo, err1 := strconv.Atoi(m[5])
-		hi, err2 := strconv.Atoi(m[6])
-		if err1 != nil || err2 != nil || lo > hi || hi-lo >= maxGenericPool {
-			return nil, fmt.Errorf("range %q is not lo-hi with lo <= hi and at most %d names", item, maxGenericPool)
-		}
-		width, _ := strconv.Atoi("0" + m[3])
-		for n := lo; n <= hi; n++ {
+	}
+	for _, r := range ranges {
+		for n := r.lo; n <= r.hi; n++ {
 			num := strconv.Itoa(n)
-			if m[2] == "0" && len(num) < width {
-				num = strings.Repeat("0", width-len(num)) + num
-			} else if len(num) < width {
-				num = strings.Repeat(" ", width-len(num)) + num
+			if len(num) < r.width {
+				pad := " "
+				if r.zero {
+					pad = "0"
+				}
+				num = strings.Repeat(pad, r.width-len(num)) + num
 			}
-			if err := add(m[1] + num + m[4]); err != nil {
+			if err := add(r.prefix + num + r.suffix); err != nil {
 				return nil, err
 			}
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// apGenericOSUsers reads the schedd's AP_GENERIC_OS_USERS as the schedd
+// does: a plain list of names separated by commas or whitespace.
+func apGenericOSUsers(v string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+		out[n] = true
+	}
+	return out
 }
 
 // genericPool is the Handler's generic account settings.
@@ -186,21 +226,26 @@ func (h *Handler) genericPoolNames(ctx context.Context) (names, overlap []string
 	if err != nil {
 		return nil, nil, err
 	}
-	{
-		if v, ok, err := h.apConfigVal(ctx, "AP_GENERIC_OS_USERS"); err == nil && ok && strings.TrimSpace(v) != "" {
-			theirs, _ := ParseGenericOSUsers(v)
-			names = slices.DeleteFunc(names, func(n string) bool {
-				if _, found := slices.BinarySearch(theirs, n); found {
-					overlap = append(overlap, n)
-					return true
-				}
-				return false
-			})
-			if len(overlap) > 0 {
-				h.logger.Warn(logging.DestinationHTTP,
-					"The generic account pool overlaps the schedd's AP_GENERIC_OS_USERS; those names are never assigned",
-					"overlap", len(overlap), "first", overlap[0])
+	// The schedd's own list must be read: a pool that cannot be checked
+	// against it assigns nothing.
+	v, ok, err := h.apConfigVal(ctx, "AP_GENERIC_OS_USERS")
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read AP_GENERIC_OS_USERS from the access point to keep the pool apart from it, "+
+			"so no generic account is assigned: %w", err)
+	}
+	if ok {
+		theirs := apGenericOSUsers(v)
+		names = slices.DeleteFunc(names, func(n string) bool {
+			if theirs[n] {
+				overlap = append(overlap, n)
+				return true
 			}
+			return false
+		})
+		if len(overlap) > 0 {
+			h.logger.Warn(logging.DestinationHTTP,
+				"The generic account pool overlaps the schedd's AP_GENERIC_OS_USERS; those names are never assigned",
+				"overlap", len(overlap), "first", overlap[0])
 		}
 	}
 	return names, overlap, nil

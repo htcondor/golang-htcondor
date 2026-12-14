@@ -52,6 +52,11 @@ const (
 	Description = "_htc_Description"
 )
 
+// CreateNonce is on an owner or project record only while this server
+// creates it: the record is created disabled with it, then enabled through
+// it, so a create that found the record already there is told apart.
+const CreateNonce = "_htc_CreateNonce"
+
 // The levels a record may hold, in the order they are minted.
 var mintableLevels = []string{"READ", "WRITE"}
 

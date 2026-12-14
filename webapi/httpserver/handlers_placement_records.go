@@ -246,6 +246,9 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 			fmt.Sprintf("The schedd has no record for %q; nothing has been submitted under it yet.", name))
 		return
 	}
+	if !suspend && kind == htcondor.UserRecordOwner {
+		s.cancelRetirement(ctx, name, "unsuspended by "+adminName)
+	}
 	s.logger.Info(logging.DestinationSecurity, "Placement record "+state,
 		"kind", string(kind), "name", name, "admin", adminName)
 	ev := s.appEvent(r, audit.AppPlacementRecord, adminName, audit.OutcomeSuccess)

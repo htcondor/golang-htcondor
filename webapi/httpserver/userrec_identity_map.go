@@ -459,6 +459,18 @@ var reservedOsUserNames = map[string]bool{"root": true, "condor": true, "condor_
 // account this host does not know, or a system account (uid below
 // HTTP_API_OS_USER_MIN_UID). nil when it may.
 func (h *Handler) osUserRefusal(osUser string) error {
+	return h.checkOsUser(osUser, true)
+}
+
+// systemOsUserRefusal is osUserRefusal for an OS account nobody named --
+// the schedd's default, the account name's local part: reserved names,
+// QUEUE_SUPER_USERS and system accounts are refused, and one this host
+// does not know passes.
+func (h *Handler) systemOsUserRefusal(osUser string) error {
+	return h.checkOsUser(osUser, false)
+}
+
+func (h *Handler) checkOsUser(osUser string, mustExist bool) error {
 	name := strings.ToLower(osUser)
 	if reservedOsUserNames[name] {
 		return fmt.Errorf("%q is reserved", osUser)
@@ -478,6 +490,9 @@ func (h *Handler) osUserRefusal(osUser string) error {
 	}
 	uid, err := lookup(osUser)
 	if err != nil {
+		if !mustExist {
+			return nil
+		}
 		return fmt.Errorf("%q is not an account on this host: %w", osUser, err)
 	}
 	minUID := h.osUserMinUID

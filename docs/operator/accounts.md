@@ -204,7 +204,11 @@ account or else the pool), `projects`, `default_project`, the provisional
 expiry (`expires_at`), and `attach_to_existing` to add the identity to an
 account that exists already. Reserved accounts (root, condor,
 `QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`)
-are refused. The approval writes, in order:
+are refused. A named OS account, or the person's own, must be a user
+account of this host by the rules under [OS accounts](#os-accounts); with
+neither and no pool, the schedd's default -- the account name's local
+part -- must not be a reserved or system account. A refused or incomplete
+approval is audited with the reason. The approval writes, in order:
 
 1. the owner record, with `_htc_SignInIdentities`, `OsUser`,
    `_htc_DefaultProject` and `_htc_ProvisionalExpires` (refused when the
@@ -217,13 +221,16 @@ are refused. The approval writes, in order:
 
 The request is approved when all three have committed. A failure after
 the record is written leaves the record disabled and the request
-pending, with the error shown.
+pending, with the error shown. A record the approval did not create --
+one created meanwhile -- is left as it was and the approval answers
+`409`. Project names match whatever their case, as the schedd keeps them,
+and adding a member never enables a disabled project.
 
 ## Generic accounts
 
 | Setting | Meaning |
 |---|---|
-| [`HTTP_API_GENERIC_OS_USERS`](config.md#http_api_generic_os_users) | The pool: names and ranges, e.g. `gen%04d:1-500`. The accounts must exist on the access point. A value that does not parse refuses to start. Read at startup. |
+| [`HTTP_API_GENERIC_OS_USERS`](config.md#http_api_generic_os_users) | The pool: names and ranges, e.g. `gen%04d:1-500`. The accounts must exist on the access point. At most 100000 names in all, each at most 64 characters. A value that does not parse refuses to start. Read at startup. |
 | [`HTTP_API_GENERIC_OS_USERS_KNOB`](config.md#http_api_generic_os_users_knob) | Read the pool from this knob of the access point's configuration instead. Not with the one above. Read at startup. |
 | [`HTTP_API_GENERIC_OS_USER_QUARANTINE`](config.md#http_api_generic_os_user_quarantine) | How long a retired account stays out of the pool when nobody marks it cleaned. Unset: until marked cleaned. Read at startup. |
 
@@ -232,7 +239,9 @@ pending, with the error shown.
   visible to `condor_qusers` and SCIM at once; the database holds only
   the quarantine.
 - **Never the schedd's.** Names in the schedd's own
-  `AP_GENERIC_OS_USERS` are never assigned (logged). Set that knob unset
+  `AP_GENERIC_OS_USERS` (a plain list) are never assigned (logged). While
+  that knob cannot be read from the access point, no generic account is
+  assigned and the approval form says why. Set that knob unset
   or disjoint on these access points, and set
   `ALLOW_SUBMIT_FROM_KNOWN_USERS_ONLY = true` so every submitter was
   provisioned.
@@ -245,11 +254,17 @@ pending, with the error shown.
   rather than `condor_qusers -add` with an explicit `OsUser`.
 - **Exhaustion** answers `409` with the pool's size; the approval form
   shows how many are free.
+- **Only through the pool.** A SCIM `osUser` naming a pool account is
+  refused; ask for `"pool"`. An administrator may pick a free one on the
+  approval form.
 - **Release.** Expiry and disable keep the account, so a renewal finds the
   user's files where they were. Only retiring the user frees it:
   `POST /api/v1/admin/users/{account}/retire` deletes the record (the
   schedd disables it instead while jobs refer to it, and the delete is
-  retried), ends the account's access memberships and puts the generic
+  retried while the record stays disabled for the retire; unsuspending
+  it, enabling it with `condor_qusers`, disabling it for another reason
+  or writing it through SCIM drops the retire), ends the account's access
+  memberships and puts the generic
   account in quarantine. `GET /api/v1/admin/generic-accounts` lists the
   pool and the quarantine; `POST
   /api/v1/admin/generic-accounts/{os_user}/cleaned` releases an account

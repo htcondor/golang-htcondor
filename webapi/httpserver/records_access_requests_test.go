@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
+	"github.com/htcondor/golang-htcondor/webapi/scim"
 )
 
 func TestParseGenericOSUsers(t *testing.T) {
@@ -30,10 +34,54 @@ func TestParseGenericOSUsers(t *testing.T) {
 	if got, _ := ParseGenericOSUsers("u%d:1-3"); !slices.Equal(got, []string{"u1", "u2", "u3"}) {
 		t.Errorf("unpadded = %q", got)
 	}
-	for _, bad := range []string{"root", "gen%04d:5-1", "gen%04d", "a:b", "gen%s:1-2", "x%d:1-200000", "bad name!"} {
+	for _, bad := range []string{"root", "gen%04d:5-1", "gen%04d", "a:b", "gen%s:1-2", "x%d:1-200000", "bad name!",
+		// Refused before anything is expanded: a width past the name
+		// length, a width that is not a number, and ranges that
+		// together name too many accounts.
+		"g%0999999999d:1-2", "g%099999999999999999999d:1-2", "g%080d:1-2",
+		strings.Repeat("g%05d:1-99999 ", 3)} {
 		if _, err := ParseGenericOSUsers(bad); err == nil {
-			t.Errorf("%q accepted", bad)
+			t.Errorf("%.40q accepted", bad)
 		}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, _ = ParseGenericOSUsers("g%0999999999d:1-2")
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 64<<20 {
+		t.Errorf("a refused width allocated %d MB", grew>>20)
+	}
+	if got, err := ParseGenericOSUsers("g%060d:1-1"); err != nil || len(got) != 1 || len(got[0]) != 61 {
+		t.Errorf("a 61-character name: %q %v", got, err)
+	}
+}
+
+// The pool is checked against the schedd's AP_GENERIC_OS_USERS as the
+// schedd reads it, any name included; a list that cannot be read assigns
+// nothing.
+func TestGenericPoolApartFromTheSchedds(t *testing.T) {
+	t.Parallel()
+	e := newRecordsEnv(t, "gen%02d:1-3")
+	ctx := context.Background()
+	e.apConfig["AP_GENERIC_OS_USERS"] = "nobody gen01,\tgen02"
+	names, overlap, err := e.s.genericPoolNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, []string{"gen03"}) || !slices.Equal(overlap, []string{"gen01", "gen02"}) {
+		t.Errorf("names %q, overlap %q", names, overlap)
+	}
+	e.s.genericOS.configVal = func(context.Context, string) (string, bool, error) {
+		return "", false, errors.New("schedd unreachable")
+	}
+	if _, _, err := e.s.genericPoolNames(ctx); err == nil || !strings.Contains(err.Error(), "AP_GENERIC_OS_USERS") {
+		t.Errorf("unreadable AP_GENERIC_OS_USERS: %v", err)
+	}
+	if _, err := e.s.assignGenericOSUser(ctx, "x@ap.example", "", func(context.Context, string) error {
+		t.Error("assigned with AP_GENERIC_OS_USERS unread")
+		return nil
+	}, nil); err == nil {
+		t.Error("assignment went ahead")
 	}
 }
 
@@ -42,6 +90,9 @@ func TestParseGenericOSUsers(t *testing.T) {
 type recordsEnv struct {
 	*accessEnv
 	apConfig map[string]string
+	// osUIDs are the uids of OS accounts, -1 for one the host does not
+	// know; others are uid 5000.
+	osUIDs map[string]int
 }
 
 func newRecordsEnv(t *testing.T, pool string) *recordsEnv {
@@ -49,7 +100,18 @@ func newRecordsEnv(t *testing.T, pool string) *recordsEnv {
 	e := newAccessEnv(t)
 	e.s.accountDirectory = AccountDirectoryRecords
 	e.s.genericOS.spec = pool
-	re := &recordsEnv{accessEnv: e, apConfig: map[string]string{}}
+	re := &recordsEnv{accessEnv: e, apConfig: map[string]string{}, osUIDs: map[string]int{}}
+	// OS accounts this host knows: any name a test does not list is an
+	// ordinary user account.
+	e.s.osUserLookup = func(name string) (int, error) {
+		if uid, ok := re.osUIDs[name]; ok {
+			if uid < 0 {
+				return 0, errors.New("unknown user " + name)
+			}
+			return uid, nil
+		}
+		return 5000, nil
+	}
 	e.s.genericOS.configVal = func(_ context.Context, name string) (string, bool, error) {
 		v, ok := re.apConfig[name]
 		return v, ok, nil
@@ -495,5 +557,220 @@ func TestGenericLockIsExclusive(t *testing.T) {
 	wg.Wait()
 	if overlap.Load() != 0 {
 		t.Errorf("%d holders overlapped", overlap.Load())
+	}
+}
+
+// Records are found as the schedd keeps them -- project names regardless
+// of case -- and a create that finds a record already there neither
+// enables it nor reports a write it did not make.
+func TestRecordCreatesFindExistingRecords(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t.Run("project in another case", func(t *testing.T) {
+		e := newRecordsEnv(t, "gen01")
+		e.recs.add(t, `[Name = "Lab"; Enabled = 0; _htc_Members = {"x@ap.example"}; _htc_MembersVersion = 1]`)
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+			t.Fatal(err)
+		}
+		lab := e.recs.projects["Lab"]
+		if got := recattrs.MembersOf(lab); !slices.Equal(got, []string{"x@ap.example", "a@ap.example"}) || recordEnabled(lab) || len(e.recs.projects) != 1 {
+			t.Errorf("Lab = %v; %d project records", lab, len(e.recs.projects))
+		}
+	})
+	t.Run("project created meanwhile", func(t *testing.T) {
+		e := newRecordsEnv(t, "gen01")
+		e.recs.beforeCreate = func() {
+			e.recs.add(t, `[Name = "lab"; Enabled = 0; _htc_Members = {"x@ap.example"}; _htc_MembersVersion = 3]`)
+		}
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+			t.Fatal(err)
+		}
+		lab := e.recs.projects["lab"]
+		if got := recattrs.MembersOf(lab); !slices.Equal(got, []string{"x@ap.example", "a@ap.example"}) || recordEnabled(lab) {
+			t.Errorf("lab = %v", lab)
+		}
+		if _, ok := lab.Lookup(recattrs.CreateNonce); ok {
+			t.Error("the create marker was left")
+		}
+	})
+	t.Run("new project", func(t *testing.T) {
+		e := newRecordsEnv(t, "gen01")
+		if err := e.s.addProjectMember(ctx, "lab", "a@ap.example"); err != nil {
+			t.Fatal(err)
+		}
+		lab := e.recs.projects["lab"]
+		if !recordEnabled(lab) || !slices.Equal(recattrs.MembersOf(lab), []string{"a@ap.example"}) {
+			t.Errorf("lab = %v", lab)
+		}
+		if _, ok := lab.Lookup(recattrs.CreateNonce); ok {
+			t.Error("the create marker was left")
+		}
+	})
+	t.Run("owner record created meanwhile", func(t *testing.T) {
+		e := newRecordsEnv(t, "gen01")
+		id := e.request(t, "q@uni.example")
+		e.recs.beforeCreate = func() {
+			e.recs.add(t, `[User = "q@ap.example"; Enabled = 0; DisableReason = "held"]`)
+		}
+		rec := e.approve(t, id, `{"account":"q@ap.example"}`)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("approve = %d %s", rec.Code, rec.Body.String())
+		}
+		q := e.recs.owners["q@ap.example"]
+		if recordEnabled(q) || recattrs.HasIdentity(q, "q@uni.example") {
+			t.Errorf("the existing record was changed: %v", q)
+		}
+		if v, _ := q.EvaluateAttrString("DisableReason"); v != "held" {
+			t.Errorf("DisableReason = %q", v)
+		}
+		if e.status(t, id) != accessRequestPending {
+			t.Errorf("status = %s", e.status(t, id))
+		}
+	})
+}
+
+// The OS account an approval writes is a user account of this host: a
+// named or site account must be one, and the default (the account name's
+// local part) must not be a system account. An explicit SCIM osUser may
+// not be a generic account.
+func TestApprovalOSAccountRules(t *testing.T) {
+	t.Parallel()
+	e := newRecordsEnv(t, "")
+	e.osUIDs["daemon"] = 1
+	e.osUIDs["bin"] = 2
+	e.osUIDs["ghost"] = -1
+	e.osUIDs["newperson"] = -1
+	for body, want := range map[string]int{
+		`{"account":"d1@ap.example","os_user":"daemon"}`: http.StatusBadRequest,
+		`{"account":"d2@ap.example","os_user":"ghost"}`:  http.StatusBadRequest,
+		`{"account":"bin@ap.example"}`:                   http.StatusBadRequest,
+		`{"account":"newperson@ap.example"}`:             http.StatusOK,
+		`{"account":"d3@ap.example","os_user":"alice"}`:  http.StatusOK,
+	} {
+		id := e.request(t, strings.Split(body, `"`)[3]+".id@uni.example")
+		if rec := e.approve(t, id, body); rec.Code != want {
+			t.Errorf("%s = %d, want %d: %s", body, rec.Code, want, rec.Body.String())
+		}
+	}
+
+	p := newRecordsEnv(t, "gen%02d:1-2")
+	if err := p.s.scimCheckOsUser(context.Background(), "gen01"); err == nil {
+		t.Error("SCIM named a generic account outside the pool path")
+	}
+	if err := p.s.scimCheckOsUser(context.Background(), "alice"); err != nil {
+		t.Errorf("SCIM named an ordinary account: %v", err)
+	}
+	p.s.genericOS.configVal = func(context.Context, string) (string, bool, error) { return "", false, errors.New("down") }
+	if err := p.s.scimCheckOsUser(context.Background(), "alice"); err == nil {
+		t.Error("an unreadable pool let an osUser through")
+	}
+}
+
+// SCIM's create of a user record, the pool's included, refuses a record
+// created meanwhile rather than enabling it.
+func TestSCIMCreateFindsARecordCreatedMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newRecordsEnv(t, "gen01")
+	r := scimRecords{h: e.s.Handler}
+	e.recs.beforeCreate = func() { e.recs.add(t, `[User = "s@ap.example"; Enabled = 0; DisableReason = "held"]`) }
+	_, err := r.CreateUserRecord(context.Background(), "s@ap.example", true, htcondor.UserRecordAttrs{"OsUser": "gen01"})
+	var se *scim.Error
+	if !errors.As(err, &se) || se.Status != http.StatusConflict {
+		t.Errorf("create over a record created meanwhile: %v", err)
+	}
+	if s := e.recs.owners["s@ap.example"]; recordEnabled(s) {
+		t.Errorf("the record was enabled: %v", s)
+	}
+	if _, err := r.CreateUserRecord(context.Background(), "t@ap.example", false, htcondor.UserRecordAttrs{"DisableReason": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if tr := e.recs.owners["t@ap.example"]; recordEnabled(tr) {
+		t.Errorf("a record asked disabled was enabled: %v", tr)
+	}
+}
+
+// A retire left pending while jobs still name the record deletes it only
+// while it is still disabled for that retire: re-enabled, disabled again
+// for another reason, or written through SCIM, the record stays.
+func TestPendingRetireYieldsToLaterChanges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, change := range map[string]func(e *recordsEnv){
+		"enabled with condor_qusers": func(e *recordsEnv) { e.recs.set("zed@ap.example", "Enabled", "1") },
+		"disabled again":             func(e *recordsEnv) { e.recs.set("zed@ap.example", "DisableReason", `"Abuse review"`) },
+		"written through SCIM": func(e *recordsEnv) {
+			scimRecords{h: e.s.Handler}.wrote(ctx, htcondor.UserRecordOwner, "zed@ap.example", nil)
+		},
+		"unsuspended": func(e *recordsEnv) {
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+			w := httptest.NewRecorder()
+			e.s.handlePlacementRecordSuspend(w, req, htcondor.UserRecordOwner, "zed@ap.example", false, nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("unsuspend = %d %s", w.Code, w.Body.String())
+			}
+			// The fake's enable keeps nothing: the record still reads as
+			// disabled for the retire, and only the dropped retire keeps
+			// it.
+		},
+		"unchanged": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRecordsEnv(t, "gen%02d:1-3")
+			e.recs.add(t, `[User = "zed@ap.example"; OsUser = "gen01"]`)
+			e.recs.inUse = map[string]bool{"zed@ap.example": true}
+			if rec := e.do(t, http.MethodPost, "/api/v1/admin/users/zed@ap.example/retire", ""); rec.Code != http.StatusOK {
+				t.Fatalf("retire = %d %s", rec.Code, rec.Body.String())
+			}
+			zed := e.recs.owners["zed@ap.example"]
+			if v, _ := zed.EvaluateAttrString("DisableReason"); recordEnabled(zed) || v != retireReason {
+				t.Fatalf("pending retire left %v", zed)
+			}
+			if change != nil {
+				change(e)
+			}
+			e.recs.inUse = nil // the jobs drain
+			e.s.retryRetirements(ctx)
+			if gone := e.recs.owners["zed@ap.example"] == nil; gone != (change == nil) {
+				t.Errorf("record deleted = %v", gone)
+			}
+			var n int
+			_ = e.s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_retirements`).Scan(&n)
+			if n != 0 {
+				t.Errorf("%d retires still pending", n)
+			}
+		})
+	}
+}
+
+// Every refused or incomplete approval on the records is audited, with why.
+func TestRecordsApprovalRefusalsAreAudited(t *testing.T) {
+	t.Parallel()
+	e := newRecordsEnv(t, "gen01")
+	e.recs.add(t, `[User = "taken@ap.example"; _htc_SignInIdentities = {"t@uni.example"}]`)
+	denied := func() []string {
+		var out []string
+		for _, ev := range e.audit.of(audit.AppPlacementAccessRequest) {
+			if ev.Outcome == audit.OutcomeDenied {
+				out = append(out, ev.Reason)
+			}
+		}
+		return out
+	}
+	id := e.request(t, "new@uni.example")
+	e.approve(t, id, `{"account":"root@ap.example"}`)  // protected
+	e.approve(t, id, `{"account":"taken@ap.example"}`) // exists, not confirmed
+	mapped := e.request(t, "t@uni.example")
+	e.approve(t, mapped, `{"account":"other@ap.example"}`) // identity mapped
+	e.approve(t, id, `{"account":"a@ap.example"}`)         // takes gen01
+	b := e.request(t, "b@uni.example")
+	e.approve(t, b, `{"account":"b@ap.example"}`) // pool exhausted
+	got := denied()
+	if len(got) != 4 {
+		t.Fatalf("denied events = %q", got)
+	}
+	for i, want := range []string{"reserved", "attaching", "already mapped", "free"} {
+		if !strings.Contains(got[i], want) {
+			t.Errorf("event %d = %q, want it to mention %q", i, got[i], want)
+		}
 	}
 }

@@ -32,6 +32,9 @@ type recordsFake struct {
 	// beforeUpdateIf, when set, runs once before the next
 	// UpdateUserRecordIf takes effect: a change racing the write.
 	beforeUpdateIf func()
+	// beforeCreate, when set, runs once before the next create: a record
+	// appearing between a read and the create.
+	beforeCreate func()
 }
 
 func newRecordsFake() *recordsFake {
@@ -121,11 +124,24 @@ func (f *recordsFake) DisableUserRecord(context.Context, htcondor.UserRecordKind
 	return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 }
 
+// record is the named record. Project names match regardless of case, as
+// the schedd keeps them; owner names exactly.
 func (f *recordsFake) record(kind htcondor.UserRecordKind, name string) *classad.ClassAd {
 	if kind == htcondor.UserRecordProject {
-		return f.projects[name]
+		return f.projects[f.projectKey(name)]
 	}
 	return f.owners[name]
+}
+
+// projectKey is the key a project record named name is stored under: an
+// existing one's, whatever its case.
+func (f *recordsFake) projectKey(name string) string {
+	for k := range f.projects {
+		if strings.EqualFold(k, name) {
+			return k
+		}
+	}
+	return name
 }
 
 func applyFakeAttrs(ad *classad.ClassAd, attrs htcondor.UserRecordAttrs) {
@@ -182,6 +198,13 @@ func (f *recordsFake) UpdateUserRecord(ctx context.Context, kind htcondor.UserRe
 
 func (f *recordsFake) create(m map[string]*classad.ClassAd, key, keyAttr string, enabled bool, attrs htcondor.UserRecordAttrs) (*htcondor.UserRecordActionResult, error) {
 	f.mu.Lock()
+	race := f.beforeCreate
+	f.beforeCreate = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes++
 	if f.err != nil {
@@ -190,16 +213,25 @@ func (f *recordsFake) create(m map[string]*classad.ClassAd, key, keyAttr string,
 	if f.noProjects && keyAttr == "Name" {
 		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
 	}
-	ad := m[key]
-	if ad == nil {
-		ad = classad.New()
-		ad.InsertAttrString(keyAttr, key)
-		if keyAttr == "User" {
-			local, _, _ := strings.Cut(key, "@")
-			ad.InsertAttrString("OsUser", local)
-		}
-		m[key] = ad
+	if keyAttr == "Name" {
+		key = f.projectKey(key)
 	}
+	if ad := m[key]; ad != nil {
+		// As the schedd does: a create of a record that exists applies no
+		// attribute, and enables it unless asked not to.
+		if enabled {
+			ad.InsertAttr("Enabled", 1)
+			ad.Delete("DisableReason")
+		}
+		return &htcondor.UserRecordActionResult{NumAds: 1}, nil
+	}
+	ad := classad.New()
+	ad.InsertAttrString(keyAttr, key)
+	if keyAttr == "User" {
+		local, _, _ := strings.Cut(key, "@")
+		ad.InsertAttrString("OsUser", local)
+	}
+	m[key] = ad
 	if enabled {
 		ad.InsertAttr("Enabled", 1)
 	} else {
@@ -226,16 +258,16 @@ func (f *recordsFake) DeleteUserRecord(_ context.Context, kind htcondor.UserReco
 	}
 	m := f.owners
 	if kind == htcondor.UserRecordProject {
-		m = f.projects
+		m, name = f.projects, f.projectKey(name)
 	}
 	ad := m[name]
 	if ad == nil {
 		return &htcondor.UserRecordActionResult{NumAds: 0}, nil
 	}
 	if f.inUse[name] {
-		// Jobs still name it: the schedd disables instead.
+		// Jobs still name it: the schedd disables instead, and writes
+		// no reason.
 		ad.InsertAttr("Enabled", 0)
-		ad.InsertAttrString("DisableReason", reason)
 		return &htcondor.UserRecordActionResult{NumAds: 1}, nil
 	}
 	delete(m, name)
