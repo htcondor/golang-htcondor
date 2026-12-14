@@ -33,6 +33,12 @@ Common causes:
 - Missing input file, or a system executable with transfer_executable left on
   (see the "submit_files" topic).
 - Memory or disk over the request: raise RequestMemory / RequestDisk.
+- "Spooling input data files" right after submit_job: the job is waiting
+  for its upload_job_input. Upload, and it moves on by itself.
+- "remote object already exists" on output transfer: the output name is
+  already on OSDF, which never overwrites. Change the name and resubmit.
+- "local file ... does not exist" on output transfer: the program died before
+  writing that output. The real error is in its stderr.
 - "Job credentials are not available": the access point requires an OAuth
   service credential the user does not have. get_credential_status and
   list_service_credentials show what is stored; store_service_credential adds

@@ -63,6 +63,33 @@ getenv is silently ignored here: it would capture the environment of this
 server, not yours. Set what the job needs with `environment = "NAME=value OTHER=value"`
 (the quoted form, space separated).
 
+## The job has only what its image has
+
+A job runs inside its container_image (or the site's default image), not on
+the machine you wrote the script on. Minimal images such as ubuntu or the
+CUDA -devel images have no curl, wget, git or python3, and the job does not
+run as root, so it cannot install them. A missing command does not hold the
+job: the script exits 127 with "command not found" in stderr and the job
+completes, which is easy to miss.
+
+Before submitting, list every command the script runs and check the image
+locally:
+
+    podman run --rm <image> sh -c 'for c in curl git python3; do command -v $c || echo MISSING $c; done'
+
+Bring a missing tool in as a URL in transfer_input_files (a static binary or
+a tarball), or install it in user space inside the job (pip --user, pixi,
+micromamba). A job that builds or installs software needs a full local run of
+the same command in the same image, as a non-root user: build systems call
+tools the script never names (a Makefile that calls rsync, for example).
+
+## Threads
+
+Set OMP_NUM_THREADS (and the equivalents for MKL, OpenBLAS, numba or your
+framework) to request_cpus. Many libraries start one thread per core of the
+execute node, and some access points hold a job that uses far more CPU than
+it requested; get_access_point_policy says whether this one does.
+
 ## Looking things up
 
 doc_submit_syntax finds any submit command in the HTCondor manual;
