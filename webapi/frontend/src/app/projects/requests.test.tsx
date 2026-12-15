@@ -89,4 +89,16 @@ describe('requests on the Projects page', () => {
     expect(panel.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Deny x@uni.example' })).toBeTruthy();
   });
+
+  // Until then an administrator would be offered a lead's one-click approval.
+  it('holds the queue back until it knows whether this is an administrator', async () => {
+    list.mockReturnValue(new Promise(() => {}));
+    queue.mockResolvedValue({
+      requests: [{ id: 1, project: 'a', identity: 'x@uni.example', projects: ['a'], created_at: '2026-12-01T00:00:00Z' }],
+      count: 1,
+    });
+    renderPage();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
+  });
 });

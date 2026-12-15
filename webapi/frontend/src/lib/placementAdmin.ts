@@ -466,6 +466,7 @@ export const placementAdmin = {
     request(`${REQUESTS}${qs({ status })}`),
   pendingRequests: async (): Promise<number> =>
     (await request<{ pending: number }>(`${REQUESTS}/count`)).pending,
+  getRequest: (id: number): Promise<AccessRequest> => request(`${REQUESTS}/${id}`),
   // approve onboards the request's identity in one batch, recorded as the
   // signed-in admin's change.
   approveRequest: (id: number, input: ApproveInput, dryRun = false): Promise<ApproveResponse> =>

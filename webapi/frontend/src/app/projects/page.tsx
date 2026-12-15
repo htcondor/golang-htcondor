@@ -99,7 +99,7 @@ export default function ProjectsPage() {
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Projects</h1>
       {list.error && <p className="text-sm text-red-600">{(list.error as Error).message}</p>}
-      <ProjectRequestQueue admin={list.data?.admin} />
+      {list.data && <ProjectRequestQueue admin={list.data.admin} />}
       {list.data?.admin && <CreateProject />}
       <div className="flex flex-wrap items-center gap-2">
         <input

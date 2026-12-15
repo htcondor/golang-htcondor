@@ -3,15 +3,20 @@
 // ProjectRequestQueue: at the top of the Projects page, the pending access
 // requests this session may approve, across projects, grouped by project.
 // An administrator sees every project's; a lead the projects they lead.
-// Nothing renders when there are none. Approving is the per-project
-// approval the project's Requests tab makes; denying is an
+// Nothing renders when there are none.
+//
+// An administrator approves in the approval form, which covers every
+// project the request names and the Unix account. A lead, and anyone
+// approving a request to join, approves in one click for the one project
+// the row is under, which closes the request. Denying is an
 // administrator's, and refuses the whole request.
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PROJECT_QUEUE_KEY, type QueuedProjectRequest, projectsApi } from '@/lib/projects';
-import { placementAdmin } from '@/lib/placementAdmin';
+import { type AccessRequest, placementAdmin } from '@/lib/placementAdmin';
 import { timeAgo } from '@/lib/usage';
+import { RecordsApproveForm } from '@/app/admin/placement/RecordsApproveForm';
 import { Modal } from './Modal';
 import { SignInDetails, SignInSummary } from './SignInDetails';
 
@@ -26,28 +31,52 @@ function accountLine(r: QueuedProjectRequest): string | null {
   return proposed ? `new account ${proposed}` : null;
 }
 
-export function ProjectRequestQueue({ admin }: { admin?: boolean }) {
+export function ProjectRequestQueue({ admin }: { admin: boolean }) {
   const qc = useQueryClient();
   const queue = useQuery({ queryKey: PROJECT_QUEUE_KEY, queryFn: projectsApi.queue, retry: false, refetchInterval: REFRESH });
   const [error, setError] = useState<string | null>(null);
   const [denying, setDenying] = useState<QueuedProjectRequest | null>(null);
+  const [approving, setApproving] = useState<AccessRequest | null>(null);
   const done = () => {
     setError(null);
+    setApproving(null);
+    setDenying(null);
     void qc.invalidateQueries({ queryKey: ['projects'] });
     void qc.invalidateQueries({ queryKey: ['placement', 'requests'] });
   };
+  const failed = (e: Error) => {
+    setApproving(null);
+    setError(e.message);
+    // It may have been edited or decided meanwhile.
+    void qc.invalidateQueries({ queryKey: PROJECT_QUEUE_KEY });
+  };
   const approve = useMutation({
-    mutationFn: (r: QueuedProjectRequest) => projectsApi.approve(r.project, r.id),
+    mutationFn: (r: QueuedProjectRequest) => projectsApi.approve(r.project, r.id, r.revision),
     onSuccess: done,
-    onError: (e) => {
-      setError((e as Error).message);
-      // It may have been decided meanwhile.
-      void qc.invalidateQueries({ queryKey: PROJECT_QUEUE_KEY });
+    onError: failed,
+  });
+  // The form needs what the queue leaves out: the administrators' choices.
+  const open = useMutation({
+    mutationFn: (r: QueuedProjectRequest) => placementAdmin.getRequest(r.id),
+    onSuccess: (r) => {
+      if (r.status !== 'pending') {
+        failed(new Error('This request is no longer pending.'));
+        return;
+      }
+      setError(null);
+      setApproving(r);
     },
+    onError: failed,
+  });
+  const resolve = useMutation({
+    mutationFn: (id: number) => placementAdmin.resolveRequest(id),
+    onSuccess: done,
+    onError: failed,
   });
 
   const rows = queue.data?.requests ?? [];
-  if (rows.length === 0) return null;
+  // An open dialog outlives its row: a refresh must not discard it.
+  if (rows.length === 0 && !approving && !denying) return null;
   const groups = new Map<string, QueuedProjectRequest[]>();
   for (const r of rows) groups.set(r.project, [...(groups.get(r.project) ?? []), r]);
   const total = queue.data?.count ?? rows.length;
@@ -77,6 +106,7 @@ export function ProjectRequestQueue({ admin }: { admin?: boolean }) {
             {reqs.map((r) => {
               const who = r.display_name || r.identity;
               const account = accountLine(r);
+              const inForm = admin && r.kind !== 'join';
               const others = r.projects.filter((p) => p.toLowerCase() !== project.toLowerCase());
               return (
                 <li
@@ -93,15 +123,18 @@ export function ProjectRequestQueue({ admin }: { admin?: boolean }) {
                     <SignInSummary claims={r.sign_in} />
                     {account && <span className="block text-xs text-gray-700">{account}</span>}
                     {others.length > 0 && <span className="block text-xs text-gray-500">Also asked for {others.join(', ')}</span>}
+                    {others.length > 0 && !inForm && (
+                      <span className="block text-xs text-amber-700">Approving covers only {project} and closes the request.</span>
+                    )}
                     {r.note && <span className="block whitespace-pre-wrap break-words text-xs text-gray-600">{r.note}</span>}
                     <SignInDetails claims={r.sign_in} />
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <button
                       type="button"
-                      aria-label={`Approve ${who} for ${project}`}
-                      disabled={approve.isPending}
-                      onClick={() => approve.mutate(r)}
+                      aria-label={inForm ? `Approve ${who}` : `Approve ${who} for ${project}`}
+                      disabled={approve.isPending || open.isPending}
+                      onClick={() => (inForm ? open : approve).mutate(r)}
                       className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs text-white disabled:opacity-50"
                     >
                       Approve
@@ -123,16 +156,16 @@ export function ProjectRequestQueue({ admin }: { admin?: boolean }) {
           </ul>
         </div>
       ))}
-      {denying && (
-        <DenyRequest
-          req={denying}
-          onClose={() => setDenying(null)}
-          onDone={() => {
-            setDenying(null);
-            done();
-          }}
+      {approving && (
+        <RecordsApproveForm
+          req={approving}
+          onClose={() => setApproving(null)}
+          onDone={done}
+          onResolve={() => resolve.mutate(approving.id)}
+          resolving={resolve.isPending}
         />
       )}
+      {denying && <DenyRequest req={denying} onClose={() => setDenying(null)} onDone={done} />}
     </section>
   );
 }

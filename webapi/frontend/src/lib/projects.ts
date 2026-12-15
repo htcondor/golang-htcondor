@@ -68,6 +68,8 @@ export interface ProjectRequest {
   // "join": an existing account asking to join; account names it.
   kind?: string;
   account?: string;
+  // How many times an administrator edited it.
+  revision?: number;
   // What an approval starts from: an administrator's edit, if any.
   current?: { account?: string };
 }
@@ -130,8 +132,10 @@ export const projectsApi = {
     request(`${p(name)}/leads/${encodeURIComponent(account)}`, { method: "DELETE" }),
   requests: async (name: string): Promise<ProjectRequest[]> =>
     (await request<{ requests: ProjectRequest[] }>(`${p(name)}/requests`)).requests,
-  approve: (name: string, id: number): Promise<void> =>
-    request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
+  // approve adds the person to this project only and closes the request.
+  // With revision, it is refused when the request was edited since.
+  approve: (name: string, id: number, revision?: number): Promise<void> =>
+    request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: JSON.stringify({ revision }) }),
   // The pending requests this session may approve, across projects.
   queue: (): Promise<{ requests: QueuedProjectRequest[]; count: number }> => request(QUEUE),
   queueCount: async (): Promise<number> => (await request<{ count: number }>(`${QUEUE}/count`)).count,

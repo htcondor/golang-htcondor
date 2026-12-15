@@ -435,9 +435,13 @@ the role `lead:<project>`, refused attempts included.
 an administrator's are those naming any project with a record, a lead's
 those naming a project they lead. The count shows beside **Projects** in
 the menu, and per project in the **Requests** column; **With requests**
-keeps only the projects that have some. Approving adds the person to the
-project the request is listed under. Only an administrator denies, and
-that refuses the request for every project it names. The same list is
+keeps only the projects that have some. An administrator's **Approve**
+opens the same form as the Requests tab of `/admin/users`, with every
+project the request names. A lead's approves at once, for the project
+the request is listed under only, and closes the request; the row says so
+when the request names others. An approval is refused with `409` when the
+request was edited since the page showed it. Only an administrator
+denies, and that refuses the request for every project it names. The same list is
 `GET /api/v1/project-requests`, and its size
 `GET /api/v1/project-requests/count`.
 
