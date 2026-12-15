@@ -305,6 +305,14 @@ one created meanwhile -- is left as it was and the approval answers
 `409`. Project names match whatever their case, as the schedd keeps them,
 and adding a member never enables a disabled project.
 
+The Requests tab approves several pending requests at once: select
+them, or all, then **Approve selected**, with one provisional duration
+and comment. Each is approved as above, as it stands (the latest edit's
+values, else the `proposed` ones), at most four at a time; a failure
+shows on its row and the others go on. A request with no proposed
+account, a proposed account that exists already, or no OS account cannot
+be selected; approve it on its own.
+
 ## Generic accounts
 
 | Setting | Meaning |
