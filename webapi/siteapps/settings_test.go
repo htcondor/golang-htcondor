@@ -75,10 +75,23 @@ func TestBundleManifestRefusesBadSettings(t *testing.T) {
 		"reserved NAME":     "name: X\nsettings:\n  - name: NAME\n",
 		"reserved DESCRIPT": "name: X\nsettings:\n  - name: DESCRIPTION\n",
 		"reserved ICON":     "name: X\nsettings:\n  - name: ICON\n",
+		"ends in _GROUPS":   "name: X\nsettings:\n  - name: ALLOWED_GROUPS\n",
+		"ends in _HOME":     "name: X\nsettings:\n  - name: LAB_HOME\n",
+		"ends in _ENABLED":  "name: X\nsettings:\n  - name: GPU_ENABLED\n",
+		"ends in _NAME":     "name: X\nsettings:\n  - name: QUEUE_NAME\n",
+		"ends in _DESCRIPT": "name: X\nsettings:\n  - name: LONG_DESCRIPTION\n",
+		"ends in _ICON":     "name: X\nsettings:\n  - name: APP_ICON\n",
 	}
 	for name, doc := range cases {
 		if _, err := ParseBundleManifest([]byte(doc)); err == nil {
 			t.Errorf("%s: manifest was accepted", name)
+		}
+	}
+
+	// A built-in inside a name, or one not preceded by "_", is fine.
+	for _, ok := range []string{"GROUPSIZE", "HOMEDIR", "NAMES", "MYICON", "ICON_SET"} {
+		if _, err := ParseBundleManifest([]byte("name: X\nsettings:\n  - name: " + ok + "\n")); err != nil {
+			t.Errorf("%s refused: %v", ok, err)
 		}
 	}
 
@@ -290,22 +303,187 @@ func TestAppSettingsFromAMap(t *testing.T) {
 	}
 }
 
-// A declared setting ending in _GROUPS has a name shaped like another
-// app's GROUPS. Setting it must not be reported as a policy with no
-// bundle.
-func TestASettingNamedLikeGroupsIsNotAnOrphan(t *testing.T) {
-	dir := t.TempDir()
-	writeBundle(t, dir, "interactive",
-		"name: Interactive\nsettings:\n  - name: ALLOWED_GROUPS\n", defaultFiles())
-	cfg := newTestParams()
-	setPolicy(cfg, "interactive", "lab", "ALLOWED_GROUPS", "gpu_users")
-	lib := NewLibrary(dir, NewConfigPolicy(cfg))
-	t.Cleanup(func() { _ = lib.Close() })
-	if _, problems := lib.Reload(); len(problems) != 0 {
-		t.Errorf("problems: %v", problems)
+// Surrounding whitespace is trimmed, as the admin page trims what it
+// stores, so the two paths hand the page the same value.
+func TestSettingValuesAreTrimmed(t *testing.T) {
+	got := AppSettings([]SettingDecl{{Name: "APPS"}}, SettingMap{"APPS": "  jupyter, terminal \t"})
+	if got["APPS"] != "jupyter, terminal" {
+		t.Errorf("APPS = %q", got["APPS"])
 	}
-	e, ok := lib.Get("interactive")
-	if !ok || e.App.Settings["ALLOWED_GROUPS"] != "gpu_users" {
-		t.Errorf("entry = %+v", e)
+}
+
+// settingsLibrary loads bundles (id -> app.yaml) under cfg and reloads
+// once, returning what the scan reported.
+func settingsLibrary(t *testing.T, src PolicySource, bundles map[string]string) (*Library, []error) {
+	t.Helper()
+	dir := t.TempDir()
+	for id, manifest := range bundles {
+		writeBundle(t, dir, id, manifest, defaultFiles())
+	}
+	lib := NewLibrary(dir, src)
+	t.Cleanup(func() { _ = lib.Close() })
+	_, problems := lib.Reload()
+	return lib, problems
+}
+
+func problemsMention(problems []error, words ...string) bool {
+	for _, p := range problems {
+		all := true
+		for _, w := range words {
+			all = all && strings.Contains(p.Error(), w)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
+}
+
+// Setting PRIVATE_TOKEN of "lab" and setting TOKEN of "lab-private" are
+// one parameter, HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN. Neither app gets
+// it, and the operator is told which two apps share it.
+func TestASettingNamedLikeAnotherAppsIsWithheld(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "lab", "*", "PRIVATE_TOKEN", "x", "OPEN", "fine")
+	setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi")
+	lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"lab":         "name: Lab\nsettings:\n  - name: PRIVATE_TOKEN\n  - name: OPEN\n",
+		"lab-private": "name: Lab Private\nsettings:\n  - name: TOKEN\n",
+	})
+	lab, ok := lib.Get("lab")
+	if !ok {
+		t.Fatalf("lab not published: %v", problems)
+	}
+	if _, leaked := lab.App.Settings["PRIVATE_TOKEN"]; leaked {
+		t.Errorf("lab's page carries a parameter lab-private also has: %v", lab.App.Settings)
+	}
+	if lab.App.Settings["OPEN"] != "fine" {
+		t.Errorf("a setting that collides with nothing was withheld too: %v", lab.App.Settings)
+	}
+	priv, _ := lib.Get("lab-private")
+	if _, ok := priv.App.Settings["TOKEN"]; ok {
+		t.Errorf("lab-private still gets the shared parameter: %v", priv.App.Settings)
+	}
+	if !problemsMention(problems, `"lab"`, `"lab-private"`, "HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN") {
+		t.Errorf("the collision was not reported naming both apps: %v", problems)
+	}
+}
+
+// The same check against another app's built-in parameter, should a
+// name ever get past the manifest's reserved-suffix rule.
+func TestASettingNamedLikeAnotherAppsBuiltinIsWithheld(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "lab", "*")
+	setPolicy(cfg, "lab-x", "pi_only")
+	lib, _ := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"lab":   "name: Lab\n",
+		"lab-x": "name: Lab X\n",
+	})
+	// Built by hand: the manifest parser refuses X_GROUPS.
+	snap := lib.snap.load()
+	lab := snap.byID["lab"]
+	lab.App.DeclaredSettings = []SettingDecl{{Name: "X_GROUPS"}}
+	lab.App.Settings = map[string]string{"X_GROUPS": "pi_only"}
+	problems := withholdCollidingSettings(snap, []string{"lab", "lab-x"})
+	if _, ok := lab.App.Settings["X_GROUPS"]; ok || len(problems) != 1 {
+		t.Errorf("settings %v, problems %v", lab.App.Settings, problems)
+	}
+}
+
+// A declared setting cannot end in _GROUPS, so no value written for an
+// app's setting can be the GROUPS of another app; and a parameter of
+// that shape that no bundle answers to is reported as one.
+func TestASettingCannotBeAnotherAppsGroups(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "interactive", "lab", "ALLOWED_GROUPS", "*")
+	lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"interactive": "name: Interactive\nsettings:\n  - name: ALLOWED_GROUPS\n",
+	})
+	if _, ok := lib.Get("interactive"); ok {
+		t.Error("a bundle declaring ALLOWED_GROUPS was published")
+	}
+	if !problemsMention(problems, "HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS", "no bundle") {
+		t.Errorf("the orphaned GROUPS parameter was not reported: %v", problems)
+	}
+}
+
+// fakeUploads stands in for the database source: an uploaded app whose
+// settings come from its own row, not the configuration.
+type fakeUploads map[string]Policy
+
+func (f fakeUploads) Policy(id string) (Policy, bool) { p, ok := f[id]; return p, ok }
+func (f fakeUploads) DeclaredIDs() []string {
+	out := make([]string, 0, len(f))
+	for id := range f {
+		out = append(out, MacroID(id))
+	}
+	return out
+}
+
+// An uploaded app's settings never come from the configuration, so
+// nothing about it may hide a configuration parameter nothing reads.
+func TestAnUploadedAppHidesNoOrphan(t *testing.T) {
+	cfg := newTestParams()
+	cfg.m["HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS"] = "physics"
+	on := true
+	up := fakeUploads{"interactive": {Groups: []string{"lab"}, Enabled: &on,
+		Settings: SettingMap{"ALLOWED": "gpu_users"}}}
+	_, problems := settingsLibrary(t, Chain{NewConfigPolicy(cfg), up}, map[string]string{
+		"interactive": "name: Interactive\nsettings:\n  - name: ALLOWED\n",
+	})
+	if !problemsMention(problems, "HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS") {
+		t.Errorf("HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS is read by nothing, but was not "+
+			"reported: %v", problems)
+	}
+}
+
+// Values are bounded one by one and in total; what is over is withheld
+// and reported, and the rest still reaches the page.
+func TestSettingValuesAreBounded(t *testing.T) {
+	big := strings.Repeat("x", MaxSettingValueBytes+1)
+	cfg := newTestParams()
+	setPolicy(cfg, "a", "lab", "BIG", big, "SMALL", "ok")
+	lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"a": "name: A\nsettings:\n  - name: BIG\n  - name: SMALL\n",
+	})
+	e, _ := lib.Get("a")
+	if _, present := e.App.Settings["BIG"]; present || e.App.Settings["SMALL"] != "ok" {
+		t.Errorf("settings = %v (BIG present: %v)", len(e.App.Settings), present)
+	}
+	if !problemsMention(problems, "HTTP_API_SITE_APP_A_BIG", "limit") {
+		t.Errorf("the oversized value was not reported: %v", problems)
+	}
+
+	// Each value at the cap, but too many of them.
+	at := strings.Repeat("y", MaxSettingValueBytes)
+	n := MaxSettingsBytes/MaxSettingValueBytes + 1
+	cfg = newTestParams()
+	setPolicy(cfg, "b", "lab")
+	manifest := "name: B\nsettings:\n"
+	for i := range n {
+		manifest += fmt.Sprintf("  - name: S%d\n", i)
+		cfg.m[ConfigKey("b", fmt.Sprintf("S%d", i))] = at
+	}
+	lib, problems = settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{"b": manifest})
+	e, _ = lib.Get("b")
+	if len(e.App.Settings) != 0 {
+		t.Errorf("%d settings passed although they total over the limit", len(e.App.Settings))
+	}
+	if !problemsMention(problems, `"b"`, "total") {
+		t.Errorf("the total was not reported: %v", problems)
+	}
+
+	// Exactly at both limits passes.
+	cfg = newTestParams()
+	setPolicy(cfg, "c", "lab")
+	manifest = "name: C\nsettings:\n"
+	for i := range MaxSettingsBytes / MaxSettingValueBytes {
+		manifest += fmt.Sprintf("  - name: S%d\n", i)
+		cfg.m[ConfigKey("c", fmt.Sprintf("S%d", i))] = at
+	}
+	lib, problems = settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{"c": manifest})
+	e, _ = lib.Get("c")
+	if len(e.App.Settings) != MaxSettingsBytes/MaxSettingValueBytes || len(problems) != 0 {
+		t.Errorf("at the limits: %d settings, problems %v", len(e.App.Settings), problems)
 	}
 }

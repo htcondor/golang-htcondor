@@ -83,12 +83,31 @@ type SettingDecl struct {
 // maxSettings bounds how many settings one app may declare.
 const maxSettings = 100
 
-// builtinSettings are the per-app parameters the server itself reads.
-// An app cannot declare one: its value is a policy decision, not
-// something to hand the page.
-var builtinSettings = map[string]bool{
-	"GROUPS": true, "HOME": true, "ENABLED": true,
-	"NAME": true, "DESCRIPTION": true, "ICON": true,
+// MaxSettingValueBytes and MaxSettingsBytes bound one setting's value
+// and the sum of an app's values. Every value is inlined into the head
+// of every page the app serves, where escaping can grow it severalfold.
+const (
+	MaxSettingValueBytes = 4 << 10
+	MaxSettingsBytes     = 64 << 10
+)
+
+// builtinSettings are the per-app parameters the server itself reads,
+// in the order the admin page lists them. An app cannot declare one:
+// its value is a policy decision, not something to hand the page.
+var builtinSettings = []string{"GROUPS", "HOME", "ENABLED", "NAME", "DESCRIPTION", "ICON"}
+
+// reservedSettingName reports whether an app may not declare name: a
+// built-in, or a name ending in _ and a built-in. The second because
+// the id and the name are joined with "_" and both may contain one:
+// setting X_GROUPS of app "a" is HTTP_API_SITE_APP_A_X_GROUPS, which
+// is also the GROUPS of an app "a_x" or "a-x".
+func reservedSettingName(name string) bool {
+	for _, b := range builtinSettings {
+		if name == b || strings.HasSuffix(name, "_"+b) {
+			return true
+		}
+	}
+	return false
 }
 
 // validateSettings checks the declarations in an app.yaml.
@@ -102,8 +121,10 @@ func validateSettings(decls []SettingDecl) error {
 			return fmt.Errorf("app.yaml: setting name %q must be upper-case letters, digits "+
 				"and underscores, beginning with a letter", d.Name)
 		}
-		if builtinSettings[d.Name] {
-			return fmt.Errorf("app.yaml: setting %s is reserved for the server's own use", d.Name)
+		if reservedSettingName(d.Name) {
+			return fmt.Errorf("app.yaml: setting %s is reserved: %s and names ending in _ and "+
+				"one of them are the server's own per-app parameters",
+				d.Name, strings.Join(builtinSettings, ", "))
 		}
 		if seen[d.Name] {
 			return fmt.Errorf("app.yaml: setting %s is declared twice", d.Name)
@@ -221,23 +242,51 @@ func Merge(id string, bundle BundleManifest, policy Policy) (App, error) {
 //
 // Only the declared names are asked for. That is the gate: a site's
 // configuration holds other HTTP_API_SITE_APP_* parameters, and none of
-// them may reach a page that did not declare it. A value that is empty
-// or all space counts as unset, as it does for every other parameter.
-// Values are otherwise passed through as written; the app parses them.
+// them may reach a page that did not declare it. Surrounding
+// whitespace is trimmed, and a value left empty counts as unset, as it
+// does for every other parameter. Values are otherwise passed through
+// as written; the app parses them. Size limits are applied by the
+// library, which can report them (see LimitSettings).
 func AppSettings(decls []SettingDecl, src SettingSource) map[string]string {
 	if src == nil || len(decls) == 0 {
 		return nil
 	}
 	out := map[string]string{}
 	for _, d := range decls {
-		if v, ok := src.Setting(d.Name); ok && strings.TrimSpace(v) != "" {
-			out[d.Name] = v
+		if v, ok := src.Setting(d.Name); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				out[d.Name] = v
+			}
 		}
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// LimitSettings withholds values over the size limits and reports
+// each. A value over MaxSettingValueBytes is dropped alone; if what
+// remains is still over MaxSettingsBytes, all of the app's settings are
+// withheld, so which ones reach the page never depends on map order.
+func LimitSettings(id string, settings map[string]string) []error {
+	var problems []error
+	total := 0
+	for name, v := range settings {
+		if len(v) > MaxSettingValueBytes {
+			problems = append(problems, fmt.Errorf("site app %q: %s is %d bytes, over the "+
+				"limit of %d; not passed to the app", id, ConfigKey(id, name), len(v), MaxSettingValueBytes))
+			delete(settings, name)
+			continue
+		}
+		total += len(v)
+	}
+	if total > MaxSettingsBytes {
+		problems = append(problems, fmt.Errorf("site app %q: its settings total %d bytes, over "+
+			"the limit of %d; none is passed to the app", id, total, MaxSettingsBytes))
+		clear(settings)
+	}
+	return problems
 }
 
 // VisibleTo reports whether a caller holding these groups may see the

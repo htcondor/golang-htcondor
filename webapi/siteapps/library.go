@@ -287,6 +287,11 @@ func (l *Library) Reload() (published int, problems []error) {
 		}
 	}
 
+	problems = append(problems, withholdCollidingSettings(next, found)...)
+	for _, id := range sortedIDs(next) {
+		problems = append(problems, LimitSettings(id, next.byID[id].App.Settings)...)
+	}
+
 	// A policy naming an app with no bundle is usually a typo in the
 	// parameter name or a bundle that was never copied across. Neither
 	// is visible any other way: nothing is served, and nothing in the
@@ -295,19 +300,8 @@ func (l *Library) Reload() (published int, problems []error) {
 	for _, id := range found {
 		seen[MacroID(id)] = true
 	}
-	// An app's own setting may end in _GROUPS: ALLOWED_GROUPS of app
-	// "interactive" is HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS,
-	// which reads like the GROUPS of an app "interactive_allowed". It
-	// is not an orphaned policy, and reporting it as one on every scan
-	// would bury the real ones.
-	settingKeys := map[string]bool{}
-	for id, e := range next.byID {
-		for _, d := range e.App.DeclaredSettings {
-			settingKeys[ConfigKey(id, d.Name)] = true
-		}
-	}
 	for _, macro := range l.policy().DeclaredIDs() {
-		if !seen[macro] && !settingKeys[configPrefix+macro+"_GROUPS"] {
+		if !seen[macro] {
 			problems = append(problems, fmt.Errorf(
 				"%s names groups, but no bundle in %s has that id; nothing is served for it",
 				configPrefix+macro+"_GROUPS", l.dir))
@@ -517,4 +511,70 @@ func (l *Library) recorder() Recorder {
 		return *r
 	}
 	return nil
+}
+
+// withholdCollidingSettings drops declared settings whose parameter
+// name is also a parameter of another bundle that was found, and
+// reports each.
+//
+// The id and the setting name are joined with "_" and either may
+// contain one, so setting PRIVATE_TOKEN of app "lab" and setting TOKEN
+// of app "lab-private" are the same parameter,
+// HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN. Nothing says which app it was
+// written for, so neither gets it. Only an id that extends this one
+// past an "_" can produce such a name.
+//
+// Called with l.mu held.
+func withholdCollidingSettings(next *snapshot, found []string) []error {
+	var problems []error
+	for _, id := range sortedIDs(next) {
+		app := next.byID[id].App
+		if len(app.DeclaredSettings) == 0 {
+			continue
+		}
+		prefix := MacroID(id) + "_"
+		for _, other := range found {
+			if other == id || !strings.HasPrefix(MacroID(other), prefix) {
+				continue
+			}
+			theirs := map[string]bool{}
+			for _, b := range builtinSettings {
+				theirs[ConfigKey(other, b)] = true
+			}
+			if e, ok := next.byID[other]; ok {
+				for _, d := range e.App.DeclaredSettings {
+					theirs[ConfigKey(other, d.Name)] = true
+				}
+			}
+			for _, d := range app.DeclaredSettings {
+				key := ConfigKey(id, d.Name)
+				if !theirs[key] {
+					continue
+				}
+				problems = append(problems, fmt.Errorf("site apps %q and %q both have a "+
+					"parameter named %s, so it is not passed to either; rename the setting "+
+					"in one app.yaml, or one of the bundles", id, other, key))
+				delete(app.Settings, d.Name)
+				if e, ok := next.byID[other]; ok {
+					for _, od := range e.App.DeclaredSettings {
+						if ConfigKey(other, od.Name) == key {
+							delete(e.App.Settings, od.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// sortedIDs is the snapshot's ids in order, so problems are reported
+// the same way on every scan.
+func sortedIDs(next *snapshot) []string {
+	ids := make([]string, 0, len(next.byID))
+	for id := range next.byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
