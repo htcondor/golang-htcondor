@@ -7,14 +7,14 @@ require (
 	github.com/bbockelm/golang-gahp v0.2.0
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 	github.com/klauspost/compress v1.20.2
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
 	github.com/bbockelm/gosssd v0.0.4 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
-	github.com/htcondor/cedar v0.7.25 // indirect
+	github.com/htcondor/cedar v0.7.27 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
@@ -22,8 +22,8 @@ require (
 	github.com/jcmturner/gokrb5/v8 v8.4.4 // indirect
 	github.com/jcmturner/rpc/v2 v2.0.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 )
 

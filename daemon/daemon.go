@@ -378,8 +378,9 @@ func (d *Daemon) SharedPortName() string {
 // as a C++ daemon checks it against its own command sinful; without it any id
 // the client reports is accepted on the ip:port check alone.
 //
-// Its SciTokensMapper reads CERTIFICATE_MAPFILE from the daemon's config at
-// each mapping rather than when the config is built.
+// Its SciTokensMapper reads CERTIFICATE_MAPFILE, and its TokenRevoked
+// SEC_TOKEN_REVOCATION_EXPR, from the daemon's config at each use rather than
+// when the config is built.
 //
 // Call it after Listener, once for the base config and once for each
 // per-command config (cedar/server's SecurityConfigForCommand).
@@ -393,6 +394,11 @@ func (d *Daemon) ServerSecurityConfig(command int, secContext string) (*security
 	// config, so a reconfig that sets or moves it applies to configs built
 	// before it.
 	sc.SciTokensMapper = htcondor.SciTokensMapper(d.Config)
+	// Likewise SEC_TOKEN_REVOCATION_EXPR, read at each IDTOKEN as HTCondor
+	// reads it at each authentication: a reconfig that revokes a token
+	// applies to configs built at startup, not only to the per-level ones
+	// rebuilt on reconfig.
+	sc.TokenRevoked = htcondor.TokenRevocationCheck(d.Config)
 	return sc, nil
 }
 
