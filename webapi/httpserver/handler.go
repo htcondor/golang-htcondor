@@ -884,6 +884,10 @@ type Handler struct {
 	// don't enable Jupyter pay no startup cost.
 	jupyterRegistry   *jupytertunnel.Registry
 	jupyterRegistryMu sync.Mutex
+	// jupyterAdoptPending says the stored sessions could not be read
+	// into the registry yet, so an id it lacks may still be one of
+	// them. Guarded by jupyterRegistryMu.
+	jupyterAdoptPending bool
 	// jupyterScheddOverride, when set, stands in for the schedd in the
 	// JupyterLab handlers. Tests only; see jupyterSchedd.
 	jupyterScheddOverride jupyterScheddOps

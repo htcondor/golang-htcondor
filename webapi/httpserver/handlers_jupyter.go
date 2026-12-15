@@ -70,6 +70,11 @@ func (s *Handler) getOrCreateJupyterRegistry() (*jupytertunnel.Registry, error) 
 	s.jupyterRegistryMu.Lock()
 	defer s.jupyterRegistryMu.Unlock()
 	if s.jupyterRegistry != nil {
+		if s.jupyterAdoptPending {
+			if store := s.jupyterSessionStore(); store != nil {
+				s.jupyterAdoptPending = !s.adoptJupyterSessions(context.Background(), s.jupyterRegistry, store)
+			}
+		}
 		return s.jupyterRegistry, nil
 	}
 	// A durable secret where there is a database to keep it in. Without
@@ -89,7 +94,7 @@ func (s *Handler) getOrCreateJupyterRegistry() (*jupytertunnel.Registry, error) 
 			if rerr == nil {
 				s.configureJupyterRegistry(reg)
 				s.jupyterRegistry = reg
-				s.adoptJupyterSessions(context.Background(), reg, store)
+				s.jupyterAdoptPending = !s.adoptJupyterSessions(context.Background(), reg, store)
 				return reg, nil
 			}
 			err = rerr
@@ -232,12 +237,14 @@ func (s *Handler) jupyterSessionStore() *jupyterStore {
 // reaps it.
 //
 // Best-effort and non-fatal: a session that cannot be adopted is one the user
-// has to restart, which is where they already were.
-func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.Registry, store *jupyterStore) {
+// has to restart, which is where they already were. It reports false only
+// when the stored sessions could not be read at all, which is worth trying
+// again: until then a session missing from the registry may be one of them.
+func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.Registry, store *jupyterStore) bool {
 	rows, err := store.Live(ctx, time.Now())
 	if err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "jupyter: could not read stored sessions", "error", err)
-		return
+		return false
 	}
 	var adopted int
 	for _, row := range rows {
@@ -281,6 +288,15 @@ func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.R
 		s.logger.Info(logging.DestinationHTTP,
 			"Adopted JupyterLab sessions that outlived the last process", "count", adopted)
 	}
+	return true
+}
+
+// jupyterAdoptionPending reports whether the stored sessions are still to
+// be read into the registry.
+func (s *Handler) jupyterAdoptionPending() bool {
+	s.jupyterRegistryMu.Lock()
+	defer s.jupyterRegistryMu.Unlock()
+	return s.jupyterAdoptPending
 }
 
 // handleJupyterPath dispatches /api/v1/jupyter/* paths. We register a single
@@ -629,6 +645,13 @@ func (s *Handler) handleJupyterGetInstance(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	inst, ok := reg.Lookup(id)
+	if !ok && s.jupyterAdoptionPending() {
+		// The sessions that outlived the last process could not be read
+		// back yet, so this may be one of them: not knowing is not "no
+		// such instance", and a 404 makes the page give the session up.
+		s.writeError(w, http.StatusServiceUnavailable, "stored Jupyter sessions could not be read yet; try again")
+		return
+	}
 	if !ok || inst.Owner != username {
 		// Don't leak existence to non-owners, mirroring the proxy/events
 		// handlers' policy.

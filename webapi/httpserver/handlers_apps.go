@@ -745,9 +745,9 @@ func (s *Handler) lookupApp(ctx context.Context, owner, id string) (AppSummary, 
 	if s.multi != nil {
 		return s.multiFindApp(ctx, owner, id)
 	}
-	sum, ok := s.findApp(ctx, owner, id)
-	if !ok {
-		return AppSummary{}, nil, errNoSuchApp
+	sum, err := s.findApp(ctx, owner, id)
+	if err != nil {
+		return AppSummary{}, nil, err
 	}
 	return sum, ctx, nil
 }
@@ -795,17 +795,21 @@ func (s *Handler) appSummary(ad *classad.ClassAd, owner, schedd string) (AppSumm
 // Asks the schedd for that one job rather than for all of them: an app
 // belonging to somebody with a busy queue would otherwise fall off the
 // end of the limit and read as "no such app".
-func (s *Handler) findApp(ctx context.Context, owner, id string) (AppSummary, bool) {
+//
+// A query that fails is that error, never errNoSuchApp: a schedd that
+// could not be asked, during a restart say, has not said the app is
+// gone, and a client told 404 stops watching a session that is fine.
+func (s *Handler) findApp(ctx context.Context, owner, id string) (AppSummary, error) {
 	ads, err := s.queryAppAdsWithConstraint(ctx, owner, appBatchConstraint(id))
 	if err != nil {
-		return AppSummary{}, false
+		return AppSummary{}, err
 	}
 	for _, ad := range ads {
 		if sum, ok := appSummaryFromAd(ad, owner); ok && sum.ID == id {
-			return sum, true
+			return sum, nil
 		}
 	}
-	return AppSummary{}, false
+	return AppSummary{}, errNoSuchApp
 }
 
 // appSummaryFromAd turns a job ad into an AppSummary, reporting false
