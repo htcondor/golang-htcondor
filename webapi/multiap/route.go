@@ -26,6 +26,9 @@ const (
 	// ReasonAPUntrusted: the AP refused this server's tokens, or mapped
 	// them to another identity, at its last trust probe.
 	ReasonAPUntrusted = "access_point_untrusted"
+	// ReasonAPsNotYetKnown: the AP set has not been read from the
+	// collector yet, so no name can be judged unknown.
+	ReasonAPsNotYetKnown = "access_points_not_yet_known"
 )
 
 // untrustedMessage is what a caller is told about an AP that failed its
@@ -67,8 +70,8 @@ func (s *Service) Member(schedd string) (apregistry.Member, error) {
 	}
 	m, ok := s.Registry.Get(schedd)
 	if !ok {
-		return apregistry.Member{}, &Error{Status: http.StatusNotFound, Reason: ReasonUnknownAP,
-			Msg: fmt.Sprintf("%q is not an access point this server serves (see /api/v1/aps)", schedd)}
+		return apregistry.Member{}, s.unknownAP(http.StatusNotFound,
+			fmt.Sprintf("%q is not an access point this server serves (see /api/v1/aps)", schedd))
 	}
 	if !m.Present {
 		last := "never"
@@ -198,4 +201,16 @@ func ReasonOf(err error) string {
 		return e.Reason
 	}
 	return ""
+}
+
+// unknownAP is the error for an access point the set does not hold. Before
+// the set's first successful poll that is not known yet, and a client told
+// 404 -- a session page polling its session, say -- takes the job for gone,
+// so it is 503 until then.
+func (s *Service) unknownAP(status int, msg string) *Error {
+	if p, ok := s.Registry.(interface{ Polled() bool }); ok && !p.Polled() {
+		return &Error{Status: http.StatusServiceUnavailable, Reason: ReasonAPsNotYetKnown,
+			Msg: "the access points this server serves have not been discovered yet; try again shortly"}
+	}
+	return &Error{Status: status, Reason: ReasonUnknownAP, Msg: msg}
 }

@@ -41,7 +41,10 @@ type jupyterFakeSchedd struct {
 	submitted   []string
 	submitErr   error
 	spoolErr    error
+	queryErr    error
 }
+
+var errFakeScheddDown = errors.New("fake schedd: connection refused")
 
 func newJupyterFakeSchedd() *jupyterFakeSchedd {
 	return &jupyterFakeSchedd{nextCluster: 4242, status: map[int]int{}, spooled: map[int]fs.FS{}}
@@ -80,6 +83,9 @@ func (f *jupyterFakeSchedd) QueryWithOptions(_ context.Context, constraint strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.constraints = append(f.constraints, constraint)
+	if f.queryErr != nil {
+		return nil, nil, f.queryErr
+	}
 	var out []*classad.ClassAd
 	for _, m := range jupyterFakeClusterTerm.FindAllStringSubmatch(constraint, -1) {
 		cluster, _ := strconv.Atoi(m[1])

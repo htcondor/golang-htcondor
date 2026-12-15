@@ -9,13 +9,15 @@
 // which it is rather than showing a blank frame.
 
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { api, type AppSummary } from '@/lib/api';
 import { useResolvedParams } from '@/lib/useResolvedParams';
+import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
 
 export default function VSCodeDetailClient() {
@@ -23,14 +25,15 @@ export default function VSCodeDetailClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, ended, reconnecting, signIn, error } = useSessionLookup<AppSummary>({
     queryKey: ['apps', id],
     queryFn: () => api.apps.get(id),
     // Only while it is still coming up. Once the editor is mounted the
     // iframe is doing the talking and re-rendering around it risks
-    // tearing it down.
-    refetchInterval: (q) =>
-      (q.state.data as AppSummary | undefined)?.url ? false : 3_000,
+    // tearing it down. A failed lookup (a server restarting) keeps the
+    // editor and is retried until the server answers (sessionLiveness).
+    interval: (d) => (d?.url ? false : 3_000),
+    ended: (d) => d.state === 'ended',
     enabled: Boolean(id) && id !== '_',
   });
 
@@ -62,7 +65,7 @@ export default function VSCodeDetailClient() {
           </Link>
         )}
         <div className="ml-auto flex items-center gap-3">
-          {data?.url && !blocked && (
+          {data?.url && !ended && !blocked && (
             <>
               <button
                 onClick={() => setReloads((n) => n + 1)}
@@ -94,17 +97,25 @@ export default function VSCodeDetailClient() {
       </div>
 
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
-      {error && (
-        <p className="text-red-600 text-sm">
-          Could not load this session: {(error as Error).message}
-        </p>
+      {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
+      {ended && (
+        <div className="rounded-sm border border-gray-200 bg-white p-6">
+          <p className="text-gray-800">This session has ended.</p>
+          {data?.state === 'ended' && data.detail && (
+            <p className="mt-1 text-sm text-gray-500">{data.detail}</p>
+          )}
+        </div>
+      )}
+      {error && !ended && (
+        <p className="text-red-600 text-sm">Could not load this session: {error.message}</p>
       )}
 
-      {data && !data.url && <Waiting app={data} />}
+      {data && !ended && !data.url && <Waiting app={data} />}
 
-      {data?.url && blocked && <AppsBlockedNotice />}
+      {data?.url && !ended && blocked && <AppsBlockedNotice />}
 
-      {data?.url && !blocked && (
+      {data?.url && !ended && !blocked && (
         <iframe
           // Keyed by the URL so React replaces the element rather than
           // reusing one that loaded an error page while the server was

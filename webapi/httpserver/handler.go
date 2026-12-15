@@ -884,6 +884,9 @@ type Handler struct {
 	// don't enable Jupyter pay no startup cost.
 	jupyterRegistry   *jupytertunnel.Registry
 	jupyterRegistryMu sync.Mutex
+	// jupyterAdopt is the reading back of the sessions the last process
+	// stored; see jupyterAdoption.
+	jupyterAdopt jupyterAdoption
 	// jupyterScheddOverride, when set, stands in for the schedd in the
 	// JupyterLab handlers. Tests only; see jupyterSchedd.
 	jupyterScheddOverride jupyterScheddOps

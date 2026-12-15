@@ -325,6 +325,10 @@ start_desktop() {
 	# -SecurityTypes None: the socket is the authorization. -fg: the
 	# desktop session runs in the foreground of vncserver, and Xvnc is
 	# killed when it ends, so the desktop ending ends the job.
+	#
+	# vncserver also hands Xvnc "-rfbport 5900+display". It is inert:
+	# with -rfbunixpath, Xvnc opens no TCP port (checked on TurboVNC
+	# 3.3), and Xvnc refuses the -rfbport -1 that might turn it off.
 	"$VNCSERVER" -fg \
 		-rfbunixpath "$SOCK" \
 		-SecurityTypes None \

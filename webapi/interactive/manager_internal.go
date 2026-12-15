@@ -22,11 +22,38 @@ const (
 	// holdReasonSpoolingInput is the hold a job sits in between
 	// SubmitRemote and the end of spooling. It is not a failure: the
 	// submit path puts every spooled job here and takes it out again a
-	// moment later, so a session seen in this state is still starting.
+	// moment later, so a session seen in this state is still starting
+	// (spoolHoldPatience bounds "a moment").
 	holdReasonSpoolingInput = 16
 )
 
-func statusText(status, holdCode int) string {
+// spoolHoldPatience is how long a SpoolingInput hold reads as starting.
+// Past it the files are not coming: the schedd evaluates no periodic
+// expression for a job in this hold, and aborts it only after 12 hours.
+const spoolHoldPatience = 15 * time.Minute
+
+// spoolStuckReason is the hold reason reported for a SpoolingInput hold
+// past spoolHoldPatience, in place of the schedd's "Spooling input data
+// files", which reads as still in progress.
+const spoolStuckReason = "the session's files never finished uploading"
+
+// spooling reports whether a job is held on SpoolingInput, and recently:
+// within spoolHoldPatience of StageInStart, once the upload has begun, or
+// else of QDate. Neither known is taken as recent.
+func spooling(status, holdCode int, stageIn, qdate int64, now time.Time) bool {
+	if status != jobStatusHeld || holdCode != holdReasonSpoolingInput {
+		return false
+	}
+	start := stageIn
+	if start <= 0 {
+		start = qdate
+	}
+	return start <= 0 || now.Sub(time.Unix(start, 0)) < spoolHoldPatience
+}
+
+// statusText is the status a session reports; spooling is whether it is
+// held only for its files to arrive (see spooling).
+func statusText(status int, spooling bool) string {
 	switch status {
 	case jobStatusIdle:
 		return "starting"
@@ -37,7 +64,7 @@ func statusText(status, holdCode int) string {
 	case jobStatusCompleted:
 		return "ended"
 	case jobStatusHeld:
-		if holdCode == holdReasonSpoolingInput {
+		if spooling {
 			return "starting"
 		}
 		return "held"
@@ -51,7 +78,7 @@ func jobIDOf(cluster, proc int) string { return fmt.Sprintf("%d.%d", cluster, pr
 // sessionAdAttrs is what a session lookup needs off the job ad.
 var sessionAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName", "Owner",
-	"QDate", "HoldReason", "HoldReasonCode", "JobCurrentStartExecutingDate",
+	"QDate", "StageInStart", "HoldReason", "HoldReasonCode", "JobCurrentStartExecutingDate",
 	SessionLeaseAttr,
 }
 
@@ -136,7 +163,9 @@ func (m *Manager) infoFromAd(ad *classad.ClassAd, caller Caller, name, ap string
 	holdReason, _ := ad.EvaluateAttrString("HoldReason")
 	holdCode, _ := ad.EvaluateAttrInt("HoldReasonCode")
 	qdate, _ := ad.EvaluateAttrInt("QDate")
+	stageIn, _ := ad.EvaluateAttrInt("StageInStart")
 	leaseSecs, _ := ad.EvaluateAttrInt(SessionLeaseAttr)
+	isSpooling := spooling(int(status), int(holdCode), stageIn, qdate, m.opts.Now())
 
 	info := Info{
 		Name:           sessionName,
@@ -145,19 +174,23 @@ func (m *Manager) infoFromAd(ad *classad.ClassAd, caller Caller, name, ap string
 		ClusterID:      int(cluster),
 		ProcID:         int(proc),
 		JobStatus:      int(status),
-		Status:         statusText(int(status), int(holdCode)),
+		Status:         statusText(int(status), isSpooling),
 		HoldReason:     holdReason,
 		HoldReasonCode: int(holdCode),
 	}
 	if leaseSecs > 0 {
 		info.LeaseDuration = time.Duration(leaseSecs) * time.Second
 	}
-	if int(holdCode) == holdReasonSpoolingInput {
+	switch {
+	case isSpooling:
 		// Reported as "starting", so the hold text goes with it. A
 		// caller shown status=starting next to hold_reason="Spooling
 		// input data files" reasonably concludes something is wrong;
 		// nothing is.
 		info.HoldReason = ""
+		info.spooling = true
+	case int(status) == jobStatusHeld && int(holdCode) == holdReasonSpoolingInput:
+		info.HoldReason = spoolStuckReason
 	}
 	if qdate > 0 {
 		info.SubmittedAt = time.Unix(qdate, 0).UTC()
@@ -314,7 +347,7 @@ func (m *Manager) waitForRunning(ctx context.Context, caller Caller, name string
 		case jobStatusRunning:
 			return info, nil
 		case jobStatusHeld:
-			if info.HoldReasonCode == holdReasonSpoolingInput {
+			if info.spooling {
 				// Still finishing the submit that created it: the
 				// spooling hold is part of starting, not a failure.
 				break
@@ -447,7 +480,7 @@ func (m *Manager) heldReason(ctx context.Context, caller Caller, ap, name string
 		}
 		// The spooling hold is part of submitting, not a failure; it is
 		// already reported as "starting" everywhere else.
-		if infos[i].HoldReasonCode == holdReasonSpoolingInput {
+		if infos[i].spooling {
 			return "", false
 		}
 		reason := infos[i].HoldReason

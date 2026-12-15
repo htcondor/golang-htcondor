@@ -1815,7 +1815,7 @@
           "type":      {"type": "string", "enum": ["code-server", "desktop"], "description": "code-server (VS Code) or desktop (a Linux desktop shown with noVNC)"},
           "job_id":    {"type": "string", "description": "cluster.proc"},
           "owner":     {"type": "string"},
-          "state":     {"type": "string", "enum": ["waiting", "starting", "running", "held", "ended"], "description": "A queued app and a dead one are identical through the proxy (both 502), so these distinguish them: 'waiting' has no slot yet, 'starting' is running but not yet listening, 'running' is reachable."},
+          "state":     {"type": "string", "enum": ["waiting", "starting", "running", "held", "ended"], "description": "A queued app and a dead one are identical through the proxy (both 502), so these distinguish them: 'waiting' is still being submitted or has no slot yet, 'starting' is running but not yet listening, 'running' is reachable."},
           "detail":    {"type": "string", "description": "Why, for a state that would otherwise have to be guessed at: what it waits for, or the HoldReason"},
           "url":       {"type": "string", "description": "Where to open it. Present only when there is something to open. The trailing slash matters: the app is served by stripping this prefix and emits relative URLs."},
           "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"}
@@ -13361,6 +13361,16 @@
               }
             }
           },
+          "503": {
+            "description": "Multi-AP mode: the job's access point is not reachable now, or the access points have not been discovered yet. Try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Query failed",
             "content": {
@@ -13394,6 +13404,7 @@
           "401": {"description": "Authentication failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "403": {"description": "Superuser mode is not armed for this caller", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such job, or it is not the caller's", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+           "503": {"description": "Multi-AP mode: the job's access point is not reachable now, or the access points have not been discovered yet. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "500": {"description": "Removal failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       },
@@ -13432,6 +13443,7 @@
           "401": {"description": "Authentication failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "403": {"description": "An immutable or protected attribute, or the schedd denied permission", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such job, or it is not the caller's", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+           "503": {"description": "Multi-AP mode: the job's access point is not reachable now, or the access points have not been discovered yet. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "500": {"description": "Edit failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
@@ -15360,7 +15372,9 @@
         "responses": {
           "200": {"description": "The app", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/App"}}}},
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "404": {"description": "No such app for this caller", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "404": {"description": "No such app for this caller: the schedd answered and has no such app", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "502": {"description": "The schedd could not be asked; the app may well exist. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "Multi-AP mode: the app's access point is not reachable now, or the access points have not been discovered yet. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       },
       "delete": {
@@ -15371,11 +15385,22 @@
         "responses": {
           "200": {"description": "Removed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/App"}}}},
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "404": {"description": "No such app for this caller", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "404": {"description": "No such app for this caller: the schedd answered and has no such app", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "502": {"description": "The schedd could not be asked; the app may well exist. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "Multi-AP mode: the app's access point is not reachable now, or the access points have not been discovered yet. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
     },
     "/jupyter/instances": {
+      "get": {
+        "summary": "List the caller's JupyterLab instances",
+        "operationId": "listJupyterInstances",
+        "responses": {
+          "200": {"description": "The caller's instances", "content": {"application/json": {"schema": {"type": "object", "properties": {"instances": {"type": "array", "items": {"type": "object"}}}}}}},
+          "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "The sessions stored before a restart have not been read back yet, so the list would be incomplete. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
       "post": {
         "summary": "Launch a JupyterLab instance in the pool",
         "description": "Submits a Docker-universe HTCondor job that runs JupyterLab inside a per-job Unix domain socket and connects back to this server via an outbound websocket reverse tunnel. Returns immediately with the instance id and cluster id; clients should subscribe to /jupyter/instances/{id}/events to learn when the tunnel is up, then iframe /jupyter/instances/{id}/proxy/.",
@@ -15416,6 +15441,20 @@
         }
       }
     },
+    "/jupyter/instances/{id}": {
+      "get": {
+        "summary": "Get one JupyterLab instance",
+        "description": "The instance and its job's status. 404 once its job has left the queue or ended.",
+        "operationId": "getJupyterInstance",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "The instance", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "No such instance (or caller is not its owner), or it has ended", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "The sessions stored before a restart have not been read back yet; this may be one of them. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/jupyter/instances/{id}/events": {
       "get": {
         "summary": "Subscribe to JupyterLab instance lifecycle events (SSE)",
@@ -15430,7 +15469,8 @@
             "content": {"text/event-stream": {"schema": {"type": "string"}}}
           },
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "404": {"description": "No such instance (or caller is not its owner)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "404": {"description": "No such instance (or caller is not its owner)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "The sessions stored before a restart have not been read back yet; this may be one of them. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
     },
@@ -15447,7 +15487,8 @@
           "200": {"description": "Proxied response from JupyterLab"},
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such instance (or caller is not its owner)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "502": {"description": "Tunnel not connected (helper has not phoned home yet)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "502": {"description": "Tunnel not connected (helper has not phoned home yet)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "503": {"description": "The sessions stored before a restart have not been read back yet; this may be one of them. Try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
     },

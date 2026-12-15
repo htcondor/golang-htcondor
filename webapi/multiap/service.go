@@ -344,7 +344,7 @@ func (s *Service) allowed(v view, schedd string) ([]string, error) {
 	if schedd != "" {
 		m, ok := v.members[strings.ToLower(schedd)]
 		if !ok {
-			return nil, errorf(http.StatusBadRequest, "%q is not an access point this server serves", schedd)
+			return nil, s.unknownAP(http.StatusBadRequest, fmt.Sprintf("%q is not an access point this server serves", schedd))
 		}
 		names = []string{m.Name}
 	} else {

@@ -441,6 +441,26 @@ type DashboardResponse struct {
 // HOLD_REASON_CODE_SPOOLING_INPUT in the frontend's lib/api.ts.
 const holdReasonCodeSpoolingInput = 16
 
+// spoolHoldPatience is how long a SpoolingInput hold reads as a submit in
+// progress. Past it the input is not coming: the schedd evaluates no
+// periodic expression for a job in this hold, and aborts it only after
+// 12 hours, so nothing else will say so.
+const spoolHoldPatience = 15 * time.Minute
+
+// spoolHoldIsRecent reports whether a SpoolingInput hold began within
+// spoolHoldPatience of now: from StageInStart, once the upload has begun,
+// else from QDate. An ad with neither is taken as recent.
+func spoolHoldIsRecent(ad *classad.ClassAd, now time.Time) bool {
+	start, ok := ad.EvaluateAttrInt("StageInStart")
+	if !ok || start <= 0 {
+		start, ok = ad.EvaluateAttrInt("QDate")
+	}
+	if !ok || start <= 0 {
+		return true
+	}
+	return now.Sub(time.Unix(start, 0)) < spoolHoldPatience
+}
+
 // dashboardStatusName is statusName plus the one presentation override
 // the jobs page makes: held-because-spooling is its own bucket rather
 // than part of "held". The wire value of JobStatus is untouched.

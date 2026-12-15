@@ -50,8 +50,11 @@ async function connection(n: number): Promise<FakeRFB> {
 describe('DesktopViewer', () => {
   beforeEach(() => {
     FakeRFB.instances = [];
+    // The middle of the jitter: each wait is its backoff exactly.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -202,7 +205,7 @@ describe('DesktopViewer', () => {
   it('backs off, then holds at the longest wait', () => {
     expect(reconnectDelay(0)).toBe(1_000);
     expect(reconnectDelay(1)).toBe(2_000);
-    expect(reconnectDelay(4)).toBe(30_000);
-    expect(reconnectDelay(40)).toBe(30_000);
+    expect(reconnectDelay(4)).toBe(10_000);
+    expect(reconnectDelay(40)).toBe(10_000);
   });
 });

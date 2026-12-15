@@ -66,7 +66,20 @@ func (s *Handler) jupyterUpgrader() websocket.Upgrader {
 
 // getOrCreateJupyterRegistry lazily initializes the registry on first use.
 // Errors here are unrecoverable (bad RNG); we crash the request and log.
+//
+// Where there is a database, the sessions the last process stored are read
+// back into the registry (retryJupyterAdoption): by the first caller, and
+// again, now and then, by later ones while that read keeps failing.
 func (s *Handler) getOrCreateJupyterRegistry() (*jupytertunnel.Registry, error) {
+	reg, err := s.jupyterRegistryOnce()
+	if err != nil {
+		return nil, err
+	}
+	s.retryJupyterAdoption(reg)
+	return reg, nil
+}
+
+func (s *Handler) jupyterRegistryOnce() (*jupytertunnel.Registry, error) {
 	s.jupyterRegistryMu.Lock()
 	defer s.jupyterRegistryMu.Unlock()
 	if s.jupyterRegistry != nil {
@@ -89,7 +102,7 @@ func (s *Handler) getOrCreateJupyterRegistry() (*jupytertunnel.Registry, error) 
 			if rerr == nil {
 				s.configureJupyterRegistry(reg)
 				s.jupyterRegistry = reg
-				s.adoptJupyterSessions(context.Background(), reg, store)
+				s.jupyterAdopt.begin()
 				return reg, nil
 			}
 			err = rerr
@@ -107,6 +120,107 @@ func (s *Handler) getOrCreateJupyterRegistry() (*jupytertunnel.Registry, error) 
 	s.jupyterRegistry = reg
 	return reg, nil
 }
+
+// How the stored sessions are read back. A read that fails is tried again
+// no more than once every jupyterAdoptRetryEvery, each bounded by
+// jupyterAdoptTimeout, and given up after jupyterAdoptGiveUpAfter: from
+// then on an unknown id is unknown again, rather than "try again" for good.
+const (
+	jupyterAdoptRetryEvery  = 15 * time.Second
+	jupyterAdoptTimeout     = 5 * time.Second
+	jupyterAdoptGiveUpAfter = 10 * time.Minute
+)
+
+// jupyterAdoption is whether the stored sessions have been read back yet.
+//
+// Until they have, an id the registry lacks may be one of them: the
+// handlers answer such an id "try again" (503, or a try-again close for a
+// helper's dial) rather than "no such instance", which ends a page's view of
+// the session or, for a helper, the session itself.
+type jupyterAdoption struct {
+	mu      sync.Mutex
+	pending bool
+	running bool
+	// failingSince is when the first read failed; nextTry is when the
+	// next may start.
+	failingSince time.Time
+	nextTry      time.Time
+	// every and giveUp override the constants, for tests.
+	every, giveUp time.Duration
+}
+
+func (a *jupyterAdoption) begin() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.pending = true
+}
+
+// isPending reports whether the stored sessions are still to be read back.
+func (a *jupyterAdoption) isPending() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pending
+}
+
+// retryJupyterAdoption reads the stored sessions back into reg if that is
+// still to do, and due. The read is made outside every lock the handlers
+// share, so a database that hangs holds up only the request that tried.
+func (s *Handler) retryJupyterAdoption(reg *jupytertunnel.Registry) {
+	a := &s.jupyterAdopt
+	a.mu.Lock()
+	if !a.pending || a.running || time.Now().Before(a.nextTry) {
+		a.mu.Unlock()
+		return
+	}
+	a.running = true
+	a.mu.Unlock()
+
+	ok := false
+	if store := s.jupyterSessionStore(); store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), jupyterAdoptTimeout)
+		ok = s.adoptJupyterSessions(ctx, reg, store)
+		cancel()
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.running = false
+	if ok {
+		a.pending = false
+		return
+	}
+	now := time.Now()
+	if a.failingSince.IsZero() {
+		a.failingSince = now
+	}
+	every, giveUp := a.every, a.giveUp
+	if every == 0 {
+		every = jupyterAdoptRetryEvery
+	}
+	if giveUp == 0 {
+		giveUp = jupyterAdoptGiveUpAfter
+	}
+	a.nextTry = now.Add(every)
+	if now.Sub(a.failingSince) >= giveUp {
+		a.pending = false
+		s.logger.Error(logging.DestinationHTTP,
+			"jupyter: gave up reading back the stored sessions; sessions from before the restart are lost",
+			"failing_for", now.Sub(a.failingSince).Round(time.Second).String())
+	}
+}
+
+// jupyterLookup finds an instance, and reports whether a miss may yet be one
+// of the stored sessions (retryable). Pending is read before the lookup:
+// adoption clears it only once it has adopted, so a miss seen after it was
+// clear is a real one.
+func (s *Handler) jupyterLookup(reg *jupytertunnel.Registry, id string) (inst *jupytertunnel.Instance, ok, retryable bool) {
+	pending := s.jupyterAdopt.isPending()
+	inst, ok = reg.Lookup(id)
+	return inst, ok, !ok && pending
+}
+
+// jupyterNotYet is the answer for an id the registry may not have read back yet.
+const jupyterNotYet = "stored Jupyter sessions could not be read yet; try again"
 
 // configureJupyterRegistry applies the session timing a registry needs
 // whether or not it has a database behind it.
@@ -232,16 +346,23 @@ func (s *Handler) jupyterSessionStore() *jupyterStore {
 // reaps it.
 //
 // Best-effort and non-fatal: a session that cannot be adopted is one the user
-// has to restart, which is where they already were.
-func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.Registry, store *jupyterStore) {
+// has to restart, which is where they already were. It reports false only
+// when the stored sessions could not be read at all, which is worth trying
+// again: until then a session missing from the registry may be one of them.
+func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.Registry, store *jupyterStore) bool {
 	rows, err := store.Live(ctx, time.Now())
 	if err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "jupyter: could not read stored sessions", "error", err)
-		return
+		return false
 	}
 	var adopted int
 	for _, row := range rows {
 		if row.ClusterID <= 0 {
+			if _, held := reg.Lookup(row.InstanceID); held {
+				// A create in this process, between writing its row and
+				// recording its job: a read that is retried can meet one.
+				continue
+			}
 			// No job was ever recorded for this session, and none ever will
 			// be: create records the cluster id before it spools the helper
 			// and its token into the job, so a row still at zero is one
@@ -281,6 +402,7 @@ func (s *Handler) adoptJupyterSessions(ctx context.Context, reg *jupytertunnel.R
 		s.logger.Info(logging.DestinationHTTP,
 			"Adopted JupyterLab sessions that outlived the last process", "count", adopted)
 	}
+	return true
 }
 
 // handleJupyterPath dispatches /api/v1/jupyter/* paths. We register a single
@@ -422,6 +544,12 @@ func (s *Handler) handleJupyterListInstances(w http.ResponseWriter, r *http.Requ
 	reg, err := s.getOrCreateJupyterRegistry()
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "registry unavailable")
+		return
+	}
+	if s.jupyterAdopt.isPending() {
+		// A list without the sessions from before the restart would say
+		// the caller has none.
+		s.writeError(w, http.StatusServiceUnavailable, jupyterNotYet)
 		return
 	}
 	insts := reg.ListByOwner(username)
@@ -628,7 +756,14 @@ func (s *Handler) handleJupyterGetInstance(w http.ResponseWriter, r *http.Reques
 		s.writeError(w, http.StatusInternalServerError, "registry unavailable")
 		return
 	}
-	inst, ok := reg.Lookup(id)
+	inst, ok, retryable := s.jupyterLookup(reg, id)
+	if retryable {
+		// The sessions that outlived the last process could not be read
+		// back yet, so this may be one of them: not knowing is not "no
+		// such instance", and a 404 makes the page give the session up.
+		s.writeError(w, http.StatusServiceUnavailable, jupyterNotYet)
+		return
+	}
 	if !ok || inst.Owner != username {
 		// Don't leak existence to non-owners, mirroring the proxy/events
 		// handlers' policy.
@@ -720,7 +855,11 @@ func (s *Handler) handleJupyterEvents(w http.ResponseWriter, r *http.Request, id
 		s.writeError(w, http.StatusInternalServerError, "registry unavailable")
 		return
 	}
-	inst, ok := reg.Lookup(id)
+	inst, ok, retryable := s.jupyterLookup(reg, id)
+	if retryable {
+		s.writeError(w, http.StatusServiceUnavailable, jupyterNotYet)
+		return
+	}
 	if !ok {
 		s.writeError(w, http.StatusNotFound, "no such Jupyter instance")
 		return
@@ -1876,6 +2015,15 @@ func (s *Handler) handleJupyterTunnel(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
+	if _, _, retryable := s.jupyterLookup(reg, id); retryable {
+		// A session from before the restart, perhaps, whose record has
+		// not been read back yet. Refusing it as a bad token would make
+		// the helper end the job; this close it waits out and redials.
+		s.logger.Info(logging.DestinationHTTP, "jupyter tunnel deferred: stored sessions not read back yet", "instance", id)
+		_ = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "try again"))
+		_ = ws.Close()
+		return
+	}
 	inst, err := reg.AcceptTunnel(id, bearer, ws)
 	if err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "jupyter tunnel rejected",
@@ -1938,7 +2086,11 @@ func (s *Handler) handleJupyterProxy(w http.ResponseWriter, r *http.Request, id,
 		s.writeError(w, http.StatusInternalServerError, "registry unavailable")
 		return
 	}
-	inst, ok := reg.Lookup(id)
+	inst, ok, retryable := s.jupyterLookup(reg, id)
+	if retryable {
+		s.writeError(w, http.StatusServiceUnavailable, jupyterNotYet)
+		return
+	}
 	if !ok {
 		s.writeError(w, http.StatusNotFound, "no such Jupyter instance (or it is not yet connected)")
 		return

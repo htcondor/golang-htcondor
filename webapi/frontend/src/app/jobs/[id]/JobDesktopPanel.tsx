@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
-import { api, ApiError, type ClassAd, type JobVNC } from '@/lib/api';
+import { api, type ClassAd, type JobVNC } from '@/lib/api';
+import { isTransient } from '@/lib/sessionLiveness';
 import { webSocketURL } from '@/lib/apps';
 import { useSSHToJob } from '@/lib/sshToJob';
 import { sameUser } from '@/lib/users';
@@ -124,8 +125,9 @@ function DesktopSession({ jobID }: { jobID: string }) {
         },
         (err: unknown) => {
           if (cancelled) return;
-          if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 429) {
-            setStopped(err.message);
+          // A refusal stops; a 404 or 5xx may be the server restarting.
+          if (!isTransient(err)) {
+            setStopped(err instanceof Error ? err.message : String(err));
             return;
           }
           setLast({ declared: true, state: 'waiting', detail: err instanceof Error ? err.message : String(err) });

@@ -8,14 +8,16 @@
 // which it is.
 
 import { useCallback, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { api, ApiError, type AppSummary } from '@/lib/api';
+import { api, type AppSummary } from '@/lib/api';
 import { desktopWebSocketURL } from '@/lib/apps';
 import { useResolvedParams } from '@/lib/useResolvedParams';
+import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
 import { DesktopViewer, type ViewerState } from './DesktopViewer';
 
@@ -25,22 +27,18 @@ export default function DesktopDetailClient() {
   const queryClient = useQueryClient();
   const [viewer, setViewer] = useState<ViewerState | null>(null);
 
-  const { data, isLoading, error } = useQuery({
+  // Polled while it is coming up, and again while the viewer is not
+  // connected: a desktop that has ended takes the viewer away rather
+  // than leaving it reconnecting to nothing. A removed job leaves the
+  // queue, and its session then answers 404 for good; one 404, or a
+  // 502, is as likely a server restarting (sessionLiveness).
+  const { data, isLoading, ended: gone, reconnecting, signIn, error } = useSessionLookup<AppSummary>({
     queryKey: ['apps', id],
     queryFn: () => api.apps.get(id),
-    // While it is coming up, and again while the viewer is not
-    // connected: a desktop that has ended takes the viewer away rather
-    // than leaving it reconnecting to nothing. A removed job leaves the
-    // queue, so its session answers 404: that is the end too, and there
-    // is nothing more to poll for.
-    refetchInterval: (q) => {
-      if (isGone(q.state.error)) return false;
-      return (q.state.data as AppSummary | undefined)?.url && viewer === 'connected' ? false : 3_000;
-    },
-    retry: (n, e) => !isGone(e) && n < 3,
+    interval: (d) => (d?.url && viewer === 'connected' ? false : 3_000),
+    ended: (d) => d.state === 'ended',
     enabled: Boolean(id) && id !== '_',
   });
-  const gone = isGone(error);
   const blocked = useAppsBlockedBySuperuser();
   const onViewerState = useCallback((s: ViewerState) => setViewer(s), []);
 
@@ -79,15 +77,18 @@ export default function DesktopDetailClient() {
       </div>
 
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
+      {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
       {gone && (
         <div className="rounded-sm border border-gray-200 bg-white p-6">
           <p className="text-gray-800">This session has ended.</p>
+          {data?.state === 'ended' && data.detail && (
+            <p className="mt-1 text-sm text-gray-500">{data.detail}</p>
+          )}
         </div>
       )}
       {error && !gone && (
-        <p className="text-red-600 text-sm">
-          Could not load this session: {(error as Error).message}
-        </p>
+        <p className="text-red-600 text-sm">Could not load this session: {error.message}</p>
       )}
 
       {data && !gone && !data.url && <Waiting app={data} />}
@@ -102,10 +103,6 @@ export default function DesktopDetailClient() {
       )}
     </div>
   );
-}
-
-function isGone(e: unknown): boolean {
-  return e instanceof ApiError && e.status === 404;
 }
 
 function Waiting({ app }: { app: AppSummary }) {

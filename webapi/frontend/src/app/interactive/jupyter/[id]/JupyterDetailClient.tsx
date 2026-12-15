@@ -18,12 +18,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import {
   api,
-  ApiError,
   displayJobStatus,
   type JupyterInstanceSummary,
 } from '@/lib/api';
+import { useSessionLookup } from '@/lib/sessionLiveness';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import {
+  holdReason,
   interpretJobStatus,
   statusLabel,
   statusPillStyle,
@@ -45,7 +47,10 @@ export default function JupyterDetailClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const { data, error, refetch } = useQuery({
+  // A 404 is the end only once it persists, and a failed lookup keeps
+  // the lab mounted and is retried (sessionLiveness): one 404 or 502 is
+  // as likely the server restarting.
+  const { data, ended, reconnecting, signIn, error, refetch } = useSessionLookup<JupyterInstanceSummary>({
     queryKey: ['jupyter', 'instance', id],
     queryFn: () => api.jupyter.get(id),
     enabled: !!id && id !== '_',
@@ -57,12 +62,7 @@ export default function JupyterDetailClient() {
     // (and cheap — 3s only for the brief startup window). Once
     // connected we drop back to a 30s staleTime so we're not spamming
     // the registry.
-    refetchInterval: (q) => {
-      const d = q.state.data as
-        | { connected?: boolean }
-        | undefined;
-      return d?.connected ? false : 3000;
-    },
+    interval: (d) => (d?.connected ? false : 3000),
     staleTime: 30_000,
   });
 
@@ -137,9 +137,8 @@ export default function JupyterDetailClient() {
   // painting a stale status for one frame.
   const status: Status = (() => {
     if (closed) return 'closed';
-    if (error) {
-      return error instanceof ApiError && error.status === 404 ? 'gone' : 'error';
-    }
+    if (ended) return 'gone';
+    if (error) return 'error';
     if (!data) return 'loading';
     if (data.connected) {
       // Helper is up; mount the iframe only once we've also confirmed
@@ -235,6 +234,9 @@ export default function JupyterDetailClient() {
 
       {blocked && <AppsBlockedNotice />}
 
+      {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
+
       {status === 'loading' && <Banner kind="info">Loading session…</Banner>}
 
       {status === 'spooling' && (
@@ -281,7 +283,7 @@ export default function JupyterDetailClient() {
         <Banner kind="error">
           Job is held by the schedd; the helper will not start.
           {(() => {
-            const reason = str(jobQuery.data?.HoldReason);
+            const reason = holdReason(jobQuery.data);
             return reason ? <> Reason: <code>{reason}</code></> : null;
           })()}{' '}
           <Link href="/interactive" className="underline">

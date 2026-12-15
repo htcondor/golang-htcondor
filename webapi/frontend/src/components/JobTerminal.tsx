@@ -21,8 +21,15 @@ import { Terminal, type IDisposable } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { api } from '@/lib/api';
+import { jittered, retryDelay } from '@/lib/sessionLiveness';
 
 type ConnState = 'connecting' | 'open' | 'closed' | 'error';
+
+// A reconnected socket counts as a good one, and the backoff starts
+// over, once it has carried shell output or stayed up this long. Not on
+// open: a server that upgrades and then drops would otherwise be
+// redialled every second for good.
+const STABLE_AFTER_MS = 10_000;
 
 interface ExitFrame {
   type: 'exit';
@@ -71,12 +78,19 @@ function describeClose(ev: CloseEvent, everOpened: boolean): string | null {
     : `Connection closed (code ${ev.code}).`;
 }
 
-export function JobTerminal({ jobID }: { jobID: string }) {
+export function JobTerminal({
+  jobID,
+  reconnect = false,
+}: {
+  jobID: string;
+  // Open a new connection when one that was open drops without the
+  // session ending, as it does while the API server restarts. The shell
+  // is a new one; the job, and what it was running, carry on.
+  reconnect?: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const onDataDisposable = useRef<IDisposable | null>(null);
 
   const [state, setState] = useState<ConnState>('connecting');
   // A close before the socket ever opened means the connection was
@@ -85,7 +99,12 @@ export function JobTerminal({ jobID }: { jobID: string }) {
   const everOpened = useRef(false);
   const [exit, setExit] = useState<ExitFrame | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Bumped to open a new connection; reconnects since the last good one.
+  const [generation, setGeneration] = useState(0);
+  const [reconnecting, setReconnecting] = useState(false);
+  const attempts = useRef(0);
 
+  // The terminal, for as long as the job.
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -104,14 +123,46 @@ export function JobTerminal({ jobID }: { jobID: string }) {
     term.loadAddon(fit);
     term.open(containerRef.current);
     termRef.current = term;
-    fitRef.current = fit;
+    everOpened.current = false;
+    attempts.current = 0;
     fit.fit();
 
-    // Establish the WebSocket *after* the terminal has its initial size so
-    // the server gets sane initial dims before the first resize frame.
-    const cols = term.cols;
-    const rows = term.rows;
-    const url = api.jobs.sshWebSocketUrl(jobID, cols, rows);
+    const onResize = () => {
+      try {
+        fit.fit();
+      } catch {
+        // xterm.js can throw if the container has zero size; ignore.
+      }
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      term.dispose();
+      termRef.current = null;
+    };
+  }, [jobID]);
+
+  // One connection per generation.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const resumed = everOpened.current;
+    let disposed = false;
+    // When this socket opened, and whether a shell has spoken on it.
+    let openedAt: number | null = null;
+    let shell = false;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    // The session said it is over: it exited, or the server refused it.
+    let over = false;
+
+    // Established *after* the terminal has its size so the server gets
+    // sane initial dims before the first resize frame.
+    const url = api.jobs.sshWebSocketUrl(jobID, term.cols, term.rows);
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
@@ -124,7 +175,10 @@ export function JobTerminal({ jobID }: { jobID: string }) {
 
     ws.addEventListener('open', () => {
       everOpened.current = true;
+      openedAt = Date.now();
       setState('open');
+      setReconnecting(false);
+      setErrorMsg(null);
       term.focus();
     });
 
@@ -132,11 +186,24 @@ export function JobTerminal({ jobID }: { jobID: string }) {
     // cannot probe the network. Anything worth reading comes from the
     // server's error frame or the close code, both handled below, so this
     // only records that something went wrong and lets those fill it in.
+    // A connection that will be retried is not an error yet.
     ws.addEventListener('error', () => {
-      setState('error');
+      if (!(reconnect && everOpened.current)) setState('error');
     });
 
     ws.addEventListener('close', (ev) => {
+      if (disposed || retry) return;
+      const cleanEnd = ev.wasClean && (ev.code === 1000 || ev.code === 1005);
+      if (reconnect && everOpened.current && !over && !cleanEnd) {
+        setState('connecting');
+        setReconnecting(true);
+        if (openedAt !== null && Date.now() - openedAt >= STABLE_AFTER_MS) attempts.current = 0;
+        attempts.current += 1;
+        const delay = jittered(retryDelay(attempts.current));
+        retry = setTimeout(() => setGeneration((g) => g + 1), delay);
+        return;
+      }
+      setReconnecting(false);
       setState((s) => (s === 'error' ? s : 'closed'));
       setErrorMsg((prev) => prev ?? describeClose(ev, everOpened.current));
     });
@@ -147,10 +214,12 @@ export function JobTerminal({ jobID }: { jobID: string }) {
         try {
           const msg = JSON.parse(ev.data) as ServerFrame;
           if (msg.type === 'exit') {
+            over = true;
             setExit({ type: 'exit', code: msg.code, reason: msg.reason });
           } else if (msg.type === 'error') {
             // The server could not get us a shell. It says why here
             // because it cannot say so in an HTTP status.
+            over = true;
             setState('error');
             setErrorMsg(
               msg.message ?? msg.reason ?? 'The server could not open a shell for this job.',
@@ -162,30 +231,28 @@ export function JobTerminal({ jobID }: { jobID: string }) {
         return;
       }
       // Binary frame — stdio bytes. xterm.js's `write` accepts Uint8Array.
+      // The first is the shell, there: say so if it is a new one.
+      if (!shell) {
+        shell = true;
+        attempts.current = 0;
+        if (resumed) {
+          term.write('\r\n\x1b[2m[reconnected: this is a new shell]\x1b[0m\r\n');
+        }
+      }
       const buf = ev.data as ArrayBuffer;
       term.write(new Uint8Array(buf));
     });
 
-    onDataDisposable.current = term.onData((data) => {
+    const onData: IDisposable = term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(new TextEncoder().encode(data));
       }
     });
 
-    const onResize = () => {
-      if (!fit) return;
-      try {
-        fit.fit();
-      } catch {
-        // xterm.js can throw if the container has zero size; ignore.
-      }
-      sendText({ type: 'resize', cols: term.cols, rows: term.rows });
-    };
-    window.addEventListener('resize', onResize);
-
     return () => {
-      window.removeEventListener('resize', onResize);
-      onDataDisposable.current?.dispose();
+      disposed = true;
+      if (retry) clearTimeout(retry);
+      onData.dispose();
       try {
         if (ws.readyState === WebSocket.OPEN) {
           sendText({ type: 'close' });
@@ -194,16 +261,15 @@ export function JobTerminal({ jobID }: { jobID: string }) {
       } catch {
         // ignore
       }
-      term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
-      wsRef.current = null;
+      if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [jobID]);
+  }, [jobID, generation, reconnect]);
 
   const banner =
     state === 'connecting'
-      ? 'Connecting…'
+      ? reconnecting
+        ? 'Connection lost. Reconnecting…'
+        : 'Connecting…'
       : state === 'open' && !exit
         ? null
         : exit

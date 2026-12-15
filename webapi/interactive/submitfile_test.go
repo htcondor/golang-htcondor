@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildSubmitFileShape(t *testing.T) {
@@ -217,5 +218,32 @@ func TestCallerSubmitLinesCannotLiftTheSessionLimits(t *testing.T) {
 	// Other policy expressions are still the caller's.
 	if err := ValidateCallerSubmitLines("periodic_hold = false\non_exit_remove = true\n"); err != nil {
 		t.Errorf("unrelated policy lines were refused: %v", err)
+	}
+}
+
+// A session is submitted held, on SpoolingInput, until its files are
+// spooled: that is still starting, for spoolHoldPatience. Past it, or
+// on any other hold, it is held.
+func TestStatusTextSpoolHoldIsStarting(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	recent := now.Add(-time.Minute).Unix()
+	old := now.Add(-time.Hour).Unix()
+	cases := []struct {
+		name          string
+		code          int
+		stageIn, qdat int64
+		want          string
+	}{
+		{"spooling, just submitted", holdReasonSpoolingInput, 0, recent, "starting"},
+		{"spooling, no dates", holdReasonSpoolingInput, 0, 0, "starting"},
+		{"spooling for an hour", holdReasonSpoolingInput, 0, old, "held"},
+		{"upload began recently on an old submit", holdReasonSpoolingInput, recent, old, "starting"},
+		{"a transfer failure", 13, 0, recent, "held"},
+	}
+	for _, c := range cases {
+		got := statusText(jobStatusHeld, spooling(jobStatusHeld, c.code, c.stageIn, c.qdat, now))
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

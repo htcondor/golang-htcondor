@@ -331,6 +331,15 @@ func (r *Registry) Get(name string) (Member, bool) {
 	return *m, true
 }
 
+// Polled reports whether a poll of the collector has ever succeeded. Until
+// one has, the set is not known, and a name missing from it is not yet a
+// name it lacks.
+func (r *Registry) Polled() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return !r.lastSuccess.IsZero()
+}
+
 // Status reports the registry's polling state.
 func (r *Registry) Status() Status {
 	r.mu.RLock()

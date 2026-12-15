@@ -19,14 +19,17 @@
 
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { api, ApiError, type ClassAd } from '@/lib/api';
+import { api, type ClassAd } from '@/lib/api';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import { useJobWatch } from '@/lib/useJobWatch';
+import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import {
   HOLD_REASON_SPOOLING_INPUT,
+  holdReason,
   interpretJobStatus,
   statusLabel,
   statusPillStyle,
@@ -52,7 +55,7 @@ export default function TerminalDetailClient() {
   // first read returns; the hook writes into this same cache entry.
   const watch = useJobWatch(id);
 
-  const { data, error } = useQuery({
+  const { data, ended, reconnecting, signIn, error } = useSessionLookup<ClassAd>({
     queryKey: ['job', id],
     queryFn: () => api.jobs.get(id),
     enabled: !!id && id !== '_',
@@ -69,9 +72,11 @@ export default function TerminalDetailClient() {
     // EventSource, a proxy that buffers, a server too old for the
     // endpoint -- polling is still the answer, and now it does not stop
     // when the job starts.
-    refetchInterval: (q) => {
+    //
+    // A failed read is retried on its own backoff, and one 404 or 502 is
+    // as likely the server restarting as the job gone (sessionLiveness).
+    interval: (ad) => {
       if (watch.connected) return false;
-      const ad = q.state.data as ClassAd | undefined;
       // Run through the same interpreter so the cadence and the
       // banner agree about which states are "still settling".
       const s = interpretJobStatus({ job: ad });
@@ -101,12 +106,12 @@ export default function TerminalDetailClient() {
   // which is when we let JobTerminal mount and attach to ssh; we map
   // that to "running" locally since the terminal doesn't have a
   // separate "helper has dialed back" notion.
+  //
+  // While the server cannot be reached the last answer stands, so a
+  // terminal that is attached stays attached.
   const status: Status = (() => {
-    if (error) {
-      return error instanceof ApiError && error.status === 404
-        ? 'gone'
-        : 'error';
-    }
+    if (ended) return 'gone';
+    if (error) return 'error';
     return interpretJobStatus({ job: data });
   })();
 
@@ -162,7 +167,10 @@ export default function TerminalDetailClient() {
         </Banner>
       )}
 
-      {status === 'loading' && (
+      {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
+
+      {status === 'loading' && !reconnecting && !signIn && (
         <Banner kind="info">Looking up job…</Banner>
       )}
 
@@ -190,7 +198,7 @@ export default function TerminalDetailClient() {
         <Banner kind="error">
           Job is held.{' '}
           {(() => {
-            const reason = str(data.HoldReason);
+            const reason = holdReason(data);
             return reason ? `Reason: ${reason}` : null;
           })()}
         </Banner>
@@ -228,7 +236,7 @@ export default function TerminalDetailClient() {
           running. interpretJobStatus returns "executing" once
           JobCurrentStartExecutingDate is set; before that the SSH
           bridge has nothing to attach to. */}
-      {status === 'executing' && <JobTerminal jobID={id} />}
+      {status === 'executing' && <JobTerminal jobID={id} reconnect />}
     </div>
   );
 }
