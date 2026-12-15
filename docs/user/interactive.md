@@ -240,6 +240,39 @@ way, so they show on their job's page too.
 (`not_running`, `waiting`, `ready` or `invalid`) and, when ready, the
 WebSocket path in `url`.
 
+### From a profile
+
+Your site may offer profiles: a named image and set of resources, such
+as "QGIS desktop, 2 CPUs, 8 GB". In the web console they are under
+**Profiles** on the **Interactive** page, one **Launch** button each.
+From the API, list the ones you may use:
+
+```bash
+apcurl "$AP/api/v1/interactive/profiles" | jq .
+```
+
+Each has an `id` and a `type`. Start one by naming it in the launch
+request for its type:
+
+| `type` | Request |
+| --- | --- |
+| `jupyter` | `POST /api/v1/jupyter/instances` with `{"profile": "<id>"}` |
+| `vscode` | `POST /api/v1/apps` with `{"profile": "<id>"}` |
+| `desktop` | `POST /api/v1/apps` with `{"profile": "<id>"}` |
+| `terminal` | `POST /api/v1/interactive/terminal` with `{"profile": "<id>"}` |
+
+```bash
+apcurl -X POST -H 'Content-Type: application/json' \
+  -d '{"profile": "qgis"}' "$AP/api/v1/apps"
+```
+
+The session gets the profile's image and resources, and the site's
+defaults for any the profile does not set. A request with a profile may
+not set `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus` or a GPU
+constraint; `submit_lines` and `workdir` work as usual.
+`POST /api/v1/apps` also accepts the `type` alongside `profile`, and
+refuses one that disagrees with the profile.
+
 ## Ending one
 
 ```bash
