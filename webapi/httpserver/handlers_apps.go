@@ -151,6 +151,10 @@ const (
 	appStateRunning  = "running"  // reachable
 	appStateHeld     = "held"
 	appStateEnded    = "ended"
+
+	// appDetailSpooling is a waiting app's detail while its job is
+	// held for its input files to arrive.
+	appDetailSpooling = "sending the session's files to the access point"
 )
 
 // AppSummary is one app as reported to a caller.
@@ -840,6 +844,14 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 		sum.State = appStateRunning
 		sum.URL = kind.proxyPath(fmt.Sprintf("%d.%d", cluster, proc))
 	case 5:
+		// Every app is submitted held on SpoolingInput until its
+		// launcher is spooled: that is still submitting, not a hold
+		// anybody needs to read about.
+		if code, _ := ad.EvaluateAttrInt("HoldReasonCode"); code == holdReasonCodeSpoolingInput {
+			sum.State = appStateWaiting
+			sum.Detail = appDetailSpooling
+			break
+		}
 		sum.State = appStateHeld
 		if reason, ok := ad.EvaluateAttrString("HoldReason"); ok {
 			sum.Detail = reason

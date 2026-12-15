@@ -219,3 +219,14 @@ func TestCallerSubmitLinesCannotLiftTheSessionLimits(t *testing.T) {
 		t.Errorf("unrelated policy lines were refused: %v", err)
 	}
 }
+
+// A session is submitted held, on SpoolingInput, until its files are
+// spooled: that is still starting. Any other hold is a hold.
+func TestStatusTextSpoolHoldIsStarting(t *testing.T) {
+	if got := statusText(jobStatusHeld, holdReasonSpoolingInput); got != "starting" {
+		t.Errorf("held on SpoolingInput: %q, want starting", got)
+	}
+	if got := statusText(jobStatusHeld, 13); got != "held" {
+		t.Errorf("held on a transfer failure: %q, want held", got)
+	}
+}

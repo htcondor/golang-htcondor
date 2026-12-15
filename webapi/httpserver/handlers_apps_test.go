@@ -54,6 +54,12 @@ func TestAppStateDistinguishesWaitingFromBroken(t *testing.T) {
 			detailHas: "no such image",
 		},
 		{
+			name:      "held for its input to spool is still submitting",
+			ad:        `[ ClusterId = 12; ProcId = 0; JobStatus = 5; JobBatchName = "` + batch + `"; HoldReasonCode = 16; HoldReason = "Spooling input data files" ]`,
+			wantState: appStateWaiting,
+			detailHas: "sending the session's files",
+		},
+		{
 			name:      "completed is ended",
 			ad:        `[ ClusterId = 12; ProcId = 0; JobStatus = 4; JobBatchName = "` + batch + `" ]`,
 			wantState: appStateEnded,

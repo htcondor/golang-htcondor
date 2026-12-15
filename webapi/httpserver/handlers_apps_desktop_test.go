@@ -152,3 +152,23 @@ func TestDesktopGate(t *testing.T) {
 		t.Errorf("turning VS Code off refused a desktop: %s", w.Body.String())
 	}
 }
+
+// A desktop is submitted held, as every app is, until its launcher has
+// spooled: that reads as waiting, and only a real hold reads as held.
+func TestDesktopSpoolHoldIsWaiting(t *testing.T) {
+	batch := desktop.BatchName("d1")
+	spooling := appAd(t, `[ ClusterId = 7; ProcId = 0; JobStatus = 5; HoldReasonCode = 16; HoldReason = "Spooling input data files"; HTCondorAPIApp = "desktop"; JobBatchName = "`+batch+`" ]`)
+	sum, ok := appSummaryFromAd(spooling, "alice")
+	if !ok {
+		t.Fatal("a desktop job was not read as an app")
+	}
+	if sum.State != appStateWaiting || strings.Contains(sum.Detail, "Spooling") {
+		t.Errorf("spooling desktop: state %q detail %q, want waiting with our own words", sum.State, sum.Detail)
+	}
+
+	held := appAd(t, `[ ClusterId = 7; ProcId = 0; JobStatus = 5; HoldReasonCode = 13; HoldReason = "Transfer input files failure"; HTCondorAPIApp = "desktop"; JobBatchName = "`+batch+`" ]`)
+	sum, _ = appSummaryFromAd(held, "alice")
+	if sum.State != appStateHeld || sum.Detail != "Transfer input files failure" {
+		t.Errorf("held desktop: state %q detail %q, want held with its reason", sum.State, sum.Detail)
+	}
+}

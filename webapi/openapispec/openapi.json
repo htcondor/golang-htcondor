@@ -1815,7 +1815,7 @@
           "type":      {"type": "string", "enum": ["code-server", "desktop"], "description": "code-server (VS Code) or desktop (a Linux desktop shown with noVNC)"},
           "job_id":    {"type": "string", "description": "cluster.proc"},
           "owner":     {"type": "string"},
-          "state":     {"type": "string", "enum": ["waiting", "starting", "running", "held", "ended"], "description": "A queued app and a dead one are identical through the proxy (both 502), so these distinguish them: 'waiting' has no slot yet, 'starting' is running but not yet listening, 'running' is reachable."},
+          "state":     {"type": "string", "enum": ["waiting", "starting", "running", "held", "ended"], "description": "A queued app and a dead one are identical through the proxy (both 502), so these distinguish them: 'waiting' is still being submitted or has no slot yet, 'starting' is running but not yet listening, 'running' is reachable."},
           "detail":    {"type": "string", "description": "Why, for a state that would otherwise have to be guessed at: what it waits for, or the HoldReason"},
           "url":       {"type": "string", "description": "Where to open it. Present only when there is something to open. The trailing slash matters: the app is served by stripping this prefix and emits relative URLs."},
           "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"}
