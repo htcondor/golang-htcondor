@@ -1,6 +1,7 @@
 package jobvnc
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -408,5 +410,130 @@ func TestBridgeDropsABrowserThatStopsAnswering(t *testing.T) {
 	case <-f.gotEOF:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server connection stayed open")
+	}
+}
+
+// The answer to the probe's WebSocket handshake comes from the job, and
+// is read only up to a cap: a 101 followed by an endless header is not
+// a VNC server, and is not buffered.
+func TestProbeCapsTheHandshakeResponse(t *testing.T) {
+	var sent atomic.Int64
+	dials := 0
+	dial := func(context.Context) (net.Conn, error) {
+		dials++
+		client, server := net.Pipe()
+		if dials == 1 {
+			// Silent, so the probe goes on to the handshake.
+			go func() { _, _ = io.Copy(io.Discard, server) }()
+			return client, nil
+		}
+		go func() {
+			defer func() { _ = server.Close() }()
+			_, _ = http.ReadRequest(bufio.NewReader(server))
+			_, _ = io.WriteString(server, "HTTP/1.1 101 Switching Protocols\r\nX-Big: ")
+			chunk := bytes.Repeat([]byte("a"), 64<<10)
+			for {
+				n, err := server.Write(chunk)
+				sent.Add(int64(n))
+				if err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}
+	p, err := Probe(context.Background(), dial, ProbeOptions{GreetingWait: 50 * time.Millisecond, HandshakeWait: 2 * time.Second})
+	var na *NotAnsweringError
+	if !errors.As(err, &na) {
+		t.Fatalf("Probe = %q, %v; want NotAnsweringError", p, err)
+	}
+	// What the server managed to write before the probe stopped reading:
+	// the cap plus what was in flight in the pipe.
+	if n := sent.Load(); n > 256<<10 {
+		t.Errorf("the probe read %d KiB of one handshake response; want it capped near %d KiB", n>>10, maxHandshakeResponse>>10)
+	}
+}
+
+// stuckConn is a connection whose Close does not unblock a pending
+// Read, as a forwarded ssh channel whose peer never acknowledges the
+// close behaves.
+type stuckConn struct {
+	net.Conn // unused; satisfies the rest of the interface
+	release  chan struct{}
+	closes   atomic.Int32
+}
+
+func newStuckConn(t *testing.T) *stuckConn {
+	c := &stuckConn{release: make(chan struct{})}
+	t.Cleanup(func() { close(c.release) })
+	return c
+}
+
+func (c *stuckConn) Read([]byte) (int, error)         { <-c.release; return 0, io.EOF }
+func (c *stuckConn) Write(b []byte) (int, error)      { return len(b), nil }
+func (c *stuckConn) Close() error                     { c.closes.Add(1); return nil }
+func (c *stuckConn) SetDeadline(time.Time) error      { return errors.New("no deadlines") }
+func (c *stuckConn) SetReadDeadline(time.Time) error  { return errors.New("no deadlines") }
+func (c *stuckConn) SetWriteDeadline(time.Time) error { return errors.New("no deadlines") }
+
+func shortCloseGrace(t *testing.T) {
+	old := closeGrace
+	closeGrace = 200 * time.Millisecond
+	t.Cleanup(func() { closeGrace = old })
+}
+
+// A close that does not unblock the read costs the grace, not forever.
+func TestProbeReturnsWhenCloseDoesNotUnblockARead(t *testing.T) {
+	shortCloseGrace(t)
+	var conns []*stuckConn
+	var dial Dialer = func(context.Context) (net.Conn, error) {
+		c := newStuckConn(t)
+		conns = append(conns, c)
+		return c, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := Probe(context.Background(), dial, ProbeOptions{GreetingWait: 50 * time.Millisecond, HandshakeWait: 100 * time.Millisecond})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var na *NotAnsweringError
+		if !errors.As(err, &na) {
+			t.Errorf("Probe error = %v; want NotAnsweringError", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Probe waited on a read its close did not end")
+	}
+	for i, c := range conns {
+		if c.closes.Load() == 0 {
+			t.Errorf("connection %d was not closed", i)
+		}
+	}
+}
+
+func TestBridgeReturnsWhenCloseDoesNotUnblockARead(t *testing.T) {
+	shortCloseGrace(t)
+	raw := newStuckConn(t)
+	done := make(chan error, 1)
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, Subprotocols: []string{"binary"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		done <- Bridge(ws, raw, BridgeOptions{})
+	}))
+	t.Cleanup(srv.Close)
+	ws := dialWS(t, "ws"+strings.TrimPrefix(srv.URL, "http"))
+	_ = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	_ = ws.Close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Bridge waited on a read its close did not end")
+	}
+	if raw.closes.Load() == 0 {
+		t.Error("the RFB side was not closed")
 	}
 }

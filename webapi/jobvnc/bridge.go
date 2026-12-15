@@ -146,10 +146,29 @@ func Bridge(ws *websocket.Conn, raw net.Conn, o BridgeOptions) error {
 		}
 	}()
 
-	wg.Wait()
+	// Done once either side has ended; then the goroutines get
+	// closeGrace to notice the closed connections, and no more (see
+	// closeGrace).
+	<-done
+	waitGrace(&wg, closeGrace)
 	if errors.Is(firstErr, net.ErrClosed) || websocket.IsCloseError(firstErr,
 		websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived) {
 		return nil
 	}
 	return firstErr
+}
+
+// waitGrace waits for wg, or for grace, whichever is first.
+func waitGrace(wg *sync.WaitGroup, grace time.Duration) {
+	all := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(all)
+	}()
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case <-all:
+	case <-t.C:
+	}
 }

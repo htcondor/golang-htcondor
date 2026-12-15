@@ -146,16 +146,18 @@ const rfbGreetingLen = 12
 func Probe(ctx context.Context, dial Dialer, o ProbeOptions) (Protocol, error) {
 	o = o.withDefaults()
 
-	conn, err := dial(ctx)
+	// Each connection has its own variable: a read left behind by
+	// bounded may still hold the first when the second is dialled.
+	first, err := dial(ctx)
 	if err != nil {
 		return "", &NotAnsweringError{Detail: "nothing is listening on the socket yet", Err: err}
 	}
 	greeting := make([]byte, rfbGreetingLen)
-	err = bounded(ctx, conn, o.GreetingWait, func() error {
-		_, rerr := io.ReadFull(conn, greeting)
+	err = bounded(ctx, first, o.GreetingWait, func() error {
+		_, rerr := io.ReadFull(first, greeting)
 		return rerr
 	})
-	_ = conn.Close()
+	_ = first.Close()
 	switch {
 	case err == nil:
 		if isRFBGreeting(greeting) {
@@ -170,12 +172,12 @@ func Probe(ctx context.Context, dial Dialer, o ProbeOptions) (Protocol, error) {
 		return "", &NotAnsweringError{Detail: "the socket closed the connection without a VNC greeting", Err: err}
 	}
 
-	conn, err = dial(ctx)
+	second, err := dial(ctx)
 	if err != nil {
 		return "", &NotAnsweringError{Detail: "nothing is listening on the socket yet", Err: err}
 	}
-	defer func() { _ = conn.Close() }()
-	err = bounded(ctx, conn, o.HandshakeWait, func() error { return webSocketHandshake(conn, o) })
+	defer func() { _ = second.Close() }()
+	err = bounded(ctx, second, o.HandshakeWait, func() error { return webSocketHandshake(second, o) })
 	if err == nil {
 		return WebSocket, nil
 	}
@@ -188,26 +190,42 @@ func Probe(ctx context.Context, dial Dialer, o ProbeOptions) (Protocol, error) {
 	}
 }
 
+// closeGrace is how long bounded and Bridge wait, after closing a
+// connection, for a read pending on it to return.
+//
+// Closing a connection forwarded over ssh-to-job sends a channel close
+// and does not wait for the peer; a read pending on it returns once
+// the peer acknowledges or the transport goes away. A peer that never
+// acknowledges would hold the read, so after the grace the caller
+// returns without it. The goroutine left behind ends when the
+// transport is torn down, by the cache's reaper at the latest.
+var closeGrace = 2 * time.Second
+
 // bounded runs fn, closing conn if it has not finished within wait or
-// when ctx ends. It returns errTimedOut for a timeout and waits for fn
-// to return either way, so nothing is left reading a closed connection.
+// when ctx ends. It returns errTimedOut for a timeout. After closing
+// conn it waits up to closeGrace for fn to return, and no longer.
 func bounded(ctx context.Context, conn net.Conn, wait time.Duration, fn func() error) error {
 	done := make(chan error, 1)
 	go func() { done <- fn() }()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	var err error
 	select {
 	case err := <-done:
 		return err
 	case <-timer.C:
-		_ = conn.Close()
-		<-done
-		return errTimedOut
+		err = errTimedOut
 	case <-ctx.Done():
-		_ = conn.Close()
-		<-done
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	_ = conn.Close()
+	grace := time.NewTimer(closeGrace)
+	defer grace.Stop()
+	select {
+	case <-done:
+	case <-grace.C:
+	}
+	return err
 }
 
 // isRFBGreeting reports whether b is "RFB xxx.yyy\n".
@@ -222,6 +240,10 @@ func isRFBGreeting(b []byte) bool {
 	}
 	return true
 }
+
+// maxHandshakeResponse caps what the probe reads of a WebSocket
+// handshake's answer. A 101 with its few headers is a few hundred bytes.
+const maxHandshakeResponse = 16 << 10
 
 // webSocketGUID is RFC 6455's key suffix.
 const webSocketGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -245,7 +267,10 @@ func webSocketHandshake(conn net.Conn, o ProbeOptions) error {
 	if _, err := io.WriteString(conn, req); err != nil {
 		return err
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	// Capped: the answer comes from the job, and ReadResponse puts no
+	// limit on a header. A response that does not fit is not a VNC
+	// server's.
+	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(conn, maxHandshakeResponse)), nil)
 	if err != nil {
 		return err
 	}
