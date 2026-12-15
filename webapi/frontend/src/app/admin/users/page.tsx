@@ -15,6 +15,7 @@ import { CountBadge } from '@/components/CountBadge';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SortableHeader, useSortState, useSortedRows } from '@/components/SortableTable';
 import { Requests } from '../placement/Requests';
+import { EditAccount } from './EditAccount';
 
 type Tab = 'users' | 'requests' | 'generic';
 
@@ -94,6 +95,7 @@ function UsersTab() {
   const users = useQuery({ queryKey: ['admin', 'users'], queryFn: usersApi.list, retry: false });
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<UserConfirm>(null);
   const [reason, setReason] = useState('');
   const [sort, setSort] = useSortState<UserSortKey>('name', 'asc');
@@ -154,10 +156,14 @@ function UsersTab() {
               onSuspend={() => setConfirm({ kind: 'suspend', row: r })}
               onUnsuspend={() => act.mutate(() => usersApi.setSuspended(r.name, false))}
               onRetire={() => setConfirm({ kind: 'retire', row: r })}
+              onEdit={() => setEditing(r.name)}
             />
           ))}
         </tbody>
       </table>
+      {editing && (
+        <EditAccount account={editing} onClose={() => setEditing(null)} onSaved={() => void qc.invalidateQueries({ queryKey: ['admin'] })} />
+      )}
       {confirm?.kind === 'suspend' && (
         <ConfirmDialog
           title={`Suspend ${confirm.row.name}`}
@@ -211,11 +217,13 @@ function UserLine({
   onSuspend,
   onUnsuspend,
   onRetire,
+  onEdit,
 }: {
   row: UserRow;
   onSuspend: () => void;
   onUnsuspend: () => void;
   onRetire: () => void;
+  onEdit: () => void;
 }) {
   return (
     <tr data-testid={`user-${r.name}`}>
@@ -242,6 +250,9 @@ function UserLine({
         )}
       </td>
       <td className="whitespace-nowrap px-3 py-2 text-right text-xs">
+        <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={onEdit}>
+          Edit
+        </button>
         <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={r.enabled ? onSuspend : onUnsuspend}>
           {r.enabled ? 'Suspend' : 'Unsuspend'}
         </button>

@@ -1,0 +1,96 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountEditView } from '@/lib/adminAccountEdit';
+
+const get = vi.fn();
+const save = vi.fn();
+vi.mock('@/lib/adminAccountEdit', () => ({
+  accountEditApi: { get: (...a: unknown[]) => get(...a), save: (...a: unknown[]) => save(...a) },
+}));
+
+const { EditAccount, changesFrom } = await import('./EditAccount');
+
+const dee: AccountEditView = {
+  account: 'dee@ap.example',
+  enabled: true,
+  os_user: 'gen01',
+  generic: true,
+  default_project: 'lab',
+  projects: ['lab'],
+  available_projects: ['lab', 'Other', 'third'],
+};
+
+function renderPanel(onClose = vi.fn(), onSaved = vi.fn()) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <EditAccount account="dee@ap.example" onClose={onClose} onSaved={onSaved} />
+    </QueryClientProvider>,
+  );
+  return { onClose, onSaved };
+}
+
+describe('changesFrom', () => {
+  it('sends only what changed', () => {
+    expect(changesFrom(dee, ['lab'], 'lab')).toEqual({});
+    expect(changesFrom(dee, ['Other'], 'Other')).toEqual({ add_projects: ['Other'], remove_projects: ['lab'], default_project: 'Other' });
+    expect(changesFrom(dee, ['lab'], '')).toEqual({ default_project: '' });
+    expect(changesFrom({ ...dee, default_project: undefined }, ['lab'], '')).toEqual({});
+  });
+});
+
+describe('the Edit account panel', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows the Unix account read-only and saves project changes', async () => {
+    get.mockResolvedValue(dee);
+    save.mockResolvedValue({ ...dee, projects: ['Other'], default_project: 'Other' });
+    const { onClose, onSaved } = renderPanel();
+    expect((await screen.findByTestId('edit-os-user')).textContent).toContain('gen01');
+    expect(screen.getByText('(generic)')).toBeTruthy();
+    expect(screen.getByText(/can't be changed/)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: /unix/i })).toBeNull();
+    const saveButton = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Project to add'), { target: { value: 'Other' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from lab' }));
+    fireEvent.change(screen.getByLabelText('Default project'), { target: { value: 'Other' } });
+    fireEvent.click(saveButton);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith('dee@ap.example', { add_projects: ['Other'], remove_projects: ['lab'], default_project: 'Other' }),
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('clears the default when its project is removed', async () => {
+    get.mockResolvedValue(dee);
+    save.mockResolvedValue({ ...dee, projects: [], default_project: undefined });
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from lab' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { remove_projects: ['lab'], default_project: '' }));
+  });
+
+  it('shows the error and stays open when the save fails', async () => {
+    get.mockResolvedValue(dee);
+    save.mockRejectedValue(new Error('Could not add the account to project Other: schedd said no.'));
+    const { onClose, onSaved } = renderPanel();
+    fireEvent.change(await screen.findByLabelText('Default project'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('schedd said no');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('offers no changes for a protected account', async () => {
+    get.mockResolvedValue({ ...dee, protected: 'account root@ap.example is reserved' });
+    renderPanel();
+    expect((await screen.findByRole('note')).textContent).toContain('is reserved');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Remove from/ })).toBeNull();
+  });
+});

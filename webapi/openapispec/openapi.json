@@ -8476,6 +8476,287 @@
         }
       }
     },
+    "/admin/users/{account}/edit": {
+      "get": {
+        "summary": "Read an account for editing",
+        "operationId": "getAccountEdit",
+        "tags": [
+          "users"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the account's Unix account, its projects (the project records whose _htc_Members list it), its default project, and every project. Administrators only.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "os_user": {
+                      "type": "string",
+                      "description": "The Unix account jobs run as; shown, not editable here"
+                    },
+                    "generic": {
+                      "type": "boolean",
+                      "description": "os_user is one of the generic account pool's"
+                    },
+                    "default_project": {
+                      "type": "string"
+                    },
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The projects whose members include the account"
+                    },
+                    "available_projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every project on the records"
+                    },
+                    "protected": {
+                      "type": "string",
+                      "description": "Why the account may not be edited, when it may not (GET only)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No record for the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The account directory is not the records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Edit an account's projects and default project",
+        "operationId": "editAccount",
+        "tags": [
+          "users"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: adds the account to projects and removes it from others (each project's _htc_Members, by compare-and-set), and sets or clears its default project (_htc_DefaultProject on the owner record). Projects are joined, then the default is set, then projects are left; each step is audited, and a failure names the step and what was done before it. The default project must be one of the account's projects after the edit. os_user is refused unless it is the current one: the schedd stores an OsUser written to an existing record but keeps running the account's jobs as the one it loaded until it restarts. Reserved accounts are refused. Administrators only.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "user@domain"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "add_projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "remove_projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "default_project": {
+                    "type": "string",
+                    "description": "Absent: unchanged; empty: cleared"
+                  },
+                  "os_user": {
+                    "type": "string",
+                    "description": "Accepted only when it is the current one"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account after the edit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "os_user": {
+                      "type": "string",
+                      "description": "The Unix account jobs run as; shown, not editable here"
+                    },
+                    "generic": {
+                      "type": "boolean",
+                      "description": "os_user is one of the generic account pool's"
+                    },
+                    "default_project": {
+                      "type": "string"
+                    },
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The projects whose members include the account"
+                    },
+                    "available_projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every project on the records"
+                    },
+                    "protected": {
+                      "type": "string",
+                      "description": "Why the account may not be edited, when it may not (GET only)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A reserved account, an unknown project, or a default project the account is not in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A change of Unix account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The schedd refused a step; the message names it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No record for the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The account directory is not the records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/generic-accounts": {
       "get": {
         "summary": "The generic account pool",
