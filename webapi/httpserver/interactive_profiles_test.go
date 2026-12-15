@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +18,9 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/webapi/desktop"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
+	"github.com/htcondor/golang-htcondor/webapi/jobvnc"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
 )
 
@@ -860,7 +863,10 @@ func TestDesktopLaunchWithProfile(t *testing.T) {
 			t.Fatalf("%s did not submit: %d %s", body, rec.Code, rec.Body.String())
 		}
 		sub := ps.lastSubmit(t)
-		for _, want := range []string{`+HTCondorAPIApp = "desktop"`, "container_image = docker://example/qgis-desktop:1", "+SiteWide = true", "+DeskProfile = true"} {
+		// The desktop declares its socket, so it shows on its job's
+		// page as one launched without a profile does.
+		vnc := "+" + jobvnc.Attr + " = " + strconv.Quote(desktop.SocketName)
+		for _, want := range []string{`+HTCondorAPIApp = "desktop"`, "container_image = docker://example/qgis-desktop:1", "+SiteWide = true", "+DeskProfile = true", vnc} {
 			if !strings.Contains(sub, want) {
 				t.Errorf("%s: submit file lacks %q:\n%s", body, want, sub)
 			}
