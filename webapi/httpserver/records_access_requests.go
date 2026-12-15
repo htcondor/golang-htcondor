@@ -382,8 +382,8 @@ type approvalChoice struct {
 // checked when it is (namedOsUserRefusal).
 func (h *Handler) checkApprovalChoice(ctx context.Context, c *approvalChoice) string {
 	for _, p := range append(slices.Clone(c.projects), c.defaultProject) {
-		if p != "" && sanitizePlacementProject(p) != p {
-			return fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", p)
+		if p != "" && !validNewProjectName(p) {
+			return fmt.Sprintf("%q is not a project name (%s).", p, projectNameRule)
 		}
 	}
 	if c.defaultProject != "" && !slices.Contains(c.projects, c.defaultProject) {

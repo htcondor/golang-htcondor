@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -50,7 +51,7 @@ const (
 
 var (
 	errNotProjectUser = errors.New("the account has no owner record on this access point")
-	errBadProjectName = errors.New("a project name is letters, digits, '_' and '-', at most 64")
+	errBadProjectName = errors.New("a project name is " + projectNameRule + ", not starting with '.'")
 )
 
 // projectMember is a member as the pages show it.
@@ -155,12 +156,29 @@ func (h *Handler) projectRecord(ctx context.Context, project string) (*htcondor.
 	return nil, nil
 }
 
-// validNewProjectName is the rule for a project created here: the
-// placement token path's characters, at most 64. No ':' -- every access
-// group's name has one -- so a project can never be named like one.
+// validNewProjectName is the rule for a project on the records: one
+// created here, and one an access request, an approval or an account edit
+// names. Letters, digits, '_', '-' and '.', at most 64, not starting with
+// '.'. The placementd's rule (sanitizePlacementProject) without the '.'.
+// No ':' -- every access group's name has one -- so a project can never be
+// named like one.
 func validNewProjectName(name string) bool {
-	return name != "" && sanitizePlacementProject(name) == name
+	if name == "" || name[0] == '.' || utf8.RuneCountInString(name) > projectNameMaxLen {
+		return false
+	}
+	for _, r := range name {
+		if r != '-' && r != '.' && !pythonIsWord(r) {
+			return false
+		}
+	}
+	return true
 }
+
+// projectNameMaxLen is the longest project name, in characters.
+const projectNameMaxLen = 64
+
+// projectNameRule describes validNewProjectName in a refusal.
+const projectNameRule = "letters, digits, _, - and ., at most 64"
 
 // addMember adds account to project (record and metadata). by and role
 // are recorded; expires zero is none. creator is the creatorStamp a

@@ -104,6 +104,8 @@ func TestProjectScopeError(t *testing.T) {
 		"htcondor:project":                          true,
 		"htcondor:project.":                         true,
 		"htcondor:project.a:b":                      true,
+		"htcondor:project.cs.101":                   false,
+		"htcondor:project..x":                       true,
 		"htcondor:project.lab htcondor:project.oth": true,
 	} {
 		if err := projectScopeError(strings.Fields(scopes)); (err != nil) != bad {
