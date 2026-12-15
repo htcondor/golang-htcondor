@@ -198,6 +198,8 @@
 //     carry CommandSHA256 and CommandBytes, and the exit code.
 //   - app.job.ssh: a shell opened in a job, by the web terminal or the
 //     SSH gateway (Details.Via).
+//   - app.job.desktop: a job's declared VNC desktop opened through the
+//     RFB bridge, or refused. Details: Socket.
 //   - app.sshgateway.lockout.start, app.sshgateway.lockout.end: the SSH
 //     gateway locking out a source that kept failing to log in, and the
 //     lockout ending. Subject is the host or network locked out, Peer the

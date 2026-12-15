@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
 )
@@ -338,5 +341,184 @@ func TestRFBBridgeRefusals(t *testing.T) {
 				t.Errorf("%d %s, want %d", w.Code, w.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+// wsUpgradeRequest is a WebSocket handshake for path as alice, for
+// routes answered before the upgrade.
+func wsUpgradeRequest(user, path string) *http.Request {
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+	r.Header.Set("X-Test-User", user)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "websocket")
+	r.Header.Set("Sec-WebSocket-Version", "13")
+	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	return r
+}
+
+// The bridge reaches only the socket the job declares, on the caller's
+// own job; the job proxy is how anything else in the sandbox is reached.
+func TestRFBBridgeOnlyReachesTheDeclaredSocket(t *testing.T) {
+	e := newVNCTestHandler(t)
+	rec := &fakeAuditRecorder{}
+	e.h.auditRec.set(rec)
+	serveRFB(t, e.dir)
+	// Something else listening in the sandbox, which the bridge must not
+	// carry to even though it is there.
+	var lc net.ListenConfig
+	other, err := lc.Listen(context.Background(), "unix", e.dir+"/other.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+
+	for _, tc := range []struct {
+		name, user, path string
+		want             int
+	}{
+		{"another socket in the job", "alice", "/api/v1/jobs/12.0/proxy/rfb/other.sock", http.StatusForbidden},
+		{"a job that declares none", "alice", "/api/v1/jobs/13.0/proxy/rfb/vnc.sock", http.StatusForbidden},
+		{"a job whose declaration is invalid", "alice", "/api/v1/jobs/16.0/proxy/rfb/vnc.sock", http.StatusForbidden},
+		{"somebody else's job", "alice", "/api/v1/jobs/14.0/proxy/rfb/vnc.sock", http.StatusNotFound},
+		{"scheduler universe", "alice", "/api/v1/jobs/17.0/proxy/rfb/vnc.sock", http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			e.h.handleJobByID(w, wsUpgradeRequest(tc.user, tc.path))
+			if w.Code != tc.want {
+				t.Errorf("%d %s, want %d", w.Code, w.Body.String(), tc.want)
+			}
+		})
+	}
+	if n := e.transports.Load(); n != 0 {
+		t.Errorf("%d transports opened for refused requests", n)
+	}
+	denied := rec.ofType(audit.AppJobDesktop)
+	if len(denied) != 3 {
+		t.Fatalf("%d %s events for the three undeclared sockets, want 3: %+v", len(denied), audit.AppJobDesktop, rec.all())
+	}
+	for _, ev := range denied {
+		if ev.Outcome != audit.OutcomeDenied || ev.Actor != "alice" {
+			t.Errorf("refusal recorded as %+v", ev)
+		}
+	}
+}
+
+// An opened bridge is recorded.
+func TestRFBBridgeIsAudited(t *testing.T) {
+	e := newVNCTestHandler(t)
+	rec := &fakeAuditRecorder{}
+	e.h.auditRec.set(rec)
+	serveRFB(t, e.dir)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	defer front.Close()
+	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	ws, resp, err := d.Dial("ws"+strings.TrimPrefix(front.URL, "http")+"/api/v1/jobs/12.0/proxy/rfb/vnc.sock", nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_ = resp.Body.Close()
+	defer func() { _ = ws.Close() }()
+	ev := rec.one(t, audit.AppJobDesktop)
+	checkEvent(t, ev, audit.OutcomeSuccess, "alice", "alice", "12.0")
+	if ev.Details["Socket"] != "vnc.sock" {
+		t.Errorf("Details = %v, want Socket vnc.sock", ev.Details)
+	}
+}
+
+// The bridge applies the job proxy's Origin rule: no Origin, or this
+// server's host (any scheme), is accepted; anything else is refused.
+func TestRFBBridgeOriginMatrix(t *testing.T) {
+	e := newVNCTestHandler(t)
+	serveRFB(t, e.dir)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	defer front.Close()
+	host := strings.TrimPrefix(front.URL, "http://")
+	hostOnly := host[:strings.LastIndex(host, ":")]
+	url := "ws://" + host + "/api/v1/jobs/12.0/proxy/rfb/vnc.sock"
+	for _, tc := range []struct {
+		origin, fwdHost string
+		want            int
+	}{
+		{"", "", http.StatusSwitchingProtocols},
+		{"null", "", http.StatusForbidden},
+		{"http://" + host, "", http.StatusSwitchingProtocols},
+		{"https://" + host, "", http.StatusSwitchingProtocols}, // scheme-agnostic, behind a TLS proxy
+		{"http://" + hostOnly + ":1", "", http.StatusForbidden},
+		{"http://" + hostOnly, "", http.StatusForbidden},
+		{"http://evil.example", "evil.example", http.StatusForbidden},
+		{"http://" + host + ".evil.example", "", http.StatusForbidden},
+	} {
+		hdr := http.Header{}
+		if tc.origin != "" {
+			hdr.Set("Origin", tc.origin)
+		}
+		if tc.fwdHost != "" {
+			hdr.Set("X-Forwarded-Host", tc.fwdHost)
+		}
+		d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+		ws, resp, _ := d.Dial(url, hdr)
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		if ws != nil {
+			_ = ws.Close()
+		}
+		if code != tc.want {
+			t.Errorf("Origin=%q X-Forwarded-Host=%q: %d, want %d", tc.origin, tc.fwdHost, code, tc.want)
+		}
+	}
+}
+
+// Through GET /vnc with the handler's own settings: a job that answers
+// the probe's handshake with an endless header is waiting, and only a
+// capped amount of it is read.
+func TestJobVNCProbeCapsAnEndlessHeader(t *testing.T) {
+	e := newVNCTestHandler(t)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", e.dir+"/vnc.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var sent atomic.Int64
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+					return // the silent first connection
+				}
+				_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nX-Big: ")
+				chunk := bytes.Repeat([]byte("a"), 64<<10)
+				for {
+					n, err := c.Write(chunk)
+					sent.Add(int64(n))
+					if err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	code, resp, body := e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCWaiting {
+		t.Errorf("%d %s, want waiting", code, body)
+	}
+	// The cap, plus what the socket buffers held when reading stopped.
+	if n := sent.Load(); n > 4<<20 {
+		t.Errorf("the job pushed %d MiB of one header into the server; want it capped", n>>20)
 	}
 }

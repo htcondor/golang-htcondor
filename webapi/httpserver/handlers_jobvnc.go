@@ -17,9 +17,11 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
 	"github.com/gorilla/websocket"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/ratelimit"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
@@ -89,28 +91,11 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 		return
 	}
 
-	constraint, err := s.jobOwnerScope(ctx, r, cluster, proc, jobScopeMutate)
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	ad, status, msg := s.jobVNCAd(ctx, r, cluster, proc)
+	if ad == nil {
+		s.writeError(w, status, msg)
 		return
 	}
-	ads, err := s.queryJobs(ctx, constraint, &htcondor.QueryOptions{Projection: jobVNCProjection, Limit: 1})
-	if err != nil {
-		switch {
-		case ratelimit.IsRateLimitError(err):
-			s.writeError(w, http.StatusTooManyRequests, fmt.Sprintf("Rate limit exceeded: %v", err))
-		case isAuthenticationError(err):
-			s.writeError(w, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err))
-		default:
-			s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Query failed: %v", err))
-		}
-		return
-	}
-	if len(ads) == 0 {
-		s.writeError(w, http.StatusNotFound, "Job not found")
-		return
-	}
-	ad := ads[0]
 	w.Header().Set("Cache-Control", "no-store")
 
 	// Declared or not, from the ad alone: a job that declares nothing
@@ -134,8 +119,8 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 	// No starter, no socket to reach: a universe that never has one,
 	// or a job that is not running now.
 	universe, _ := ad.EvaluateAttrInt("JobUniverse")
-	status, _ := ad.EvaluateAttrInt("JobStatus")
-	if jobUniverseRefusesRemoteAccess(universe) || status != jobStatusRunning {
+	jobStatus, _ := ad.EvaluateAttrInt("JobStatus")
+	if jobUniverseRefusesRemoteAccess(universe) || jobStatus != jobStatusRunning {
 		resp.State = jobVNCNotRunning
 		s.writeJSON(w, http.StatusOK, resp)
 		return
@@ -180,6 +165,48 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 		resp.URL = rfbBridgePath(job, socket)
 	}
 	s.writeJSON(w, http.StatusOK, resp)
+}
+
+// jobVNCAd reads what the probe and the bridge need from the caller's
+// own job. Scoped as the proxy is: reaching a socket is a WRITE-level
+// operation at the schedd, so the mutate scope rather than the wider
+// read one, and anybody else's job is not found. With no ad it returns
+// the status and message to answer with.
+func (s *Handler) jobVNCAd(ctx context.Context, r *http.Request, cluster, proc int) (*classad.ClassAd, int, string) {
+	constraint, err := s.jobOwnerScope(ctx, r, cluster, proc, jobScopeMutate)
+	if err != nil {
+		return nil, http.StatusBadRequest, err.Error()
+	}
+	ads, err := s.queryJobs(ctx, constraint, &htcondor.QueryOptions{Projection: jobVNCProjection, Limit: 1})
+	if err != nil {
+		switch {
+		case ratelimit.IsRateLimitError(err):
+			return nil, http.StatusTooManyRequests, fmt.Sprintf("Rate limit exceeded: %v", err)
+		case isAuthenticationError(err):
+			return nil, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err)
+		default:
+			return nil, http.StatusBadGateway, fmt.Sprintf("Query failed: %v", err)
+		}
+	}
+	if len(ads) == 0 {
+		return nil, http.StatusNotFound, "Job not found"
+	}
+	return ads[0], 0, ""
+}
+
+// auditJobDesktop records the RFB bridge opening a job's desktop, or
+// refusing or failing to.
+func (s *Handler) auditJobDesktop(r *http.Request, username string, cluster, proc int, socket, outcome, reason string) {
+	e := s.appEvent(r, audit.AppJobDesktop, username, outcome)
+	e.Target = username
+	e.Subject = fmt.Sprintf("%d.%d", cluster, proc)
+	if outcome == audit.OutcomeFailure {
+		e.Error = reason
+	} else {
+		e.Reason = reason
+	}
+	e.Details = map[string]any{"Socket": socket}
+	s.recordApp(r.Context(), e)
 }
 
 // jobStatusRunning is JobStatus for a running job.
@@ -235,8 +262,23 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		s.writeError(w, http.StatusForbidden, "WebSocket from another origin refused")
 		return
 	}
-	if msg, refuse := s.refuseRemoteAccessByUniverse(ctx, "proxy", cluster, proc); refuse {
-		s.writeError(w, http.StatusConflict, msg)
+	// Only the socket the job declares, read from the caller's own job
+	// as the probe reads it. The job proxy reaches any socket in the
+	// sandbox; this route is for the one the job offers as a desktop.
+	ad, status, msg := s.jobVNCAd(ctx, r, cluster, proc)
+	if ad == nil {
+		s.writeError(w, status, msg)
+		return
+	}
+	declared, _ := ad.EvaluateAttrString(jobvnc.Attr)
+	if declared == "" || declared != socket || jobvnc.ValidateSocket(declared) != nil {
+		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeDenied, "not the declared socket")
+		s.writeError(w, http.StatusForbidden,
+			fmt.Sprintf("%s is not the VNC socket job %d.%d declares", socket, cluster, proc))
+		return
+	}
+	if universe, _ := ad.EvaluateAttrInt("JobUniverse"); jobUniverseRefusesRemoteAccess(universe) {
+		s.writeError(w, http.StatusConflict, remoteAccessRefusalMessage("proxy", cluster, proc, universe))
 		return
 	}
 
@@ -259,6 +301,7 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	if err != nil {
 		s.logger.Info(logging.DestinationHTTP, "RFB bridge: could not reach the socket",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
+		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeFailure, err.Error())
 		s.writeError(w, http.StatusBadGateway,
 			fmt.Sprintf("could not reach socket %s inside job %d.%d", socket, cluster, proc))
 		return
@@ -278,6 +321,7 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	}
 	s.logger.Debug(logging.DestinationHTTP, "RFB bridge open",
 		"user", username, "cluster", cluster, "proc", proc, "socket", socket)
+	s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeSuccess, "")
 	if err := jobvnc.Bridge(ws, raw, jobvnc.BridgeOptions{}); err != nil {
 		s.logger.Debug(logging.DestinationHTTP, "RFB bridge ended",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
