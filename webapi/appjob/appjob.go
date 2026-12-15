@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/htcondor/golang-htcondor/webapi/jobvnc"
 )
 
 // AppAttr is the custom job attribute that marks a job as one of the
@@ -173,6 +175,11 @@ type Submit struct {
 	// LogBase names the job's log, output and error files
 	// (<LogBase>.log, .out, .err).
 	LogBase string
+
+	// VNCSocket, when set, is written as the job's jobvnc.Attr: the
+	// app serves a VNC desktop on that socket, and the job page shows
+	// it.
+	VNCSocket string
 }
 
 // BuildSubmitFile renders the app job.
@@ -234,6 +241,9 @@ func BuildSubmitFile(a Submit) (string, error) {
 	// would mean a prefix match.
 	fmt.Fprintf(&sb, "batch_name = %s\n", a.BatchName)
 	fmt.Fprintf(&sb, "+%s = %q\n", AppAttr, a.AppValue)
+	if a.VNCSocket != "" {
+		fmt.Fprintf(&sb, "+%s = %q\n", jobvnc.Attr, a.VNCSocket)
+	}
 
 	if expr := PeriodicRemoveExpr(a.MaxLifetime); expr != "" {
 		fmt.Fprintf(&sb, "%s\n", expr)

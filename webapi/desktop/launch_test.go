@@ -409,6 +409,8 @@ func TestBuildSubmitFile(t *testing.T) {
 		"docker_override_entrypoint = true",
 		"batch_name = " + BatchName("s1"),
 		`+HTCondorAPIApp = "desktop"`,
+		// The job page finds the desktop by this.
+		`+VNCSocket = "` + SocketName + `"`,
 		"periodic_remove = (time() - JobStartDate) > 3600",
 		"request_memory = 8192",
 		"queue",

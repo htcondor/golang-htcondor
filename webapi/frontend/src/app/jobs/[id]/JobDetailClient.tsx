@@ -34,6 +34,7 @@ import { LogViewerPanel } from '@/components/LogViewerPanel';
 import { MatchAnalysisPanel } from '@/components/MatchAnalysisPanel';
 import { liveEstimateQuery, RuntimeEstimateField } from './RuntimeEstimate';
 import { MemoryEstimateField } from './MemoryEstimate';
+import { JobDesktopPanel } from './JobDesktopPanel';
 import { JobRelated } from '@/components/JobRelated';
 import { SimilarJobsSection } from '@/components/SimilarJobs';
 import { DagGraphPanel } from '@/components/DagGraphPanel';
@@ -669,6 +670,8 @@ function JobDetail({
       <WorkflowGraphPanel jobID={jobID} job={job} multiAP={multiAP} />
 
       <LiveTailPanel jobID={jobID} status={status} job={job} openRequest={tailRequest} />
+
+      <JobDesktopPanel jobID={jobID} status={status} job={job} remote={remote} />
 
       <TerminalPanel jobID={jobID} status={status} job={job} openRequest={shellRequest} />
 

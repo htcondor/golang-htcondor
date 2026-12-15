@@ -50,8 +50,9 @@ const (
 	AppMCPInitialize = "app.mcp.initialize"
 	AppMCPToolCall   = "app.mcp.tool_call"
 
-	AppJobExec = "app.job.exec"
-	AppJobSSH  = "app.job.ssh"
+	AppJobExec    = "app.job.exec"
+	AppJobSSH     = "app.job.ssh"
+	AppJobDesktop = "app.job.desktop"
 
 	AppSSHGatewayLockoutStart = "app.sshgateway.lockout.start"
 	AppSSHGatewayLockoutEnd   = "app.sshgateway.lockout.end"

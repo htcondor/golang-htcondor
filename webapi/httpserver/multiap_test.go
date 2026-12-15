@@ -320,7 +320,7 @@ func TestMultiAPRefusesEverythingElse(t *testing.T) {
 	// The job sub-resources every action lives under, and some that are
 	// not served.
 	for _, sub := range []string{"input", "input/multipart", "input/share", "output", "output/share", "stdout", "stderr",
-		"hold", "release", "files", "files/x", "ssh", "peek", "log", "watch", "warm", "dag", "proxy/x",
+		"hold", "release", "files", "files/x", "ssh", "peek", "log", "watch", "warm", "dag", "proxy/x", "vnc",
 		"match-analysis", "nonesuch", "hold/x"} {
 		paths = append(paths, "/api/v1/jobs/1.0@"+ap1+"/"+sub, "/api/v1/jobs/1.0/"+sub)
 	}

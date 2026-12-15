@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appRoute, desktopWebSocketURL } from './apps';
+import { appRoute, desktopWebSocketURL, webSocketURL } from './apps';
 
 describe('desktopWebSocketURL', () => {
   it('uses wss on an https page, on the page origin', () => {
@@ -18,6 +18,15 @@ describe('desktopWebSocketURL', () => {
         '/api/v1/jobs/12.0/proxy/unix/desktop.sock',
       ),
     ).toBe('ws://localhost:8080/api/v1/jobs/12.0/proxy/unix/desktop.sock/websockify');
+  });
+});
+
+describe('webSocketURL', () => {
+  it('puts a path on the page origin as ws or wss', () => {
+    expect(webSocketURL({ protocol: 'https:', host: 'ap.example.edu' }, '/api/v1/jobs/1.0/proxy/rfb/vnc.sock')).toBe(
+      'wss://ap.example.edu/api/v1/jobs/1.0/proxy/rfb/vnc.sock',
+    );
+    expect(webSocketURL({ protocol: 'http:', host: 'localhost:8080' }, '/x')).toBe('ws://localhost:8080/x');
   });
 });
 

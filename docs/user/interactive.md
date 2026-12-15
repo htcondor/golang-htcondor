@@ -197,6 +197,49 @@ the connection drops.
 Besides the lifetime limit, a desktop ends 15 minutes after you last
 had it open, and when you log out of it.
 
+### A desktop in your own job
+
+Any job can show a VNC desktop on its page in the web console. Declare
+the socket in the submit file:
+
+```
++VNCSocket = "vnc.sock"
+```
+
+and start a VNC server on that socket, in the job's working directory:
+
+```bash
+umask 077
+# TigerVNC
+Xvnc :1 -rfbunixpath vnc.sock -rfbport -1 -SecurityTypes None &
+# TurboVNC (-rfbunixpath alone turns TCP off; it refuses -rfbport -1)
+/opt/TurboVNC/bin/Xvnc :1 -rfbunixpath vnc.sock -SecurityTypes None &
+# x11vnc, for an X display the job already has
+x11vnc -display :1 -unixsock vnc.sock -rfbport 0 -rfbportv6 -1 -forever -shared &
+```
+
+- `VNCSocket` is a file name in the job's scratch directory: no
+  directory, no `..`.
+- The socket's file permissions are the only access control, so set
+  `umask 077` before the server starts. Do not let the server listen on
+  TCP: without the flags above, TigerVNC listens on port 5901 and
+  x11vnc on 5900 as well as on the socket.
+- Where the scratch directory's path is too long for a Unix socket
+  (over about 100 bytes), bind the socket somewhere shorter and write
+  its absolute path to `vnc.sock.path` in the scratch directory.
+
+While the job runs, its page has a **Desktop** section. **Show desktop**
+waits for the server to answer and then shows the desktop, scaled to the
+page; nothing connects until you click it. The page stops waiting after
+about nine minutes, and **Try again** starts over. A server that speaks
+plain RFB works, and so does one that accepts WebSocket. Desktop
+sessions started from **Interactive** declare their socket the same
+way, so they show on their job's page too.
+
+`GET /api/v1/jobs/{id}/vnc` reports the state: `declared`, then `state`
+(`not_running`, `waiting`, `ready` or `invalid`) and, when ready, the
+WebSocket path in `url`.
+
 ## Ending one
 
 ```bash

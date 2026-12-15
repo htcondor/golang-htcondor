@@ -1018,6 +1018,19 @@ export interface JupyterInstanceSummary {
   hold_reason?: string;
 }
 
+// GET /api/v1/jobs/{id}/vnc: whether the VNC desktop a job declares
+// with VNCSocket is serving. A job that declares none is never probed.
+export interface JobVNC {
+  declared: boolean;
+  socket?: string;
+  state?: "not_running" | "waiting" | "ready" | "invalid";
+  // When ready: what the server speaks, and the WebSocket path noVNC
+  // opens on this origin (the RFB bridge, or the job proxy).
+  protocol?: "rfb" | "websocket";
+  url?: string;
+  detail?: string;
+}
+
 // AppSummary mirrors the Go-side struct in handlers_apps.go. An "app"
 // is a long-lived server running inside a job, reached through the job
 // proxy: code-server (VS Code) or desktop (TurboVNC, shown with noVNC).
@@ -2970,6 +2983,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ jobs: ids }),
       }),
+
+    // Whether the job's declared VNC desktop answers, and where.
+    vnc: (id: string, signal?: AbortSignal): Promise<JobVNC> =>
+      fetchJSON(`${BASE}/jobs/${encodeURIComponent(id)}/vnc`, { signal }),
 
     // Mint a short-lived public URL to share with someone else.
     shareOutput: (
