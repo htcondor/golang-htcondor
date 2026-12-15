@@ -40,8 +40,8 @@ func condorScopeForMethod(method string) string {
 // condorScopeForRequest is the authorization a request needs.
 //
 // By method, except for the routes that reach into a running job: the
-// job and Jupyter proxies, an SSH session, and warming the transport
-// they share. Those run the caller's code with the caller's identity
+// job and Jupyter proxies, an SSH session, warming the transport they
+// share, and probing a job's VNC socket over it. Those run the caller's code with the caller's identity
 // whatever the method -- a GET is enough to open a notebook kernel's
 // websocket -- and the Jupyter proxy never consults the schedd at all,
 // so nothing downstream would refuse a read-only credential there.
@@ -70,7 +70,7 @@ func reachesIntoJob(p string) bool {
 			return false
 		}
 		switch parts[1] {
-		case "proxy", "ssh", "warm":
+		case "proxy", "ssh", "warm", "vnc":
 			return true
 		}
 		return false

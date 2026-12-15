@@ -136,7 +136,7 @@ func multiAPJobActionAllowed(method, rest string) bool {
 	switch sub {
 	case "hold", "release", "warm":
 		return tail == "" && method == http.MethodPost
-	case "stdout", "stderr", "log", "peek", "dag", "watch", "ssh", "match-analysis":
+	case "stdout", "stderr", "log", "peek", "dag", "watch", "ssh", "match-analysis", "vnc":
 		return tail == "" && get
 	case "output":
 		return (tail == "" && get) || (tail == "share" && method == http.MethodPost)

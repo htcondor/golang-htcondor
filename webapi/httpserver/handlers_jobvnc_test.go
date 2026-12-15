@@ -1,0 +1,342 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/PelicanPlatform/classad/classad"
+	"github.com/gorilla/websocket"
+
+	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/jobssh"
+)
+
+// vncTestQueue is the queue the /vnc tests read, as ads the
+// constraint is evaluated against the way the schedd would.
+var vncTestQueue = []string{
+	`[ ClusterId = 12; ProcId = 0; Owner = "alice"; JobStatus = 2; JobUniverse = 5; VNCSocket = "vnc.sock" ]`,
+	`[ ClusterId = 13; ProcId = 0; Owner = "alice"; JobStatus = 2; JobUniverse = 5 ]`,
+	`[ ClusterId = 14; ProcId = 0; Owner = "bob";   JobStatus = 2; JobUniverse = 5; VNCSocket = "vnc.sock" ]`,
+	`[ ClusterId = 15; ProcId = 0; Owner = "alice"; JobStatus = 1; JobUniverse = 5; VNCSocket = "vnc.sock" ]`,
+	`[ ClusterId = 16; ProcId = 0; Owner = "alice"; JobStatus = 2; JobUniverse = 5; VNCSocket = "../vnc.sock" ]`,
+	`[ ClusterId = 17; ProcId = 0; Owner = "alice"; JobStatus = 2; JobUniverse = 7; VNCSocket = "vnc.sock" ]`,
+	`[ ClusterId = 18; ProcId = 0; Owner = "alice"; JobStatus = 2; JobUniverse = 5; VNCSocket = 5 ]`,
+}
+
+type vncTestEnv struct {
+	h          *Handler
+	dir        string
+	transports atomic.Int32
+}
+
+// newVNCTestHandler serves vncTestQueue, and reaches a job's sandbox
+// as a real local directory whose Unix sockets stand in for the job's.
+func newVNCTestHandler(t *testing.T) *vncTestEnv {
+	t.Helper()
+	// Short: a socket path must fit in sun_path, which t.TempDir on
+	// macOS does not promise.
+	dir, err := os.MkdirTemp("/tmp", "vnc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	logger, err := logging.New(&logging.Config{OutputPath: "stderr"})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+	env := &vncTestEnv{dir: dir}
+	ads := make([]*classad.ClassAd, 0, len(vncTestQueue))
+	for _, src := range vncTestQueue {
+		ad, err := classad.Parse(src)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", src, err)
+		}
+		ads = append(ads, ad)
+	}
+	env.h = &Handler{
+		logger:                   logger,
+		tokenCache:               NewTokenCache(),
+		userHeader:               "X-Test-User",
+		userHeaderUnsafeAllowAll: true,
+		signingKeyPath:           writeSigningKey(t),
+		trustDomain:              "test.htcondor.org",
+		uidDomain:                "test.htcondor.org",
+		jobQueryOverride: func(_ context.Context, constraint string, _ *htcondor.QueryOptions) ([]*classad.ClassAd, error) {
+			var out []*classad.ClassAd
+			for _, ad := range ads {
+				if evalConstraint(t, constraint, ad) {
+					out = append(out, ad)
+				}
+			}
+			return out, nil
+		},
+	}
+	conn := &unixJobConn{dir: dir, done: make(chan struct{})}
+	cache, err := jobssh.NewCache(jobssh.Options{
+		Dial: func(context.Context, jobssh.Key) (jobssh.Conn, error) {
+			env.transports.Add(1)
+			return conn, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewCache: %v", err)
+	}
+	env.h.jobSSHCache = cache
+	t.Cleanup(env.h.closeJobSSHCache)
+	return env
+}
+
+// serveRFB runs a raw RFB server on dir/vnc.sock that greets and then
+// echoes what it is sent.
+func serveRFB(t *testing.T, dir string) {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", dir+"/vnc.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				_, _ = io.WriteString(c, "RFB 003.008\n")
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+}
+
+func (e *vncTestEnv) get(t *testing.T, user, job string) (int, jobVNCResponse, string) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs/"+job+"/vnc", nil)
+	r.Header.Set("X-Test-User", user)
+	w := httptest.NewRecorder()
+	e.h.handleJobByID(w, r)
+	var resp jobVNCResponse
+	if w.Code == http.StatusOK {
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("body %q: %v", w.Body.String(), err)
+		}
+	}
+	return w.Code, resp, w.Body.String()
+}
+
+func TestJobVNCStates(t *testing.T) {
+	e := newVNCTestHandler(t)
+
+	// Nothing declared: answered from the ad, with no transport opened.
+	code, resp, body := e.get(t, "alice", "13.0")
+	if code != http.StatusOK || resp.Declared || resp.State != "" {
+		t.Fatalf("undeclared: %d %s", code, body)
+	}
+	if !strings.Contains(body, `"declared":false`) {
+		t.Errorf("undeclared body %s does not say declared false", body)
+	}
+
+	for _, job := range []string{"15.0", "17.0"} {
+		code, resp, body = e.get(t, "alice", job)
+		if code != http.StatusOK || !resp.Declared || resp.State != jobVNCNotRunning {
+			t.Errorf("%s: %d %s, want not_running", job, code, body)
+		}
+	}
+	for _, job := range []string{"16.0", "18.0"} {
+		code, resp, body = e.get(t, "alice", job)
+		if code != http.StatusOK || resp.State != jobVNCInvalid || resp.Detail == "" {
+			t.Errorf("%s: %d %s, want invalid with a reason", job, code, body)
+		}
+	}
+	if n := e.transports.Load(); n != 0 {
+		t.Fatalf("%d transports opened for jobs with nothing to reach", n)
+	}
+
+	// Declared and running, nothing listening yet.
+	code, resp, body = e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCWaiting || resp.Detail == "" {
+		t.Fatalf("no socket: %d %s, want waiting", code, body)
+	}
+
+	serveRFB(t, e.dir)
+	code, resp, body = e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCReady || resp.Protocol != "rfb" {
+		t.Fatalf("raw RFB: %d %s, want ready rfb", code, body)
+	}
+	if want := "/api/v1/jobs/12.0/proxy/rfb/vnc.sock"; resp.URL != want {
+		t.Errorf("url = %q, want %q", resp.URL, want)
+	}
+}
+
+func TestJobVNCWebSocketServer(t *testing.T) {
+	e := newVNCTestHandler(t)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", e.dir+"/vnc.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Origin") == "" {
+				http.Error(w, "no origin", http.StatusForbidden)
+				return
+			}
+			if c, err := up.Upgrade(w, r, nil); err == nil {
+				_ = c.Close()
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	code, resp, body := e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCReady || resp.Protocol != "websocket" {
+		t.Fatalf("%d %s, want ready websocket", code, body)
+	}
+	if want := "/api/v1/jobs/12.0/proxy/unix/vnc.sock/websockify"; resp.URL != want {
+		t.Errorf("url = %q, want %q", resp.URL, want)
+	}
+}
+
+// Another user's job is not found, whatever it declares, and nothing
+// is dialled for it.
+func TestJobVNCIsOwnerScoped(t *testing.T) {
+	e := newVNCTestHandler(t)
+	serveRFB(t, e.dir)
+	code, _, body := e.get(t, "alice", "14.0")
+	if code != http.StatusNotFound {
+		t.Errorf("alice reading bob's job: %d %s, want 404", code, body)
+	}
+	if n := e.transports.Load(); n != 0 {
+		t.Errorf("%d transports opened for somebody else's job", n)
+	}
+	code, resp, body := e.get(t, "bob", "14.0")
+	if code != http.StatusOK || resp.State != jobVNCReady {
+		t.Errorf("bob reading his own job: %d %s, want ready", code, body)
+	}
+}
+
+func TestJobVNCMethodNotAllowed(t *testing.T) {
+	e := newVNCTestHandler(t)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/jobs/12.0/vnc", nil)
+	r.Header.Set("X-Test-User", "alice")
+	w := httptest.NewRecorder()
+	e.h.handleJobByID(w, r)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d, want 405", w.Code)
+	}
+}
+
+// The bridge route: the proxy's Origin rule, then bytes both ways
+// between the browser's WebSocket and the raw socket.
+func TestRFBBridgeRoute(t *testing.T) {
+	e := newVNCTestHandler(t)
+	serveRFB(t, e.dir)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	defer front.Close()
+	url := "ws" + strings.TrimPrefix(front.URL, "http") + "/api/v1/jobs/12.0/proxy/rfb/vnc.sock"
+
+	dial := func(origin string) (*websocket.Conn, int) {
+		hdr := http.Header{}
+		if origin != "" {
+			hdr.Set("Origin", origin)
+		}
+		d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Subprotocols: []string{"binary"}}
+		ws, resp, err := d.Dial(url, hdr)
+		if resp == nil {
+			t.Fatalf("no response: %v", err)
+		}
+		_ = resp.Body.Close()
+		return ws, resp.StatusCode
+	}
+
+	if ws, code := dial("https://evil.example"); code != http.StatusForbidden {
+		if ws != nil {
+			_ = ws.Close()
+		}
+		t.Fatalf("cross-site: %d, want 403", code)
+	}
+
+	ws, code := dial(front.URL)
+	if code != http.StatusSwitchingProtocols {
+		t.Fatalf("same-site: %d, want 101", code)
+	}
+	defer func() { _ = ws.Close() }()
+	if ws.Subprotocol() != "binary" {
+		t.Errorf("subprotocol %q, want binary", ws.Subprotocol())
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := readAtLeast(t, ws, len("RFB 003.008\n"))
+	if got != "RFB 003.008\n" {
+		t.Fatalf("greeting %q", got)
+	}
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("\x01hello")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAtLeast(t, ws, 6); got != "\x01hello" {
+		t.Fatalf("echo %q", got)
+	}
+}
+
+func readAtLeast(t *testing.T, ws *websocket.Conn, n int) string {
+	t.Helper()
+	var b []byte
+	for len(b) < n {
+		_, msg, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		b = append(b, msg...)
+	}
+	return string(b)
+}
+
+func TestRFBBridgeRefusals(t *testing.T) {
+	e := newVNCTestHandler(t)
+	for _, tc := range []struct {
+		path string
+		ws   bool
+		want int
+	}{
+		{"/api/v1/jobs/12.0/proxy/rfb/vnc.sock", false, http.StatusBadRequest},  // not an upgrade
+		{"/api/v1/jobs/12.0/proxy/rfb/..", true, http.StatusBadRequest},         // not a bare name
+		{"/api/v1/jobs/12.0/proxy/rfb/", true, http.StatusBadRequest},           // no name
+		{"/api/v1/jobs/12.0/proxy/rfb/vnc.sock/x", true, http.StatusBadRequest}, // trailing path
+		{"/api/v1/jobs/12.0/proxy/rfb/vnc.sock", true, http.StatusBadGateway},   // nothing listening
+	} {
+		t.Run(fmt.Sprintf("%s ws=%v", tc.path, tc.ws), func(t *testing.T) {
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil)
+			r.Header.Set("X-Test-User", "alice")
+			if tc.ws {
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", "websocket")
+				r.Header.Set("Sec-WebSocket-Version", "13")
+				r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+			}
+			w := httptest.NewRecorder()
+			e.h.handleJobByID(w, r)
+			if w.Code != tc.want {
+				t.Errorf("%d %s, want %d", w.Code, w.Body.String(), tc.want)
+			}
+		})
+	}
+}

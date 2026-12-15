@@ -44,6 +44,8 @@ func TestReachingIntoAJobIsRefusedWhereTheSiteForbidsIt(t *testing.T) {
 		{"terminal", http.MethodGet, "/api/v1/jobs/12.0/ssh"},
 		{"warm", http.MethodPost, "/api/v1/jobs/12.0/warm"},
 		{"proxy", http.MethodGet, "/api/v1/jobs/12.0/proxy/8080/"},
+		{"vnc probe", http.MethodGet, "/api/v1/jobs/12.0/vnc"},
+		{"rfb bridge", http.MethodGet, "/api/v1/jobs/12.0/proxy/rfb/vnc.sock"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := noSSHHandler(t)

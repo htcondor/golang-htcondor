@@ -910,12 +910,27 @@ func (s *Handler) serveJobByID(w http.ResponseWriter, r *http.Request) {
 			}
 			s.handleJobWarm(w, r, jobID)
 			return
+		case "vnc":
+			// GET /api/v1/jobs/{id}/vnc — whether the VNC socket the
+			// job declares is serving. Probes over the ssh-to-job
+			// transport, so it goes with it.
+			if !s.requireSSHToJob(w) {
+				return
+			}
+			cluster, proc, err := parseJobID(jobID)
+			if err != nil {
+				s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid job ID: %v", err))
+				return
+			}
+			s.handleJobVNC(w, r, cluster, proc)
+			return
 		}
 	}
 
 	// Reverse-proxy into a server the job is running:
 	//   /api/v1/jobs/{id}/proxy/{port}/{rest...}
 	//   /api/v1/jobs/{id}/proxy/unix/{socket}/{rest...}
+	//   /api/v1/jobs/{id}/proxy/rfb/{socket}   (WebSocket to raw RFB)
 	if len(parts) >= 2 && parts[1] == "proxy" {
 		// The proxy rides the ssh-to-job transport, so it goes with it
 		// -- and the VS Code app, which is reached through this path,
@@ -926,6 +941,15 @@ func (s *Handler) serveJobByID(w http.ResponseWriter, r *http.Request) {
 		cluster, proc, err := parseJobID(jobID)
 		if err != nil {
 			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid job ID: %v", err))
+			return
+		}
+		if len(parts) >= 3 && parts[2] == "rfb" {
+			socket, err := parseRFBBridgeSocket(parts[3:])
+			if err != nil {
+				s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid proxy target: %v", err))
+				return
+			}
+			s.handleJobRFBBridge(w, r, cluster, proc, socket)
 			return
 		}
 		target, rest, err := parseProxyTarget(parts[2:])

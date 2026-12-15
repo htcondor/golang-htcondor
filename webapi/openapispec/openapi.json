@@ -14268,6 +14268,114 @@
         }
       }
     },
+    "/jobs/{jobId}/vnc": {
+      "get": {
+        "summary": "Whether the job's declared VNC desktop is serving",
+        "description": "For a job that declares VNCSocket, a bare socket file name in its scratch directory, probes the socket over the ssh-to-job transport: it reads for an RFB greeting for up to 1.5 s, then tries a WebSocket handshake. Each probe connection is closed as soon as it has answered. A job without VNCSocket is answered from its ad and never probed.\n\nstate is not_running when the job has no starter to reach (not running, or scheduler or grid universe), waiting when nothing on the socket answers yet (detail says what was seen), ready when a VNC server answers, and invalid when VNCSocket is not a bare file name. When ready, url is the WebSocket path for noVNC: for protocol rfb the bridge GET /api/v1/jobs/{jobId}/proxy/rfb/{socket}, which carries binary WebSocket messages to the raw RFB stream; for protocol websocket the job proxy, /api/v1/jobs/{jobId}/proxy/unix/{socket}/websockify.\n\nScoped to the caller's own job: another user's job is a 404. Refused while superuser mode is armed, and where the site disables ssh-to-job.",
+        "operationId": "getJobVNC",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "Job ID in cluster.proc format (e.g., 23.4)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The socket's state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "declared"
+                  ],
+                  "properties": {
+                    "declared": {
+                      "type": "boolean",
+                      "description": "Whether the job has VNCSocket."
+                    },
+                    "socket": {
+                      "type": "string",
+                      "description": "The declared socket name."
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not_running",
+                        "waiting",
+                        "ready",
+                        "invalid"
+                      ]
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "rfb",
+                        "websocket"
+                      ],
+                      "description": "What the server speaks. Present when ready."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Path of the WebSocket for noVNC, on this server. Present when ready."
+                    },
+                    "detail": {
+                      "type": "string",
+                      "description": "Why the state is waiting or invalid."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Superuser mode is armed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job of the caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The site disables ssh-to-job (HTTP_API_SSH_TO_JOB).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jobs/{jobId}/hold": {
       "post": {
         "summary": "Hold a job",
