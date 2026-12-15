@@ -102,10 +102,16 @@ HTTP_API_SITE_APP_INTERACTIVE_JUPYTER_IMAGE = docker://quay.io/jupyter/scipy-not
 - A value may be at most 4 KiB, and an app's values at most 64 KiB in
   total. A value over the first limit is not passed to the app; over
   the second, none is. Each case is logged.
-- A setting whose parameter name is also another app's parameter is
-  passed to neither, and logged. Setting `PRIVATE_TOKEN` of app `lab`
-  and setting `TOKEN` of app `lab-private` are both
-  `HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN`.
+- A setting whose parameter name falls under another app's prefix is
+  not passed to the app, and is logged. Setting `PRIVATE_TOKEN` of app
+  `lab` is `HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN`, which is under the
+  prefix of app `lab-private`. This applies whenever `lab-private` is
+  known to the server — a bundle in the directory in any state, an
+  uploaded app, or any `HTTP_API_SITE_APP_LAB_PRIVATE_*` built-in
+  parameter — whether or not it is published. If `lab-private` is
+  published and declares `TOKEN`, it does not get the value either.
+  Values stored for an app published from the web interface are never
+  withheld.
 - Re-read on every `condor_reconfig` and directory rescan.
 - The admin page lists each declared setting with the author's
   description and default.
@@ -415,8 +421,9 @@ settings:
 
 - `name` is upper-case letters, digits and underscores, beginning with
   a letter. `GROUPS`, `HOME`, `ENABLED`, `NAME`, `DESCRIPTION` and
-  `ICON` are reserved, and so is any name ending in `_` and one of
-  them (`ALLOWED_GROUPS`, `QUEUE_NAME`). At most 100 settings.
+  `ICON` are refused, and so is any name ending in `_GROUPS`, `_HOME`,
+  `_ENABLED`, `_NAME`, `_DESCRIPTION` or `_ICON` (`ALLOWED_GROUPS`,
+  `QUEUE_NAME`). At most 100 settings.
 - `description` and `default` are shown to administrators. The server
   does not apply `default`; the app does.
 - The page reads the configured values from
@@ -428,8 +435,9 @@ const { settings } = window.__HTCONDOR_APP__;
 const apps = (settings.APPS ?? 'jupyter, terminal').split(',').map((s) => s.trim());
 ```
 
-A manifest that breaks these rules is refused and the app is not
-published.
+A manifest that breaks these rules is refused: the app is not
+published, and the server log names the bundle, the setting and the
+rule.
 
 ## What a site app can do
 
@@ -472,7 +480,7 @@ a browser looks the same whatever the reason.
 | `bundle digest mismatch` | The file on disk is not the one that was built. Copy it again. |
 | `app.yaml names groups, which a bundle cannot set` | The group put `groups` in their bundle. It belongs in your configuration. |
 | `app.yaml: setting ...` | A declared setting has a bad, reserved or repeated name, or there are more than 100. |
-| `both have a parameter named` | A setting of one app has the same parameter name as a parameter of another. Neither app gets it; rename the setting or a bundle. |
+| `which is also a parameter name of site app` | A setting's parameter name falls under another app's prefix. The setting is not passed to the app; rename it in `app.yaml`. |
 | `over the limit of` / `settings total` | A setting value is over 4 KiB, or an app's values total over 64 KiB. |
 | `bundle has no web/index.html` | The bundle is laid out wrongly; `make bundle` in the starter repository gets this right. |
 
