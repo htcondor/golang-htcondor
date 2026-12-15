@@ -549,11 +549,32 @@ describe('settings an app declares', () => {
       expect(setSiteAppConfig).toHaveBeenCalledWith(
         'cryoem',
         expect.objectContaining({
-          HTTP_API_SITE_APP_CRYOEM_APPS: 'jupyter, desktop',
           HTTP_API_SITE_APP_CRYOEM_JUPYTER_IMAGE: 'docker://example/lab',
         }),
       ),
     );
+    // An unchanged app setting is not sent: the bundle may have stopped
+    // declaring it since the form was drawn, and the server would then
+    // refuse the whole save.
+    expect(setSiteAppConfig.mock.calls[0][1]).not.toHaveProperty('HTTP_API_SITE_APP_CRYOEM_APPS');
+    // The server's own settings still go in full.
+    expect(setSiteAppConfig.mock.calls[0][1]).toHaveProperty('HTTP_API_SITE_APP_CRYOEM_GROUPS');
+  });
+
+  it('says when a setting is not passed to the app', async () => {
+    listSiteApps.mockResolvedValue(listing({ upload_allowed: true }));
+    const c = config();
+    const rows = declaredRows(false).map((s) =>
+      s.setting === 'APPS' ? { ...s, withheld: true } : s,
+    );
+    siteAppConfig.mockResolvedValue({ ...c, settings: [...c.settings, ...rows] });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('app-cryoem'));
+
+    expect(await screen.findByTestId('config-withheld-apps')).toHaveTextContent(
+      'Not passed to the app',
+    );
+    expect(screen.queryByTestId('config-withheld-jupyter_image')).toBeNull();
   });
 });
 

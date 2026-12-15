@@ -2063,6 +2063,10 @@ export interface AdminSiteAppSetting {
   // setting is unset. The server does not substitute the default.
   description?: string;
   default?: string;
+  // Set but not passed to the app: the parameter name is also another
+  // app's, or the value is over the size limit. The server log says
+  // which.
+  withheld?: boolean;
 }
 
 export interface AdminSiteAppConfig {

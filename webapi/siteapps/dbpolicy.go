@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -279,6 +280,11 @@ func NewUploadStore(db *sql.DB) *UploadStore {
 }
 
 // Put records an uploaded app's policy, replacing any previous one.
+//
+// The settings column is written only for a new row. An existing app
+// keeps the settings it has: a new bundle does not carry them, and
+// writing the column here would undo a settings change made while the
+// bundle was being uploaded.
 func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("no database is configured to record uploaded apps")
@@ -295,7 +301,7 @@ func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 			uploaded_by=excluded.uploaded_by, uploaded_at=excluded.uploaded_at,
 			digest=excluded.digest, size_bytes=excluded.size_bytes,
 			source_repo=excluded.source_repo, source_ref=excluded.source_ref,
-			source_asset=excluded.source_asset, settings=excluded.settings`,
+			source_asset=excluded.source_asset`,
 		u.AppID, FormatGroupList(u.Groups), boolToInt(u.Home), boolToInt(u.Enabled),
 		u.Name, u.Description, u.Icon, u.UploadedBy, u.UploadedAt.Unix(), u.Digest, u.SizeBytes,
 		u.SourceRepo, u.SourceRef, u.SourceAsset, encodeSettings(u.Settings))
@@ -303,6 +309,77 @@ func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 		return fmt.Errorf("record uploaded app %q: %w", u.AppID, err)
 	}
 	return nil
+}
+
+// PolicyChange is a change to an uploaded app's policy. A nil field is
+// left as it is.
+type PolicyChange struct {
+	Groups      []string
+	Home        *bool
+	Name        *string
+	Description *string
+	Icon        *string
+	// Settings sets each named setting to its value; a nil value
+	// unsets it. Settings not named are left as they are.
+	Settings map[string]*string
+}
+
+// Update applies a change to an uploaded app's policy, in one
+// statement, touching only the columns -- and the settings -- it names.
+// Nothing it does not name can be reverted by it, whatever else is
+// written concurrently. Reports false, and writes nothing, when there
+// is no row for the app.
+func (s *UploadStore) Update(ctx context.Context, id string, c PolicyChange) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, fmt.Errorf("no database is configured to record uploaded apps")
+	}
+	var (
+		sets []string
+		args []any
+	)
+	if c.Groups != nil {
+		sets, args = append(sets, "app_groups = ?"), append(args, FormatGroupList(c.Groups))
+	}
+	if c.Home != nil {
+		sets, args = append(sets, "home = ?"), append(args, boolToInt(*c.Home))
+	}
+	if c.Name != nil {
+		sets, args = append(sets, "name = ?"), append(args, *c.Name)
+	}
+	if c.Description != nil {
+		sets, args = append(sets, "description = ?"), append(args, *c.Description)
+	}
+	if c.Icon != nil {
+		sets, args = append(sets, "icon = ?"), append(args, *c.Icon)
+	}
+	if len(c.Settings) > 0 {
+		// A JSON merge patch: a null removes the key, so each setting
+		// is changed in place rather than the whole object rewritten
+		// from a copy read earlier.
+		patch, err := json.Marshal(c.Settings)
+		if err != nil {
+			return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+		}
+		sets = append(sets, "settings = json_patch("+
+			"CASE WHEN json_valid(settings) THEN settings ELSE '{}' END, ?)")
+		args = append(args, string(patch))
+	}
+	if len(sets) == 0 {
+		_, found, err := s.Get(ctx, id)
+		return found, err
+	}
+	args = append(args, id)
+	//nolint:gosec // G202: the SET clauses are fixed strings chosen above; values are parameters.
+	res, err := s.db.ExecContext(ctx, "UPDATE site_app_uploads SET "+strings.Join(sets, ", ")+
+		" WHERE app_id = ?", args...)
+	if err != nil {
+		return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // SetBundle records a new bundle for an app already uploaded, leaving

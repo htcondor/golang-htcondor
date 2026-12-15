@@ -191,6 +191,23 @@ function draftFrom(settings: AdminSiteAppSetting[]): Record<string, string> {
   return d;
 }
 
+// changesFrom is what a save sends. The server's own settings go in
+// full, as they always have; an app-declared setting goes only when it
+// was changed, so one the bundle has since stopped declaring does not
+// fail the save.
+function changesFrom(
+  settings: AdminSiteAppSetting[],
+  draft: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of settings) {
+    if (!(s.key in draft)) continue;
+    if (s.declared && draft[s.key] === s.value) continue;
+    out[s.key] = draft[s.key];
+  }
+  return out;
+}
+
 function SettingValue({ s }: { s: AdminSiteAppSetting }) {
   return (
     <>
@@ -203,6 +220,14 @@ function SettingValue({ s }: { s: AdminSiteAppSetting }) {
         <div className="mt-0.5 text-xs text-gray-500">
           <span className="font-mono">{s.effective}</span> in force
           {s.effective_from === 'bundle' ? ', from the bundle’s app.yaml' : ' by default'}
+        </div>
+      ) : null}
+      {s.withheld ? (
+        <div
+          className="mt-0.5 text-xs text-red-600"
+          data-testid={`config-withheld-${s.setting.toLowerCase()}`}
+        >
+          Not passed to the app; the server log says why
         </div>
       ) : null}
       {s.declared && !s.value && s.default ? (
@@ -292,7 +317,7 @@ function AppConfig({ id }: { id: string }) {
                 className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
                 data-testid="config-save"
                 disabled={save.isPending || groupsError !== null}
-                onClick={() => save.mutate(draft)}
+                onClick={() => save.mutate(changesFrom(cfg.settings, draft))}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
               </button>
