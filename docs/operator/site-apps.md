@@ -85,6 +85,27 @@ Group names are compared case-insensitively, because a Unix group, a
 file and an OIDC claim do not agree about case often enough to make an
 exact match safe.
 
+### App settings
+
+An app may declare settings of its own in its `app.yaml`. Each is set
+as `HTTP_API_SITE_APP_<ID>_<NAME>` and handed to the app's pages:
+
+```
+HTTP_API_SITE_APP_INTERACTIVE_APPS          = jupyter, desktop, vscode, terminal
+HTTP_API_SITE_APP_INTERACTIVE_JUPYTER_IMAGE = docker://quay.io/jupyter/scipy-notebook
+```
+
+- Only names the bundle declares are read. Other parameters under the
+  app's prefix never reach the page.
+- Values are passed as written; the app parses them. An empty value is
+  unset.
+- Re-read on every `condor_reconfig` and directory rescan.
+- The admin page lists each declared setting with the author's
+  description and default.
+
+**Every user who can open the app can read these values.** Put no
+secrets in them.
+
 ### The id is the file name
 
 `cryoem.zip` is the app `cryoem`, served at `/site/cryoem/` and
@@ -247,6 +268,9 @@ Opening an app's row shows its settings as the parameters above:
 force -- a `NAME` nobody set reads as the bundle's own label rather
 than as a value to maintain.
 
+The settings the app declares follow, with its author's description and
+the default the app uses when one is unset.
+
 For an app this page published, those settings can be changed there.
 They are kept in the application database, and the change takes effect
 on the rescan the write triggers: no `condor_reconfig`, no restart.
@@ -367,6 +391,37 @@ Four things their build must respect, all covered in that repository's
   member of its groups; an API key committed to it is disclosed to all
   of them.
 
+### Declaring settings
+
+A setting the site should be able to change without a rebuild goes in
+`app.yaml`:
+
+```yaml
+settings:
+  - name: APPS
+    description: Session types offered, in drop-down order.
+    default: jupyter, terminal
+  - name: JUPYTER_IMAGE
+    description: Default image in the Custom JupyterLab form.
+```
+
+- `name` is upper-case letters, digits and underscores, beginning with
+  a letter. `GROUPS`, `HOME`, `ENABLED`, `NAME`, `DESCRIPTION` and
+  `ICON` are reserved. At most 100 settings.
+- `description` and `default` are shown to administrators. The server
+  does not apply `default`; the app does.
+- The page reads the configured values from
+  `window.__HTCONDOR_APP__.settings`, an object of name to string. A
+  setting that is unset is absent.
+
+```js
+const { settings } = window.__HTCONDOR_APP__;
+const apps = (settings.APPS ?? 'jupyter, terminal').split(',').map((s) => s.trim());
+```
+
+A manifest that breaks these rules is refused and the app is not
+published.
+
 ## What a site app can do
 
 Everything the signed-in visitor can do, through the ordinary API —
@@ -386,7 +441,7 @@ staff that is usually an easy call. It should still be a knowing one.
 | --- | --- |
 | [`HTTP_API_SITE_APPS_DIR`](config.md#http_api_site_apps_dir) | Directory holding `<id>.zip` bundles. Unset disables site apps entirely — no `/site/` routes are registered. Changing it needs a restart. |
 | [`HTTP_API_SITE_APPS_RELOAD_INTERVAL`](config.md#http_api_site_apps_reload_interval) | How often that directory is rescanned, as a Go duration (`30s`, `5m`). Default one minute. Changing it needs a restart. |
-| `HTTP_API_SITE_APP_<ID>_*` | One app's policy; see [The parameters](#the-parameters). Re-read on every `condor_reconfig`, which also rescans the directory. |
+| `HTTP_API_SITE_APP_<ID>_*` | One app's policy, and the settings its `app.yaml` declares; see [The parameters](#the-parameters) and [App settings](#app-settings). Re-read on every `condor_reconfig`, which also rescans the directory. |
 | [`HTTP_API_SITE_APPS_UPLOAD`](config.md#http_api_site_apps_upload) | Whether administrators may publish a bundle from the web interface. Off by default; see [Publishing from the web interface](#publishing-from-the-web-interface). |
 | [`HTTP_API_SITE_APPS_GITHUB`](config.md#http_api_site_apps_github) | Whether a bundle may be fetched from a GitHub release rather than attached. On by default, and only consulted where `HTTP_API_SITE_APPS_UPLOAD` is already on; see [Installing from a GitHub release](#installing-from-a-github-release). |
 | `HTTP_API_WEBUI_APP_ONLY_GROUP` | Comma-separated groups whose members land in their app rather than the dashboard. Reloaded on SIGHUP. |
@@ -407,6 +462,7 @@ a browser looks the same whatever the reason.
 | `share the configuration name` | Two bundles whose ids differ only by `-` versus `_`. Rename one; neither is published. |
 | `bundle digest mismatch` | The file on disk is not the one that was built. Copy it again. |
 | `app.yaml names groups, which a bundle cannot set` | The group put `groups` in their bundle. It belongs in your configuration. |
+| `app.yaml: setting ...` | A declared setting has a bad, reserved or repeated name, or there are more than 100. |
 | `bundle has no web/index.html` | The bundle is laid out wrongly; `make bundle` in the starter repository gets this right. |
 
 An app that loads but is not visible to the person asking is a group
