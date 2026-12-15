@@ -50,6 +50,8 @@ import { SubmitTarget } from '@/components/SubmitTarget';
 import { useKindAssignment, useMultiAP } from '@/lib/multiap';
 import { useInteractiveAppOffered, useInteractiveApps } from '@/lib/interactiveApps';
 import { appRoute, appStateLabel, type AppRoute } from '@/lib/apps';
+import { isTransient } from '@/lib/sessionLiveness';
+import { ReconnectingNote } from '@/components/ReconnectingNote';
 
 const DEFAULT_JUPYTER_IMAGE = 'quay.io/jupyter/scipy-notebook:latest';
 
@@ -156,11 +158,7 @@ function VSCodeSection() {
       hint="Run a VS Code server inside the pool and open it in this browser. Needs a container image that provides code-server."
     >
       {isLoading && <p className="text-gray-400 text-sm">Loading sessions…</p>}
-      {error && (
-        <p className="text-red-600 text-sm">
-          Could not load sessions: {(error as Error).message}
-        </p>
-      )}
+      {error && <SessionsLoadError error={error} />}
       {!isLoading && apps.length === 0 && (
         <p className="text-gray-500 text-sm">No VS Code sessions.</p>
       )}
@@ -347,11 +345,7 @@ function DesktopSection() {
       hint="Run a Linux desktop inside the pool and use it in this browser, for graphical applications such as QGIS. The container image decides which applications are there."
     >
       {isLoading && <p className="text-gray-400 text-sm">Loading sessions…</p>}
-      {error && (
-        <p className="text-red-600 text-sm">
-          Could not load sessions: {(error as Error).message}
-        </p>
-      )}
+      {error && <SessionsLoadError error={error} />}
       {!isLoading && apps.length === 0 && (
         <p className="text-gray-500 text-sm">No desktop sessions.</p>
       )}
@@ -459,11 +453,7 @@ function JupyterSection() {
       hint="Run a notebook server inside the pool. macOS API hosts use vanilla universe + on-the-fly conda; Linux hosts use Docker."
     >
       {isLoading && <p className="text-gray-400 text-sm">Loading sessions…</p>}
-      {error && (
-        <p className="text-red-600 text-sm">
-          Could not load sessions: {(error as Error).message}
-        </p>
-      )}
+      {error && <SessionsLoadError error={error} />}
       {!isLoading && instances.length === 0 && (
         <p className="text-gray-500 text-sm">
           No JupyterLab sessions. Sessions live in API-server memory and
@@ -663,11 +653,7 @@ function TerminalSection() {
       {termsQuery.isLoading && (
         <p className="text-gray-400 text-sm">Loading sessions…</p>
       )}
-      {termsQuery.error && (
-        <p className="text-red-600 text-sm">
-          Could not load sessions: {(termsQuery.error as Error).message}
-        </p>
-      )}
+      {termsQuery.error && <SessionsLoadError error={termsQuery.error} />}
       {!termsQuery.isLoading && terminals.length === 0 && (
         <p className="text-gray-500 text-sm">
           No active terminal sessions.
@@ -916,4 +902,15 @@ function invalidateInteractiveLists(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['dashboard'] });
   queryClient.invalidateQueries({ queryKey: ['interactive', 'terminals'] });
   queryClient.invalidateQueries({ queryKey: ['jupyter', 'instances'] });
+}
+
+// A list that could not be read keeps showing what it last read; a
+// failure a restarting server explains is a note, not an error.
+function SessionsLoadError({ error }: { error: unknown }) {
+  if (isTransient(error)) return <ReconnectingNote />;
+  return (
+    <p className="text-red-600 text-sm">
+      Could not load sessions: {error instanceof Error ? error.message : String(error)}
+    </p>
+  );
 }

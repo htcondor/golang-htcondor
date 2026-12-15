@@ -202,7 +202,7 @@ describe('DesktopViewer', () => {
   it('backs off, then holds at the longest wait', () => {
     expect(reconnectDelay(0)).toBe(1_000);
     expect(reconnectDelay(1)).toBe(2_000);
-    expect(reconnectDelay(4)).toBe(30_000);
-    expect(reconnectDelay(40)).toBe(30_000);
+    expect(reconnectDelay(4)).toBe(10_000);
+    expect(reconnectDelay(40)).toBe(10_000);
   });
 });

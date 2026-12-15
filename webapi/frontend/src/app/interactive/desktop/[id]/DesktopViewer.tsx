@@ -13,9 +13,9 @@ import type RFB from '@novnc/novnc';
 export type ViewerState = 'connecting' | 'connected' | 'disconnected';
 
 // How long to wait before reconnecting, by attempt: quick at first, for
-// a network blip, then backing off for a desktop that is not coming
-// back soon.
-const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+// a network blip, then backing off, but to no more than 10s, so a
+// desktop reconnects soon after a restarting API server is back.
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000];
 
 export function reconnectDelay(attempt: number): number {
   return RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
