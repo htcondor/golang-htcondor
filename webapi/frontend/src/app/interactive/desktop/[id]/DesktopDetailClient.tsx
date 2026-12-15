@@ -19,6 +19,13 @@ import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
+import {
+  FullFrame,
+  FullFrameBackLink,
+  FullFrameMessage,
+  FullWindowLink,
+  useFullFrame,
+} from '@/components/SessionFrame';
 import { DesktopViewer, type ViewerState } from './DesktopViewer';
 
 export default function DesktopDetailClient() {
@@ -41,6 +48,7 @@ export default function DesktopDetailClient() {
   });
   const blocked = useAppsBlockedBySuperuser();
   const onViewerState = useCallback((s: ViewerState) => setViewer(s), []);
+  const fullFrame = useFullFrame();
 
   const remove = useMutation({
     mutationFn: () => api.apps.remove(id),
@@ -50,32 +58,8 @@ export default function DesktopDetailClient() {
     },
   });
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-bold text-gray-900">Desktop</h1>
-        {data?.job_id && (
-          <Link
-            href={`/jobs/${encodeURIComponent(data.job_id)}`}
-            className="font-mono text-sm text-brand-600 hover:underline"
-          >
-            job {data.job_id}
-          </Link>
-        )}
-        <div className="ml-auto flex items-center gap-3">
-          <Link href="/interactive" className="text-sm text-gray-600 hover:underline">
-            All sessions
-          </Link>
-          <ConfirmButton
-            compact
-            label="End session"
-            confirmLabel="End"
-            onConfirm={() => remove.mutate()}
-            pending={remove.isPending}
-          />
-        </div>
-      </div>
-
+  const states = (
+    <>
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
       {reconnecting && <ReconnectingNote />}
       {signIn && <SignInNote />}
@@ -94,8 +78,58 @@ export default function DesktopDetailClient() {
       {data && !gone && !data.url && <Waiting app={data} />}
 
       {data?.url && !gone && blocked && <AppsBlockedNotice />}
+    </>
+  );
+  const showViewer = !!data?.url && !gone && !blocked;
 
-      {data?.url && !gone && !blocked && (
+  if (fullFrame) {
+    return (
+      <FullFrame backLink={!showViewer}>
+        {showViewer && data?.url ? (
+          <DesktopViewer
+            fill
+            wsURL={desktopWebSocketURL(window.location, data.url)}
+            onStateChange={onViewerState}
+            toolbarExtra={<FullFrameBackLink />}
+          />
+        ) : (
+          <FullFrameMessage>{states}</FullFrameMessage>
+        )}
+      </FullFrame>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-bold text-gray-900">{data?.display_name || 'Desktop'}</h1>
+        {data?.display_name && <span className="text-sm text-gray-500">Desktop</span>}
+        {data?.job_id && (
+          <Link
+            href={`/jobs/${encodeURIComponent(data.job_id)}`}
+            className="font-mono text-sm text-brand-600 hover:underline"
+          >
+            job {data.job_id}
+          </Link>
+        )}
+        <div className="ml-auto flex items-center gap-3">
+          <FullWindowLink />
+          <Link href="/interactive" className="text-sm text-gray-600 hover:underline">
+            All sessions
+          </Link>
+          <ConfirmButton
+            compact
+            label="End session"
+            confirmLabel="End"
+            onConfirm={() => remove.mutate()}
+            pending={remove.isPending}
+          />
+        </div>
+      </div>
+
+      {states}
+
+      {showViewer && data?.url && (
         <DesktopViewer
           wsURL={desktopWebSocketURL(window.location, data.url)}
           onStateChange={onViewerState}

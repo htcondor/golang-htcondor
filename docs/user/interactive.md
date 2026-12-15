@@ -197,6 +197,32 @@ the connection drops.
 Besides the lifetime limit, a desktop ends 15 minutes after you last
 had it open, and when you log out of it.
 
+### Naming a session
+
+Every create above takes an optional `display_name`, shown in the web
+console in place of the session's id and returned as `display_name` by
+the list and single-session reads:
+
+```bash
+apcurl -X POST -H 'Content-Type: application/json' \
+  -d '{"type": "desktop", "display_name": "QGIS: river survey"}' \
+  "$AP/api/v1/apps"
+```
+
+It is at most 100 characters, on one line. A name containing `$$` or
+`$(DOLLAR)`, or with a backslash at its end or before a double quote,
+is refused. It is kept on the job as the attribute
+`SessionDisplayName`, so `condor_q -af SessionDisplayName` shows it
+too.
+
+### Opening one on its own
+
+Each session page in the web console —
+`/interactive/{jupyter,vscode,desktop,terminal}/{id}` — also opens with
+`?frame=full`, which shows the session alone, filling the window,
+without the console's navigation. A small link in the corner goes back
+to the normal page.
+
 ### A desktop in your own job
 
 Any job can show a VNC desktop on its page in the web console. Declare

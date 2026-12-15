@@ -81,12 +81,16 @@ function describeClose(ev: CloseEvent, everOpened: boolean): string | null {
 export function JobTerminal({
   jobID,
   reconnect = false,
+  fill = false,
 }: {
   jobID: string;
   // Open a new connection when one that was open drops without the
   // session ending, as it does while the API server restarts. The shell
   // is a new one; the job, and what it was running, carry on.
   reconnect?: boolean;
+  // Take the height of the parent instead of a fixed one, for the
+  // full-frame view.
+  fill?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -279,7 +283,7 @@ export function JobTerminal({
             : 'Disconnected';
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className={fill ? 'flex h-full flex-col' : 'flex flex-col gap-2'}>
       {banner && (
         <div
           className={`rounded border px-3 py-1.5 text-xs ${
@@ -293,10 +297,15 @@ export function JobTerminal({
       )}
       <div
         ref={containerRef}
-        className="w-full rounded-sm border border-gray-300 bg-[#0b0f17] p-2"
+        data-fill={fill || undefined}
+        className={
+          fill
+            ? 'min-h-0 w-full flex-1 bg-[#0b0f17] p-2'
+            : 'w-full rounded-sm border border-gray-300 bg-[#0b0f17] p-2'
+        }
         // xterm.js sizes its rows/cols against the container. Give it enough
         // height to be useful by default; the user can resize the window.
-        style={{ height: '480px' }}
+        style={fill ? undefined : { height: '480px' }}
       />
     </div>
   );

@@ -1007,6 +1007,9 @@ export interface JupyterCreateRequest {
   // An interactive profile's id. The profile is the whole launch, so a
   // request naming one sets no image, resources or submit_lines.
   profile?: string;
+  // A free-text name for the session, kept on its job ad
+  // (SessionDisplayName). At most 100 characters, one line.
+  display_name?: string;
 }
 
 export interface JupyterCreateResponse {
@@ -1015,6 +1018,7 @@ export interface JupyterCreateResponse {
   proxy_path: string;
   // The access point the session was placed on (multi-AP mode).
   schedd?: string;
+  display_name?: string;
 }
 
 // JupyterInstanceSummary mirrors the Go-side struct in handlers_jupyter.go.
@@ -1044,6 +1048,8 @@ export interface JupyterInstanceSummary {
   job_current_start_executing_date?: number;
   hold_reason_code?: number;
   hold_reason?: string;
+  // The name the session was given, read off its job ad.
+  display_name?: string;
 }
 
 // GET /api/v1/jobs/{id}/vnc: whether the VNC desktop a job declares
@@ -1083,6 +1089,8 @@ export interface AppSummary {
   detail?: string;
   url?: string;
   submitted?: number;
+  // The name the app was given, read off its job ad.
+  display_name?: string;
 }
 
 // AppCreateRequest is the JSON body of POST /api/v1/apps. All fields
@@ -1100,6 +1108,7 @@ export interface AppCreateRequest {
   submit_lines?: string;
   // See JupyterCreateRequest.profile. Without a type, the profile's.
   profile?: string;
+  display_name?: string;
 }
 
 export interface AppListResponse {
@@ -1124,6 +1133,8 @@ export interface InteractiveTerminalCreateRequest {
   submit_lines?: string;
   // See JupyterCreateRequest.profile.
   profile?: string;
+  // See JupyterCreateRequest.display_name.
+  display_name?: string;
 }
 
 // InteractiveProfile is an operator-defined launch of one interactive
@@ -1199,6 +1210,7 @@ export interface InteractiveTerminalCreateResponse {
   job_id: string; // "cluster.proc", the complete id in multi-AP mode
   batch_name: string;
   schedd?: string;
+  display_name?: string;
 }
 
 // InteractiveTerminalSummary mirrors the Go-side struct returned by
@@ -1229,6 +1241,8 @@ export interface InteractiveTerminalSummary {
   // ssh_command reaches a session from a shell. Absent when the
   // server has no SSH gateway to reach it through.
   ssh_command?: string;
+  // The name the terminal or session was given, read off its job ad.
+  display_name?: string;
 }
 
 // SSHCAInfo describes the gateway's certificate authority: what to trust

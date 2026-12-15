@@ -218,6 +218,7 @@ function VSCodeSection() {
   const [image, setImage] = useState('');
   const [workdir, setWorkdir] = useState('');
   const [submitLines, setSubmitLines] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const target = useLaunchTarget('interactive');
 
@@ -229,6 +230,7 @@ function VSCodeSection() {
           image: image.trim() || undefined,
           workdir: workdir.trim() || undefined,
           submit_lines: submitLines.trim() || undefined,
+          display_name: displayName.trim() || undefined,
         },
         target.schedd,
       ),
@@ -274,6 +276,7 @@ function VSCodeSection() {
       ) : (
         <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
           <div className="text-sm font-medium text-gray-700">Launch new</div>
+          <DisplayNameField value={displayName} onChange={setDisplayName} />
           <Field label="Container image (optional)">
             <input
               type="text"
@@ -356,6 +359,9 @@ function AppRow({ app, route }: { app: AppSummary; route: AppRoute }) {
   return (
     <tr className="border-t border-gray-100">
       <td className="py-2 font-mono text-xs">
+        {current.display_name && (
+          <div className="font-sans text-sm text-gray-900">{current.display_name}</div>
+        )}
         <Link
           href={`/jobs/${encodeURIComponent(current.job_id)}`}
           className="text-brand-600 hover:underline"
@@ -412,6 +418,7 @@ function DesktopSection() {
   });
   const [image, setImage] = useState('');
   const [submitLines, setSubmitLines] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const target = useLaunchTarget('interactive');
 
@@ -423,6 +430,7 @@ function DesktopSection() {
           ...resourceRequestToApi(resources),
           image: image.trim() || undefined,
           submit_lines: submitLines.trim() || undefined,
+          display_name: displayName.trim() || undefined,
         },
         target.schedd,
       ),
@@ -461,6 +469,7 @@ function DesktopSection() {
       ) : (
         <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
           <div className="text-sm font-medium text-gray-700">Launch new</div>
+          <DisplayNameField value={displayName} onChange={setDisplayName} />
           <Field label="Container image">
             <input
               type="text"
@@ -517,6 +526,7 @@ function JupyterSection() {
     diskMB: 4096,
   });
   const [submitLines, setSubmitLines] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const target = useLaunchTarget('jupyter');
@@ -528,6 +538,7 @@ function JupyterSection() {
           image,
           ...resourceRequestToApi(resources),
           submit_lines: submitLines.trim() || undefined,
+          display_name: displayName.trim() || undefined,
         },
         target.schedd,
       ),
@@ -572,6 +583,7 @@ function JupyterSection() {
       ) : (
         <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
           <div className="text-sm font-medium text-gray-700">Launch new</div>
+          <DisplayNameField value={displayName} onChange={setDisplayName} />
           <Field label="Docker image">
             <input
               type="text"
@@ -649,9 +661,11 @@ function JupyterRow({ inst }: { inst: JupyterInstanceSummary }) {
       <td className="px-3 py-2 font-mono text-xs">
         <Link
           href={`/interactive/jupyter/${inst.instance_id}`}
-          className="text-brand-700 hover:underline"
+          className={
+            inst.display_name ? 'font-sans text-sm text-brand-700 hover:underline' : 'text-brand-700 hover:underline'
+          }
         >
-          {inst.instance_id}
+          {inst.display_name || inst.instance_id}
         </Link>
       </td>
       <td className="px-3 py-2 font-mono text-xs text-gray-700">
@@ -720,6 +734,7 @@ function TerminalSection() {
 
   const [resources, setResources] = useState<ResourceRequest>(DEFAULT_RESOURCE_REQUEST);
   const [submitLines, setSubmitLines] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const target = useLaunchTarget('interactive');
@@ -730,6 +745,7 @@ function TerminalSection() {
         {
           ...resourceRequestToApi(resources),
           submit_lines: submitLines.trim() || undefined,
+          display_name: displayName.trim() || undefined,
         },
         target.schedd,
       ),
@@ -780,6 +796,7 @@ function TerminalSection() {
       ) : (
         <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
           <div className="text-sm font-medium text-gray-700">Launch new</div>
+          <DisplayNameField value={displayName} onChange={setDisplayName} />
           <ResourceRequestPanel value={resources} onChange={setResources} />
           <SubmitLinesField value={submitLines} onChange={setSubmitLines} />
           <LaunchTarget target={target} label="Access point for the terminal" />
@@ -856,6 +873,9 @@ function TerminalTable({
               <td className="px-3 py-2">
                 {t.kind === 'session' ? (
                   <div className="space-y-0.5">
+                    {t.display_name && (
+                      <div className="text-sm text-gray-900">{t.display_name}</div>
+                    )}
                     <div className="font-mono text-xs text-gray-700">
                       {t.name}
                     </div>
@@ -865,6 +885,8 @@ function TerminalTable({
                       </div>
                     )}
                   </div>
+                ) : t.display_name ? (
+                  <span className="text-sm text-gray-900">{t.display_name}</span>
                 ) : (
                   <span className="text-xs text-gray-400">—</span>
                 )}
@@ -980,6 +1002,32 @@ function Field({
     </label>
   );
 }
+
+// DisplayNameField is the optional name a launch gives its session. It
+// is shown in the session list and on the session's page.
+function DisplayNameField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <Field label="Name (optional)">
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        maxLength={DISPLAY_NAME_MAX}
+        className="w-full rounded-sm border border-gray-300 px-3 py-1.5 text-sm"
+        placeholder="e.g. Thesis analysis"
+      />
+    </Field>
+  );
+}
+
+// The server's limit, in characters.
+const DISPLAY_NAME_MAX = 100;
 
 function ErrorBanner({ children }: { children: React.ReactNode }) {
   return (

@@ -9,6 +9,7 @@ import { DEFAULT_BRANDING, useBranding } from '@/lib/branding';
 import { Sidebar } from './Sidebar';
 import { SuperuserBanner } from './SuperuserBanner';
 import { Footer } from './Footer';
+import { isFullFrame } from './SessionFrame';
 
 // Pages that render without an authenticated session. The dashboard ('/')
 // is included so unauthenticated visitors see a "Sign In" prompt instead
@@ -107,6 +108,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {children}
       </PlacementShell>
     );
+  }
+
+  // A session page opened with ?frame=full is the session alone, with
+  // none of the console around it.
+  if (isFullFrame(pathname, searchParams)) {
+    return <>{children}</>;
   }
 
   return (
