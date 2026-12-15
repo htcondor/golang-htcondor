@@ -67,6 +67,11 @@ func interactiveTools() []Tool {
 							"ANDed with any site-wide requirement the operator sets, which always applies. " +
 							"Narrowing too far leaves the session queued with nothing to match it.",
 					},
+					"display_name": map[string]interface{}{
+						"type": "string",
+						"description": "Optional name for people to recognise the session by, up to 100 characters, shown in the web console. " +
+							"Free text, unlike the session argument, which stays the only handle to the session.",
+					},
 					"submit_lines": map[string]interface{}{
 						"type": "string",
 						"description": "Extra HTCondor submit commands, one per line, for what the other arguments do not cover " +
@@ -213,6 +218,7 @@ func (s *Server) toolInteractiveSessionStart(ctx context.Context, args map[strin
 		Requirements: strings.TrimSpace(stringArg(args, "requirements")),
 		SubmitLines:  stringArg(args, "submit_lines"),
 		Schedd:       strings.TrimSpace(stringArg(args, "schedd")),
+		DisplayName:  stringArg(args, "display_name"),
 	}
 	info, err := mgr.Create(ctx, caller, spec)
 	if err != nil {
@@ -301,7 +307,11 @@ func (s *Server) toolInteractiveSessionList(ctx context.Context, _ map[string]in
 	} else {
 		fmt.Fprintf(&sb, "%d interactive session(s):\n", len(infos))
 		for _, info := range infos {
-			fmt.Fprintf(&sb, "- %s: %s (job %s%s)", info.Name, info.Status, info.JobID, onAccessPoint(info.Schedd))
+			fmt.Fprintf(&sb, "- %s", info.Name)
+			if info.DisplayName != "" {
+				fmt.Fprintf(&sb, " (%q)", info.DisplayName)
+			}
+			fmt.Fprintf(&sb, ": %s (job %s%s)", info.Status, info.JobID, onAccessPoint(info.Schedd))
 			if info.APError != "" {
 				fmt.Fprintf(&sb, " — its access point cannot be reached now (%s); this is the last known state", info.APError)
 			}
@@ -364,6 +374,9 @@ func interactiveInfoMetadata(info interactive.Info) map[string]interface{} {
 	}
 	if info.Schedd != "" {
 		m["schedd"] = info.Schedd
+	}
+	if info.DisplayName != "" {
+		m["display_name"] = info.DisplayName
 	}
 	if info.APError != "" {
 		m["access_point_error"] = info.APError

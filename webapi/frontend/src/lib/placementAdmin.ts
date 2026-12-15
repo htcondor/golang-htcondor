@@ -202,7 +202,6 @@ export interface AccessRequestValues {
   account?: string;
   // A name, or "pool" for a generic account.
   os_user?: string;
-  os_user_verified?: boolean;
   comment?: string;
 }
 
@@ -275,8 +274,6 @@ export interface RecordsApproveInput {
   // A name, "pool" for a generic account, or "" for the site account or
   // else the pool.
   os_user: string;
-  // Confirms a named os_user is the person's own account (audited).
-  os_user_verified?: boolean;
   projects: string[];
   default_project: string;
   expires_at?: string | null;

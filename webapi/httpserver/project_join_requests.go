@@ -324,25 +324,25 @@ func (h *Handler) projectDenyRequest(w http.ResponseWriter, r *http.Request, pro
 // joinRequestAdmin serves an administrator's action on request id under
 // /api/v1/placement/admin/requests when it is a join request, reporting
 // whether it was one. Reading it is left to the access request handler.
-func (s *Handler) joinRequestAdmin(w http.ResponseWriter, r *http.Request, id int64, parts []string) bool {
+func (h *Handler) joinRequestAdmin(w http.ResponseWriter, r *http.Request, id int64, parts []string) bool {
 	if len(parts) < 2 {
 		return false
 	}
-	if s.pendingJoinRequest(r.Context(), id) == nil {
+	if h.pendingJoinRequest(r.Context(), id) == nil {
 		return false
 	}
-	by := accessActor{Name: s.sessionAdmin(r), Role: "admin"}
+	by := accessActor{Name: h.sessionAdmin(r), Role: "admin"}
 	switch parts[1] {
 	case "approve":
-		if placementMethod(s, w, r, http.MethodPost) {
-			s.approveJoinRequest(w, r, id, by, true)
+		if placementMethod(h, w, r, http.MethodPost) {
+			h.approveJoinRequest(w, r, id, by, true)
 		}
 	case "deny":
-		if placementMethod(s, w, r, http.MethodPost) {
-			s.denyJoinRequest(w, r, id, by, true)
+		if placementMethod(h, w, r, http.MethodPost) {
+			h.denyJoinRequest(w, r, id, by, true)
 		}
 	default:
-		s.writeError(w, http.StatusConflict, fmt.Sprintf("Request #%d asks to join a project: approve or deny it.", id))
+		h.writeError(w, http.StatusConflict, fmt.Sprintf("Request #%d asks to join a project: approve or deny it.", id))
 	}
 	return true
 }

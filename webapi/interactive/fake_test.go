@@ -15,6 +15,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 )
 
 // fakeSchedd is a queue that remembers what was submitted and answers
@@ -64,6 +65,7 @@ type fakeJob struct {
 	holdReason    string
 	holdCode      int
 	leaseSeconds  int
+	displayName   string
 }
 
 func newFakeSchedd() *fakeSchedd { return &fakeSchedd{nextCluster: 100} }
@@ -94,6 +96,13 @@ func (f *fakeSchedd) SubmitRemote(ctx context.Context, submitFile string) (int, 
 	}
 	if name, ok := SessionNameFromBatchName(job.batchName); ok {
 		job.session = name
+	}
+	// The display name is read off the ad the real submit engine makes,
+	// since its quoting is the thing a test of it is about.
+	if sf, err := htcondor.ParseSubmitFile(strings.NewReader(submitFile)); err == nil {
+		if jobAd, err := sf.MakeJobAd(htcondor.JobID{Cluster: cluster}, nil); err == nil {
+			job.displayName = displayname.FromAd(jobAd)
+		}
 	}
 	f.jobs = append(f.jobs, job)
 
@@ -163,6 +172,19 @@ func (f *fakeSchedd) QueryWithOptions(_ context.Context, constraint string, opts
 		}
 		if job.leaseSeconds > 0 {
 			ad.InsertAttr(SessionLeaseAttr, int64(job.leaseSeconds))
+		}
+		if job.displayName != "" {
+			ad.InsertAttrString(displayname.Attr, job.displayName)
+		}
+		// What the schedd sends is cut to the projection.
+		if opts != nil && len(opts.Projection) > 0 {
+			cut := classad.New()
+			for _, name := range opts.Projection {
+				if e, ok := ad.Lookup(name); ok {
+					cut.InsertExpr(name, e)
+				}
+			}
+			ad = cut
 		}
 		ads = append(ads, ad)
 	}

@@ -111,11 +111,8 @@ type accessRequestValues struct {
 	Account string `json:"account,omitempty"`
 	// OsUser is the OS account, as an approval's os_user: a name, or
 	// "pool" for a generic account.
-	OsUser string `json:"os_user,omitempty"`
-	// OsUserVerified is the editing administrator's confirmation that
-	// OsUser, a name other than the site account, is the person's own.
-	OsUserVerified bool   `json:"os_user_verified,omitempty"`
-	Comment        string `json:"comment,omitempty"`
+	OsUser  string `json:"os_user,omitempty"`
+	Comment string `json:"comment,omitempty"`
 }
 
 // values is the request's values in force.
@@ -143,9 +140,6 @@ func (a accessRequestValues) changedFields(b accessRequestValues) []string {
 	if a.OsUser != b.OsUser {
 		out = append(out, "os_user")
 	}
-	if a.OsUserVerified != b.OsUserVerified {
-		out = append(out, "os_user_verified")
-	}
 	if a.Comment != b.Comment {
 		out = append(out, "comment")
 	}
@@ -163,8 +157,6 @@ func (a accessRequestValues) field(name string) any {
 		return a.Account
 	case "os_user":
 		return a.OsUser
-	case "os_user_verified":
-		return a.OsUserVerified
 	case "comment":
 		return a.Comment
 	}

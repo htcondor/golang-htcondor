@@ -15,23 +15,15 @@ import {
 } from '@/lib/placementAdmin';
 import { Field, Modal, inputClass } from './directoryShared';
 import { AccountChoice, initialUnixAccount, unixOsUser } from './AccountChoice';
-import { missingProjects, useProjectNames } from './RequestDetails';
+import { missingProjects, useProjectList } from './RequestDetails';
 import { SignInDetails } from '@/components/SignInDetails';
+import { DefaultProjectSelect, ProjectsField, addProject } from '@/components/ProjectsField';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // daysUntil is how many whole days from now until iso, at least 1.
 function daysUntil(iso: string, now: number): number {
   return Math.max(1, Math.round((Date.parse(iso) - now) / DAY_MS));
-}
-
-// splitProjects reads a comma- or space-separated project list.
-export function splitProjects(text: string): string[] {
-  const out: string[] = [];
-  for (const p of text.split(/[\s,]+/)) {
-    if (p && !out.includes(p)) out.push(p);
-  }
-  return out;
 }
 
 export function RecordsApproveForm({
@@ -94,10 +86,9 @@ function ApproveFields({
   // there was one, else what was requested and the proposal.
   const current = req.current;
   const [account, setAccount] = useState(proposal.account ?? '');
-  const [unix, setUnix] = useState(() =>
-    initialUnixAccount(proposal, current?.os_user, current?.os_user_verified),
-  );
-  const [projects, setProjects] = useState(req.projects.join(', '));
+  const [unix, setUnix] = useState(() => initialUnixAccount(proposal, current?.os_user));
+  const [projects, setProjects] = useState(req.projects);
+  const [draft, setDraft] = useState('');
   const [defaultProject, setDefaultProject] = useState(current?.default_project || (req.projects[0] ?? ''));
   const [days, setDays] = useState(daysUntil(proposal.provisional_expires_at, now));
   const [comment, setComment] = useState(current?.comment ?? '');
@@ -110,9 +101,8 @@ function ApproveFields({
         revision: req.revision,
         account: account.trim(),
         os_user: osUser,
-        os_user_verified: unix.choice === 'named' && unix.verified,
-        projects: splitProjects(projects),
-        default_project: defaultProject.trim(),
+        projects: addProject(projects, draft),
+        default_project: defaultProject,
         expires_at: new Date(now + days * DAY_MS).toISOString(),
         comment: comment.trim(),
         attach_to_existing: attach,
@@ -120,10 +110,11 @@ function ApproveFields({
     onSuccess: onDone,
   });
   const err = approve.error as PlacementAdminError | null;
-  const knownProjects = useProjectNames(true);
-  const chosenProjects = splitProjects(projects);
-  if (defaultProject.trim() !== '' && !chosenProjects.includes(defaultProject.trim())) chosenProjects.push(defaultProject.trim());
-  const missing = missingProjects(chosenProjects, knownProjects);
+  const projectList = useProjectList(true);
+  const known = projectList ? new Set(projectList.map((p) => p.toLowerCase())) : null;
+  const missing = missingProjects(projects, known);
+  // Attaching keeps the existing account's Unix account.
+  const noUnixAccount = !attach && osUser === '';
 
   return (
     <form
@@ -159,12 +150,21 @@ function ApproveFields({
           )
         }
       />
-      <Field label="Projects (comma separated)">
-        <input className={inputClass} value={projects} onChange={(e) => setProjects(e.target.value)} />
-      </Field>
-      <Field label="Default project">
-        <input className={inputClass} value={defaultProject} onChange={(e) => setDefaultProject(e.target.value)} />
-      </Field>
+      <ProjectsField
+        label="Projects"
+        labelClassName="block text-xs text-gray-700"
+        inputClassName={inputClass}
+        projects={projects}
+        onProjects={(next) => {
+          setProjects(next);
+          if (defaultProject !== '' && !next.includes(defaultProject)) setDefaultProject(next[0] ?? '');
+        }}
+        draft={draft}
+        onDraft={setDraft}
+        suggestions={projectList ?? undefined}
+        missing={missing}
+      />
+      <DefaultProjectSelect projects={projects} value={defaultProject} onChange={setDefaultProject} className={inputClass} />
       {missing.length > 0 && (
         <p className="text-xs text-amber-700" data-testid="missing-projects">
           No such project: <span className="font-mono">{missing.join(', ')}</span>. Approving creates{' '}
@@ -211,7 +211,8 @@ function ApproveFields({
         </button>
         <button
           type="submit"
-          disabled={approve.isPending || account.trim() === '' || days < 1 || days > maxDays}
+          disabled={approve.isPending || account.trim() === '' || noUnixAccount || days < 1 || days > maxDays}
+          title={noUnixAccount ? 'Choose the Unix account jobs run as' : undefined}
           className="rounded-sm bg-brand-600 px-3 py-1 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
         >
           {approve.isPending ? 'Working…' : 'Approve'}

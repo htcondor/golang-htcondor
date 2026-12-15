@@ -6,10 +6,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PlacementMyRequest, type PlacementMyRequestState } from '@/lib/api';
+import { MAX_PROJECTS, MAX_PROJECT_LENGTH, ProjectsField, addProject } from './ProjectsField';
 
 // The server's limits, so the form stops at them.
-export const MAX_PROJECTS = 10;
-export const MAX_PROJECT_LENGTH = 64;
+export { MAX_PROJECTS, MAX_PROJECT_LENGTH, addProject };
 export const MAX_NOTE_BYTES = 2048;
 
 const QUERY_KEY = ['placement', 'me', 'request'];
@@ -205,7 +205,6 @@ function RequestAccessForm({
     setProjects(withDraft());
     setDraft('');
   };
-  const full = projects.length >= MAX_PROJECTS;
   const noteBytes = utf8Length(note);
   const noteTooLong = noteBytes > MAX_NOTE_BYTES;
 
@@ -228,63 +227,15 @@ function RequestAccessForm({
           file.mutate();
         }}
       >
-        <div>
-          <label htmlFor="access-request-project" className="block font-medium text-gray-800">
-            Projects
-          </label>
-          <p className="text-xs text-gray-500">
-            Up to {MAX_PROJECTS}. Press Enter after each.
-          </p>
-          {projects.length > 0 && (
-            <ul aria-label="Requested projects" className="mt-1 flex flex-wrap gap-1.5">
-              {projects.map((p) => (
-                <li
-                  key={p.toLowerCase()}
-                  className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
-                >
-                  {p}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${p}`}
-                    onClick={() => setProjects(projects.filter((x) => x !== p))}
-                    className="text-gray-500 hover:text-gray-900"
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <input
-            id="access-request-project"
-            value={draft}
-            maxLength={MAX_PROJECT_LENGTH}
-            disabled={full}
-            placeholder={full ? `${MAX_PROJECTS} projects named` : ''}
-            onChange={(e) => {
-              const v = e.target.value;
-              // A comma ends a project, as Enter does.
-              if (v.includes(',')) {
-                let next = projects;
-                for (const part of v.split(',').slice(0, -1)) next = addProject(next, part);
-                setProjects(next);
-                setDraft(v.slice(v.lastIndexOf(',') + 1));
-              } else {
-                setDraft(v);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commitDraft();
-              } else if (e.key === 'Backspace' && draft === '' && projects.length > 0) {
-                setProjects(projects.slice(0, -1));
-              }
-            }}
-            onBlur={commitDraft}
-            className="mt-1 w-full max-w-sm rounded-sm border border-gray-300 px-2 py-1 text-sm disabled:bg-gray-50"
-          />
-        </div>
+        <ProjectsField
+          label="Projects"
+          listLabel="Requested projects"
+          help={`Up to ${MAX_PROJECTS}. Press Enter after each.`}
+          projects={projects}
+          onProjects={setProjects}
+          draft={draft}
+          onDraft={setDraft}
+        />
         <div>
           <label htmlFor="access-request-note" className="block font-medium text-gray-800">
             Note (optional)
@@ -315,13 +266,4 @@ function RequestAccessForm({
       </form>
     </Section>
   );
-}
-
-// addProject adds name to list unless it is empty, already there (ignoring
-// case), or the list is full.
-export function addProject(list: string[], name: string): string[] {
-  const p = name.trim().slice(0, MAX_PROJECT_LENGTH);
-  if (!p || list.length >= MAX_PROJECTS) return list;
-  if (list.some((x) => x.toLowerCase() === p.toLowerCase())) return list;
-  return [...list, p];
 }

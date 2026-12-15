@@ -24,7 +24,6 @@ vi.mock('@/lib/placementAdmin', async () => {
 
 const { PlacementAdminError } = await import('@/lib/placementAdmin');
 const { Requests } = await import('./Requests');
-const { splitProjects } = await import('./RecordsApproveForm');
 
 const zoe: AccessRequest = {
   id: 3,
@@ -93,27 +92,32 @@ describe('approving on the records', () => {
     approveRecordsRequest.mockResolvedValue({ committed: true });
     renderRequests();
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    await screen.findAllByText(/Their own account/);
+    await screen.findAllByText(/The account the site maps them to/);
     fireEvent.change(screen.getByLabelText('Generic account'), { target: { value: 'gen03' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!);
     await waitFor(() => expect(approveRecordsRequest).toHaveBeenCalled());
     expect(approveRecordsRequest.mock.calls[0][1].os_user).toBe('gen03');
   });
 
-  // With no pool and no site account, the administrator names the
-  // person's own account and confirms it is theirs.
-  it('asks to confirm a named account is the person\'s own', async () => {
+  // With no pool and no site account, the administrator names the Unix
+  // account: one box, no choice, and no approval until it is filled in.
+  it('approves only once a Unix account is named', async () => {
     requestProposal.mockResolvedValue(proposal({ pool: undefined, os_user: '' }));
     approveRecordsRequest.mockResolvedValue({ committed: true });
     renderRequests();
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    fireEvent.change(await screen.findByLabelText('Their own account'), { target: { value: 'zoe' } });
-    fireEvent.click(screen.getByLabelText(/I have verified/));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!);
+    const box = await screen.findByLabelText('Unix account jobs run as');
+    expect(screen.getByText('No generic account pool is configured so the account must be manually assigned.')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).toBeNull();
+    const approve = screen.getAllByRole('button', { name: 'Approve' }).at(-1)!;
+    expect(approve).toBeDisabled();
+    fireEvent.change(box, { target: { value: 'zoe' } });
+    expect(approve).toBeEnabled();
+    fireEvent.click(approve);
     await waitFor(() => expect(approveRecordsRequest).toHaveBeenCalled());
     const input = approveRecordsRequest.mock.calls[0][1];
     expect(input.os_user).toBe('zoe');
-    expect(input.os_user_verified).toBe(true);
+    expect(input).not.toHaveProperty('os_user_verified');
   });
 
   it('asks to confirm attaching to an existing account', async () => {
@@ -138,9 +142,5 @@ describe('approving on the records', () => {
     renderRequests();
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByText(/Every generic account is assigned or in quarantine/)).toBeTruthy();
-  });
-
-  it('splits project lists', () => {
-    expect(splitProjects('a, b  c,,a')).toEqual(['a', 'b', 'c']);
   });
 });

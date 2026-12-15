@@ -61,7 +61,7 @@ func (e *projectsEnv) joinEvents(decision, outcome string) []audit.AppEvent {
 // Somebody with an account asks to join a project; the project's lead sees
 // the request among those naming the project and approves it, which adds
 // the account to the project and changes nothing else.
-func TestProjectJoinRequest(t *testing.T) {
+func TestProjectJoinRequest(t *testing.T) { //nolint:gocyclo // one request, filed, refused, approved and listed
 	t.Parallel()
 	e := newProjectsEnv(t)
 	before := e.recs.owners[nia].String()

@@ -271,7 +271,7 @@ and a project lead those naming a project they lead.
 An administrator may edit a pending request before deciding it
 (`POST /api/v1/admin/access-requests/{id}/edit`, the Edit button on the
 Requests tab): its projects, default project, AP account, OS account
-(the site account, `"pool"`, or a name confirmed with `os_user_verified`)
+(the site account, `"pool"`, or a name)
 and a comment for the other administrators. Each value is checked as an
 approval checks it. The requester's projects and note are kept as they
 filed them; each edit is recorded with who made it, when, and the values
@@ -287,7 +287,7 @@ decided or withdrawn since.
 
 The approval's body names the AP account (`account`, `user@domain`), the
 OS account (`os_user`: a name, `"pool"`, or empty for the person's own
-account or else the pool; `os_user_verified` confirms a name),
+account or else the pool),
 `projects`, `default_project`, the provisional expiry (`expires_at`), and `attach_to_existing` to add the identity to an
 account that exists already. Reserved accounts (root, condor,
 `QUEUE_SUPER_USERS`, service subjects, `HTTP_API_SCIM_PROTECTED_USERS`)
@@ -315,6 +315,14 @@ pending, with the error shown. A record the approval did not create --
 one created meanwhile -- is left as it was and the approval answers
 `409`. Project names match whatever their case, as the schedd keeps them,
 and adding a member never enables a disabled project.
+
+The Requests tab approves several pending requests at once: select
+them, or all, then **Approve selected**, with one provisional duration
+and comment. Each is approved as above, as it stands (the latest edit's
+values, else the `proposed` ones), at most four at a time; a failure
+shows on its row and the others go on. A request with no proposed
+account, a proposed account that exists already, or no OS account cannot
+be selected; approve it on its own.
 
 ## Generic accounts
 
@@ -484,12 +492,12 @@ access group's members are its memberships; adding a member grants it
 
 ## OS accounts
 
-An OS account named for a user -- a SCIM `osUser` -- must be one this
-host knows (looked up through SSSD, systemd-userdb and `/etc/passwd`),
-with a uid of at least
+An OS account named for a user -- a SCIM `osUser`, or an approval's --
+may not be root, condor, condor_pool, nobody or one of the schedd's
+`QUEUE_SUPER_USERS`. When this host knows the account (through SSSD,
+systemd-userdb or `/etc/passwd`), its uid must be at least
 [`HTTP_API_OS_USER_MIN_UID`](config.md#http_api_os_user_min_uid)
-(default 1000), and not root, condor, condor_pool, nobody or one of the
-schedd's `QUEUE_SUPER_USERS`. One no other record already runs jobs as:
+(default 1000); a name this host does not know is accepted. One no other record already runs jobs as:
 a second user naming it is `409 uniqueness`. The default minimum refuses
 typical macOS user accounts, whose uids start at 501; lower it on such
 hosts.

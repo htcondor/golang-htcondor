@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 )
 
 // BatchPrefix marks a job as an interactive session by JobBatchName.
@@ -198,6 +200,10 @@ type SubmitArgs struct {
 	// name the later is used; the order is not how site policy is
 	// enforced, which is HTTP_API_SUBMIT_FILE_OVERRIDES's job.
 	CallerSubmitLines string
+
+	// DisplayName is the name the person gave the session, from
+	// displayname.Check. Empty writes nothing.
+	DisplayName string
 }
 
 // AppendCallerSubmitLines writes the session caller's own submit
@@ -316,7 +322,9 @@ func BuildSubmitFile(a SubmitArgs) string {
 	// For an MCP session this is also where the caller's session name
 	// lives (SessionBatchPrefix + name), which is what makes a name
 	// resolvable after this process is gone.
-	fmt.Fprintf(&sb, "batch_name = %s\n\n", a.BatchName)
+	fmt.Fprintf(&sb, "batch_name = %s\n", a.BatchName)
+	sb.WriteString(displayname.SubmitLine(a.DisplayName))
+	sb.WriteString("\n")
 
 	// The lease belongs on the job because the job outlives this
 	// process. A session adopted after a restart otherwise fell back to

@@ -281,7 +281,7 @@ func TestStartAdvertisesRequirementsAndSubmitLines(t *testing.T) {
 		if err := json.Unmarshal(body, &schema); err != nil {
 			t.Fatal(err)
 		}
-		for _, arg := range []string{"requirements", "submit_lines"} {
+		for _, arg := range []string{"requirements", "submit_lines", "display_name"} {
 			prop, ok := schema.Properties[arg]
 			if !ok {
 				t.Errorf("interactive_session_start does not advertise %q", arg)
@@ -300,4 +300,16 @@ func TestStartAdvertisesRequirementsAndSubmitLines(t *testing.T) {
 		return
 	}
 	t.Fatal("interactive_session_start is not in the catalog")
+}
+
+// A session's display name is reported where its other facts are, and
+// only when it has one.
+func TestInteractiveInfoMetadataCarriesTheDisplayName(t *testing.T) {
+	m := interactiveInfoMetadata(interactive.Info{Name: "build", DisplayName: "My build"})
+	if m["display_name"] != "My build" {
+		t.Errorf("metadata = %v, want display_name \"My build\"", m)
+	}
+	if _, ok := interactiveInfoMetadata(interactive.Info{Name: "build"})["display_name"]; ok {
+		t.Error("a session with no display name reports one")
+	}
 }

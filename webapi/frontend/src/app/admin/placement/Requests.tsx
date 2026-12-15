@@ -4,9 +4,10 @@
 // placementd does not map. Approve opens the Onboard user form, pre-filled
 // from the request; Deny takes a reason, which the requester sees. Among
 // them are requests by existing accounts to join a project, which Approve
-// adds to it.
+// adds to it. On the records, pending access requests can also be
+// selected and approved together.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type AccessRequest,
@@ -24,6 +25,7 @@ import { ScrollableTable } from '@/components/SortableTable';
 import { OnboardWizard, type OnboardInput } from './OnboardWizard';
 import { EditRequestForm } from './EditRequestForm';
 import { RecordsApproveForm } from './RecordsApproveForm';
+import { BulkApproveForm, bulkBlocker } from './BulkApproveForm';
 import { ProjectChips, ProposedAccount, RequestHistory, useProjectNames } from './RequestDetails';
 import { Field, Modal, formatWhen, inputClass } from './directoryShared';
 
@@ -94,6 +96,9 @@ export function Requests() {
   const [denying, setDenying] = useState<AccessRequest | null>(null);
   const [editing, setEditing] = useState<AccessRequest | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  // The rows a bulk approval was opened with, kept while the list refreshes.
+  const [bulk, setBulk] = useState<AccessRequest[] | null>(null);
 
   const requests = useQuery({
     queryKey: ['placement', 'requests', filter],
@@ -156,6 +161,18 @@ export function Requests() {
 
   const rows = requests.data?.requests ?? [];
   const showProposed = rows.some((r) => r.proposed);
+  // Selecting for a bulk approval: on the records, among pending rows
+  // that can be approved as they stand.
+  const selectable = onRecords && canApprove ? rows.filter((r) => bulkBlocker(r) === null) : [];
+  const showSelect = selectable.length > 0;
+  const selectedRows = selectable.filter((r) => selected.has(r.id));
+  const toggle = (id: number, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   return (
     <div className="space-y-3">
@@ -170,6 +187,7 @@ export function Requests() {
               onClick={() => {
                 setFilter(f.value);
                 setNotice(null);
+                setSelected(new Set());
               }}
               className={`px-3 py-1.5 ${filter === f.value ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
             >
@@ -177,6 +195,19 @@ export function Requests() {
             </button>
           ))}
         </div>
+        {showSelect && (
+          <button
+            type="button"
+            disabled={selectedRows.length === 0}
+            onClick={() => {
+              setNotice(null);
+              setBulk(selectedRows);
+            }}
+            className="rounded-sm bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+          >
+            Approve selected ({selectedRows.length})
+          </button>
+        )}
       </div>
 
       {requests.data && !canApprove && (
@@ -213,6 +244,15 @@ export function Requests() {
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs text-gray-500">
               <tr>
+                {showSelect && (
+                  <th className="w-8 px-3 py-2">
+                    <SelectAll
+                      count={selectedRows.length}
+                      total={selectable.length}
+                      onChange={(on) => setSelected(on ? new Set(selectable.map((r) => r.id)) : new Set())}
+                    />
+                  </th>
+                )}
                 <th className="px-3 py-2 font-medium">Identity</th>
                 <th className="px-3 py-2 font-medium">Email</th>
                 <th className="px-3 py-2 font-medium">Projects</th>
@@ -228,6 +268,11 @@ export function Requests() {
             <tbody className="divide-y divide-gray-100">
               {rows.map((r) => (
                 <tr key={r.id} className="align-top hover:bg-gray-50" data-testid={`request-row-${r.id}`}>
+                  {showSelect && (
+                    <td className="px-3 py-2">
+                      {r.status === 'pending' && <RowSelect req={r} checked={selected.has(r.id)} onChange={(on) => toggle(r.id, on)} />}
+                    </td>
+                  )}
                   <td className="px-3 py-2">
                     <span className="font-mono text-xs">{r.kind === 'join' ? r.account : r.identity}</span>
                     {r.kind === 'join' && <JoinBadge />}
@@ -345,8 +390,54 @@ export function Requests() {
           onDone={() => done('Request changed.')}
         />
       )}
+      {bulk && (
+        <BulkApproveForm
+          requests={bulk}
+          onClose={(approved) => {
+            setBulk(null);
+            if (approved.length > 0) {
+              setSelected((prev) => new Set([...prev].filter((id) => !approved.includes(id))));
+            }
+          }}
+        />
+      )}
       {denying && <DenyForm req={denying} onClose={() => setDenying(null)} onDone={() => done('Request denied.')} />}
     </div>
+  );
+}
+
+// SelectAll selects every row that can be approved together, or none.
+function SelectAll({ count, total, onChange }: { count: number; total: number; onChange: (on: boolean) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = count > 0 && count < total;
+  }, [count, total]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label="Select all"
+      checked={total > 0 && count === total}
+      onChange={() => onChange(count < total)}
+    />
+  );
+}
+
+// RowSelect is a pending row's checkbox: disabled, with why, when the row
+// cannot be approved with others.
+function RowSelect({ req, checked, onChange }: { req: AccessRequest; checked: boolean; onChange: (on: boolean) => void }) {
+  const blocker = bulkBlocker(req);
+  return (
+    <span title={blocker ?? undefined}>
+      <input
+        type="checkbox"
+        aria-label={`Select ${req.identity}`}
+        title={blocker ?? undefined}
+        checked={blocker === null && checked}
+        disabled={blocker !== null}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </span>
   );
 }
 

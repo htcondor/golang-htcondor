@@ -36,6 +36,12 @@ import { useJobWatch } from '@/lib/useJobWatch';
 import { MatchAnalysisPanel } from '@/components/MatchAnalysisPanel';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
+import {
+  FullFrame,
+  FullFrameMessage,
+  FullWindowLink,
+  useFullFrame,
+} from '@/components/SessionFrame';
 
 // Status interpretation lives in lib/jobStatus.ts so list + detail
 // views render the same labels for the same conditions. This page
@@ -115,6 +121,7 @@ export default function JupyterDetailClient() {
   const [closed, setClosed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const blocked = useAppsBlockedBySuperuser();
+  const fullFrame = useFullFrame();
 
   // jupyterReady = "we've successfully reached jupyter-lab through the
   // proxy". Helper-connected just means the websocket tunnel is up;
@@ -180,8 +187,7 @@ export default function JupyterDetailClient() {
     return () => es.close();
   }, [data, refetch]);
 
-  return (
-    <div className="space-y-4">
+  const titleRow = (
       <div className="flex items-center gap-3">
         <Link
           href="/interactive"
@@ -189,12 +195,18 @@ export default function JupyterDetailClient() {
         >
           ← Interactive
         </Link>
-        <h1 className="text-2xl font-bold text-gray-900">JupyterLab</h1>
+        <h1 className="text-2xl font-bold text-gray-900">
+          {data?.display_name || 'JupyterLab'}
+        </h1>
+        {data?.display_name && (
+          <span className="text-sm text-gray-500">JupyterLab</span>
+        )}
         {data && (
           <span className="text-xs text-gray-500 font-mono">
             {data.instance_id}
           </span>
         )}
+        <FullWindowLink />
         {/* End session: condor_rm the underlying cluster. Reachable
             for any non-terminal state where we know the cluster id. */}
         {data?.cluster_id &&
@@ -213,7 +225,10 @@ export default function JupyterDetailClient() {
             </div>
           )}
       </div>
+  );
 
+  const progress = (
+    <>
       {endSession.error && (
         <Banner kind="error">
           Could not end session:{' '}
@@ -352,27 +367,6 @@ export default function JupyterDetailClient() {
         />
       ) : null}
 
-      {status === 'ready' && data && !blocked && (
-        // Only mount once the probe loop has confirmed jupyter-lab is
-        // serving (/api/status returned 200). Mounting at "launching"
-        // — i.e. the moment the helper dials back — used to produce a
-        // blank iframe that never recovered: JupyterLab inside hadn't
-        // finished initializing, the iframe loaded a 502 / partial
-        // page, and React's reconciler kept the same <iframe> element
-        // when status flipped to "ready" (same key + same src), so
-        // the browser never re-fetched. Mounting only at "ready"
-        // means the first load is always against a known-good server.
-        <iframe
-          key={reloadKey}
-          src={data.proxy_path}
-          className="w-full rounded-sm border border-gray-300 bg-white"
-          style={{ height: '80vh' }}
-          // Permissive sandbox so kernels get the broad set of features
-          // Jupyter expects. Same-origin: the cookie still applies.
-          sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
-        />
-      )}
-
       {status === 'closed' && (
         <Banner kind="info">
           Session ended. The worker has released the slot.{' '}
@@ -399,6 +393,49 @@ export default function JupyterDetailClient() {
           {error instanceof Error ? error.message : 'unknown error'}
         </Banner>
       )}
+    </>
+  );
+
+  // Only mount once the probe loop has confirmed jupyter-lab is
+  // serving (/api/status returned 200). Mounting at "launching"
+  // — i.e. the moment the helper dials back — used to produce a
+  // blank iframe that never recovered: JupyterLab inside hadn't
+  // finished initializing, the iframe loaded a 502 / partial
+  // page, and React's reconciler kept the same <iframe> element
+  // when status flipped to "ready" (same key + same src), so
+  // the browser never re-fetched. Mounting only at "ready"
+  // means the first load is always against a known-good server.
+  const lab =
+    status === 'ready' && data && !blocked ? (
+      <iframe
+        key={reloadKey}
+        src={data.proxy_path}
+        title={data.display_name || 'JupyterLab'}
+        className={
+          fullFrame
+            ? 'block h-full w-full border-0 bg-white'
+            : 'w-full rounded-sm border border-gray-300 bg-white'
+        }
+        style={fullFrame ? undefined : { height: '80vh' }}
+        // Permissive sandbox so kernels get the broad set of features
+        // Jupyter expects. Same-origin: the cookie still applies.
+        sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
+      />
+    ) : null;
+
+  if (fullFrame) {
+    return (
+      <FullFrame>
+        {lab ?? <FullFrameMessage>{progress}</FullFrameMessage>}
+      </FullFrame>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {titleRow}
+      {progress}
+      {lab}
     </div>
   );
 }

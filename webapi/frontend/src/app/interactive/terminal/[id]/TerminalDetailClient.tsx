@@ -28,6 +28,12 @@ import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import {
+  FullFrame,
+  FullFrameMessage,
+  FullWindowLink,
+  useFullFrame,
+} from '@/components/SessionFrame';
+import {
   HOLD_REASON_SPOOLING_INPUT,
   holdReason,
   interpretJobStatus,
@@ -50,6 +56,7 @@ export default function TerminalDetailClient() {
   );
   const router = useRouter();
   const queryClient = useQueryClient();
+  const fullFrame = useFullFrame();
 
   // Opened before the query so the stream is live for whatever the
   // first read returns; the hook writes into this same cache entry.
@@ -115,8 +122,11 @@ export default function TerminalDetailClient() {
     return interpretJobStatus({ job: data });
   })();
 
-  return (
-    <div className="space-y-4">
+  // Only a string is a name; anything else on the ad shows nothing.
+  const displayName =
+    typeof data?.SessionDisplayName === 'string' ? data.SessionDisplayName : undefined;
+
+  const titleRow = (
       <div className="flex items-center gap-3">
         <Link
           href="/interactive"
@@ -124,7 +134,10 @@ export default function TerminalDetailClient() {
         >
           ← Interactive
         </Link>
-        <h1 className="text-2xl font-bold text-gray-900">Terminal</h1>
+        <h1 className="text-2xl font-bold text-gray-900">
+          {displayName || 'Terminal'}
+        </h1>
+        {displayName && <span className="text-sm text-gray-500">Terminal</span>}
         <Link
           href={`/jobs/${encodeURIComponent(id)}`}
           className="text-xs text-gray-500 font-mono underline hover:text-gray-700"
@@ -132,6 +145,7 @@ export default function TerminalDetailClient() {
         >
           {id}
         </Link>
+        <FullWindowLink />
         <div className="ml-auto flex items-center gap-3">
           {/* visualStatus remaps 'executing' → 'ready' for the pill
               presentation: a running terminal IS usable (the SSH
@@ -157,7 +171,10 @@ export default function TerminalDetailClient() {
             )}
         </div>
       </div>
+  );
 
+  const progress = (
+    <>
       {endSession.error && (
         <Banner kind="error">
           Could not end session:{' '}
@@ -231,12 +248,29 @@ export default function TerminalDetailClient() {
           {error instanceof Error ? error.message : 'unknown error'}
         </Banner>
       )}
+    </>
+  );
 
-      {/* Mount the xterm bridge once the executable is actually
-          running. interpretJobStatus returns "executing" once
-          JobCurrentStartExecutingDate is set; before that the SSH
-          bridge has nothing to attach to. */}
-      {status === 'executing' && <JobTerminal jobID={id} reconnect />}
+  // Mount the xterm bridge once the executable is actually running.
+  // interpretJobStatus returns "executing" once
+  // JobCurrentStartExecutingDate is set; before that the SSH bridge has
+  // nothing to attach to.
+  const terminal =
+    status === 'executing' ? <JobTerminal jobID={id} reconnect fill={fullFrame} /> : null;
+
+  if (fullFrame) {
+    return (
+      <FullFrame>
+        {terminal ?? <FullFrameMessage>{progress}</FullFrameMessage>}
+      </FullFrame>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {titleRow}
+      {progress}
+      {terminal}
     </div>
   );
 }
