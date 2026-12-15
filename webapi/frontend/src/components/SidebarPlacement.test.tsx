@@ -85,4 +85,18 @@ describe('the Projects item in the sidebar', () => {
     await screen.findByText('page body');
     expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
   });
+
+  it('is under Admin, beside Users, for an administrator, and only there', async () => {
+    await renderShell({ ...admin, account_directory: 'records' });
+    const projects = await screen.findAllByRole('link', { name: 'Projects' });
+    expect(projects).toHaveLength(1);
+    const users = screen.getByRole('link', { name: /^Users/ });
+    expect(users.nextElementSibling).toBe(projects[0]);
+  });
+
+  it('is not offered to an administrator with the placementd as the account directory', async () => {
+    await renderShell({ ...admin, account_directory: 'placementd' });
+    await screen.findByRole('link', { name: /^Users/ });
+    expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
+  });
 });

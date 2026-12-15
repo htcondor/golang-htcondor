@@ -3,7 +3,6 @@
 // Pieces the directory views share: authorization chips in the operator's
 // colors, the source badge, and a modal shell.
 
-import { useEffect, useRef } from 'react';
 import type { DirAuthorization } from '@/lib/placementAdmin';
 
 // safeColor admits hex triplets, rgb()/hsl() and bare color keywords into an
@@ -77,58 +76,9 @@ export function formatWhen(value?: string, absent = '—'): string {
   return new Date(value).toLocaleString();
 }
 
-// Modal is a centered dialog that closes on Escape or a backdrop click.
-export function Modal({
-  title,
-  onClose,
-  children,
-  wide,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-  wide?: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    ref.current?.focus();
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
-    <div
-      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/30 p-4 sm:p-10"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className={`w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-lg bg-white p-5 shadow-xl focus:outline-none`}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-sm px-2 text-gray-400 hover:text-gray-700"
-          >
-            ×
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
+// Modal lives with the shared components; the directory views import it
+// from here.
+export { Modal } from '@/components/Modal';
 
 export const inputClass =
   'mt-1 w-full rounded-sm border border-gray-300 px-2 py-1 text-sm focus:border-brand-400 focus:outline-hidden focus:ring-1 focus:ring-brand-400 disabled:bg-gray-50 disabled:text-gray-500';

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/projects';
@@ -8,6 +8,9 @@ const get = vi.fn();
 const requests = vi.fn();
 const approve = vi.fn();
 const addMember = vi.fn();
+const update = vi.fn();
+const remove = vi.fn();
+const setMemberExpiry = vi.fn();
 
 vi.mock('@/lib/projects', async () => {
   const actual = await vi.importActual<typeof import('@/lib/projects')>('@/lib/projects');
@@ -20,6 +23,9 @@ vi.mock('@/lib/projects', async () => {
       requests: (n: string) => requests(n),
       approve: (n: string, id: number) => approve(n, id),
       addMember: (...a: unknown[]) => addMember(...a),
+      update: (...a: unknown[]) => update(...a),
+      remove: (...a: unknown[]) => remove(...a),
+      setMemberExpiry: (...a: unknown[]) => setMemberExpiry(...a),
     },
   };
 });
@@ -59,7 +65,10 @@ function renderPage() {
 }
 
 describe('Projects page', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+  });
 
   it('offers administrators creation and every action', async () => {
     list.mockResolvedValue({ projects: [lab('admin')], admin: true });
@@ -99,5 +108,118 @@ describe('Projects page', () => {
     expect(screen.queryByRole('button', { name: 'Add member' })).toBeNull();
     expect(screen.queryByRole('tab', { name: 'Requests' })).toBeNull();
     expect(screen.queryByText('Account state')).toBeNull();
+  });
+
+  it('sorts by any column, numbers as numbers', async () => {
+    const row = (name: string, running: number, description: string): Project => ({ ...lab('admin'), name, running, description });
+    list.mockResolvedValue({ projects: [row('a', 9, 'zeta'), row('b', 10, 'alpha'), row('c', 2, 'mid')], admin: true });
+    renderPage();
+    await screen.findByTestId('project-a');
+    const order = () => screen.getAllByTestId(/^project-[abc]$/).map((r) => r.getAttribute('data-testid'));
+    expect(order()).toEqual(['project-a', 'project-b', 'project-c']);
+    fireEvent.click(screen.getByRole('button', { name: /Running/ }));
+    expect(order()).toEqual(['project-c', 'project-a', 'project-b']);
+    expect(screen.getByRole('columnheader', { name: /Running/ })).toHaveAttribute('aria-sort', 'ascending');
+    fireEvent.click(screen.getByRole('button', { name: /Running/ }));
+    expect(order()).toEqual(['project-b', 'project-a', 'project-c']);
+    fireEvent.click(screen.getByRole('button', { name: /Description/ }));
+    expect(order()).toEqual(['project-b', 'project-c', 'project-a']);
+  });
+
+  it('opens a project under its row, with its jobs and usage', async () => {
+    const other: Project = { ...lab('admin'), name: 'other' };
+    list.mockResolvedValue({ projects: [lab('admin'), other], admin: true });
+    get.mockResolvedValue({
+      ...lab('admin'),
+      held: 4,
+      usage: {
+        last_day: { slot_seconds: 7200, launched: 3, failed_to_start: 0, requeued: 0, held: 1 },
+        days: 10,
+        past_days: { slot_seconds: 360000, launched: 40, failed_to_start: 2, requeued: 0, held: 5 },
+      },
+    });
+    renderPage();
+    const row = await screen.findByTestId('project-lab');
+    fireEvent.click(row);
+    const card = await screen.findByRole('region', { name: 'Project lab' });
+    // The card is in the row directly after the project's, above the next project.
+    expect(row.nextElementSibling?.contains(card)).toBe(true);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    const jobs = within(card).getByRole('link', { name: 'View jobs' });
+    const href = new URL(jobs.getAttribute('href') ?? '', 'http://x');
+    expect(href.pathname).toBe('/jobs');
+    expect(href.searchParams.get('constraint')).toBe('ProjectName == "lab"');
+    const usage = await within(card).findByTestId('project-usage');
+    expect(usage.textContent).toContain('2 running, 3 idle, 4 held');
+    expect(within(usage).getByText('Previous 10 days')).toBeTruthy();
+    expect(within(usage).getByRole('row', { name: /Slot hours/ }).textContent).toContain('2.0');
+    expect(within(usage).getByRole('row', { name: /Slot hours/ }).textContent).toContain('100');
+    expect(within(usage).getByRole('row', { name: /Failed to start/ })).toBeTruthy();
+    expect(within(usage).queryByRole('row', { name: /Requeued/ })).toBeNull();
+    // One open at a time.
+    fireEvent.click(screen.getByTestId('project-other'));
+    await screen.findByRole('region', { name: 'Project other' });
+    expect(screen.queryByRole('region', { name: 'Project lab' })).toBeNull();
+  });
+
+  it('confirms disabling and deleting in the page', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt');
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    list.mockResolvedValue({ projects: [lab('admin')], admin: true });
+    get.mockResolvedValue(lab('admin'));
+    update.mockResolvedValue(lab('admin'));
+    remove.mockResolvedValue(undefined);
+    renderPage();
+    fireEvent.click(await screen.findByTestId('project-lab'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }));
+    let dialog = screen.getByRole('dialog', { name: 'Disable project lab' });
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'grant ended' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('lab', { enabled: false, disable_reason: 'grant ended' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    dialog = screen.getByRole('dialog', { name: 'Delete project lab' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('lab'));
+
+    expect(promptSpy).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('edits the description and a member expiry inline', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt');
+    list.mockResolvedValue({ projects: [lab('admin')], admin: true });
+    get.mockResolvedValue(lab('admin'));
+    update.mockResolvedValue(lab('admin'));
+    setMemberExpiry.mockResolvedValue(undefined);
+    renderPage();
+    fireEvent.click(await screen.findByTestId('project-lab'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }));
+    const desc = screen.getByLabelText('Project description');
+    expect(desc).toHaveValue('A lab');
+    fireEvent.change(desc, { target: { value: 'The lab' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('lab', { description: 'The lab' }));
+
+    const member = screen.getByTestId('member-mo@ap.example');
+    fireEvent.click(within(member).getByRole('button', { name: 'Set expiry' }));
+    fireEvent.change(within(member).getByLabelText('Expires in days'), { target: { value: '10' } });
+    const before = Date.now();
+    fireEvent.click(within(member).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(setMemberExpiry).toHaveBeenCalled());
+    const [project, account, iso] = setMemberExpiry.mock.calls[0] as [string, string, string];
+    expect([project, account]).toEqual(['lab', 'mo@ap.example']);
+    const days = (Date.parse(iso) - before) / 86400000;
+    expect(days).toBeGreaterThan(9.99);
+    expect(days).toBeLessThan(10.01);
+    expect(promptSpy).not.toHaveBeenCalled();
   });
 });
