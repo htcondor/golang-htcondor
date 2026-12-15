@@ -13,10 +13,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: () => undefined, push: () => undefined }),
 }));
 vi.mock('@/lib/useResolvedParams', () => ({ useResolvedParams: () => ({ id: nav.id }) }));
-vi.mock('@/components/AppsBlockedNotice', () => ({
-  AppsBlockedNotice: () => null,
-  useAppsBlockedBySuperuser: () => false,
-}));
 vi.mock('@/lib/useJobWatch', () => ({ useJobWatch: () => ({ connected: true, gone: false }) }));
 vi.mock('@/lib/useJupyterReadyProbe', () => ({ useJupyterReadyProbe: () => true }));
 vi.mock('@/components/MatchAnalysisPanel', () => ({ MatchAnalysisPanel: () => null }));
@@ -37,6 +33,7 @@ vi.mock('next/dynamic', () => ({
 
 // Plain functions, not vi.fn: the answer each case wants.
 const answer = vi.hoisted(() => ({
+  me: (): Promise<unknown> => Promise.resolve({ authenticated: true, is_admin: false, username: 'alice' }),
   app: (): Promise<unknown> => Promise.reject(new Error('unset')),
   jupyter: (): Promise<unknown> => Promise.reject(new Error('unset')),
   job: (): Promise<unknown> => Promise.reject(new Error('unset')),
@@ -49,7 +46,7 @@ vi.mock('@/lib/api', async () => {
       ...actual.api,
       auth: {
         ...actual.api.auth,
-        me: () => Promise.resolve({ authenticated: true, is_admin: false, username: 'alice' }),
+        me: () => answer.me(),
       },
       apps: { ...actual.api.apps, get: () => answer.app() },
       jupyter: { ...actual.api.jupyter, get: () => answer.jupyter() },
@@ -160,6 +157,7 @@ function viewerOf(): HTMLElement {
 
 beforeEach(() => {
   vi.stubGlobal('EventSource', FakeEventSource);
+  answer.me = () => Promise.resolve({ authenticated: true, is_admin: false, username: 'alice' });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -211,12 +209,65 @@ describe.each(kinds)('$kind session page', (k) => {
     expect(await screen.findByRole('heading', { level: 1, name: k.label })).toBeInTheDocument();
   });
 
+  // Superuser mode changes whose job a session may be in. The full-window
+  // view keeps the warning, with its way to turn the mode off.
+  it('at ?frame=full keeps the superuser banner', async () => {
+    answer.me = () =>
+      Promise.resolve({
+        authenticated: true,
+        is_admin: true,
+        username: 'admin',
+        superuser_allowed: true,
+        superuser_active: true,
+        superuser_expires_at: new Date(Date.now() + 600_000).toISOString(),
+      });
+    k.ready();
+    await renderPage(k, 'frame=full');
+    const frame = await screen.findByTestId('full-frame');
+    const banner = await screen.findByRole('alert');
+    expect(banner).toHaveTextContent(/Superuser mode/);
+    expect(banner).toHaveTextContent(/other users/);
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument();
+    // Above the session, not inside it where a viewer could cover it.
+    expect(frame.contains(banner)).toBe(false);
+    expect(banner.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Jobs' })).toBeNull();
+  });
+
+  it('at ?frame=full keeps the provisional access notice', async () => {
+    const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    answer.me = () =>
+      Promise.resolve({
+        authenticated: true,
+        is_admin: false,
+        username: 'alice',
+        access: [{ group: 'access:provisional', provisional: true, expires_at: soon }],
+      });
+    k.ready();
+    await renderPage(k, 'frame=full');
+    await screen.findByTestId('full-frame');
+    expect(await screen.findByText(/Your provisional access ends on/)).toBeInTheDocument();
+  });
+
   it('ignores any other frame value', async () => {
     k.ready();
     await renderPage(k, 'frame=other');
     expect(await screen.findByRole('heading', { level: 1, name: NAME })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Jobs' })).toBeInTheDocument();
     expect(screen.queryByTestId('full-frame')).toBeNull();
+  });
+});
+
+describe('terminal session page', () => {
+  it('shows no name for a SessionDisplayName that is not a string', async () => {
+    const terminal = kinds.find((k) => k.kind === 'terminal')!;
+    answer.job = () =>
+      Promise.resolve({ JobStatus: 2, JobCurrentStartExecutingDate: 1700000000, SessionDisplayName: { a: 1 } });
+    await renderPage(terminal, '');
+    // The ad has loaded once the terminal is mounted.
+    await screen.findByTestId('viewer');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Terminal$/);
+    expect(screen.queryByText('[object Object]')).toBeNull();
   });
 });
 

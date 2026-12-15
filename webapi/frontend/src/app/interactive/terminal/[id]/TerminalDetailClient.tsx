@@ -122,7 +122,9 @@ export default function TerminalDetailClient() {
     return interpretJobStatus({ job: data });
   })();
 
-  const displayName = str(data?.SessionDisplayName);
+  // Only a string is a name; anything else on the ad shows nothing.
+  const displayName =
+    typeof data?.SessionDisplayName === 'string' ? data.SessionDisplayName : undefined;
 
   const titleRow = (
       <div className="flex items-center gap-3">

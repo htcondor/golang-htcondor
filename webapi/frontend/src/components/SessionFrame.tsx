@@ -55,8 +55,9 @@ export function FullFrameBackLink({ className = '' }: { className?: string }) {
   );
 }
 
-// FullFrame fills the window with children. backLink=false is for a
-// viewer that places the link itself (the desktop, in its own toolbar).
+// FullFrame fills what AppShell leaves of the window below its banners
+// with children. backLink=false is for a viewer that places the link
+// itself (the desktop, in its own toolbar).
 export function FullFrame({
   children,
   backLink = true,
@@ -65,7 +66,7 @@ export function FullFrame({
   backLink?: boolean;
 }) {
   return (
-    <div data-testid="full-frame" className="fixed inset-0 flex flex-col bg-gray-50">
+    <div data-testid="full-frame" className="absolute inset-0 flex flex-col bg-gray-50">
       <div className="relative min-h-0 flex-1">{children}</div>
       {backLink && <FullFrameBackLink className="absolute right-1 top-1 z-10" />}
     </div>

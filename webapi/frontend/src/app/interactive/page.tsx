@@ -1018,16 +1018,12 @@ function DisplayNameField({
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        maxLength={DISPLAY_NAME_MAX}
         className="w-full rounded-sm border border-gray-300 px-3 py-1.5 text-sm"
         placeholder="e.g. Thesis analysis"
       />
     </Field>
   );
 }
-
-// The server's limit, in characters.
-const DISPLAY_NAME_MAX = 100;
 
 function ErrorBanner({ children }: { children: React.ReactNode }) {
   return (

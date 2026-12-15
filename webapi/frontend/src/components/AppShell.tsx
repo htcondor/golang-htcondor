@@ -111,9 +111,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   // A session page opened with ?frame=full is the session alone, with
-  // none of the console around it.
+  // none of the console around it but its warnings: superuser mode
+  // changes whose job the session is in, and says so here as everywhere.
   if (isFullFrame(pathname, searchParams)) {
-    return <>{children}</>;
+    return (
+      <div className="fixed inset-0 flex flex-col">
+        <SuperuserBanner session={session} />
+        <ProvisionalBanner session={session} />
+        <div className="relative min-h-0 flex-1">{children}</div>
+      </div>
+    );
   }
 
   return (
