@@ -320,6 +320,22 @@ and adding a member never enables a disabled project.
   once its files are dealt with. A SCIM `DELETE` is a deactivation and
   releases nothing.
 
+### Editing an account
+
+`GET` and `POST /api/v1/admin/users/{account}/edit` (the **Edit** button on
+the Users tab) change an existing account's projects and default project:
+`add_projects` and `remove_projects` edit each project's `_htc_Members` by
+compare-and-set, and `default_project` sets or (as `""`) clears
+`_htc_DefaultProject`, which must be one of the account's projects after
+the edit. Joins go first, then the default, then leaves; each step is
+audited, and a failure names the step and what was done before it.
+Reserved accounts are refused. With `HTTP_API_ACCOUNT_DIRECTORY =
+placementd` the endpoint answers `501`.
+
+The Unix account is shown and not changed (`os_user` answers `409`): the
+schedd stores an `OsUser` written to an existing owner record, but keeps
+starting the account's jobs as the `OsUser` it loaded until it restarts.
+
 ## Projects
 
 With `HTTP_API_ACCOUNT_DIRECTORY = records`, projects are the schedd's
@@ -397,7 +413,7 @@ access group's members are its memberships; adding a member grants it
 | Page | For |
 |---|---|
 | `/access` | An onboarding session lands here to request access and follow its request; a provisional account sees when its access ends. Every page shows provisional access ending within 14 days. |
-| `/admin/users` | Administrators: **Users** (owner records: suspend, unsuspend, retire), **Requests** (access requests), **Generic accounts** (the pool and its quarantine). |
+| `/admin/users` | Administrators: **Users** (owner records: edit projects and default project, suspend, unsuspend, retire), **Requests** (access requests), **Generic accounts** (the pool and its quarantine). |
 | `/projects` | Administrators, leads and members; see [Projects](#projects). |
 | `/admin/placement` | **Placement tokens**: the placementd's tokens, authorizations and directory, offered only where a placementd answers. |
 

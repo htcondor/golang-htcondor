@@ -12,6 +12,7 @@ import { usersApi, type UserRow } from '@/lib/adminUsers';
 import { placementAdmin } from '@/lib/placementAdmin';
 import { CountBadge } from '@/components/CountBadge';
 import { Requests } from '../placement/Requests';
+import { EditAccount } from './EditAccount';
 
 type Tab = 'users' | 'requests' | 'generic';
 
@@ -63,6 +64,7 @@ function UsersTab() {
   const users = useQuery({ queryKey: ['admin', 'users'], queryFn: usersApi.list, retry: false });
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const act = useMutation({
     mutationFn: (f: () => Promise<unknown>) => f(),
     onSuccess: () => {
@@ -111,15 +113,18 @@ function UsersTab() {
         </thead>
         <tbody className="divide-y divide-gray-100">
           {rows.map((r) => (
-            <UserLine key={r.name} row={r} act={(f) => act.mutate(f)} />
+            <UserLine key={r.name} row={r} act={(f) => act.mutate(f)} onEdit={() => setEditing(r.name)} />
           ))}
         </tbody>
       </table>
+      {editing && (
+        <EditAccount account={editing} onClose={() => setEditing(null)} onSaved={() => void qc.invalidateQueries({ queryKey: ['admin'] })} />
+      )}
     </div>
   );
 }
 
-function UserLine({ row: r, act }: { row: UserRow; act: (f: () => Promise<unknown>) => void }) {
+function UserLine({ row: r, act, onEdit }: { row: UserRow; act: (f: () => Promise<unknown>) => void; onEdit: () => void }) {
   return (
     <tr data-testid={`user-${r.name}`}>
       <td className="px-3 py-2 font-mono text-xs">{r.name}</td>
@@ -145,6 +150,9 @@ function UserLine({ row: r, act }: { row: UserRow; act: (f: () => Promise<unknow
         )}
       </td>
       <td className="whitespace-nowrap px-3 py-2 text-right text-xs">
+        <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={onEdit}>
+          Edit
+        </button>
         <button
           type="button"
           className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5"

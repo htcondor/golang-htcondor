@@ -20,6 +20,7 @@ import (
 // Retiring accounts and the generic account quarantine, admin-gated:
 //
 //	POST /api/v1/admin/users/{account}/retire                 delete the record; quarantine its generic account
+//	GET|POST /api/v1/admin/users/{account}/edit               projects and default project (handlers_account_edit.go)
 //	GET  /api/v1/admin/generic-accounts                       the pool: size, free, quarantine
 //	POST /api/v1/admin/generic-accounts/{os_user}/cleaned     release a quarantined account
 //
@@ -77,6 +78,15 @@ func (s *Handler) handleAdminUsersPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handlePlacementRecordSuspend(w, r, htcondor.UserRecordOwner, account, parts[1] == "suspend", nil)
+		return
+	}
+	if len(parts) == 2 && parts[1] == accountEditAction {
+		account, err := url.PathUnescape(parts[0])
+		if err != nil || account == "" {
+			s.writeError(w, http.StatusNotFound, "Not found")
+			return
+		}
+		s.handleAccountEdit(w, r, account)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "retire" {

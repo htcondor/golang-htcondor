@@ -1,0 +1,356 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+
+	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
+)
+
+// Editing an existing account on the records, admin-gated:
+//
+//	GET  /api/v1/admin/users/{account}/edit   its Unix account, projects and default project
+//	POST /api/v1/admin/users/{account}/edit   add or remove project memberships, set the default project
+//
+// Memberships are the projects' _htc_Members, changed by compare-and-set
+// (editProjectMembers); the default project is the owner record's
+// _htc_DefaultProject. Each change is audited.
+//
+// The Unix account (OsUser) is shown and not changed. The schedd stores an
+// OsUser written to an existing record, and the record reads back with it,
+// but it keeps starting the account's jobs as the OsUser it read when it
+// loaded the record, until it restarts: it reads OsUser from the record
+// only while its cached one is empty. A change made here would leave the
+// record and the account jobs run as disagreeing.
+
+const accountEditAction = "edit"
+
+// accountEditView is an account as the edit panel shows it.
+type accountEditView struct {
+	Account        string `json:"account"`
+	Enabled        bool   `json:"enabled"`
+	OsUser         string `json:"os_user,omitempty"`
+	Generic        bool   `json:"generic,omitempty"`
+	DefaultProject string `json:"default_project,omitempty"`
+	// Projects are the projects whose members include the account.
+	Projects []string `json:"projects"`
+	// AvailableProjects are all the projects on the records.
+	AvailableProjects []string `json:"available_projects"`
+	// Protected says why the account may not be edited, when it may not.
+	Protected string `json:"protected,omitempty"`
+}
+
+// accountEditBody is a POST's changes. A project in neither list is left
+// as it is; default_project absent leaves it, "" clears it.
+type accountEditBody struct {
+	AddProjects    []string `json:"add_projects,omitempty"`
+	RemoveProjects []string `json:"remove_projects,omitempty"`
+	DefaultProject *string  `json:"default_project,omitempty"`
+	// OsUser is refused unless it is the account's current one.
+	OsUser *string `json:"os_user,omitempty"`
+}
+
+// errOsUserNotEditable is the answer to an os_user change.
+const errOsUserNotEditable = "The Unix account of an existing account can't be changed: " +
+	"the access point would keep running this account's jobs as the old one until it restarts."
+
+func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, account string) {
+	if s.accountDirectory != AccountDirectoryRecords || s.placementRecords() == nil {
+		s.writeError(w, http.StatusNotImplemented, "Accounts are edited on the records (HTTP_API_ACCOUNT_DIRECTORY = records).")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	ctx := r.Context()
+	protected := s.accountProtected(ctx, account)
+	if protected != "" && r.Method == http.MethodPost {
+		s.writeError(w, http.StatusBadRequest, capitalize(protected)+".")
+		return
+	}
+	rec, err := s.ownerRecord(ctx, account)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the owner record: %v", err))
+		return
+	}
+	if rec == nil || recattrs.Deleted(rec.Ad) {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf("No record for %s.", account))
+		return
+	}
+	projects, err := s.projectIndex(ctx)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the project records: %v", err))
+		return
+	}
+	if r.Method == http.MethodGet {
+		v := s.accountEditViewOf(ctx, account, rec, projects)
+		v.Protected = protected
+		s.writeJSON(w, http.StatusOK, v)
+		return
+	}
+
+	var body accountEditBody
+	setBodyLimit(w, r, 1<<14)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	}
+	plan, msg := planAccountEdit(account, rec, projects, body)
+	if msg != "" {
+		status := http.StatusBadRequest
+		if msg == errOsUserNotEditable {
+			status = http.StatusConflict
+		}
+		s.writeError(w, status, msg)
+		return
+	}
+	admin := s.sessionAdmin(r)
+	if err := s.applyAccountEdit(r, admin, account, plan); err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if plan.changed() {
+		s.logger.Info(logging.DestinationSecurity, "Account edited",
+			"admin", admin, "account", account, "added", plan.add, "removed", plan.remove,
+			"default_project", plan.defaultProject, "default_changed", plan.setDefault)
+	}
+	// The view after the change, read again.
+	if rec, err = s.ownerRecord(ctx, account); err != nil || rec == nil {
+		s.writeError(w, http.StatusBadGateway, "The account was changed, but could not be read again.")
+		return
+	}
+	if projects, err = s.projectIndex(ctx); err != nil {
+		s.writeError(w, http.StatusBadGateway, "The account was changed, but its projects could not be read again.")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, s.accountEditViewOf(ctx, account, rec, projects))
+}
+
+// projectEntry is one project record: its name as the schedd keeps it and
+// its members.
+type projectEntry struct {
+	name    string
+	members []string
+}
+
+// projectIndex is every project record, keyed by lowercased name: the
+// schedd keeps project names regardless of case.
+func (s *Handler) projectIndex(ctx context.Context) (map[string]projectEntry, error) {
+	recs, err := s.placementRecords().QueryProjectRecords(htcondor.WithDaemonCredential(ctx, "admin: edit account, projects"),
+		&htcondor.UserRecordQueryOptions{Constraint: "true"})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]projectEntry, len(recs))
+	for i := range recs {
+		if recs[i].Ad == nil || recattrs.Deleted(recs[i].Ad) {
+			continue
+		}
+		name := recordString(recs[i], "Name")
+		if name == "" {
+			name = recs[i].User
+		}
+		if name == "" {
+			continue
+		}
+		out[strings.ToLower(name)] = projectEntry{name: name, members: recattrs.MembersOf(recs[i].Ad)}
+	}
+	return out, nil
+}
+
+func (s *Handler) accountEditViewOf(ctx context.Context, account string, rec *htcondor.UserRecord, projects map[string]projectEntry) accountEditView {
+	v := accountEditView{
+		Account:           account,
+		Enabled:           !rec.IsDisabled(),
+		OsUser:            recordString(*rec, "OsUser"),
+		DefaultProject:    recordString(*rec, recattrs.DefaultProject),
+		Projects:          []string{},
+		AvailableProjects: []string{},
+	}
+	if v.OsUser != "" && s.genericOS.configured() {
+		v.Generic, _ = s.genericPoolHolds(ctx, v.OsUser)
+	}
+	for _, p := range projects {
+		v.AvailableProjects = append(v.AvailableProjects, p.name)
+		if slices.Contains(p.members, account) {
+			v.Projects = append(v.Projects, p.name)
+		}
+	}
+	byName := func(list []string) {
+		sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i]) < strings.ToLower(list[j]) })
+	}
+	byName(v.Projects)
+	byName(v.AvailableProjects)
+	return v
+}
+
+// accountEditPlan is a checked edit: the projects to join and leave, by
+// their record names, and the default project to set when setDefault.
+type accountEditPlan struct {
+	add, remove    []string
+	setDefault     bool
+	defaultProject string
+	oldDefault     string
+}
+
+func (p accountEditPlan) changed() bool {
+	return len(p.add) > 0 || len(p.remove) > 0 || p.setDefault
+}
+
+// planAccountEdit checks body against the account's record and the
+// project records, returning a message for a refusal. Joining a project
+// the account is in, or leaving one it is not in, is no change.
+func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[string]projectEntry, body accountEditBody) (accountEditPlan, string) {
+	plan := accountEditPlan{oldDefault: recordString(*rec, recattrs.DefaultProject)}
+	if body.OsUser != nil && strings.TrimSpace(*body.OsUser) != recordString(*rec, "OsUser") {
+		return plan, errOsUserNotEditable
+	}
+	lookup := func(name string) (projectEntry, string) {
+		name = strings.TrimSpace(name)
+		if name == "" || sanitizePlacementProject(name) != name {
+			return projectEntry{}, fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", name)
+		}
+		p, ok := projects[strings.ToLower(name)]
+		if !ok {
+			return projectEntry{}, fmt.Sprintf("There is no project named %s.", name)
+		}
+		return p, ""
+	}
+	member := map[string]bool{} // lowercased names of the projects after the edit
+	for k, p := range projects {
+		if slices.Contains(p.members, account) {
+			member[k] = true
+		}
+	}
+	adding := map[string]bool{}
+	for _, n := range body.AddProjects {
+		p, msg := lookup(n)
+		if msg != "" {
+			return plan, msg
+		}
+		k := strings.ToLower(p.name)
+		adding[k] = true
+		if !member[k] {
+			member[k] = true
+			plan.add = append(plan.add, p.name)
+		}
+	}
+	for _, n := range body.RemoveProjects {
+		p, msg := lookup(n)
+		if msg != "" {
+			return plan, msg
+		}
+		k := strings.ToLower(p.name)
+		if adding[k] {
+			return plan, fmt.Sprintf("%s is both added and removed.", p.name)
+		}
+		if member[k] {
+			delete(member, k)
+			plan.remove = append(plan.remove, p.name)
+		}
+	}
+	def := plan.oldDefault
+	if body.DefaultProject != nil {
+		def = strings.TrimSpace(*body.DefaultProject)
+		if def != "" {
+			p, msg := lookup(def)
+			if msg != "" {
+				return plan, msg
+			}
+			def = p.name
+		}
+		if def != plan.oldDefault {
+			plan.setDefault, plan.defaultProject = true, def
+		}
+	}
+	if def != "" && !member[strings.ToLower(def)] {
+		if body.DefaultProject == nil {
+			return plan, fmt.Sprintf("%s is the default project. Choose another default project, or none, to remove the account from it.", def)
+		}
+		return plan, fmt.Sprintf("%s is not one of the account's projects; add the account to it to make it the default.", def)
+	}
+	return plan, ""
+}
+
+// applyAccountEdit writes plan: the projects joined, then the default
+// project, then the projects left, so a new default is always one of the
+// account's projects. Each step is audited; a failure is audited with the
+// step, and its error says what was done before it.
+func (s *Handler) applyAccountEdit(r *http.Request, admin, account string, plan accountEditPlan) error {
+	ctx := r.Context()
+	actor := accessActor{Name: admin, Role: "admin"}
+	var done []string
+	fail := func(step string, err error) error {
+		ev := s.appEvent(r, audit.AppPlacementRecord, admin, audit.OutcomeFailure)
+		ev.Target = account
+		ev.Subject = account
+		ev.Reason = step + ": " + err.Error()
+		ev.Details = map[string]any{"Kind": "Owner", "State": "edit_failed", "Step": step, "Done": done}
+		s.recordApp(ctx, ev)
+		msg := fmt.Sprintf("Could not %s: %v.", step, err)
+		if len(done) > 0 {
+			msg += " Done before that: " + strings.Join(done, "; ") + "."
+		}
+		return errors.New(msg)
+	}
+	for _, p := range plan.add {
+		if err := s.addProjectMember(ctx, p, account, creatorStamp("admin", admin)); err != nil {
+			return fail("add the account to project "+p, err)
+		}
+		if s.db != nil {
+			// Who added the member, for the Projects page; a row there
+			// already (a lead, say) is kept as it is.
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO project_members (project, account, role, expires_at, added_by, added_at)
+				VALUES (?, ?, ?, 0, ?, ?) ON CONFLICT(project, account) DO NOTHING`,
+				p, account, projectRoleMember, admin, s.access.clock().Unix()); err != nil {
+				s.logger.Warn(logging.DestinationHTTP, "Could not record who added a project member", "project", p, "account", account, "error", err)
+			}
+		}
+		s.auditProject(ctx, actor, audit.AppProjectMember, p, account, "member_add", map[string]any{"Via": "account_edit"}, audit.OutcomeSuccess, "")
+		done = append(done, "added to "+p)
+	}
+	if plan.setDefault {
+		var v any = plan.defaultProject
+		if plan.defaultProject == "" {
+			v = nil
+		}
+		step := "set the default project to " + plan.defaultProject
+		if plan.defaultProject == "" {
+			step = "clear the default project"
+		}
+		if _, err := s.placementRecords().EditUserRecord(htcondor.WithDaemonCredential(ctx, "admin: edit account, default project"),
+			htcondor.UserRecordOwner, account, htcondor.UserRecordAttrs{recattrs.DefaultProject: v}); err != nil {
+			return fail(step, err)
+		}
+		ev := s.appEvent(r, audit.AppPlacementRecord, admin, audit.OutcomeSuccess)
+		ev.Target = account
+		ev.Subject = account
+		ev.Details = map[string]any{"Kind": "Owner", "State": "edited", "DefaultProject": plan.defaultProject, "OldDefaultProject": plan.oldDefault}
+		s.recordApp(ctx, ev)
+		if plan.defaultProject == "" {
+			done = append(done, "default project cleared")
+		} else {
+			done = append(done, "default project set to "+plan.defaultProject)
+		}
+	}
+	for _, p := range plan.remove {
+		if err := s.removeMember(ctx, p, account); err != nil {
+			return fail("remove the account from project "+p, err)
+		}
+		s.auditProject(ctx, actor, audit.AppProjectMember, p, account, "member_remove", map[string]any{"Via": "account_edit"}, audit.OutcomeSuccess, "")
+		done = append(done, "removed from "+p)
+	}
+	return nil
+}
