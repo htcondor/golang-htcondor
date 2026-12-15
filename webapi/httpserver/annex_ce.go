@@ -126,10 +126,7 @@ func (h *Handler) callerGroups(c *annexCaller) (groups []string, answered bool) 
 // ceAllows reports whether the caller is in one of ce's groups. Nobody
 // is when it names none; everyone is when it names *.
 func ceAllows(ce annex.CE, groups []string, answered bool) bool {
-	if slices.Contains(ce.Groups, jobIDTokenEveryone) {
-		return true
-	}
-	return answered && groupListMatches(ce.Groups, groups)
+	return everyoneOrMember(ce.Groups, groups, answered)
 }
 
 // ceTargets are the HTCondor-CEs the caller may launch on, or a note

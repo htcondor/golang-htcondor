@@ -337,3 +337,18 @@ func mustJobAd(t *testing.T, submit string) *classad.ClassAd {
 	}
 	return ad
 }
+
+// ParseSizeMiB is request_memory's reading, for callers outside a
+// submit file that take a size in MiB.
+func TestParseSizeMiB(t *testing.T) {
+	for in, want := range map[string]int64{"8192": 8192, "8G": 8192, "8GB": 8192, "1.5g": 1536, "512M": 512, "1025K": 2} {
+		if got, ok := ParseSizeMiB(in); !ok || got != want {
+			t.Errorf("ParseSizeMiB(%q) = %d, %v; want %d", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "lots", "8 GiB", "4096 + 1"} {
+		if _, ok := ParseSizeMiB(in); ok {
+			t.Errorf("ParseSizeMiB(%q) accepted", in)
+		}
+	}
+}

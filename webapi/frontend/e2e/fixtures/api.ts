@@ -508,11 +508,14 @@ export async function installApiFixtures(page: Page, opts: { multiAP?: boolean }
     // scope; an open panel reads it to say so.
     '/api/v1/chat/scope': { requested: 'mine', scope: 'mine', act_on_others: false },
     '/api/v1/templates': { templates: [] },
-    // The /interactive page's three lists. Empty is the interesting
+    // The /interactive page's lists. Empty is the interesting
     // default: it renders the launch forms, which is most of the page.
     '/api/v1/jupyter/instances': { instances: [] },
     '/api/v1/interactive/terminal': { terminals: [] },
     '/api/v1/apps': { apps: [] },
+    // The operator's profiles. None by default, which leaves the
+    // Profiles section out; a spec that needs one routes it.
+    '/api/v1/interactive/profiles': { profiles: [] },
     '/api/v1/pool/drain-estimates': emptyDrainFixture,
   };
   if (opts.multiAP) {

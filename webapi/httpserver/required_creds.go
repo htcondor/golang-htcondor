@@ -286,6 +286,9 @@ func (s *Handler) checkSubmitCredentials(ctx context.Context, credd htcondor.Cre
 // credd handle, the list of required services and the cache that keeps
 // this off the hot path all live here.
 func (s *Handler) submitJob(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error) {
+	if s.submitHook != nil {
+		return s.submitHook(ctx, submitFile)
+	}
 	_, span := startSpan(ctx, "submit.policy")
 	applied, err := s.submitPolicy.Apply(submitFile)
 	endStep(span, err)

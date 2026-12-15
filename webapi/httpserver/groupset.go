@@ -15,6 +15,7 @@
 package httpserver
 
 import (
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -98,6 +99,18 @@ func groupListMatches(required, held []string) bool {
 		}
 	}
 	return false
+}
+
+// everyoneOrMember is the gate a per-thing GROUPS setting draws -- an
+// HTCondor-CE's, an interactive profile's: "*" lets every signed-in
+// caller through, and otherwise only a caller whose groups could be
+// read and hold one of required. A list naming nothing lets nobody
+// through.
+func everyoneOrMember(required, held []string, answered bool) bool {
+	if slices.Contains(required, jobIDTokenEveryone) {
+		return true
+	}
+	return answered && groupListMatches(required, held)
 }
 
 // allows reports whether the user holds ANY of the required groups.

@@ -942,9 +942,15 @@ type JupyterCreateRequest struct {
 	// SubmitLines are extra submit commands the user typed in the launch
 	// form. Untrusted: validated with interactive.ValidateCallerSubmitLines,
 	// which rejects anything that would redefine the job (executable,
-	// universe, container_image, queue, ...). Merged before the operator's
-	// extras so operator policy still wins.
+	// universe, container_image, queue, ...). Written before the
+	// operator's extras. Refused with a profile, which decides the submit
+	// file.
 	SubmitLines string `json:"submit_lines,omitempty"`
+
+	// Profile names an interactive profile of type jupyter, whose image
+	// and resources the session gets; the request may not also set
+	// them, or submit_lines.
+	Profile string `json:"profile,omitempty"`
 }
 
 // JupyterCreateResponse is the JSON returned by POST /jupyter/instances.
@@ -1014,6 +1020,10 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON: %v", err))
 			return
 		}
+	}
+	profile, ok := s.launchProfile(ctx, w, r, username, appJupyter, req.Profile, req.profileFields())
+	if !ok {
+		return
 	}
 	req.applyDefaults()
 	if err := req.validate(); err != nil {
@@ -1162,7 +1172,7 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 		RequireGpus:           req.RequireGpus,
 		CallerSubmitLines:     req.SubmitLines,
 		ExtraRequirements:     s.interactiveRequirements,
-		ExtraSubmitLines:      s.interactiveExtraSubmit,
+		ExtraSubmitLines:      s.launchExtraSubmit(profile),
 	})
 
 	// Remote-submit + spool from an in-memory fs.FS. No on-disk state
@@ -1359,8 +1369,8 @@ type jupyterSubmitArgs struct {
 	RequireGpus           string
 
 	// CallerSubmitLines are the user's own submit commands from the
-	// launch form, merged in before the operator's block (so operator
-	// policy still wins). Validated with ValidateCallerSubmitLines.
+	// launch form, written before the operator's block. Validated with
+	// ValidateCallerSubmitLines.
 	CallerSubmitLines string
 
 	// ExtraRequirements is an operator ClassAd expression ANDed into the
@@ -1476,9 +1486,9 @@ func buildJupyterSubmitFile(a jupyterSubmitArgs) string {
 	fmt.Fprintf(&sb, "output = jupyter.out\n")
 	fmt.Fprintf(&sb, "error  = jupyter.err\n")
 
-	// The user's own submit commands, then the operator's extras last so
-	// operator policy overrides both the builder and the user. Same
-	// precedence and validation as the interactive-terminal builder.
+	// The user's own submit commands, then the operator's extras. Same
+	// order and validation as the interactive-terminal builder; the order
+	// is not how site policy is enforced (HTTP_API_SUBMIT_FILE_OVERRIDES).
 	interactive.AppendCallerSubmitLines(&sb, a.CallerSubmitLines)
 	appendExtraSubmitLines(&sb, a.ExtraSubmitLines)
 

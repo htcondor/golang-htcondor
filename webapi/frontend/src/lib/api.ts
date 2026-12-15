@@ -1004,6 +1004,9 @@ export interface JupyterCreateRequest {
   // Extra submit commands the user typed (validated server-side;
   // session-defining commands like executable/universe/queue are rejected).
   submit_lines?: string;
+  // An interactive profile's id. The profile is the whole launch, so a
+  // request naming one sets no image, resources or submit_lines.
+  profile?: string;
 }
 
 export interface JupyterCreateResponse {
@@ -1095,6 +1098,8 @@ export interface AppCreateRequest {
   image?: string;
   workdir?: string;
   submit_lines?: string;
+  // See JupyterCreateRequest.profile. Without a type, the profile's.
+  profile?: string;
 }
 
 export interface AppListResponse {
@@ -1117,6 +1122,27 @@ export interface InteractiveTerminalCreateRequest {
   require_gpus?: string;
   // See JupyterCreateRequest.submit_lines.
   submit_lines?: string;
+  // See JupyterCreateRequest.profile.
+  profile?: string;
+}
+
+// InteractiveProfile is an operator-defined launch of one interactive
+// application (GET /api/v1/interactive/profiles). A resource the
+// profile does not set is absent and gets the server's default.
+export interface InteractiveProfile {
+  id: string;
+  type: InteractiveApp;
+  label: string;
+  description?: string;
+  image?: string;
+  cpus?: number;
+  memory_mb?: number;
+  disk_mb?: number;
+  gpus?: number;
+}
+
+export interface InteractiveProfilesResponse {
+  profiles: InteractiveProfile[];
 }
 
 // --- SSH login approval ---
@@ -3115,6 +3141,11 @@ export const api = {
     // to round-trip a regexp constraint through the schedd.
     listTerminals: (): Promise<{ terminals: InteractiveTerminalSummary[] }> =>
       fetchJSON(`${BASE}/interactive/terminal`),
+
+    // GET /api/v1/interactive/profiles — the operator's profiles this
+    // caller may launch, in the configured order.
+    listProfiles: (): Promise<InteractiveProfilesResponse> =>
+      fetchJSON(`${BASE}/interactive/profiles`),
   },
 
   sshConsent: {

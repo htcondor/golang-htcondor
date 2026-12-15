@@ -698,7 +698,8 @@ desktop's applications come from its image, and a caller can already
 submit a job with any image. It needs TurboVNC, a desktop environment,
 and a passwd entry for the job's UID (Apptainer adds one; under Docker
 the image needs nss_wrapper). With neither this nor a caller's image,
-creating a desktop is refused.
+creating a desktop is refused. A profile's IMAGE wins over it for
+sessions launched with that profile.
 
 See [Desktop sessions](interactive.md#desktop-sessions).
 
@@ -986,6 +987,105 @@ not by a restart. A value that is not a boolean refuses to start.
 
 See [Which applications this access point
 offers](interactive.md#which-applications-this-access-point-offers).
+
+### `HTTP_API_INTERACTIVE_PROFILES`
+
+**Comma-separated list.** Unset by default. A change is installed by `condor_reconfig`.
+
+Names the interactive session profiles this access point offers, in
+the order they are listed. Each is then configured by the
+`HTTP_API_INTERACTIVE_PROFILE_<instance>_*` settings. A profile's id
+is its name lower-cased: letters, digits, '-' and '_'.
+
+### `HTTP_API_INTERACTIVE_PROFILE_<instance>_*`
+
+A named launch of one interactive application -- its image and
+resources, and who is offered it -- listed by GET
+/api/v1/interactive/profiles and started by naming it in the
+application's launch request. A profile is the whole launch: a request
+naming it must leave image, cpus, memory_mb, disk_mb, gpus, the GPU
+constraints and submit_lines out, or at zero or empty, and what the
+profile leaves unset gets the server's default. A profile whose
+settings are not valid is left out, with an error in the log naming
+the setting; the others still load.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_CPUS`
+
+**Whole number.** Unset leaves the application's default. A change is installed by `condor_reconfig`.
+
+CPU cores requested.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_DESCRIPTION`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+One sentence saying what the profile is for.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_DISK`
+
+**String.** Unset leaves the application's default. A change is installed by `condor_reconfig`.
+
+Scratch disk requested, in MB, with the same units as MEMORY.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_EXTRA_SUBMIT`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+Submit-file lines added to every session the profile starts, after
+`HTTP_API_INTERACTIVE_EXTRA_SUBMIT`. Operator-only configuration,
+spliced in as written. Not shown to users. A block that
+`HTTP_API_SUBMIT_FILE_OVERRIDES` would refuse leaves the profile out.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_GPUS`
+
+**Whole number.** Unset leaves the application's default. A change is installed by `condor_reconfig`.
+
+GPUs requested, for an application that takes them (jupyter,
+terminal).
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_GROUPS`
+
+**String.** Unset offers the profile to everyone who may use its application. A change is installed by `condor_reconfig`.
+
+Group(s) whose members may see and launch the profile, read as
+`HTTP_API_SITE_APP_<instance>_GROUPS` is: comma-separated, or a JSON
+array; "*" is every signed-in user. A value naming no group leaves the
+profile out. It decides who is offered the preset, not who may use
+what the preset selects: any user can submit a job with the same
+image, requests and submit lines. Restrict those with HTCondor policy
+(START expressions, schedd submit transforms).
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The container image, for an application that takes one (jupyter,
+vscode, desktop). A bare name is given docker://, as the launch
+request's image is; whitespace is refused. It takes precedence over
+`HTTP_API_VSCODE_IMAGE` and `HTTP_API_DESKTOP_IMAGE`. Unset runs the
+application's default image; a desktop profile with neither this nor
+`HTTP_API_DESKTOP_IMAGE` is left out.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_LABEL`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+What the profile is called on the launch page. Required.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_MEMORY`
+
+**String.** Unset leaves the application's default. A change is installed by `condor_reconfig`.
+
+Memory requested, read as request_memory is: a bare number is MB, and
+K, M, G or T scale it.
+
+#### `HTTP_API_INTERACTIVE_PROFILE_<instance>_TYPE`
+
+**String.** Unset by default. A change is installed by `condor_reconfig`.
+
+The interactive application the profile starts: jupyter, vscode,
+desktop or terminal. Required. A profile is not offered while its
+application is turned off.
 
 ### `HTTP_API_INTERACTIVE_REQUIREMENTS`
 
@@ -2949,7 +3049,9 @@ The container image a VS Code session runs. Any transfer scheme works,
 so a .sif staged on OSDF can be named directly. Set, it wins outright
 and a caller cannot override it; unset, a caller may name an image,
 which grants them nothing new since they can already submit a job with
-any image. Unset otherwise runs a published code-server image.
+any image. Unset otherwise runs a published code-server image. A
+profile's IMAGE (`HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE`) wins
+over it for sessions launched with that profile.
 
 See [VS Code sessions](interactive.md#vs-code-sessions).
 

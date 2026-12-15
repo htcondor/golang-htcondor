@@ -104,6 +104,95 @@ daemon to stop new notebooks being made would drop every notebook
 already running, which is precisely what these settings take care not to
 do.
 
+## Profiles
+
+A profile is a named launch of one application: its image, its
+resources, and who is offered it. A user picks "QGIS desktop" instead of
+typing an image and resource requests.
+
+```
+HTTP_API_INTERACTIVE_PROFILES = qgis, jupyter_gpu
+
+HTTP_API_INTERACTIVE_PROFILE_QGIS_TYPE         = desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_LABEL        = QGIS desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_DESCRIPTION  = A Linux desktop with QGIS, in your browser.
+HTTP_API_INTERACTIVE_PROFILE_QGIS_IMAGE        = docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214
+HTTP_API_INTERACTIVE_PROFILE_QGIS_CPUS         = 2
+HTTP_API_INTERACTIVE_PROFILE_QGIS_MEMORY       = 8192
+HTTP_API_INTERACTIVE_PROFILE_QGIS_DISK         = 30000
+HTTP_API_INTERACTIVE_PROFILE_QGIS_GROUPS       = gis_lab
+
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_TYPE         = jupyter
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_LABEL        = Notebook with a GPU
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_IMAGE        = quay.io/jupyter/pytorch-notebook:cuda12-latest
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_GPUS         = 1
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_EXTRA_SUBMIT = gpus_minimum_capability = 8.0
+```
+
+Here the QGIS desktop is listed only for members of `gis_lab`, and the
+GPU notebook asks for a recent GPU on everyone's behalf.
+
+- The id is the name in the list, lower-cased: letters, digits, `-`
+  and `_`. The list's order is the order users see.
+- `TYPE` and `LABEL` are required. `TYPE` is one of `jupyter`, `vscode`,
+  `desktop` or `terminal`.
+- A profile sets only what its application's launch takes: `IMAGE` for
+  `jupyter`, `vscode` and `desktop`, `GPUS` for `jupyter` and
+  `terminal`. A bare image name is given `docker://`; whitespace is
+  refused.
+- A profile's `IMAGE` takes precedence over `HTTP_API_VSCODE_IMAGE` and
+  `HTTP_API_DESKTOP_IMAGE`.
+- `MEMORY` and `DISK` are MB, and take `request_memory`'s units: `8G`
+  is 8192.
+- A setting the profile leaves out gets the server's default: the
+  application's default resources, and `HTTP_API_VSCODE_IMAGE` or
+  `HTTP_API_DESKTOP_IMAGE` for the image. A `desktop` profile with no
+  `IMAGE` needs `HTTP_API_DESKTOP_IMAGE`.
+- `EXTRA_SUBMIT` is added after `HTTP_API_INTERACTIVE_EXTRA_SUBMIT`, so
+  a line in both is the profile's.
+
+`GET /api/v1/interactive/profiles` lists the profiles the caller may
+use. A launch request names one with `"profile": "<id>"`; the server
+then takes the image and resources from the profile and adds its
+`EXTRA_SUBMIT`. A profile is the whole launch. A request naming one must
+leave `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus`, the GPU
+constraints and `submit_lines` out, or at zero or empty; otherwise it is
+refused, whether or not the profile sets that field. A user who wants
+to choose those launches without a profile. A profile of another
+application is refused, naming the request that launches it, and one
+the caller may not use is refused as one that does not exist.
+
+**Groups.** Without `GROUPS`, a profile is offered to everyone who may
+start its application. With it, only to members of a group it names,
+read as `HTTP_API_SITE_APP_<ID>_GROUPS` is: comma-separated, or a JSON
+array; `*` is every signed-in user. Membership comes from the caller's
+sign-in session, else from this machine's account database; a caller
+whose groups neither can read is offered only the profiles without
+`GROUPS`.
+
+`GROUPS` decides who sees and can launch that preset, and nothing more.
+It does not control access to what the profile's image, resources or
+`EXTRA_SUBMIT` select: any user can submit a job with the same image,
+requests and submit lines, through a launch without a profile or an
+ordinary submit. To restrict who may run on particular machines or use
+particular attributes, use HTCondor policy: the execute nodes' `START`
+expressions, or schedd submit transforms.
+
+**Disabled applications.** A profile whose application is turned off
+(`HTTP_API_INTERACTIVE_<APP> = false`, or forced off by
+`HTTP_API_SSH_TO_JOB = false`) is not listed and cannot be launched.
+Turning the application back on offers it again.
+
+**Invalid profiles.** A profile is checked when the configuration is
+read. One that is not valid — a missing `TYPE` or `LABEL`, a setting its
+application does not take, a value its launch would refuse, a `GROUPS`
+that names no group, an `EXTRA_SUBMIT` that discards
+`HTTP_API_INTERACTIVE_REQUIREMENTS` or sets an attribute
+`HTTP_API_SUBMIT_FILE_OVERRIDES` controls — is left out, with an error in the
+log naming the setting. The others load, and the server starts.
+
+All of these are re-read on SIGHUP (or `condor_reconfig`).
+
 ## VS Code sessions
 
 A VS Code session is an ordinary job running a `code-server` inside its sandbox,

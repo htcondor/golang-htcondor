@@ -494,6 +494,9 @@ func (h *Handler) setupRoutes() {
 	// through to GetSecurityConfigOrDefault and ran as THIS DAEMON,
 	// which on a normal access point is a queue superuser.
 	mux.Handle("/api/v1/interactive/terminal", cors(h.requireCondorScope(http.HandlerFunc(h.handleInteractiveTerminal))))
+	// The interactive profiles the caller may launch. Gated as the
+	// launch routes are, though it only reads configuration.
+	mux.Handle("/api/v1/interactive/profiles", cors(h.requireCondorScope(http.HandlerFunc(h.handleInteractiveProfiles))))
 
 	// Batch-submission templates: built-in + global + user-saved.
 	// Catch-all so handleTemplates can split on the trailing /{id}.

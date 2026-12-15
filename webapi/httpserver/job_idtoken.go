@@ -298,13 +298,7 @@ func (s *Handler) jobIDTokenGroupRefusal(ctx context.Context, r *http.Request) *
 	if actor == "" {
 		return idTokenRefusal(http.StatusUnauthorized, "cannot determine the authenticated user")
 	}
-	var groups []string
-	answered := false
-	if session, ok := s.getSessionFromRequest(r); ok && session.Username == actor {
-		groups, answered = session.Groups, true
-	} else {
-		groups, answered = s.liveGroupsFor(ctx, actor)
-	}
+	groups, answered := s.requestGroups(ctx, r, actor)
 	if !answered {
 		return idTokenRefusal(http.StatusForbidden,
 			"minting an IDTOKEN into a job's sandbox is limited to certain groups, and this server "+
@@ -315,6 +309,17 @@ func (s *Handler) jobIDTokenGroupRefusal(ctx context.Context, r *http.Request) *
 			"minting an IDTOKEN into a job's sandbox is not available to you on this access point")
 	}
 	return nil
+}
+
+// requestGroups are the groups of actor, the request's authenticated
+// caller: its sign-in session's when the request carries one for the
+// same user, else this machine's account database's (liveGroupsFor).
+// answered is false when neither can say.
+func (s *Handler) requestGroups(ctx context.Context, r *http.Request, actor string) (groups []string, answered bool) {
+	if session, ok := s.getSessionFromRequest(r); ok && session.Username == actor {
+		return session.Groups, true
+	}
+	return s.liveGroupsFor(ctx, actor)
 }
 
 // validateJobIDTokenName refuses anything but a plain file name in the

@@ -18,6 +18,8 @@ var reconfigExempt = map[string]string{
 	knobs.PickerInstances.Name():    "picker definitions are re-read wholesale",
 	// Data sources are read from the same configuration, on every request.
 	knobs.DataSourceInstances.Name(): "data source definitions are re-read with the connector configuration",
+	// Interactive profiles are re-read wholesale too, for the same reason.
+	knobs.InteractiveProfileInstances.Name(): "interactive profiles are re-read wholesale",
 	// Read by SetConnectorConfig, which every reconfigure calls.
 	knobs.ConnectorCreddKeepalive.Name(): "re-read with the connector definitions",
 	// Deprecated and ignored: a change to it really does nothing, and

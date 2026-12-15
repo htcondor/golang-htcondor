@@ -253,8 +253,9 @@ func BuildSubmitFile(a Submit) (string, error) {
 	fmt.Fprintf(&sb, "output = %s.out\n", a.LogBase)
 	fmt.Fprintf(&sb, "error  = %s.err\n", a.LogBase)
 
-	// The user's lines, then the operator's last so operator policy
-	// overrides both the builder and the user.
+	// The user's lines, then the operator's. Between two commands of the
+	// same name the later is used; the order is not how site policy is
+	// enforced, which is HTTP_API_SUBMIT_FILE_OVERRIDES's job.
 	appendLines(&sb, a.CallerSubmitLines)
 	appendLines(&sb, a.ExtraSubmitLines)
 

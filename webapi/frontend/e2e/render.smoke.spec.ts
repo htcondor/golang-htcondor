@@ -851,6 +851,37 @@ test('a ready desktop is listed under Desktop and opens the desktop page', async
   await expect(open).toHaveAttribute('href', '/interactive/desktop/def456');
 });
 
+// An operator's profile is one Launch button: the request names only
+// the profile, and the page opens the session it started.
+test('a profile launches by its id and opens its session', async ({ page }) => {
+  await page.route('**/api/v1/interactive/profiles', (route) =>
+    route.fulfill({
+      json: {
+        profiles: [
+          { id: 'qgis', type: 'desktop', label: 'QGIS desktop', description: 'GIS in your browser', cpus: 2, memory_mb: 8192 },
+        ],
+      },
+    }),
+  );
+  const posted: unknown[] = [];
+  await page.route('**/api/v1/apps', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    posted.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 201,
+      json: { id: 'def456', type: 'desktop', job_id: '4343.0', state: 'waiting' },
+    });
+  });
+
+  await page.goto('/interactive');
+
+  await expect(page.getByText('QGIS desktop', { exact: true })).toBeVisible();
+  await expect(page.getByText('Desktop · 2 CPUs · 8 GB memory')).toBeVisible();
+  await page.getByRole('button', { name: 'Launch', exact: true }).click();
+  await expect(page).toHaveURL(/\/interactive\/desktop\/def456/);
+  expect(posted).toEqual([{ profile: 'qgis' }]);
+});
+
 // The utilization page binds when it names a workflow from the fixture,
 // and its drill-in is a query parameter, which only works in the static
 // export if the page reads it on the client.

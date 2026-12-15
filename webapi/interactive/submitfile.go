@@ -193,8 +193,10 @@ type SubmitArgs struct {
 	ExtraSubmitLines string
 
 	// CallerSubmitLines are submit commands the SESSION's caller asked
-	// for. Emitted before the operator's block so the operator still has
-	// the last word, and validated by ValidateCallerSubmitLines first.
+	// for. Emitted before the operator's block, and validated by
+	// ValidateCallerSubmitLines first. Between two commands of the same
+	// name the later is used; the order is not how site policy is
+	// enforced, which is HTTP_API_SUBMIT_FILE_OVERRIDES's job.
 	CallerSubmitLines string
 }
 
@@ -342,8 +344,7 @@ func BuildSubmitFile(a SubmitArgs) string {
 	}
 
 	// The caller's own submit commands come before the operator's block,
-	// so an operator override still wins -- same precedence the rest of
-	// this file follows, and the reason the operator block is last.
+	// as everywhere in this file.
 	AppendCallerSubmitLines(&sb, a.CallerSubmitLines)
 
 	// Operator-supplied extras get spliced in just before `queue`
