@@ -40,12 +40,12 @@ func newSurfaceServer(t *testing.T, webUI, mcp bool) *Server {
 
 // routed reports whether path has a route of its own, rather than falling
 // through to the catch-all at "/" (the SPA, or the welcome page) or the
-// /.well-known/ 404. Asking the mux, rather than reading a status code,
-// is what keeps a catch-all's 200 from passing for a route.
+// /.well-known/ and /api/ 404s. Asking the mux, rather than reading a
+// status code, is what keeps a catch-all's 200 from passing for a route.
 func routed(s *Server, method, path string) bool {
 	req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	_, pattern := s.mux.Handler(req)
-	return pattern != "" && pattern != "/" && pattern != "/.well-known/"
+	return pattern != "" && pattern != "/" && pattern != "/.well-known/" && pattern != apiNotFoundPattern
 }
 
 func surfaceName(webUI, mcp bool) string {

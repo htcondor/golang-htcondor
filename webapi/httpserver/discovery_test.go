@@ -95,7 +95,7 @@ func TestAPICatalogLinksAreRouted(t *testing.T) {
 		for _, targets := range [][]linkTarget{ctx.ServiceDesc, ctx.ServiceDoc, ctx.Status} {
 			for _, l := range targets {
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, l.Href, nil)
-				if _, pattern := srv.mux.Handler(req); pattern == "" || pattern == "/" {
+				if _, pattern := srv.mux.Handler(req); pattern == "" || pattern == "/" || pattern == apiNotFoundPattern {
 					t.Errorf("the catalog links %s, which no route serves", l.Href)
 				}
 			}
