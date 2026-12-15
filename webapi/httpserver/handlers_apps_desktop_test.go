@@ -105,6 +105,20 @@ func TestDesktopCreateRequestValidation(t *testing.T) {
 	if err := hostile.validate(); err == nil {
 		t.Error("submit_lines was allowed to redefine a desktop's executable")
 	}
+	for _, img := range []string{"x.sif\n+Owner = \"x\"", "x.sif\r+a = 1", "a b", "x\x00y", "x\u2028y"} {
+		for _, typ := range []string{AppTypeDesktop, AppTypeCodeServer} {
+			bad := AppCreateRequest{Type: typ, Image: img}
+			bad.applyDefaults()
+			if err := bad.validate(); err == nil {
+				t.Errorf("%s image %q was accepted", typ, img)
+			}
+		}
+	}
+	padded := req
+	padded.Image = "  docker://example/desktop:1  "
+	if err := padded.validate(); err != nil {
+		t.Errorf("surrounding spaces, which are trimmed, were refused: %v", err)
+	}
 }
 
 // Each app is gated by its own setting, and which one is read from the

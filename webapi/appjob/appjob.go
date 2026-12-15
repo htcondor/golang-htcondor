@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // AppAttr is the custom job attribute that marks a job as one of the
@@ -118,6 +119,17 @@ func PeriodicRemoveExpr(d time.Duration) string {
 // ErrNoImage is returned for a container-universe app with no image.
 var ErrNoImage = errors.New("a container-universe app needs an image")
 
+// ErrBadImage is returned for an image that would not fit on one
+// submit-file line.
+var ErrBadImage = errors.New("image contains whitespace")
+
+// HasWhitespace reports whether s contains a space or a control
+// character, either of which would end the submit-file line s is
+// written into.
+func HasWhitespace(s string) bool {
+	return strings.ContainsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
+}
+
 // Submit describes one app job.
 type Submit struct {
 	// Title names the app in the submit file's header comment, e.g.
@@ -178,6 +190,9 @@ func BuildSubmitFile(a Submit) (string, error) {
 		// Caught here rather than at the schedd, which would answer a
 		// missing container_image with something far less specific.
 		return "", ErrNoImage
+	}
+	if HasWhitespace(strings.TrimSpace(a.Image)) {
+		return "", ErrBadImage
 	}
 
 	var sb strings.Builder

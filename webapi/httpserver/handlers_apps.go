@@ -216,6 +216,10 @@ func (r *AppCreateRequest) validate() error {
 	if r.Cpus > 64 {
 		return fmt.Errorf("cpus %d is more than an interactive app has any use for", r.Cpus)
 	}
+	// The image is pasted into the submit file as one line, as JupyterLab's is.
+	if appjob.HasWhitespace(strings.TrimSpace(r.Image)) {
+		return fmt.Errorf("image contains whitespace")
+	}
 	// The user's own submit lines go into the submit file verbatim, so
 	// they get the same validation the interactive terminals use --
 	// which refuses the commands that would redefine what the job is.
