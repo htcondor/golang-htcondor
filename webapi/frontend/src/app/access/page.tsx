@@ -8,6 +8,7 @@
 // asks to join it.
 
 import { useCallback, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { provisionalAccess } from '@/lib/api';
@@ -20,11 +21,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export default function AccessPage() {
   const queryClient = useQueryClient();
-  const session = useOnboardingSession();
+  const [approved, setApproved] = useState(false);
+  const session = useOnboardingSession(approved);
   const searchParams = useSearchParams();
   const invited = useMemo(() => invitedProjects(searchParams), [searchParams]);
   const onboarding = !!session.data?.placement_only;
   const onApproved = useCallback(() => {
+    setApproved(true);
     void queryClient.invalidateQueries({ queryKey: ['session'] });
   }, [queryClient]);
 
@@ -44,7 +47,9 @@ export default function AccessPage() {
       {onboarding ? (
         <>
           <p className="text-sm text-gray-700">
-            Your sign-in is not linked to an account on this access point yet. Fill in the form below to request access.
+            {approved
+              ? 'Your access is being set up. This can take up to a minute.'
+              : 'Your sign-in is not linked to an account on this access point yet. Fill in the form below to request access.'}
           </p>
           <AccessCheckStatus session={session} />
           <PlacementAccessRequest onApproved={onApproved} initialProjects={invited} />
@@ -53,6 +58,14 @@ export default function AccessPage() {
         <>
           {session.data?.authenticated && invited.map((name) => <ProjectJoin key={name} project={name} />)}
           <AccessSummary provisionalUntil={provisional?.expires_at} groups={(session.data?.access ?? []).map((a) => a.group)} />
+          {session.data?.authenticated && (
+            <Link
+              href="/"
+              className="inline-block rounded-sm bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+            >
+              Open the web console
+            </Link>
+          )}
         </>
       )}
     </div>

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type InteractiveApp, type SiteApp } from '@/lib/api';
 import { useBranding } from '@/lib/branding';
 import { placementAdmin } from '@/lib/placementAdmin';
+import { PROJECT_QUEUE_COUNT_KEY, projectsApi } from '@/lib/projects';
 import { CountBadge } from './CountBadge';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
@@ -51,6 +52,8 @@ interface SidebarProps {
   // (HTTP_API_ACCOUNT_DIRECTORY = records), so the Projects page is
   // offered.
   recordsDirectory?: boolean;
+  // This session leads projects, so it may approve requests naming them.
+  projectLead?: boolean;
   // This session can request a placement token.
   placement?: boolean;
   // A placement-assigned account's projects and the selected one.
@@ -150,6 +153,7 @@ export function Sidebar({
   annexes,
   placement,
   recordsDirectory,
+  projectLead,
   placementProjects,
   placementProject,
   open,
@@ -165,6 +169,15 @@ export function Sidebar({
     refetchInterval: 60_000,
     retry: false,
   });
+  // The requests this session may approve, beside the Projects link.
+  const projectRequests = useQuery({
+    queryKey: PROJECT_QUEUE_COUNT_KEY,
+    queryFn: projectsApi.queueCount,
+    enabled: !!recordsDirectory && !multiAP && (!!isAdmin || !!projectLead),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const projectsBadge = <CountBadge count={projectRequests.data} label="project requests waiting" />;
 
   return (
     <>
@@ -244,6 +257,7 @@ export function Sidebar({
                   onNavigate={onClose}
                 >
                   {item.label}
+                  {item.href === '/projects' && projectsBadge}
                 </NavLink>
               ))}
 
@@ -318,6 +332,7 @@ export function Sidebar({
                   {item.href === '/admin/users' && (
                     <CountBadge count={pendingRequests.data} label="pending access requests" />
                   )}
+                  {item.href === '/projects' && projectsBadge}
                 </NavLink>
               ))}
             </>

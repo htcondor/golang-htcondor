@@ -42,6 +42,9 @@ export interface Project {
   idle: number;
   held?: number;
   expiring: number;
+  // Pending access requests naming the project, on the rows whose
+  // requests this session may approve.
+  pending_requests?: number;
   // The schedd's usage counters, when it publishes any.
   usage?: ProjectUsage;
   member_list?: ProjectMember[];
@@ -66,6 +69,10 @@ export interface ProjectRequest {
   // "access": somebody without an account.
   kind?: "access" | "join";
   account?: string;
+  // How many times an administrator edited it.
+  revision?: number;
+  // What an approval starts from: an administrator's edit, if any.
+  current?: { account?: string };
 }
 
 // The caller and a project: whether they are in it, and their latest
@@ -82,6 +89,18 @@ export interface ProjectJoinState {
     reason?: string;
   } | null;
 }
+
+// A pending request under one project this session may approve it for.
+export interface QueuedProjectRequest extends ProjectRequest {
+  project: string;
+}
+
+// The queue's query keys: under "projects", so that whatever refreshes
+// the projects refreshes the queue, and never a project's name.
+export const PROJECT_QUEUE_KEY = ["projects", { queue: "rows" }] as const;
+export const PROJECT_QUEUE_COUNT_KEY = ["projects", { queue: "count" }] as const;
+
+const QUEUE = "/api/v1/project-requests";
 
 const BASE = "/api/v1/projects";
 
@@ -129,8 +148,13 @@ export const projectsApi = {
     request(`${p(name)}/leads/${encodeURIComponent(account)}`, { method: "DELETE" }),
   requests: async (name: string): Promise<ProjectRequest[]> =>
     (await request<{ requests: ProjectRequest[] }>(`${p(name)}/requests`)).requests,
-  approve: (name: string, id: number): Promise<void> =>
-    request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
+  // approve adds the person to this project only and closes the request.
+  // With revision, it is refused when the request was edited since.
+  approve: (name: string, id: number, revision?: number): Promise<void> =>
+    request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: JSON.stringify({ revision }) }),
+  // The pending requests this session may approve, across projects.
+  queue: (): Promise<{ requests: QueuedProjectRequest[]; count: number }> => request(QUEUE),
+  queueCount: async (): Promise<number> => (await request<{ count: number }>(`${QUEUE}/count`)).count,
   // deny denies a join request; the requester sees the reason.
   deny: (name: string, id: number, reason: string): Promise<void> =>
     request(`${p(name)}/requests/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),

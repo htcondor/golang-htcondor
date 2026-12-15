@@ -34,6 +34,9 @@ import (
 //	POST   /api/v1/projects/{p}/requests/{id}/deny   {reason}     deny a join request
 //	GET|POST|DELETE /api/v1/projects/{p}/join                     any account: its request to join
 //
+// The pending requests across projects, and how many each project has, are
+// in handlers_project_requests.go.
+//
 // Who may do what:
 //
 //	                                  admin   lead (own project)            member
@@ -236,6 +239,10 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	me := h.accessAccount(c.session.Username)
 	now := h.access.clock()
+	var pending map[string]int
+	if c.admin || len(led) > 0 {
+		pending = h.pendingRequestCounts(ctx, c)
+	}
 	out := []projectView{}
 	for i := range recs {
 		v := projectViewOf(&recs[i])
@@ -254,6 +261,7 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 			meta, _ := h.projectMeta(ctx, `project = ? AND expires_at > ? AND expires_at <= ?`, v.Name, now.Unix(),
 				now.Add(accessExpiringWindow).Unix())
 			v.Expiring = len(meta)
+			v.PendingRequests = pending[strings.ToLower(v.Name)]
 		}
 		out = append(out, v)
 	}
@@ -703,12 +711,7 @@ func (h *Handler) projectRequests(w http.ResponseWriter, r *http.Request, projec
 		h.writeError(w, http.StatusForbidden, "Only an administrator or a lead sees requests.")
 		return
 	}
-	store := h.placementOnboard.requests
-	if store == nil {
-		h.writeJSON(w, http.StatusOK, map[string]any{"requests": []any{}})
-		return
-	}
-	reqs, err := store.list(r.Context(), accessRequestPending)
+	reqs, err := h.pendingProjectRequests(r.Context())
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, "Could not list the requests.")
 		return
@@ -716,7 +719,7 @@ func (h *Handler) projectRequests(w http.ResponseWriter, r *http.Request, projec
 	out := []placementAccessRequestJSON{}
 	for i := range reqs {
 		if containsFold(reqs[i].Projects, project) {
-			out = append(out, *h.accessRequestJSON(&reqs[i]).forLead())
+			out = append(out, reqs[i])
 		}
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"requests": out})

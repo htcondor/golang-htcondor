@@ -287,6 +287,9 @@ type projectView struct {
 	Idle          int64    `json:"idle"`
 	Held          int64    `json:"held"`
 	Expiring      int      `json:"expiring"`
+	// PendingRequests is how many pending access requests name the
+	// project, on the rows whose requests the caller may approve.
+	PendingRequests int `json:"pending_requests,omitempty"`
 	// Usage is the schedd's recent usage counters for the project, when
 	// it publishes any.
 	Usage      *projectUsage   `json:"usage,omitempty"`

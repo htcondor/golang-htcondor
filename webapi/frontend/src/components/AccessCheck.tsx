@@ -9,13 +9,15 @@ import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-q
 import { api, type Session } from '@/lib/api';
 
 export const ACCESS_RECHECK_MS = 30 * 1000;
+// Once the request is approved, the full session is moments away.
+export const APPROVED_RECHECK_MS = 5 * 1000;
 
-export function useOnboardingSession(): UseQueryResult<Session> {
+export function useOnboardingSession(approved = false): UseQueryResult<Session> {
   const queryClient = useQueryClient();
   const session = useQuery({
     queryKey: ['session'],
     queryFn: api.auth.me,
-    refetchInterval: (q) => (q.state.data?.placement_only ? ACCESS_RECHECK_MS : false),
+    refetchInterval: (q) => (q.state.data?.placement_only ? (approved ? APPROVED_RECHECK_MS : ACCESS_RECHECK_MS) : false),
   });
   const onboarding = !!session.data?.placement_only;
 

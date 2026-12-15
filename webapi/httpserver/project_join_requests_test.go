@@ -143,6 +143,40 @@ func TestProjectJoinRequest(t *testing.T) { //nolint:gocyclo // one request, fil
 	}
 }
 
+// The queue across projects holds join requests too, and approves them as
+// the Projects page does: with the revision the row showed.
+func TestProjectJoinRequestInTheQueue(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	id := e.fileJoin(t, nia, "lab")
+	var queue struct {
+		Requests []projectRequestJSON `json:"requests"`
+		Count    int                  `json:"count"`
+	}
+	read := func() {
+		t.Helper()
+		rec := e.as(t, lena, false, http.MethodGet, projectRequestsPath, "")
+		queue.Requests = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &queue); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("queue = %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	read()
+	if queue.Count != 1 || len(queue.Requests) != 1 || queue.Requests[0].ID != id || queue.Requests[0].Project != "lab" ||
+		queue.Requests[0].Kind != "join" || queue.Requests[0].Account != nia {
+		t.Fatalf("the lead's queue = %+v", queue)
+	}
+	if rec := e.as(t, lena, false, http.MethodPost, projectRequestPath("lab", id, "approve"), `{"revision":0}`); rec.Code != http.StatusOK {
+		t.Fatalf("approval = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := recattrs.MembersOf(e.recs.projects["lab"]); !slices.Contains(got, nia) {
+		t.Errorf("members = %v", got)
+	}
+	if read(); queue.Count != 0 {
+		t.Errorf("still queued: %+v", queue)
+	}
+}
+
 func TestProjectJoinRequestWithdrawAndDeny(t *testing.T) {
 	t.Parallel()
 	e := newProjectsEnv(t)
