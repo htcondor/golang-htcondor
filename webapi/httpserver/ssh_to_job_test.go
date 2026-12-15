@@ -130,3 +130,22 @@ func TestReachingIntoAJobIsAllowedByDefault(t *testing.T) {
 		t.Error("a handler nobody configured forbids reaching into a job")
 	}
 }
+
+// A reconfigure that turns an application on cannot bring back one that
+// reaches into the job where the site forbids that: the setting that
+// forbids it is read at startup and forced them off.
+func TestReconfigureCannotOfferWhatSSHToJobWithdrew(t *testing.T) {
+	h := &Handler{logger: newTestLogger(t)}
+	h.sshToJobOff.Store(true)
+	h.interactive.set(appVSCode, false)
+	h.interactive.set(appDesktop, false)
+	h.interactive.set(appTerminal, false)
+
+	h.SetInteractiveVSCode("true")
+	h.SetInteractiveDesktop("")
+	h.SetInteractiveTerminal("true")
+	h.SetInteractiveJupyter("true")
+	if got := h.interactive.offered(); !slices.Equal(got, []string{"jupyter"}) {
+		t.Errorf("offered after reconfigure = %v, want only jupyter", got)
+	}
+}
