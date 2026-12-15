@@ -10,8 +10,9 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { type AccessRequest, type RecordsProposal, placementAdmin } from '@/lib/placementAdmin';
 import { Field, Modal, inputClass } from './directoryShared';
 import { AccountChoice, initialUnixAccount, unixOsUser } from './AccountChoice';
-import { splitProjects } from './RecordsApproveForm';
-import { missingProjects, useProjectNames } from './RequestDetails';
+import { missingProjects, useProjectList } from './RequestDetails';
+import { DefaultProjectSelect, ProjectsField, addProject } from '@/components/ProjectsField';
+import { SignInDetails } from '@/components/SignInDetails';
 
 export function EditRequestForm({
   req,
@@ -59,10 +60,9 @@ function EditFields({
 }) {
   const current = req.current;
   const [account, setAccount] = useState(current?.account || proposal?.account || '');
-  const [unix, setUnix] = useState(() =>
-    proposal ? initialUnixAccount(proposal, current?.os_user, current?.os_user_verified) : null,
-  );
-  const [projects, setProjects] = useState(req.projects.join(', '));
+  const [unix, setUnix] = useState(() => (proposal ? initialUnixAccount(proposal, current?.os_user) : null));
+  const [projects, setProjects] = useState(req.projects);
+  const [draft, setDraft] = useState('');
   const [defaultProject, setDefaultProject] = useState(current?.default_project ?? '');
   const [comment, setComment] = useState(current?.comment ?? '');
 
@@ -75,20 +75,18 @@ function EditFields({
     mutationFn: () =>
       placementAdmin.editRequest(req.id, {
         revision: req.revision ?? 0,
-        projects: splitProjects(projects),
-        default_project: defaultProject.trim(),
+        projects: addProject(projects, draft),
+        default_project: defaultProject,
         account: accountSent,
         os_user: osSent,
-        os_user_verified: unix?.choice === 'named' && osSent !== '' && unix.verified,
         comment: comment.trim(),
       }),
     onSuccess: onDone,
   });
 
-  const knownProjects = useProjectNames(true);
-  const chosen = splitProjects(projects);
-  if (defaultProject.trim() !== '' && !chosen.includes(defaultProject.trim())) chosen.push(defaultProject.trim());
-  const missing = missingProjects(chosen, knownProjects);
+  const projectList = useProjectList(true);
+  const known = projectList ? new Set(projectList.map((p) => p.toLowerCase())) : null;
+  const missing = missingProjects(projects, known);
 
   return (
     <form
@@ -102,6 +100,7 @@ function EditFields({
         <span className="font-mono">{req.identity}</span>
         {req.display_name && <span className="text-gray-500"> ({req.display_name})</span>}
       </p>
+      <SignInDetails claims={req.sign_in} />
       <p className="text-xs text-gray-500">
         The person&apos;s own request is kept as they made it. Approving starts from what you set here.
       </p>
@@ -111,17 +110,31 @@ function EditFields({
           <span className="whitespace-pre-wrap break-words">{req.note}</span>
         </p>
       )}
-      <Field label="Projects (comma separated)">
-        <input className={inputClass} value={projects} onChange={(e) => setProjects(e.target.value)} />
-      </Field>
-      <Field label="Default project">
-        <input className={inputClass} value={defaultProject} onChange={(e) => setDefaultProject(e.target.value)} />
-      </Field>
+      <ProjectsField
+        label="Projects"
+        labelClassName="block text-xs text-gray-700"
+        inputClassName={inputClass}
+        projects={projects}
+        onProjects={(next) => {
+          setProjects(next);
+          if (defaultProject !== '' && !next.includes(defaultProject)) setDefaultProject('');
+        }}
+        draft={draft}
+        onDraft={setDraft}
+        suggestions={projectList ?? undefined}
+        missing={missing}
+      />
       {missing.length > 0 && (
         <p className="text-xs text-amber-700" data-testid="missing-projects">
           No such project: <span className="font-mono">{missing.join(', ')}</span>.
         </p>
       )}
+      <DefaultProjectSelect
+        projects={projects}
+        value={defaultProject}
+        onChange={setDefaultProject}
+        className={inputClass}
+      />
       {proposal && unix ? (
         <AccountChoice
           proposal={proposal}

@@ -8,6 +8,7 @@ const requestProposal = vi.fn();
 const approveRecordsRequest = vi.fn();
 const editRequest = vi.fn();
 const list = vi.fn();
+const projectList = vi.fn();
 
 vi.mock('@/lib/placementAdmin', async () => {
   const actual = await vi.importActual<typeof import('@/lib/placementAdmin')>('@/lib/placementAdmin');
@@ -24,6 +25,11 @@ vi.mock('@/lib/placementAdmin', async () => {
   };
 });
 
+vi.mock('@/lib/projects', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/projects')>('@/lib/projects');
+  return { ...actual, projectsApi: { ...actual.projectsApi, list: () => projectList() } };
+});
+
 const { Requests } = await import('./Requests');
 
 const zoe: AccessRequest = {
@@ -37,6 +43,7 @@ const zoe: AccessRequest = {
   updated_at: '2026-12-01T00:00:00Z',
   revision: 0,
   current: { projects: ['phys1', 'bogus'] },
+  sign_in: { eppn: 'zoe.s@uni.example', idp_name: 'Uni' },
 };
 
 // zoeEdited is zoe after an administrator's edit.
@@ -49,7 +56,6 @@ const zoeEdited: AccessRequest = {
     default_project: 'physics',
     account: 'zoe.s@ap.example',
     os_user: 'zoes',
-    os_user_verified: true,
     comment: 'per email with the PI',
   },
   edits: [
@@ -63,10 +69,9 @@ const zoeEdited: AccessRequest = {
         default_project: 'physics',
         account: 'zoe.s@ap.example',
         os_user: 'zoes',
-        os_user_verified: true,
         comment: 'per email with the PI',
       },
-      changed: ['projects', 'default_project', 'account', 'os_user', 'os_user_verified', 'comment'],
+      changed: ['projects', 'default_project', 'account', 'os_user', 'comment'],
     },
   ],
 };
@@ -100,9 +105,13 @@ describe('editing a request', () => {
     requests.mockResolvedValue({ requests: [zoe], pending: 1, can_approve: true, directory: 'records' });
     requestProposal.mockResolvedValue(proposal());
     editRequest.mockResolvedValue(zoeEdited);
+    projectList.mockResolvedValue({
+      projects: ['physics', 'phys1', 'chem'].map((name) => ({ name, enabled: true, members: 0, leads: [], running: 0, idle: 0, expiring: 0, role: 'admin' })),
+      admin: true,
+    });
   });
 
-  it('sends the projects, a named account with its confirmation, and the revision it was made from', async () => {
+  it('sends the projects, a named account, and the revision it was made from', async () => {
     renderRequests();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
@@ -113,18 +122,20 @@ describe('editing a request', () => {
     // No one generic account by name: that choice is made on approval.
     expect(within(dialog).queryByLabelText('Generic account')).toBeNull();
 
-    fireEvent.change(within(dialog).getByLabelText('Projects (comma separated)'), { target: { value: 'physics' } });
+    // The sign-in details are there, closed.
+    expect(within(dialog).getByText('Sign-in details').closest('details')).not.toHaveAttribute('open');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove phys1' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove bogus' }));
+    const projects = within(dialog).getByRole('combobox', { name: 'Projects' });
+    fireEvent.change(projects, { target: { value: 'physics' } });
+    fireEvent.keyDown(projects, { key: 'Enter' });
     fireEvent.change(within(dialog).getByLabelText('Default project'), { target: { value: 'physics' } });
-    fireEvent.change(within(dialog).getByLabelText('Their own account'), { target: { value: 'zoes' } });
+    fireEvent.change(within(dialog).getByLabelText('Unix account'), { target: { value: 'zoes' } });
     fireEvent.change(within(dialog).getByLabelText('Comment for administrators (optional)'), {
       target: { value: 'per email with the PI' },
     });
-    const save = within(dialog).getByRole('button', { name: 'Save' });
-    // The confirmation is required for a named account.
-    fireEvent.click(save);
-    expect(editRequest).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByLabelText(/I have verified/));
-    fireEvent.click(save);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(editRequest).toHaveBeenCalled());
     const [id, input] = editRequest.mock.calls[0];
     expect(id).toBe(3);
@@ -134,7 +145,6 @@ describe('editing a request', () => {
       default_project: 'physics',
       account: '',
       os_user: 'zoes',
-      os_user_verified: true,
       comment: 'per email with the PI',
     });
     expect(await screen.findByText('Request changed.')).toBeInTheDocument();
@@ -145,14 +155,14 @@ describe('editing a request', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText(/2 of 3 free/);
-    fireEvent.change(within(dialog).getByLabelText('Projects (comma separated)'), { target: { value: 'physics, chem' } });
+    // A comma ends a project; what is still typed is sent too.
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Projects' }), { target: { value: 'physics,chem' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(editRequest).toHaveBeenCalled());
     const input = editRequest.mock.calls[0][1];
-    expect(input.projects).toEqual(['physics', 'chem']);
+    expect(input.projects).toEqual(['phys1', 'bogus', 'physics', 'chem']);
     expect(input.account).toBe('');
     expect(input.os_user).toBe('');
-    expect(input.os_user_verified).toBe(false);
   });
 
   it('shows why an edit was refused', async () => {
@@ -172,13 +182,26 @@ describe('editing a request', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText(/2 of 3 free/);
-    expect(within(dialog).getByLabelText('Projects (comma separated)')).toHaveValue('physics');
+    expect(within(dialog).getByRole('list', { name: 'Chosen projects' })).toHaveTextContent('physics×');
     expect(within(dialog).getByLabelText('Access point account')).toHaveValue('zoe.s@ap.example');
-    expect(within(dialog).getByLabelText('Their own account')).toHaveValue('zoes');
-    expect(within(dialog).getByLabelText(/I have verified/)).toBeChecked();
+    expect(within(dialog).getByLabelText('Unix account')).toHaveValue('zoes');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(editRequest).toHaveBeenCalled());
-    expect(editRequest.mock.calls[0][1]).toMatchObject({ revision: 1, account: 'zoe.s@ap.example', os_user: 'zoes', os_user_verified: true });
+    expect(editRequest.mock.calls[0][1]).toMatchObject({ revision: 1, account: 'zoe.s@ap.example', os_user: 'zoes' });
+  });
+
+  // With no pool and no site account, an edit is saved with the Unix
+  // account still unnamed.
+  it('saves an edit with no Unix account named', async () => {
+    requestProposal.mockResolvedValue(proposal({ pool: undefined, os_user: '' }));
+    renderRequests();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByLabelText('Unix account jobs run as')).toHaveValue('');
+    fireEvent.change(within(dialog).getByLabelText('Default project'), { target: { value: 'phys1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(editRequest).toHaveBeenCalled());
+    expect(editRequest.mock.calls[0][1]).toMatchObject({ os_user: '', default_project: 'phys1', projects: ['phys1', 'bogus'] });
   });
 
   it('edits without a Unix account when the placementd is the directory', async () => {
@@ -245,9 +268,9 @@ describe('an edited request', () => {
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText(/2 of 3 free/);
     expect(within(dialog).getByLabelText('Access point account')).toHaveValue('zoe.s@ap.example');
-    expect(within(dialog).getByLabelText('Projects (comma separated)')).toHaveValue('physics');
+    expect(within(dialog).getByRole('list', { name: 'Chosen projects' })).toHaveTextContent('physics×');
     expect(within(dialog).getByLabelText('Default project')).toHaveValue('physics');
-    expect(within(dialog).getByLabelText('Their own account')).toHaveValue('zoes');
+    expect(within(dialog).getByLabelText('Unix account')).toHaveValue('zoes');
     expect(within(dialog).getByLabelText('Comment (optional)')).toHaveValue('per email with the PI');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(approveRecordsRequest).toHaveBeenCalled());
@@ -255,7 +278,6 @@ describe('an edited request', () => {
       revision: 1,
       account: 'zoe.s@ap.example',
       os_user: 'zoes',
-      os_user_verified: true,
       projects: ['physics'],
       default_project: 'physics',
       comment: 'per email with the PI',

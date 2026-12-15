@@ -184,7 +184,7 @@ test('unknown identities get access by request and by onboarding, and their toke
   await test.step('newbie asks for access', async () => {
     const form = newbie.getByRole('region', { name: 'Request access' });
     await expect(form.getByText('newbie', { exact: true }).first()).toBeVisible();
-    const projects = form.getByRole('textbox', { name: 'Projects', exact: true });
+    const projects = form.getByRole('combobox', { name: 'Projects', exact: true });
     // Typed in lower case: approval matches it to the directory's Physics.
     await projects.fill('physics');
     await projects.press('Enter');

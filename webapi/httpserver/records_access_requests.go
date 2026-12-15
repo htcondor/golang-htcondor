@@ -220,10 +220,7 @@ type recordsApproval struct {
 	osUser  string
 	// by is the approver as creatorStamp writes it, for the creation and
 	// approval metadata.
-	by string
-	// osUserVerified is the administrator's confirmation that osUser,
-	// named by them, is this person's own account.
-	osUserVerified bool
+	by             string
 	attach         bool
 	levels         []string
 	projects       []string
@@ -328,7 +325,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record",
-		map[string]any{"OsUser": osUser, "Attached": existing != nil, "OsUserVerified": a.osUserVerified, "Role": by.Role})
+		map[string]any{"OsUser": osUser, "Attached": existing != nil, "Role": by.Role})
 
 	if h.access.enabled {
 		if _, err := h.grantAccessForProjects(ctx, by, h.access.provisionalGroup, a.account, a.expires,
@@ -371,7 +368,6 @@ type approvalChoice struct {
 	account string
 	// osUser is a name, OsUserPoolValue, or "" for the proposal's.
 	osUser         string
-	osUserVerified bool
 	projects       []string
 	defaultProject string
 }
@@ -406,7 +402,6 @@ func (h *Handler) recordsApprovalFrom(ctx context.Context, body placementApprove
 	a := recordsApproval{
 		account:        in.account,
 		osUser:         strings.TrimSpace(body.OsUser),
-		osUserVerified: body.OsUserVerified,
 		attach:         body.AttachToExisting,
 		projects:       in.projects,
 		defaultProject: in.defaultProject,
@@ -422,7 +417,7 @@ func (h *Handler) recordsApprovalFrom(ctx context.Context, body placementApprove
 	if t, ok := in.expires.(time.Time); ok {
 		a.expires = t
 	}
-	c := approvalChoice{account: a.account, osUser: a.osUser, osUserVerified: a.osUserVerified,
+	c := approvalChoice{account: a.account, osUser: a.osUser,
 		projects: a.projects, defaultProject: a.defaultProject}
 	if msg := h.checkApprovalChoice(ctx, &c); msg != "" {
 		return a, msg
@@ -517,27 +512,19 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 			return osUser, created, err
 		}
 	}
-	if err := h.namedOsUserRefusal(want, site, a.osUserVerified); err != nil {
+	if err := h.namedOsUserRefusal(want); err != nil {
 		return "", false, err
 	}
 	return want, created, create(ctx, want)
 }
 
 // namedOsUserRefusal says why want, an OS account that is not a generic
-// one, may not be assigned to the person whose site account is site, or
-// nil. Never an existing account of this host for somebody it may not
-// belong to: the account must be the one the site's identity mapping
-// gives this identity, or one the administrator confirmed (verified) is
-// theirs. With neither, the schedd's default (the account name's local
-// part) is not used either.
-func (h *Handler) namedOsUserRefusal(want, site string, verified bool) error {
-	switch {
-	case want == "":
-		return fmt.Errorf("%w: no OS account is known for this person; pick a generic account, "+
-			"or name their own account and confirm it is theirs", errOsUserRefused)
-	case want != site && !verified:
-		return fmt.Errorf("%w: %q is not the account the site maps this identity to; "+
-			"confirm it is this person's own account (os_user_verified)", errOsUserRefused, want)
+// one, may not be assigned, or nil. With no account named, no site
+// account and no pool, nothing is assigned: the schedd's default (the
+// account name's local part) is never used.
+func (h *Handler) namedOsUserRefusal(want string) error {
+	if want == "" {
+		return fmt.Errorf("%w: no Unix account is assigned; pick a generic account or name one", errOsUserRefused)
 	}
 	if err := h.osUserRefusal(want); err != nil {
 		return fmt.Errorf("%w: %w", errOsUserRefused, err)
@@ -549,7 +536,7 @@ func (h *Handler) namedOsUserRefusal(want, site string, verified bool) error {
 // approval would assign as writeApprovalRecord does: a generic account
 // from the pool, or a named one namedOsUserRefusal allows. nil for
 // osUser "" (the proposal's) and OsUserPoolValue when there is a pool.
-func (h *Handler) osUserChoiceRefusal(ctx context.Context, req *placementAccessRequest, osUser string, verified bool) error {
+func (h *Handler) osUserChoiceRefusal(ctx context.Context, osUser string) error {
 	switch osUser {
 	case "":
 		return nil
@@ -568,7 +555,7 @@ func (h *Handler) osUserChoiceRefusal(ctx context.Context, req *placementAccessR
 			return nil
 		}
 	}
-	return h.namedOsUserRefusal(osUser, h.siteAccountFor(ctx, req), verified)
+	return h.namedOsUserRefusal(osUser)
 }
 
 // errOsUserRefused is an OS account an approval may not assign.

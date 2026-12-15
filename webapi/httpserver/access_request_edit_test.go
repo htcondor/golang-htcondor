@@ -139,8 +139,8 @@ func TestAccessRequestEditKeepsTheOriginal(t *testing.T) { //nolint:gocyclo // o
 	if after["account"] != "zoe.s@ap.example" || !slices.Equal(before["projects"].([]string), []string{"phys1", "bogus"}) {
 		t.Errorf("first edit before %+v after %+v", before, after)
 	}
-	if _, has := after["os_user_verified"]; has {
-		t.Errorf("an unchanged field is audited: %+v", after)
+	if second, _ := edits[1].Details["After"].(map[string]any); second["account"] != nil {
+		t.Errorf("an unchanged field is audited: %+v", second)
 	}
 
 	// Approving uses what the form sends; the edit's values are there to
@@ -179,9 +179,8 @@ func TestAccessRequestEditValidation(t *testing.T) {
 		`{"revision":0,"projects":["access:x"]}`:                                     http.StatusBadRequest,
 		`{"revision":0,"projects":[],"default_project":"a b"}`:                       http.StatusBadRequest,
 		`{"revision":0,"projects":[` + many + `]}`:                                   http.StatusBadRequest,
-		`{"revision":0,"projects":[],"os_user":"root","os_user_verified":true}`:      http.StatusBadRequest,
-		`{"revision":0,"projects":[],"os_user":"daemon","os_user_verified":true}`:    http.StatusBadRequest,
-		`{"revision":0,"projects":[],"os_user":"alice"}`:                             http.StatusBadRequest,
+		`{"revision":0,"projects":[],"os_user":"root"}`:                              http.StatusBadRequest,
+		`{"revision":0,"projects":[],"os_user":"daemon"}`:                            http.StatusBadRequest,
 		`{"revision":0,"projects":[],"os_user":"pool"}`:                              http.StatusBadRequest,
 		`{"revision":0,"projects":[],"comment":"` + strings.Repeat("x", 3000) + `"}`: http.StatusBadRequest,
 		`{"revision":0,"projects":[],"note":"the requester's"}`:                      http.StatusBadRequest,
@@ -201,13 +200,19 @@ func TestAccessRequestEditValidation(t *testing.T) {
 			denied++
 		}
 	}
-	if denied != 10 {
-		t.Errorf("audited %d refused edits, want 10 (the checks on the values)", denied)
+	if denied != 9 {
+		t.Errorf("audited %d refused edits, want 9 (the checks on the values)", denied)
 	}
-	// A named account the administrator confirms is theirs.
-	rec := e.edit(t, id, `{"revision":0,"projects":["physics"],"os_user":"alice","os_user_verified":true}`)
-	if rec.Code != http.StatusOK || !decodeAdminRequest(t, rec).Current.OsUserVerified {
-		t.Errorf("a confirmed named account = %d %s", rec.Code, rec.Body.String())
+	// An account the administrator names, whether or not this host
+	// knows it.
+	rec := e.edit(t, id, `{"revision":0,"projects":["physics"],"os_user":"alice"}`)
+	if rec.Code != http.StatusOK || decodeAdminRequest(t, rec).Current.OsUser != "alice" {
+		t.Errorf("a named account = %d %s", rec.Code, rec.Body.String())
+	}
+	e.osUIDs["elsewhere"] = -1
+	rec = e.edit(t, id, `{"revision":1,"projects":["physics"],"os_user":"elsewhere","os_user_verified":true}`)
+	if rec.Code != http.StatusOK || decodeAdminRequest(t, rec).Current.OsUser != "elsewhere" {
+		t.Errorf("an account this host does not know = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -349,7 +354,7 @@ func TestAccessRequestEditOnThePlacementd(t *testing.T) {
 	admin := srv.admin(t)
 	path := fmt.Sprintf("/api/v1/admin/access-requests/%d/edit", id)
 
-	rec := srv.do(t, admin, "POST", path, `{"revision":0,"projects":["Physics"],"os_user":"alice","os_user_verified":true}`)
+	rec := srv.do(t, admin, "POST", path, `{"revision":0,"projects":["Physics"],"os_user":"alice"}`)
 	mustStatus(t, rec, http.StatusBadRequest, "a Unix account on the placementd")
 	rec = srv.do(t, admin, "POST", path, `{"revision":0,"projects":["Chemistry"],"account":"root@ap.example"}`)
 	mustStatus(t, rec, http.StatusBadRequest, "a reserved account")

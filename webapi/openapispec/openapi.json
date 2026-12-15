@@ -3118,7 +3118,6 @@
           "default_project": {"type": "string"},
           "account": {"type": "string", "description": "The access point account."},
           "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account, as an approval's os_user."},
-          "os_user_verified": {"type": "boolean", "description": "The editing administrator confirmed os_user, a name other than the site account, is the person's own."},
           "comment": {"type": "string", "description": "For the administrators; never shown to the requester."}
         }
       },
@@ -11235,8 +11234,8 @@
               "projects": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
               "default_project": {"type": "string"},
               "account": {"type": "string", "description": "user@domain, or empty to leave it to the proposal."},
-              "os_user": {"type": "string", "description": "Records only: a name, \"pool\" for a generic account, or empty to leave it to the proposal. A name other than the site account needs os_user_verified."},
-              "os_user_verified": {"type": "boolean"},
+              "os_user": {"type": "string", "description": "Records only: a name, \"pool\" for a generic account, or empty to leave it to the proposal."},
+              "os_user_verified": {"type": "boolean", "deprecated": true, "description": "Accepted and ignored."},
               "comment": {"type": "string", "maxLength": 2048}
             }
           }}}
@@ -12142,7 +12141,7 @@
           "account": {"type": "string", "description": "user@domain. The user part may not be root, condor, condor_pool or a QUEUE_SUPER_USERS name."},
           "attach_to_existing": {"type": "boolean", "description": "Confirms mapping the identity to an account that already exists. The account is never changed: authorizations, projects and default_project are then not used."},
           "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members."},
-          "os_user_verified": {"type": "boolean", "description": "Confirms that os_user, a name that is not the account the site's identity mapping gives this identity, is the person's own account. Without it such a name is refused, and with no site account and no pool the approval is refused. Audited."},
+          "os_user_verified": {"type": "boolean", "deprecated": true, "description": "Accepted and ignored. With no os_user, no site account and no pool, the approval is refused."},
           "authorizations": {"type": "array", "items": {"type": "string"}},
           "projects": {"type": "array", "items": {"type": "string"}},
           "default_project": {"type": "string"},
