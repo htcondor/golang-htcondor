@@ -16,10 +16,12 @@ import {
   PlacementAdminError,
   placementAdmin,
 } from '@/lib/placementAdmin';
-import { ChipList } from '@/components/ChipList';
+import { EmailText, SignInDetails, SignInSummary } from '@/components/SignInDetails';
 import { ScrollableTable } from '@/components/SortableTable';
 import { OnboardWizard, type OnboardInput } from './OnboardWizard';
+import { EditRequestForm } from './EditRequestForm';
 import { RecordsApproveForm } from './RecordsApproveForm';
+import { ProjectChips, ProposedAccount, RequestHistory, useProjectNames } from './RequestDetails';
 import { Field, Modal, formatWhen, inputClass } from './directoryShared';
 
 type Filter = AccessRequestStatus | 'all';
@@ -44,9 +46,10 @@ const STATUS_CLASS: Record<AccessRequestStatus, string> = {
 };
 
 // approvalStart is the Onboard user form's starting values for req: its
-// identity and name, the suggested account, the requested projects that
-// are in the directory (in the directory's spelling), and READ and WRITE.
-// unknownProjects are the requested ones the directory does not have.
+// identity and name, the account an administrator chose in an edit or else
+// the suggested one, the request's projects that are in the directory (in
+// the directory's spelling), and READ and WRITE. unknownProjects are the
+// request's ones the directory does not have.
 export function approvalStart(
   req: AccessRequest,
   directoryProjects: string[],
@@ -71,11 +74,11 @@ export function approvalStart(
     initial: {
       identity: req.identity,
       displayName: req.display_name ?? '',
-      account: req.suggested_account ?? '',
+      account: req.current?.account || (req.suggested_account ?? ''),
       expiresAt: null,
       authorizations: authz,
       projects,
-      defaultProject: projects[0] ?? '',
+      defaultProject: byLower.get((req.current?.default_project ?? '').toLowerCase()) ?? projects[0] ?? '',
     },
     unknownProjects,
   };
@@ -86,6 +89,7 @@ export function Requests() {
   const [filter, setFilter] = useState<Filter>('pending');
   const [approving, setApproving] = useState<AccessRequest | null>(null);
   const [denying, setDenying] = useState<AccessRequest | null>(null);
+  const [editing, setEditing] = useState<AccessRequest | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const requests = useQuery({
@@ -117,11 +121,18 @@ export function Requests() {
   const projectNames = useMemo(() => ((projects.data ?? []) as DirProject[]).map((p) => p.name), [projects.data]);
   const accountList = useMemo(() => (accounts.data ?? []) as DirAccount[], [accounts.data]);
   const formReady = onRecords || (authz.isSuccess && projects.isSuccess && accounts.isSuccess);
+  // The projects that exist, to mark requested ones that do not.
+  const recordProjects = useProjectNames(onRecords);
+  const knownProjects = useMemo(
+    () => (onRecords ? recordProjects : projects.isSuccess ? new Set(projectNames.map((p) => p.toLowerCase())) : null),
+    [onRecords, recordProjects, projects.isSuccess, projectNames],
+  );
 
   const done = (text: string) => {
     setNotice({ tone: 'ok', text });
     setApproving(null);
     setDenying(null);
+    setEditing(null);
     void qc.invalidateQueries({ queryKey: ['placement'] });
   };
 
@@ -135,6 +146,7 @@ export function Requests() {
   });
 
   const rows = requests.data?.requests ?? [];
+  const showProposed = rows.some((r) => r.proposed);
 
   return (
     <div className="space-y-3">
@@ -195,6 +207,7 @@ export function Requests() {
                 <th className="px-3 py-2 font-medium">Identity</th>
                 <th className="px-3 py-2 font-medium">Email</th>
                 <th className="px-3 py-2 font-medium">Projects</th>
+                {showProposed && <th className="px-3 py-2 font-medium">Proposed account</th>}
                 <th className="px-3 py-2 font-medium">Note</th>
                 <th className="px-3 py-2 font-medium">Requested</th>
                 <th className="px-3 py-2 font-medium">Status</th>
@@ -209,11 +222,21 @@ export function Requests() {
                   <td className="px-3 py-2">
                     <span className="font-mono text-xs">{r.identity}</span>
                     {r.display_name && <span className="block text-xs text-gray-500">{r.display_name}</span>}
+                    <SignInSummary claims={r.sign_in} />
+                    <SignInDetails claims={r.sign_in} />
                   </td>
-                  <td className="px-3 py-2 text-xs text-gray-700">{r.email || '—'}</td>
+                  <td className="px-3 py-2 text-xs text-gray-700">
+                    <EmailText req={r} />
+                  </td>
                   <td className="px-3 py-2">
-                    {r.projects.length > 0 ? <ChipList items={r.projects} max={4} /> : <span className="text-xs text-gray-400">—</span>}
+                    <ProjectChips projects={r.projects} known={r.status === 'pending' ? knownProjects : null} />
+                    <RequestHistory req={r} />
                   </td>
+                  {showProposed && (
+                    <td className="px-3 py-2">
+                      {r.proposed ? <ProposedAccount proposed={r.proposed} /> : <span className="text-xs text-gray-400">—</span>}
+                    </td>
+                  )}
                   <td className="max-w-xs px-3 py-2 text-xs text-gray-700">
                     <span className="whitespace-pre-wrap break-words">{r.note || '—'}</span>
                   </td>
@@ -235,8 +258,22 @@ export function Requests() {
                     )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    {r.status === 'pending' && canApprove && (
+                    {r.status === 'pending' && (
                       <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotice(null);
+                            setEditing(r);
+                          }}
+                          className="rounded-sm border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-50"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+                    {r.status === 'pending' && canApprove && (
+                      <div className="ml-1 inline-flex items-center gap-1">
                         <button
                           type="button"
                           disabled={!formReady}
@@ -289,6 +326,14 @@ export function Requests() {
           resolving={resolve.isPending}
         />
       )}
+      {editing && (
+        <EditRequestForm
+          req={editing}
+          onRecords={onRecords}
+          onClose={() => setEditing(null)}
+          onDone={() => done('Request changed.')}
+        />
+      )}
       {denying && <DenyForm req={denying} onClose={() => setDenying(null)} onDone={() => done('Request denied.')} />}
     </div>
   );
@@ -338,6 +383,7 @@ function ApproveForm({
             display_name: input.displayName,
             comment,
             attach_to_existing: input.attachToExisting ?? false,
+            revision: req.revision,
           },
           dryRun,
         )

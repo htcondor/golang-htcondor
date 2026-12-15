@@ -233,7 +233,7 @@ func TestAccessRequestStaleApprovalIsReleased(t *testing.T) {
 	srv := newRequestsServer(t)
 	id := srv.fileRequest(t, srv.placementSession(t, requesterIdentity)).Request.ID
 	store := srv.placementOnboard.requests
-	if _, err := store.beginApproval(context.Background(), id, "root"); err != nil {
+	if _, err := store.beginApproval(context.Background(), id, "root", anyRevision); err != nil {
 		t.Fatal(err)
 	}
 	// Not yet stale.

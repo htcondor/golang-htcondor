@@ -244,6 +244,36 @@ suggested from the identity
 ([`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains))
 with a generic OS account, and how many generic accounts are free.
 
+A request keeps what the identity provider said about the person at
+sign-in, from a fixed list of identity claims: `eppn`, `eptid`, `email`,
+`email_verified`, `given_name`, `family_name`, `name`, `idp`, `idp_name`,
+`affiliation`, `ou`, `sub`, `iss` (the request's `sign_in`). They are for
+the person deciding it; nothing matches a sign-in to an account by them.
+An email the provider did not mark verified shows as unverified. The list
+(`GET /api/v1/admin/access-requests`) gives each pending request its
+`proposed` account (at most 50 per listing): the AP account, the OS
+account, and whether the account exists already. The Requests tab marks
+requested projects that have no project record; approving creates them
+(step 3 below). The dashboard shows administrators the requests waiting,
+and a project lead those naming a project they lead.
+
+An administrator may edit a pending request before deciding it
+(`POST /api/v1/admin/access-requests/{id}/edit`, the Edit button on the
+Requests tab): its projects, default project, AP account, OS account
+(the site account, `"pool"`, or a name confirmed with `os_user_verified`)
+and a comment for the other administrators. Each value is checked as an
+approval checks it. The requester's projects and note are kept as they
+filed them; each edit is recorded with who made it, when, and the values
+before and after (`edits`, oldest first), and audited
+(`app.placement.access_request`, reason `edit`, with the fields changed).
+The latest edit's values (`current`) are what the approval form starts
+from, the `proposed` account, the projects marked as missing, the
+projects a lead's view and approval go by, and the projects the
+requester sees on `/access`, with a note that an administrator changed
+the request. An edit names the `revision` it was made from, and an
+approval may: either is refused with `409` when the request was edited,
+decided or withdrawn since.
+
 The approval's body names the AP account (`account`, `user@domain`), the
 OS account (`os_user`: a name, `"pool"`, or empty for the person's own
 account or else the pool; `os_user_verified` confirms a name),
@@ -393,8 +423,10 @@ approving a request naming their project (or renewing it for a member
 who held it); promote; appoint leads; create, delete or disable projects;
 attach an identity to an existing account, choose an account name or an
 OS account; or disable, enable or delete a user record. A lead's approval
-uses the proposed account and an automatically assigned OS account, and
-adds the person to that project only. It needs provisional access
+uses the proposed account and an automatically assigned OS account (an
+administrator's choices, when an edit of the request made them), and
+adds the person to that project only. A request an administrator edited
+no longer naming the project is out of the lead's view and refused. It needs provisional access
 (`HTTP_API_GROUP_SOURCE` lists `db`), and an OS account that is the
 person's own, as the local identity strategies find it, or one from the
 generic pool; otherwise an administrator approves. A lead's renewal never

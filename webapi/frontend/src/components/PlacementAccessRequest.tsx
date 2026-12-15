@@ -81,7 +81,14 @@ function RequestSummary({ req }: { req: PlacementMyRequest }) {
       <dt className="font-medium text-gray-600">Requested</dt>
       <dd>{formatDate(req.created_at)}</dd>
       <dt className="font-medium text-gray-600">Projects</dt>
-      <dd>{req.projects.length > 0 ? req.projects.join(', ') : 'None named'}</dd>
+      <dd>
+        {req.projects.length > 0 ? req.projects.join(', ') : 'None named'}
+        {req.edited && (
+          <span className="block text-xs text-gray-500" data-testid="request-edited">
+            An administrator changed your request.
+          </span>
+        )}
+      </dd>
       {req.note && (
         <>
           <dt className="font-medium text-gray-600">Note</dt>

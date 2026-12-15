@@ -23,6 +23,7 @@ import { jobsDrilldown } from '@/lib/drilldown';
 import { SortableHeader, useSortState, useSortedRows } from '@/components/SortableTable';
 import { DisclosureCaret } from '@/components/DisclosureCaret';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -604,7 +605,9 @@ function Requests({ project, onDone, onError }: { project: string; onDone: () =>
           <span>
             <span className="font-mono text-xs">{r.identity}</span>
             {r.display_name && <span className="text-gray-500"> ({r.display_name})</span>}
+            <SignInSummary claims={r.sign_in} />
             {r.note && <span className="block whitespace-pre-wrap text-xs text-gray-600">{r.note}</span>}
+            <SignInDetails claims={r.sign_in} />
           </span>
           <button
             type="button"

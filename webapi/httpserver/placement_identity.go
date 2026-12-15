@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -83,6 +84,52 @@ func placementEmail(claims map[string]any) string {
 	}
 	email, _ := claims["email"].(string)
 	return profileText(email)
+}
+
+// signInClaimNames are the provider's claims kept with a sign-in that has
+// a placement identity, for the administrators deciding its access
+// request: facts about who the person is, never a token or a credential.
+// They are shown, not matched: nothing maps a person to an account by them.
+var signInClaimNames = []string{
+	"eppn", "eptid", "email", "email_verified", "given_name", "family_name", "name",
+	"idp", "idp_name", "affiliation", "ou", "sub", "iss",
+}
+
+// signInClaims is the claims in signInClaimNames, each as profileText makes
+// it: a string as it is, a boolean as "true" or "false", a list of strings
+// joined with "; ". Claims of any other type, and empty ones, are left out.
+// It returns nil when none is left.
+func signInClaims(claims map[string]any) map[string]string {
+	var out map[string]string
+	for _, name := range signInClaimNames {
+		var v string
+		switch c := claims[name].(type) {
+		case string:
+			v = c
+		case bool:
+			v = strconv.FormatBool(c)
+		case []any:
+			parts := make([]string, 0, len(c))
+			for _, e := range c {
+				if s, ok := e.(string); ok {
+					if s = profileText(s); s != "" {
+						parts = append(parts, s)
+					}
+				}
+			}
+			v = strings.Join(parts, "; ")
+		case []string:
+			v = strings.Join(c, "; ")
+		}
+		if v = profileText(v); v == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = v
+	}
+	return out
 }
 
 // profileTextMaxLen bounds a name or email kept from the provider, in

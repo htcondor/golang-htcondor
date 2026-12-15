@@ -61,6 +61,7 @@ export interface ProjectRequest {
   note?: string;
   created_at: string;
   suggested_account?: string;
+  sign_in?: Record<string, string>;
 }
 
 const BASE = "/api/v1/projects";

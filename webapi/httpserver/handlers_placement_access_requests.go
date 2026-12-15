@@ -28,6 +28,7 @@ import (
 //	POST /api/v1/placement/admin/requests/{id}/approve
 //	POST /api/v1/placement/admin/requests/{id}/deny
 //	POST /api/v1/placement/admin/requests/{id}/resolve
+//	POST /api/v1/placement/admin/requests/{id}/edit
 //
 // Whose request it is comes from the session and nothing else: the request
 // body names no identity (an unknown field is refused), and no query
@@ -61,6 +62,9 @@ type placementMeRequestJSON struct {
 	Reason string `json:"reason,omitempty"`
 	// Account is the account access was granted as, on an approval.
 	Account string `json:"account,omitempty"`
+	// Edited is set when an administrator changed the request; Projects
+	// are then the projects as they changed them.
+	Edited bool `json:"edited,omitempty"`
 }
 
 // placementMeRequestResponse is GET /api/v1/placement/me/request: who the
@@ -89,6 +93,7 @@ func meRequestJSON(req *placementAccessRequest) *placementMeRequestJSON {
 		CreatedAt: req.CreatedAt,
 		UpdatedAt: req.UpdatedAt,
 		DecidedAt: optionalTime(req.DecidedAt),
+		Edited:    req.Revision > 0,
 	}
 	switch req.Status {
 	case accessRequestDenied:
@@ -222,12 +227,13 @@ func (s *Handler) createPlacementAccessRequest(w http.ResponseWriter, r *http.Re
 	}
 
 	req, err := po.requests.create(r.Context(), placementAccessRequest{
-		Identity:    identity,
-		IDPSubject:  session.IDPSubject,
-		DisplayName: session.DisplayName,
-		Email:       session.Email,
-		Projects:    projects,
-		Note:        note,
+		Identity:     identity,
+		IDPSubject:   session.IDPSubject,
+		DisplayName:  session.DisplayName,
+		Email:        session.Email,
+		SignInClaims: session.SignInClaims,
+		Projects:     projects,
+		Note:         note,
 	})
 	if errors.Is(err, errAccessRequestPending) {
 		s.writeError(w, http.StatusConflict, "You already have a pending request.")
@@ -301,6 +307,79 @@ type placementAccessRequestJSON struct {
 	// SuggestedAccount is the account a map file line with "*" would give
 	// this identity: its part before the last "@", in UID_DOMAIN.
 	SuggestedAccount string `json:"suggested_account,omitempty"`
+	// SignIn is what the provider said about the person at sign-in
+	// (signInClaimNames), for deciding the request. The email there is
+	// unverified unless email_verified is "true".
+	SignIn map[string]string `json:"sign_in,omitempty"`
+	// Proposed is, for a pending request in the list on the records, the
+	// account its approval would create or attach to.
+	Proposed *accessRequestProposed `json:"proposed,omitempty"`
+	// RequestedProjects are the projects the requester named; Projects
+	// are those in force, an administrator's edit's when there was one.
+	RequestedProjects []string `json:"requested_projects"`
+	// Revision counts the administrators' edits. An edit or approval
+	// made from what was read gives it back.
+	Revision int64 `json:"revision"`
+	// Current is what the approval starts from: the latest edit's values,
+	// or the requested projects alone.
+	Current accessRequestValues `json:"current"`
+	// Edits are the administrators' edits, oldest first, in the list and
+	// in a request read by id.
+	Edits []accessRequestEditJSON `json:"edits,omitempty"`
+}
+
+// forLead is the request as a project lead sees it: the administrators'
+// comment and choice of OS account left out.
+func (j *placementAccessRequestJSON) forLead() *placementAccessRequestJSON {
+	if j == nil {
+		return nil
+	}
+	out := *j
+	out.Current = accessRequestValues{Projects: j.Current.Projects, DefaultProject: j.Current.DefaultProject, Account: j.Current.Account}
+	out.Edits = nil
+	return &out
+}
+
+// accessRequestEditJSON is one edit of a request.
+type accessRequestEditJSON struct {
+	Revision int64               `json:"revision"`
+	EditedBy string              `json:"edited_by"`
+	EditedAt time.Time           `json:"edited_at"`
+	Before   accessRequestValues `json:"before"`
+	After    accessRequestValues `json:"after"`
+	// Changed names the fields the edit changed.
+	Changed []string `json:"changed"`
+}
+
+func accessRequestEditsJSON(edits []accessRequestEdit) []accessRequestEditJSON {
+	out := make([]accessRequestEditJSON, 0, len(edits))
+	for _, e := range edits {
+		out = append(out, accessRequestEditJSON{
+			Revision: e.Revision, EditedBy: e.By, EditedAt: e.At,
+			Before: e.Before, After: e.After, Changed: nonNilStrings(e.Before.changedFields(e.After)),
+		})
+	}
+	return out
+}
+
+// withEdits fills in the edits of the edited requests among out.
+func (s *Handler) withEdits(ctx context.Context, out []placementAccessRequestJSON) error {
+	var ids []int64
+	for _, j := range out {
+		if j.Revision > 0 {
+			ids = append(ids, j.ID)
+		}
+	}
+	edits, err := s.placementOnboard.requests.edits(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		if e := edits[out[i].ID]; len(e) > 0 {
+			out[i].Edits = accessRequestEditsJSON(e)
+		}
+	}
+	return nil
 }
 
 // placementAccessRequestList is GET /api/v1/placement/admin/requests.
@@ -339,6 +418,9 @@ type placementApproveBody struct {
 	// account the site's identity mapping gives this identity, is the
 	// person's own account. Audited.
 	OsUserVerified bool `json:"os_user_verified,omitempty"`
+	// Revision, when given, is the request's revision the approval was
+	// made from: refused with 409 when it was edited since.
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 // placementAccountExistsBody is the 409 an approval answers when the
@@ -424,22 +506,26 @@ func (s *Handler) accessRequestJSON(req *placementAccessRequest) *placementAcces
 		return nil
 	}
 	return &placementAccessRequestJSON{
-		ID:               req.ID,
-		Identity:         req.Identity,
-		IDPSubject:       req.IDPSubject,
-		DisplayName:      req.DisplayName,
-		Email:            req.Email,
-		Projects:         nonNilStrings(req.Projects),
-		Note:             req.Note,
-		Status:           req.Status,
-		CreatedAt:        req.CreatedAt,
-		UpdatedAt:        req.UpdatedAt,
-		DecidedBy:        req.DecidedBy,
-		DecidedAt:        optionalTime(req.DecidedAt),
-		DecisionNote:     req.DecisionNote,
-		Account:          req.Account,
-		ChangesetID:      req.ChangesetID,
-		SuggestedAccount: s.suggestedPlacementAccount(req.Identity),
+		ID:                req.ID,
+		Identity:          req.Identity,
+		IDPSubject:        req.IDPSubject,
+		DisplayName:       req.DisplayName,
+		Email:             req.Email,
+		Projects:          nonNilStrings(req.Projects),
+		Note:              req.Note,
+		Status:            req.Status,
+		CreatedAt:         req.CreatedAt,
+		UpdatedAt:         req.UpdatedAt,
+		DecidedBy:         req.DecidedBy,
+		DecidedAt:         optionalTime(req.DecidedAt),
+		DecisionNote:      req.DecisionNote,
+		Account:           req.Account,
+		ChangesetID:       req.ChangesetID,
+		SuggestedAccount:  s.suggestedPlacementAccount(req.Identity),
+		SignIn:            req.SignInClaims,
+		RequestedProjects: nonNilStrings(req.RequestedProjects),
+		Revision:          req.Revision,
+		Current:           req.values(),
 	}
 }
 
@@ -509,13 +595,20 @@ func (s *Handler) handlePlacementAccessRequestsAdmin(w http.ResponseWriter, r *h
 			s.writeError(w, http.StatusNotFound, fmt.Sprintf("No access request #%d.", id))
 			return
 		}
-		s.writeJSON(w, http.StatusOK, s.accessRequestJSON(req))
+		out := []placementAccessRequestJSON{*s.accessRequestJSON(req)}
+		if err := s.withEdits(r.Context(), out); err != nil {
+			s.writeError(w, http.StatusInternalServerError, "Could not read the request's edits.")
+			return
+		}
+		s.writeJSON(w, http.StatusOK, out[0])
 		return
 	}
 	if !placementMethod(s, w, r, http.MethodPost) {
 		return
 	}
 	switch parts[1] {
+	case "edit":
+		s.editPlacementAccessRequest(w, r, id)
 	case "approve":
 		s.approvePlacementAccessRequest(w, r, id)
 	case "deny":
@@ -556,8 +649,20 @@ func (s *Handler) listPlacementAccessRequests(w http.ResponseWriter, r *http.Req
 		return
 	}
 	out := placementAccessRequestList{Requests: make([]placementAccessRequestJSON, 0, len(reqs)), Pending: pending}
+	proposals := 0
 	for i := range reqs {
-		out.Requests = append(out.Requests, *s.accessRequestJSON(&reqs[i]))
+		j := s.accessRequestJSON(&reqs[i])
+		if reqs[i].Status == accessRequestPending && s.recordsOnboardingEnabled() && proposals < accessRequestProposalLimit {
+			proposals++
+			p := s.recordsAccountFor(r.Context(), &reqs[i])
+			j.Proposed = &p
+		}
+		out.Requests = append(out.Requests, *j)
+	}
+	if err := s.withEdits(r.Context(), out.Requests); err != nil {
+		s.logger.Error(logging.DestinationHTTP, "Failed to read access request edits", "error", err)
+		s.writeError(w, http.StatusInternalServerError, "Could not list the requests.")
+		return
 	}
 	out.CanApprove = s.recordsOnboardingEnabled() || (s.placementdReady(r.Context()) &&
 		s.placementAPIVersion(r.Context()) >= htcondor.PlacementdAPIVersionDirectory)
@@ -652,7 +757,7 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	account := in.account
 
 	req, ok := s.pendingAccessRequest(w, r, id)
-	if !ok {
+	if !ok || !s.checkRevision(w, req, body.Revision) {
 		return
 	}
 	ctx := placementContext(r)
@@ -708,7 +813,7 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	// Held while the directory changes, so it cannot be withdrawn or
 	// denied under the admin. A dry run changes nothing and holds nothing.
 	if !dryRun {
-		if _, err := store.beginApproval(r.Context(), id, admin); !s.writeDecisionError(w, id, err) {
+		if _, err := store.beginApproval(r.Context(), id, admin, revisionOf(body.Revision)); !s.writeDecisionError(w, id, err) {
 			return
 		}
 	}
@@ -1033,6 +1138,29 @@ func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(decided))
 }
 
+// revisionOf is the revision an approval names, or anyRevision.
+func revisionOf(rev *int64) int64 {
+	if rev == nil {
+		return anyRevision
+	}
+	return *rev
+}
+
+// checkRevision writes a 409 and returns false when rev is given and req
+// was edited since it.
+func (s *Handler) checkRevision(w http.ResponseWriter, req *placementAccessRequest, rev *int64) bool {
+	if rev != nil && *rev != req.Revision {
+		s.writeStale(w, req.ID)
+		return false
+	}
+	return true
+}
+
+func (s *Handler) writeStale(w http.ResponseWriter, id int64) {
+	s.writeError(w, http.StatusConflict, fmt.Sprintf(
+		"Access request #%d was changed since you opened it. Reload it and review it again.", id))
+}
+
 // writeDecisionError writes the response for a failed decide and reports
 // whether there was no failure.
 func (s *Handler) writeDecisionError(w http.ResponseWriter, id int64, err error) bool {
@@ -1043,6 +1171,8 @@ func (s *Handler) writeDecisionError(w http.ResponseWriter, id int64, err error)
 		s.writeError(w, http.StatusNotFound, fmt.Sprintf("No access request #%d.", id))
 	case errors.Is(err, errAccessRequestNotPending):
 		s.writeError(w, http.StatusConflict, fmt.Sprintf("Access request #%d was decided or withdrawn meanwhile.", id))
+	case errors.Is(err, errAccessRequestStale):
+		s.writeStale(w, id)
 	default:
 		s.logger.Error(logging.DestinationHTTP, "Failed to record an access request decision", "request", id, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not record the decision.")
@@ -1084,4 +1214,152 @@ func (s *Handler) auditAccessRequest(r *http.Request, admin string, id int64, id
 	e.Target = account
 	e.Details = map[string]any{"Decision": decision, "Identity": identity}
 	s.recordApp(r.Context(), e)
+}
+
+// placementEditRequestBody is POST .../requests/{id}/edit: the values the
+// request's approval starts from, replacing those in force. The requester's
+// own values are kept as they were.
+type placementEditRequestBody struct {
+	// Revision is the request's revision the edit was made from.
+	Revision       *int64    `json:"revision"`
+	Projects       *[]string `json:"projects"`
+	DefaultProject string    `json:"default_project"`
+	// Account is the access point account; "" leaves it to the proposal.
+	Account string `json:"account"`
+	// OsUser is as an approval's, on the records only.
+	OsUser         string `json:"os_user"`
+	OsUserVerified bool   `json:"os_user_verified"`
+	Comment        string `json:"comment"`
+}
+
+// editPlacementAccessRequest records an administrator's edit of a pending
+// request, checked as an approval checks the same values.
+func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Request, id int64) {
+	ctx := r.Context()
+	admin := s.sessionAdmin(r)
+	setBodyLimit(w, r, 1<<14)
+	var body placementEditRequestBody
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	}
+	if body.Revision == nil {
+		s.writeError(w, http.StatusBadRequest, "revision is required: the request's revision the edit was made from.")
+		return
+	}
+	if body.Projects == nil {
+		s.writeError(w, http.StatusBadRequest, "projects is required.")
+		return
+	}
+	req, ok := s.pendingAccessRequest(w, r, id)
+	if !ok || !s.checkRevision(w, req, body.Revision) {
+		return
+	}
+	refused := func(msg string) {
+		s.auditAccessRequestEdit(r, admin, req, nil, msg)
+		s.writeError(w, http.StatusBadRequest, msg)
+	}
+	projects, err := cleanAccessRequestProjects(*body.Projects)
+	if err != nil {
+		refused(capitalize(err.Error()) + ".")
+		return
+	}
+	comment, err := cleanAccessRequestText("comment", body.Comment)
+	if err != nil {
+		refused(capitalize(err.Error()) + ".")
+		return
+	}
+	c := approvalChoice{
+		account:        strings.TrimSpace(body.Account),
+		osUser:         strings.TrimSpace(body.OsUser),
+		osUserVerified: body.OsUserVerified,
+		projects:       projects,
+		defaultProject: strings.TrimSpace(body.DefaultProject),
+	}
+	if s.recordsOnboardingEnabled() {
+		if msg := s.checkApprovalChoice(ctx, &c); msg != "" {
+			refused(msg)
+			return
+		}
+		if err := s.osUserChoiceRefusal(ctx, req, c.osUser, c.osUserVerified); err != nil {
+			if !errors.Is(err, errOsUserRefused) {
+				s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the generic account pool: %v", err))
+				return
+			}
+			refused(capitalize(strings.TrimPrefix(err.Error(), errOsUserRefused.Error()+": ")) + ".")
+			return
+		}
+	} else {
+		// The placementd's approval names no OS account.
+		if c.osUser != "" || c.osUserVerified {
+			refused("The Unix account is chosen only when approvals write the account records.")
+			return
+		}
+		if c.account != "" {
+			if err := s.checkPlacementAccountName(c.account); err != nil {
+				refused(capitalize(err.Error()) + ".")
+				return
+			}
+		}
+		if c.defaultProject != "" && !containsFold(c.projects, c.defaultProject) {
+			c.projects = append(c.projects, c.defaultProject)
+		}
+	}
+	if c.osUser == "" || c.osUser == OsUserPoolValue {
+		// Only a named account is confirmed.
+		c.osUserVerified = false
+	}
+	edited, e, err := s.placementOnboard.requests.edit(ctx, id, *body.Revision, admin, accessRequestValues{
+		Projects:       c.projects,
+		DefaultProject: c.defaultProject,
+		Account:        c.account,
+		OsUser:         c.osUser,
+		OsUserVerified: c.osUserVerified,
+		Comment:        comment,
+	})
+	if !s.writeDecisionError(w, id, err) {
+		return
+	}
+	if e != nil {
+		s.logger.Info(logging.DestinationSecurity, "Access request edited",
+			"admin", admin, "request", id, "identity", edited.Identity, "revision", e.Revision,
+			"changed", e.Before.changedFields(e.After))
+		s.auditAccessRequestEdit(r, admin, edited, e, "")
+	}
+	out := []placementAccessRequestJSON{*s.accessRequestJSON(edited)}
+	if err := s.withEdits(ctx, out); err != nil {
+		s.logger.Warn(logging.DestinationHTTP, "Could not read an access request's edits", "request", id, "error", err)
+	}
+	s.writeJSON(w, http.StatusOK, out[0])
+}
+
+// auditAccessRequestEdit records an edit of request req: e, with the
+// fields it changed before and after, or, when e is nil, a refusal and
+// why.
+func (s *Handler) auditAccessRequestEdit(r *http.Request, admin string, req *placementAccessRequest, e *accessRequestEdit, why string) {
+	details := map[string]any{"AccessRequest": req.ID, "Decision": "edit", "Directory": s.accountDirectory}
+	outcome, reason := audit.OutcomeDenied, why
+	target := req.values().Account
+	if e != nil {
+		outcome, reason = audit.OutcomeSuccess, "edit"
+		changed := e.Before.changedFields(e.After)
+		before, after := map[string]any{}, map[string]any{}
+		for _, f := range changed {
+			before[f] = e.Before.field(f)
+			after[f] = e.After.field(f)
+		}
+		details["Revision"] = e.Revision
+		details["Changed"] = changed
+		details["Before"] = before
+		details["After"] = after
+		target = e.After.Account
+	}
+	ev := s.appEvent(r, audit.AppPlacementAccessRequest, admin, outcome)
+	ev.Subject = req.Identity
+	ev.Target = target
+	ev.Reason = reason
+	ev.Details = details
+	s.recordApp(r.Context(), ev)
 }
