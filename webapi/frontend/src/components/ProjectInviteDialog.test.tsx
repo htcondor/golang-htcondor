@@ -40,6 +40,16 @@ describe('ProjectInviteDialog', () => {
     expect(text).toContain(d);
   });
 
+  it('has one link and one code for everybody', () => {
+    render(<ProjectInviteDialog project="cs.101" onClose={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Invite to cs.101' });
+    expect(screen.getByText(`${window.location.origin}/access?project=cs.101`)).toBeTruthy();
+    expect(dialog.textContent?.match(/https?:/g)).toHaveLength(1);
+    expect(screen.getAllByRole('img')).toHaveLength(1);
+    expect(dialog.textContent).toMatch(/people with an account ask to join cs\.101/);
+    expect(dialog.textContent).toMatch(/people without one request an account/);
+  });
+
   it('saves the code as a PNG drawn at slide size', async () => {
     render(<ProjectInviteDialog project="cs101" onClose={() => {}} />);
     // jsdom has no 2D context; the drawing itself is the library's.

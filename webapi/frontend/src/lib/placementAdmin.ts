@@ -153,6 +153,10 @@ export type AccessRequestStatus = "pending" | "approving" | "approved" | "denied
 
 export interface AccessRequest {
   id: number;
+  // "join" is an existing account, `account`, asking to join the one
+  // project in `projects`: approved or denied, never edited. "access" is
+  // somebody without an account.
+  kind?: "access" | "join";
   identity: string;
   idp_subject?: string;
   display_name?: string;
@@ -482,6 +486,9 @@ export const placementAdmin = {
   // refused when the request changed since input.revision.
   editRequest: (id: number, input: AccessRequestEditInput): Promise<AccessRequest> =>
     request(`${REQUESTS}/${id}/edit`, { method: "POST", body: JSON.stringify(input) }),
+  // approveJoin approves a join request: its account is added to its
+  // project.
+  approveJoin: (id: number): Promise<void> => request(`${REQUESTS}/${id}/approve`, { method: "POST", body: "{}" }),
   denyRequest: (id: number, reason: string): Promise<AccessRequest> =>
     request(`${REQUESTS}/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
   // resolve marks a request approved for an identity given access some

@@ -51,7 +51,10 @@ export function ProjectInviteDialog({ project, onClose }: { project: string; onC
   return (
     <Modal title={`Invite to ${project}`} onClose={onClose}>
       <div className="space-y-4 text-sm text-gray-700">
-        <p>Opens the access request form with {project} filled in.</p>
+        <p>
+          One link for everyone: people with an account ask to join {project}, and people without one request an account
+          with {project} filled in.
+        </p>
         <CopyLine text={url} />
         <QRCodeSVG
           ref={svg}

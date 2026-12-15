@@ -29,8 +29,10 @@ import (
 //	POST   /api/v1/projects/{p}/members/{a}/access {expires_at|days}  extend provisional access
 //	POST   /api/v1/projects/{p}/leads        {account}            appoint (admin)
 //	DELETE /api/v1/projects/{p}/leads/{a}                         remove an appointed lead (admin)
-//	GET    /api/v1/projects/{p}/requests                          pending access requests naming it
+//	GET    /api/v1/projects/{p}/requests                          pending requests naming it: access and join
 //	POST   /api/v1/projects/{p}/requests/{id}/approve {expires_at} approve one for this project
+//	POST   /api/v1/projects/{p}/requests/{id}/deny   {reason}     deny a join request
+//	GET|POST|DELETE /api/v1/projects/{p}/join                     any account: its request to join
 //
 // Who may do what:
 //
@@ -41,6 +43,8 @@ import (
 //	set or extend member expiry       yes     yes, within the maximum       -
 //	appoint/remove leads              yes     -                             -
 //	approve requests naming it        yes     yes (account auto-assigned)   -
+//	approve or deny join requests     yes     yes, expiry within the maximum -
+//	ask to join                       yes     yes                           yes (any account)
 //	extend members' provisional access yes    yes, within the maximum       -
 //	read members                      yes     yes                           list only
 //
@@ -129,6 +133,11 @@ func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusNotFound, fmt.Sprintf("No project %q.", project))
 		return
 	}
+	if len(parts) == 2 && parts[1] == "join" {
+		// Anybody with an account may ask to join.
+		h.handleProjectJoin(w, r, rec)
+		return
+	}
 	c := h.projectCallerFor(r, project, rec)
 	if !c.admin && !c.lead && !c.member {
 		h.writeError(w, http.StatusForbidden, "You are not an administrator, a lead or a member of this project.")
@@ -167,6 +176,8 @@ func (h *Handler) routeProject(w http.ResponseWriter, r *http.Request, rec *htco
 		h.projectRequests(w, r, project, c)
 	case sub == "requests" && n == 4 && parts[3] == "approve" && r.Method == http.MethodPost:
 		h.leadApprove(w, r, project, parts[2], c)
+	case sub == "requests" && n == 4 && parts[3] == "deny" && r.Method == http.MethodPost:
+		h.projectDenyRequest(w, r, project, parts[2], c)
 	default:
 		h.writeError(w, http.StatusNotFound, "Not found")
 	}
@@ -730,6 +741,9 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 	}
 	if !h.recordsOnboardingEnabled() {
 		h.writeError(w, http.StatusServiceUnavailable, "Access requests are not approved on the records here.")
+		return
+	}
+	if h.approveIfJoinRequest(w, r, project, id, c) {
 		return
 	}
 	if !c.admin && !h.access.enabled {

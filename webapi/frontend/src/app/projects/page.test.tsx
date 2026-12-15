@@ -7,6 +7,7 @@ const list = vi.fn();
 const get = vi.fn();
 const requests = vi.fn();
 const approve = vi.fn();
+const deny = vi.fn();
 const addMember = vi.fn();
 const update = vi.fn();
 const remove = vi.fn();
@@ -22,6 +23,7 @@ vi.mock('@/lib/projects', async () => {
       get: (n: string) => get(n),
       requests: (n: string) => requests(n),
       approve: (n: string, id: number) => approve(n, id),
+      deny: (...a: unknown[]) => deny(...a),
       addMember: (...a: unknown[]) => addMember(...a),
       update: (...a: unknown[]) => update(...a),
       remove: (...a: unknown[]) => remove(...a),
@@ -223,6 +225,36 @@ describe('Projects page', () => {
     expect(promptSpy).not.toHaveBeenCalled();
   });
 
+  it('marks a request to join, and approves or denies it', async () => {
+    list.mockResolvedValue({ projects: [lab('lead')], admin: false });
+    get.mockResolvedValue(lab('lead'));
+    requests.mockResolvedValue([
+      { id: 4, kind: 'join', account: 'nia@ap.example', identity: 'nia@uni.example', projects: ['lab'], created_at: '2026-01-01T00:00:00Z' },
+      { id: 5, kind: 'access', identity: 'new@uni.example', projects: ['lab'], created_at: '2026-01-01T00:00:00Z' },
+    ]);
+    approve.mockResolvedValue({});
+    deny.mockResolvedValue({});
+    renderPage();
+    fireEvent.click(await screen.findByTestId('project-lab'));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Requests' }));
+    const row = await screen.findByTestId('project-request-4');
+    expect(within(row).getByText('nia@ap.example')).toBeTruthy();
+    expect(within(row).getByText('join, existing account')).toBeTruthy();
+    const access = screen.getByTestId('project-request-5');
+    expect(within(access).queryByText('join, existing account')).toBeNull();
+    expect(within(access).queryByRole('button', { name: 'Deny' })).toBeNull();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(approve).toHaveBeenCalledWith('lab', 4));
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Deny' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Deny nia@ap.example joining lab' });
+    fireEvent.change(within(dialog).getByLabelText('Reason (shown to the requester)'), { target: { value: 'Enrol first ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(deny).toHaveBeenCalledWith('lab', 4, 'Enrol first'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   describe('the invite link', () => {
     it.each(['admin', 'lead'] as const)('is offered to a project %s', async (role) => {
       list.mockResolvedValue({ projects: [lab(role)], admin: role === 'admin' });
@@ -246,12 +278,22 @@ describe('Projects page', () => {
       expect(screen.queryByRole('button', { name: 'Invite link' })).toBeNull();
     });
 
+    it('is offered for a dotted name', async () => {
+      const dotted = { ...lab('admin'), name: 'lab.2024' };
+      list.mockResolvedValue({ projects: [dotted], admin: true });
+      get.mockResolvedValue(dotted);
+      renderPage();
+      fireEvent.click(await screen.findByTestId('project-lab.2024'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Invite link' }));
+      expect(await screen.findByText(`${window.location.origin}/access?project=lab.2024`)).toBeTruthy();
+    });
+
     it('is not offered for a name an invite cannot carry', async () => {
-      const odd = { ...lab('admin'), name: 'lab.2024' };
+      const odd = { ...lab('admin'), name: 'lab 2024' };
       list.mockResolvedValue({ projects: [odd], admin: true });
       get.mockResolvedValue(odd);
       renderPage();
-      fireEvent.click(await screen.findByTestId('project-lab.2024'));
+      fireEvent.click(await screen.findByTestId('project-lab 2024'));
       await screen.findByRole('button', { name: 'Edit description' });
       expect(screen.queryByRole('button', { name: 'Invite link' })).toBeNull();
     });

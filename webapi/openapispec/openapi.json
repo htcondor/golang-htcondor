@@ -3072,6 +3072,7 @@
         "type": "object",
         "properties": {
           "id": {"type": "integer"},
+          "kind": {"type": "string", "enum": ["access", "join"], "description": "access: somebody without an account. join: an existing account, named by account, asking to join the one project in projects; approved or denied, never edited."},
           "identity": {"type": "string"},
           "idp_subject": {"type": "string"},
           "display_name": {"type": "string"},
@@ -3108,6 +3109,67 @@
               "changed": {"type": "array", "items": {"type": "string"}, "description": "The fields the edit changed."}
             }
           }}
+        }
+      },
+      "ProjectJoinState": {
+        "type": "object",
+        "description": "The caller and a project: whether they are in it, and their latest request to join it.",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The project as its record names it."
+          },
+          "member": {
+            "type": "boolean",
+            "description": "The caller is a member or a lead."
+          },
+          "request": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "approved",
+                  "denied",
+                  "withdrawn"
+                ]
+              },
+              "projects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "note": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "decided_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "reason": {
+                "type": "string",
+                "description": "The reason given for a denial."
+              },
+              "account": {
+                "type": "string",
+                "description": "On an approval, the account added."
+              }
+            }
+          }
         }
       },
       "AccessRequestValues": {
@@ -9184,7 +9246,7 @@
         "tags": [
           "projects"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Creates the project record (administrators only). A name is letters, digits, _ and -, at most 64 -- so never access:<name>. The schedd keeps project records only with PERSISTENT_PROJECT_RECORDS = true.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Creates the project record (administrators only). A name is letters, digits, _, - and ., not starting with ., at most 64 -- so never access:<name>. The schedd keeps project records only with PERSISTENT_PROJECT_RECORDS = true.",
         "requestBody": {
           "required": true,
           "content": {
@@ -10543,6 +10605,387 @@
         }
       }
     },
+    "/projects/{project}/join": {
+      "get": {
+        "summary": "Your request to join the project",
+        "operationId": "getProjectJoin",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Any signed-in account: whether it is in the project, and its latest request to join it.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller and the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Ask to join the project",
+        "operationId": "requestProjectJoin",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Any signed-in account not in the project. A lead of the project or an administrator approves the request, which adds the account to the project. Somebody without an account files an access request instead.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "description": "For whoever decides, at most 2048 bytes."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The caller and the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account has no enabled record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already a member, a request is pending, or the project is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The schedd could not be asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Withdraw your request to join the project",
+        "operationId": "withdrawProjectJoin",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Withdraws the caller's pending request.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller and the project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project, or no pending request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request is being approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/requests/{id}/deny": {
+      "post": {
+        "summary": "Deny a request to join the project",
+        "operationId": "denyProjectRequest",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Administrators and the project's leads. Only a join request; an administrator denies an access request.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "description": "Shown to the requester."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementAccessRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a join request, or already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Projects are not managed on the records here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects/{project}/requests/{id}/approve": {
       "post": {
         "summary": "Approve a request for the project",
@@ -10551,7 +10994,7 @@
           "projects",
           "access"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request whose projects in force name the project: the account the proposal makes (an administrator's choice in an edit of the request, else the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request whose projects in force name the project: the account the proposal makes (an administrator's choice in an edit of the request, else the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator. A join request (kind join) adds its account to the project and changes nothing else; expires_at is then the membership's expiry, by default none for an administrator and HTTP_API_PROJECT_MEMBER_MAX_DURATION ahead for a lead.",
         "parameters": [
           {
             "name": "project",
@@ -11045,7 +11488,7 @@
     "/admin/access-requests/{id}/approve": {
       "post": {
         "summary": "Approve an access request",
-        "description": "One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything.",
+        "description": "One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything. A join request (kind join) takes only expires_at, comment and revision, and is approved as on /projects/{project}/requests/{id}/approve.",
         "operationId": "approveAccessRequest",
         "tags": [
           "access"
@@ -12133,7 +12576,7 @@
     "/placement/admin/requests/{id}/approve": {
       "post": {
         "summary": "Approve an access request",
-        "description": "Deprecated alias: use /admin/access-requests/{id}/approve, which behaves the same. One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything.",
+        "description": "Deprecated alias: use /admin/access-requests/{id}/approve, which behaves the same. One PLACEMENT_EDIT batch, made on behalf of the signed-in administrator with the change comment \"access request #<id>\" plus the comment given: the account is created if it does not exist, then the request's identity is created and mapped to it. An existing account is never changed, and is used only with attach_to_existing. While the batch runs the request is approving, and cannot be withdrawn or denied; it is marked approved only once the batch committed, and is pending again if it failed. dry_run (body or query) validates without changing anything. A join request (kind join) takes only expires_at, comment and revision, and is approved as on /projects/{project}/requests/{id}/approve.",
         "operationId": "approvePlacementAccessRequest",
         "deprecated": true,
         "tags": ["placement"],

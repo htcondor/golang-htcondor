@@ -1,13 +1,16 @@
-// Project invite links: /access?project=NAME, which starts the access
-// request form with the project named.
+// Project invite links: /access?project=NAME. One link for everybody: a
+// person without an account gets the access request form with the project
+// named, and one with an account asks to join the project.
 
 import { MAX_PROJECT_LENGTH, MAX_PROJECTS } from "@/components/PlacementAccessRequest";
 
-const INVITE_NAME = /^[A-Za-z0-9_-]+$/;
+// A project's name as the server has them (validNewProjectName): letters,
+// digits, "_", "-" and ".", not starting with ".".
+const INVITE_NAME = /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u;
 
 // invitableProjectName reports whether an invite link can name project.
 export function invitableProjectName(name: string): boolean {
-  return name.length <= MAX_PROJECT_LENGTH && INVITE_NAME.test(name);
+  return [...name].length <= MAX_PROJECT_LENGTH && INVITE_NAME.test(name);
 }
 
 // inviteURL is the invite link for project on the site at origin.

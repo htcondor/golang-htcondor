@@ -1,10 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const me = vi.fn();
 const myRequest = vi.fn();
 const requestAccess = vi.fn();
+const joinState = vi.fn();
+const join = vi.fn();
+const withdrawJoin = vi.fn();
 let search = '';
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search) }));
 vi.mock('@/lib/api', async () => {
@@ -23,7 +26,21 @@ vi.mock('@/lib/api', async () => {
   };
 });
 
+vi.mock('@/lib/projects', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/projects')>('@/lib/projects');
+  return {
+    ...actual,
+    projectsApi: {
+      ...actual.projectsApi,
+      joinState: (...a: unknown[]) => joinState(...a),
+      join: (...a: unknown[]) => join(...a),
+      withdrawJoin: (...a: unknown[]) => withdrawJoin(...a),
+    },
+  };
+});
+
 const { default: AccessPage } = await import('./page');
+const { ApiError } = await import('@/lib/api');
 
 function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -36,7 +53,7 @@ function renderPage() {
 
 describe('the Access page', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     search = '';
   });
 
@@ -144,13 +161,96 @@ describe('the Access page', () => {
       expect(screen.queryByText('cs101')).toBeNull();
     });
 
-    it('does nothing for somebody with an account', async () => {
-      me.mockResolvedValue({ authenticated: true, is_admin: false, placement_only: false, access: [] });
-      search = 'project=cs101';
+    it('keeps a dotted project name', async () => {
+      onboarding();
+      search = 'project=cs.101&project=.hidden';
       renderPage();
-      expect(await screen.findByText(/You have access to this access point/)).toBeTruthy();
-      expect(myRequest).not.toHaveBeenCalled();
-      expect(screen.queryByText('cs101')).toBeNull();
+      expect(await requested()).toEqual(['cs.101']);
+      expect(joinState).not.toHaveBeenCalled();
+    });
+
+    describe('for somebody with an account', () => {
+      const NOBODY = { project: 'cs.101', member: false, request: null };
+      const PENDING = {
+        project: 'cs.101',
+        member: false,
+        request: { id: 4, status: 'pending', note: 'For the course', created_at: '2026-01-01T00:00:00Z' },
+      };
+      beforeEach(() => {
+        me.mockResolvedValue({ authenticated: true, is_admin: false, username: 'nia@ap.example', access: [] });
+        search = 'project=cs.101';
+      });
+      const card = () => screen.findByRole('region', { name: 'Join cs.101' });
+
+      it('asks to join, and only when they say so', async () => {
+        joinState.mockResolvedValue(NOBODY);
+        join.mockResolvedValue(PENDING);
+        renderPage();
+        const region = await card();
+        expect(within(region).getByText('Ask to join cs.101. A project lead or an administrator decides.')).toBeTruthy();
+        expect(joinState).toHaveBeenCalledWith('cs.101');
+        expect(join).not.toHaveBeenCalled();
+        fireEvent.change(within(region).getByLabelText('Note (optional)'), { target: { value: ' For the course ' } });
+        fireEvent.click(within(region).getByRole('button', { name: 'Ask to join' }));
+        expect(await screen.findByRole('button', { name: 'Withdraw request' })).toBeTruthy();
+        expect(join).toHaveBeenCalledWith('cs.101', 'For the course');
+        // Never the form for people without an account.
+        expect(myRequest).not.toHaveBeenCalled();
+        expect(screen.queryByRole('region', { name: 'Request access' })).toBeNull();
+      });
+
+      it('shows a pending request, which they can withdraw', async () => {
+        joinState.mockResolvedValue(PENDING);
+        withdrawJoin.mockResolvedValue({ ...PENDING, request: { ...PENDING.request, status: 'withdrawn' } });
+        renderPage();
+        const region = await card();
+        expect(within(region).getByText(/Your request to join cs\.101 is waiting/)).toBeTruthy();
+        expect(within(region).queryByRole('button', { name: 'Ask to join' })).toBeNull();
+        fireEvent.click(within(region).getByRole('button', { name: 'Withdraw request' }));
+        expect(await screen.findByRole('button', { name: 'Ask to join' })).toBeTruthy();
+        expect(withdrawJoin).toHaveBeenCalledWith('cs.101');
+      });
+
+      it('tells a member so', async () => {
+        joinState.mockResolvedValue({ ...NOBODY, member: true });
+        renderPage();
+        const region = await card();
+        expect(region.textContent).toMatch(/You\u2019re already a member of cs\.101\./);
+        expect(within(region).getByRole('link', { name: 'View projects' }).getAttribute('href')).toBe('/projects');
+        expect(within(region).queryByRole('button')).toBeNull();
+      });
+
+      it('gives the reason for a denial, and lets them ask again', async () => {
+        joinState.mockResolvedValue({
+          ...NOBODY,
+          request: { ...PENDING.request, status: 'denied', reason: 'Enrol first', decided_at: '2026-01-02T00:00:00Z' },
+        });
+        renderPage();
+        const region = await card();
+        expect(within(region).getByText('Enrol first')).toBeTruthy();
+        expect(within(region).getByRole('button', { name: 'Ask to join' })).toBeTruthy();
+      });
+
+      it('says when there is no such project, and shows a refusal', async () => {
+        joinState.mockRejectedValueOnce(new ApiError(404, 'No project'));
+        renderPage();
+        expect((await screen.findByRole('alert')).textContent).toBe('There is no project named cs.101.');
+        cleanup();
+        joinState.mockResolvedValue(NOBODY);
+        join.mockRejectedValue(new ApiError(409, 'Project cs.101 is disabled.'));
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Ask to join' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('Project cs.101 is disabled.');
+      });
+
+      it('shows nothing about projects where they are not joined here', async () => {
+        joinState.mockRejectedValue(new ApiError(503, 'Projects are managed elsewhere'));
+        renderPage();
+        expect(await screen.findByText(/You have access to this access point/)).toBeTruthy();
+        await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
+      });
     });
   });
 });

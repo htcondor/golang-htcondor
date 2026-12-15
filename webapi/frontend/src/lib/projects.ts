@@ -62,6 +62,25 @@ export interface ProjectRequest {
   created_at: string;
   suggested_account?: string;
   sign_in?: Record<string, string>;
+  // "join": an existing account asking to join; account names it.
+  // "access": somebody without an account.
+  kind?: "access" | "join";
+  account?: string;
+}
+
+// The caller and a project: whether they are in it, and their latest
+// request to join it.
+export interface ProjectJoinState {
+  project: string;
+  member: boolean;
+  request: {
+    id: number;
+    status: "pending" | "approved" | "denied" | "withdrawn";
+    note?: string;
+    created_at: string;
+    decided_at?: string;
+    reason?: string;
+  } | null;
 }
 
 const BASE = "/api/v1/projects";
@@ -112,6 +131,14 @@ export const projectsApi = {
     (await request<{ requests: ProjectRequest[] }>(`${p(name)}/requests`)).requests,
   approve: (name: string, id: number): Promise<void> =>
     request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
+  // deny denies a join request; the requester sees the reason.
+  deny: (name: string, id: number, reason: string): Promise<void> =>
+    request(`${p(name)}/requests/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
+  // The caller's own request to join the project.
+  joinState: (name: string): Promise<ProjectJoinState> => request(`${p(name)}/join`),
+  join: (name: string, note: string): Promise<ProjectJoinState> =>
+    request(`${p(name)}/join`, { method: "POST", body: JSON.stringify({ note }) }),
+  withdrawJoin: (name: string): Promise<ProjectJoinState> => request(`${p(name)}/join`, { method: "DELETE" }),
 };
 
 // projectJobsConstraint selects the jobs submitted under project.

@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type Project,
   type ProjectMember,
+  type ProjectRequest,
   type UsageCounts,
   projectJobsConstraint,
   projectsApi,
@@ -24,6 +25,7 @@ import { SortableHeader, useSortState, useSortedRows } from '@/components/Sortab
 import { DisclosureCaret } from '@/components/DisclosureCaret';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
+import { JoinBadge } from '@/components/JoinBadge';
 import { ProjectInviteDialog } from '@/components/ProjectInviteDialog';
 import { invitableProjectName } from '@/lib/projectInvite';
 
@@ -596,38 +598,95 @@ function MemberRow({ project, member: m, manage, run }: { project: Project; memb
 function Requests({ project, onDone, onError }: { project: string; onDone: () => void; onError: (msg: string) => void }) {
   const qc = useQueryClient();
   const reqs = useQuery({ queryKey: ['projects', project, 'requests'], queryFn: () => projectsApi.requests(project) });
+  const [denying, setDenying] = useState<ProjectRequest | null>(null);
+  const [reason, setReason] = useState('');
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['projects', project, 'requests'] });
+    onDone();
+  };
   const approve = useMutation({
     mutationFn: (id: number) => projectsApi.approve(project, id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['projects', project, 'requests'] });
-      onDone();
-    },
+    onSuccess: refresh,
     onError: (e) => onError((e as Error).message),
+  });
+  const deny = useMutation({
+    mutationFn: (id: number) => projectsApi.deny(project, id, reason.trim()),
+    onSuccess: () => {
+      setDenying(null);
+      setReason('');
+      refresh();
+    },
   });
   if (reqs.isLoading) return <p className="text-sm text-gray-400">Loading…</p>;
   const rows = reqs.data ?? [];
   if (rows.length === 0) return <p className="text-sm text-gray-500">No pending requests name this project.</p>;
   return (
-    <ul className="space-y-2">
-      {rows.map((r) => (
-        <li key={r.id} className="flex items-center justify-between rounded-sm border border-gray-200 bg-white p-2 text-sm">
-          <span>
-            <span className="font-mono text-xs">{r.identity}</span>
-            {r.display_name && <span className="text-gray-500"> ({r.display_name})</span>}
-            <SignInSummary claims={r.sign_in} />
-            {r.note && <span className="block whitespace-pre-wrap text-xs text-gray-600">{r.note}</span>}
-            <SignInDetails claims={r.sign_in} />
-          </span>
-          <button
-            type="button"
-            disabled={approve.isPending}
-            onClick={() => approve.mutate(r.id)}
-            className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs text-white disabled:opacity-50"
-          >
-            Approve for {project}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="space-y-2">
+        {rows.map((r) => {
+          const join = r.kind === 'join';
+          return (
+            <li
+              key={r.id}
+              data-testid={`project-request-${r.id}`}
+              className="flex items-center justify-between rounded-sm border border-gray-200 bg-white p-2 text-sm"
+            >
+              <span>
+                <span className="font-mono text-xs">{join ? r.account : r.identity}</span>
+                {r.display_name && <span className="text-gray-500"> ({r.display_name})</span>}
+                {join && <JoinBadge />}
+                <SignInSummary claims={r.sign_in} />
+                {r.note && <span className="block whitespace-pre-wrap text-xs text-gray-600">{r.note}</span>}
+                <SignInDetails claims={r.sign_in} />
+              </span>
+              <span className="flex shrink-0 gap-1">
+                <button
+                  type="button"
+                  disabled={approve.isPending}
+                  onClick={() => approve.mutate(r.id)}
+                  className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs text-white disabled:opacity-50"
+                >
+                  {join ? 'Approve' : `Approve for ${project}`}
+                </button>
+                {join && (
+                  <button
+                    type="button"
+                    onClick={() => setDenying(r)}
+                    className="rounded-sm border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-red-50 hover:text-red-700"
+                  >
+                    Deny
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {denying && (
+        <ConfirmDialog
+          title={`Deny ${denying.account} joining ${project}`}
+          confirmLabel="Deny"
+          pending={deny.isPending}
+          error={(deny.error as Error | null)?.message}
+          onClose={() => {
+            setDenying(null);
+            deny.reset();
+          }}
+          onConfirm={() => deny.mutate(denying.id)}
+        >
+          <label className="block">
+            Reason (shown to the requester)
+            <textarea
+              className="mt-1 w-full rounded-sm border border-gray-300 px-2 py-1"
+              rows={2}
+              maxLength={2048}
+              required
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      )}
+    </>
   );
 }

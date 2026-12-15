@@ -237,14 +237,16 @@ session, lands on `/access`, and files an access request there
 Requests tab (`/admin/users`) or with
 `POST /api/v1/admin/access-requests/{id}/approve`.
 
-An invite link, `/access?project=NAME`, starts the request form with the
-project named; it keeps its query through sign-in. `project` may repeat
-or hold a comma-separated list, at most 10 names; a name that is not a
-project name (letters, digits, `_`, `-`, at most 64) is dropped. The
-person can change the list and still files the request. Somebody with an
-account or a pending request sees what they would without it. An
-administrator or the project's lead gets the link and its QR code (PNG or
-SVG) from **Invite link** on the project at `/projects`.
+An invite link, `/access?project=NAME`, works for everybody, and keeps its
+query through sign-in. Somebody without an account gets the request form
+with the project named; they can change the list, and still file the
+request. Somebody with an account asks to join the project (see
+[Join requests](#join-requests)), or is told they are in it already.
+`project` may repeat or hold a comma-separated list, at most 10 names; a
+name that is not a project name (letters, digits, `_`, `-` and `.`, not
+starting with `.`, at most 64) is dropped. An administrator or the
+project's lead gets the link and its QR code (PNG or SVG) from **Invite
+link** on the project at `/projects`.
 
 `GET /api/v1/admin/access-requests/{id}/proposal` is what the form
 proposes: the person's own account when the local identity strategies
@@ -391,8 +393,8 @@ the `/projects` page and `/api/v1/projects` manage them.
   with no expiry. At a member's expiry, no token names the project from
   then on, and within 30 seconds the sweeper removes the member from
   `_htc_Members`; the owner record is not touched.
-- New project names are letters, digits, `_` and `-`, at most 64, so no
-  project can be named like an access group. A record a job created with
+- New project names are letters, digits, `_`, `-` and `.`, not starting
+  with `.`, at most 64, so no project can be named like an access group. A record a job created with
   an `access:` name is flagged on the page and grants nothing.
 - The page lists each project's running, idle and held jobs. An open
   project shows the schedd's usage counters for it (`HourlyJobs*` and
@@ -403,6 +405,24 @@ the `/projects` page and `/api/v1/projects` manage them.
 | Setting | Meaning |
 |---|---|
 | [`HTTP_API_PROJECT_MEMBER_MAX_DURATION`](config.md#http_api_project_member_max_duration) | How far ahead a lead may set a member's expiry. Default `8760h`. Administrators may set any expiry, or none. Read at startup. |
+
+### Join requests
+
+Somebody with an account asks to join a project from its invite link
+(`/access?project=NAME`, or `POST /api/v1/projects/{project}/join`), and
+may withdraw the request while it is pending. An account has at most one
+open request per project.
+
+The request is listed with the access requests naming the project, on the
+project at `/projects` and on the Requests tab, marked as a join by an
+existing account (`kind` is `join`, and `account` names it). An
+administrator or a lead of the project approves or denies it; a denial
+takes a reason, which the requester sees. Approving adds the account to
+the project's members and changes nothing else. A lead's approval sets
+the membership's expiry, by default
+`HTTP_API_PROJECT_MEMBER_MAX_DURATION` ahead; an administrator's sets
+none unless asked. Decisions are audited as
+`app.placement.access_request` with `Kind = "join"`.
 
 ### Leads
 
@@ -421,6 +441,7 @@ lead.
 | Set or extend a member's expiry | yes | yes, within the maximum | — |
 | Appoint or remove leads | yes | — | — |
 | Approve requests naming the project | yes | yes | — |
+| Approve or deny requests to join the project | yes | yes, expiry within the maximum | — |
 | Extend provisional access of the project's members | yes | yes, within the maximum, when an approval naming the project granted it and no administrator ended it | — |
 | Read members | yes | yes | the list only |
 

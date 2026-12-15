@@ -13,6 +13,7 @@ import type {
 const requests = vi.fn();
 const list = vi.fn();
 const approveRequest = vi.fn();
+const approveJoin = vi.fn();
 const denyRequest = vi.fn();
 const resolveRequest = vi.fn();
 const batch = vi.fn();
@@ -26,6 +27,7 @@ vi.mock('@/lib/placementAdmin', async () => {
       requests: (...a: unknown[]) => requests(...a),
       list: (...a: unknown[]) => list(...a),
       approveRequest: (...a: unknown[]) => approveRequest(...a),
+      approveJoin: (...a: unknown[]) => approveJoin(...a),
       denyRequest: (...a: unknown[]) => denyRequest(...a),
       resolveRequest: (...a: unknown[]) => resolveRequest(...a),
       batch: (...a: unknown[]) => batch(...a),
@@ -85,7 +87,7 @@ async function openApproval() {
 describe('Requests', () => {
   beforeEach(() => {
     accounts = [];
-    for (const m of [requests, list, approveRequest, denyRequest, resolveRequest, batch]) m.mockReset();
+    for (const m of [requests, list, approveRequest, approveJoin, denyRequest, resolveRequest, batch]) m.mockReset();
     requests.mockResolvedValue(listing());
     list.mockImplementation(async (kind: PlacementKind) =>
       ({ authorizations, projects, accounts, identities: [] })[kind],
@@ -104,6 +106,29 @@ describe('Requests', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'All' }));
     await waitFor(() => expect(requests).toHaveBeenCalledWith('all'));
+  });
+
+  it('marks an existing account asking to join, which is approved as it is', async () => {
+    const join: AccessRequest = { ...newbie, id: 8, kind: 'join', account: 'nia@ap.example', identity: '', projects: ['cs.101'] };
+    requests.mockResolvedValue(listing({ requests: [newbie, join], pending: 2, directory: 'records' }));
+    approveJoin.mockResolvedValue({});
+    denyRequest.mockResolvedValue({});
+    renderRequests();
+    const row = await screen.findByTestId('request-row-8');
+    expect(within(row).getByText('nia@ap.example')).toBeInTheDocument();
+    expect(within(row).getByText('join, existing account')).toBeInTheDocument();
+    expect(within(screen.getByTestId('request-row-7')).queryByText('join, existing account')).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'Edit' })).toBeNull();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Deny' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Deny join request' });
+    expect(dialog.textContent).toContain('nia@ap.example joining cs.101');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText('Request approved.')).toBeInTheDocument();
+    expect(approveJoin).toHaveBeenCalledWith(8);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('is read-only without directory management', async () => {

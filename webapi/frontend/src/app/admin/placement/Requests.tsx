@@ -2,7 +2,9 @@
 
 // Requests: access requests from people who signed in with an identity the
 // placementd does not map. Approve opens the Onboard user form, pre-filled
-// from the request; Deny takes a reason, which the requester sees.
+// from the request; Deny takes a reason, which the requester sees. Among
+// them are requests by existing accounts to join a project, which Approve
+// adds to it.
 
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,6 +19,7 @@ import {
   placementAdmin,
 } from '@/lib/placementAdmin';
 import { EmailText, SignInDetails, SignInSummary } from '@/components/SignInDetails';
+import { JoinBadge } from '@/components/JoinBadge';
 import { ScrollableTable } from '@/components/SortableTable';
 import { OnboardWizard, type OnboardInput } from './OnboardWizard';
 import { EditRequestForm } from './EditRequestForm';
@@ -145,6 +148,12 @@ export function Requests() {
     },
   });
 
+  const approveJoin = useMutation({
+    mutationFn: (id: number) => placementAdmin.approveJoin(id),
+    onSuccess: () => done('Request approved.'),
+    onError: (err) => setNotice({ tone: 'error', text: (err as Error).message }),
+  });
+
   const rows = requests.data?.requests ?? [];
   const showProposed = rows.some((r) => r.proposed);
 
@@ -220,7 +229,8 @@ export function Requests() {
               {rows.map((r) => (
                 <tr key={r.id} className="align-top hover:bg-gray-50" data-testid={`request-row-${r.id}`}>
                   <td className="px-3 py-2">
-                    <span className="font-mono text-xs">{r.identity}</span>
+                    <span className="font-mono text-xs">{r.kind === 'join' ? r.account : r.identity}</span>
+                    {r.kind === 'join' && <JoinBadge />}
                     {r.display_name && <span className="block text-xs text-gray-500">{r.display_name}</span>}
                     <SignInSummary claims={r.sign_in} />
                     <SignInDetails claims={r.sign_in} />
@@ -248,7 +258,7 @@ export function Requests() {
                         by {r.decided_by}, {formatWhen(r.decided_at)}
                       </span>
                     )}
-                    {r.account && (
+                    {r.account && r.kind !== 'join' && (
                       <span className="block text-gray-500">
                         as <span className="font-mono">{r.account}</span>
                       </span>
@@ -258,7 +268,7 @@ export function Requests() {
                     )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    {r.status === 'pending' && (
+                    {r.status === 'pending' && r.kind !== 'join' && (
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
@@ -276,10 +286,11 @@ export function Requests() {
                       <div className="ml-1 inline-flex items-center gap-1">
                         <button
                           type="button"
-                          disabled={!formReady}
+                          disabled={r.kind === 'join' ? approveJoin.isPending : !formReady}
                           onClick={() => {
                             setNotice(null);
-                            setApproving(r);
+                            if (r.kind === 'join') approveJoin.mutate(r.id);
+                            else setApproving(r);
                           }}
                           className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
                         >
@@ -425,7 +436,7 @@ function DenyForm({ req, onClose, onDone }: { req: AccessRequest; onClose: () =>
   const [reason, setReason] = useState('');
   const deny = useMutation({ mutationFn: () => placementAdmin.denyRequest(req.id, reason.trim()), onSuccess: onDone });
   return (
-    <Modal title="Deny access request" onClose={onClose}>
+    <Modal title={req.kind === 'join' ? 'Deny join request' : 'Deny access request'} onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(e) => {
@@ -434,7 +445,8 @@ function DenyForm({ req, onClose, onDone }: { req: AccessRequest; onClose: () =>
         }}
       >
         <p className="text-sm text-gray-700">
-          <span className="font-mono">{req.identity}</span>
+          <span className="font-mono">{req.kind === 'join' ? req.account : req.identity}</span>
+          {req.kind === 'join' && <> joining {req.projects.join(', ')}</>}
           {req.display_name && <span className="text-gray-500"> ({req.display_name})</span>}
         </p>
         <Field label="Reason (shown to the requester)">

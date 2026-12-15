@@ -154,6 +154,23 @@ func TestInviteLinkQuerySurvivesLogin(t *testing.T) {
 	}
 }
 
+// Somebody who has an account comes back to the same invite link, whose
+// page then offers to ask to join instead.
+func TestInviteLinkSurvivesAnAccountsLogin(t *testing.T) {
+	invite := "/access?project=cs.101"
+	srv := placementSSOServer(t, map[string]any{"sub": "tatannen"})
+	rec := srv.ssoCallback(t, invite)
+	c := sessionCookieFrom(rec)
+	if c == nil || !strings.Contains(rec.Body.String(), html.EscapeString(invite)) {
+		t.Fatalf("not sent back to %s: %d %s", invite, rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	req.AddCookie(c)
+	if sess, ok := srv.getSessionFromRequest(req); !ok || sess.IsPlacementOnly() || sess.Username == "" {
+		t.Errorf("not a full session: %+v", sess)
+	}
+}
+
 // With no placementd the refusal is what it always was.
 func TestUnmappedLoginRefusedWithoutAPlacementd(t *testing.T) {
 	srv := placementSSOServer(t, map[string]any{"sub": "nobody-here"})
