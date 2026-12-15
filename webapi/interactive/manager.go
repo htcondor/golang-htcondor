@@ -11,6 +11,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
 )
 
@@ -285,7 +286,10 @@ type Info struct {
 	// submitted before SessionLeaseAttr existed -- which falls back to
 	// the default the way it always did.
 	LeaseDuration time.Duration `json:"-"`
-	Attached      bool          `json:"attached"`
+	// DisplayName is the name the session was given, read off its job
+	// ad; absent for none.
+	DisplayName string `json:"display_name,omitempty"`
+	Attached    bool   `json:"attached"`
 	// Unverified marks a session reported from the federated catalog
 	// because its access point could not be asked; APError says why.
 	Unverified bool   `json:"-"`
@@ -331,6 +335,11 @@ type CreateSpec struct {
 	SubmitLines string
 
 	Lease time.Duration
+
+	// DisplayName is a free-text name for the session, kept on its job
+	// ad. It is a label only: Name stays the handle. See
+	// displayname.Check.
+	DisplayName string
 
 	// Schedd asks for the session on a particular access point, on a
 	// server that fronts several. Honored only as AP assignment allows;
@@ -530,6 +539,11 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 	if err := validateSpec(spec); err != nil {
 		return nil, err
 	}
+	displayName, err := displayname.Check(spec.DisplayName)
+	if err != nil {
+		return nil, err
+	}
+	spec.DisplayName = displayName
 
 	// The access point the session goes to: asked once, here, and stored
 	// on the session. Nothing after this asks again.
@@ -637,6 +651,7 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		CallerSubmitLines:     spec.SubmitLines,
 		Watchdog:              watchdog,
 		ExtraSubmitLines:      m.opts.ExtraSubmit,
+		DisplayName:           spec.DisplayName,
 	})
 
 	applied, err := m.opts.SubmitPolicy.Apply(submitFile)
@@ -736,6 +751,7 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		JobStatus:    jobStatusIdle,
 		Status:       statusText(jobStatusIdle, false),
 		LeaseExpires: sess.leaseExpires,
+		DisplayName:  spec.DisplayName,
 	}
 	return info, nil
 }

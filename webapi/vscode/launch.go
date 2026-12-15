@@ -382,6 +382,10 @@ type SubmitArgs struct {
 	// last so operator policy wins.
 	CallerSubmitLines string
 	ExtraSubmitLines  string
+
+	// DisplayName is the name the person gave the session, from
+	// displayname.Check. Empty for none.
+	DisplayName string
 }
 
 // BatchName is the JobBatchName for a session.
@@ -453,9 +457,10 @@ func BuildSubmitFile(a SubmitArgs) (string, error) {
 		// Name the batch so the queue says what this job is. Without it
 		// a session shows up as a bare vscode-launch.sh among the user's
 		// real work, which is what made the Jupyter ones look strange.
-		BatchName: BatchName(a.SessionID),
-		AppValue:  AppAttrValue,
-		LogBase:   "vscode",
+		BatchName:   BatchName(a.SessionID),
+		AppValue:    AppAttrValue,
+		DisplayName: a.DisplayName,
+		LogBase:     "vscode",
 	})
 	if errors.Is(err, appjob.ErrNoImage) {
 		return "", ErrNoImage

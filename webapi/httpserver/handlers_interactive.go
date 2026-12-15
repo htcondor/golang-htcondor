@@ -40,6 +40,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/sshgateway"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
@@ -103,6 +104,10 @@ type InteractiveCreateTerminalRequest struct {
 	// resources the session gets; the request may not also set them,
 	// or submit_lines.
 	Profile string `json:"profile,omitempty"`
+
+	// DisplayName is a free-text name for the session, kept on its job
+	// ad; see displayname.Check.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 func (req *InteractiveCreateTerminalRequest) applyDefaults() {
@@ -146,6 +151,11 @@ func (req *InteractiveCreateTerminalRequest) validate() error {
 	if err := interactive.ValidateCallerSubmitLines(req.SubmitLines); err != nil {
 		return fmt.Errorf("submit_lines: %w", err)
 	}
+	name, err := displayname.Check(req.DisplayName)
+	if err != nil {
+		return err
+	}
+	req.DisplayName = name
 	return nil
 }
 
@@ -159,6 +169,8 @@ type InteractiveCreateTerminalResponse struct {
 	// Schedd is the access point the terminal was placed on, in
 	// multi-AP mode.
 	Schedd string `json:"schedd,omitempty"`
+	// DisplayName is the name the terminal was given, as stored.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // InteractiveTerminalSummary is the SPA-facing shape of one terminal
@@ -197,6 +209,9 @@ type InteractiveTerminalSummary struct {
 	// SSHCommand is how to reach a session from a shell, when the SSH
 	// gateway is configured. Empty otherwise.
 	SSHCommand string `json:"ssh_command,omitempty"`
+	// DisplayName is the name the terminal or session was given, read
+	// off its job ad; absent for none.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // classifyInteractiveBatchName says which kind of interactive job a
@@ -340,6 +355,7 @@ func (s *Handler) handleInteractiveCreateTerminal(w http.ResponseWriter, r *http
 		Requirements:          s.interactiveRequirements,
 		CallerSubmitLines:     req.SubmitLines,
 		ExtraSubmitLines:      s.launchExtraSubmit(profile),
+		DisplayName:           req.DisplayName,
 	})
 
 	clusterID, procAds, err := s.submitJob(ctx, submitFile)
@@ -377,12 +393,13 @@ func (s *Handler) handleInteractiveCreateTerminal(w http.ResponseWriter, r *http
 		"batch_name", batchName, "access_point", routedSchedd(ctx))
 
 	s.writeJSON(w, http.StatusCreated, InteractiveCreateTerminalResponse{
-		InstanceID: instanceID,
-		ClusterID:  clusterID,
-		ProcID:     procID,
-		JobID:      jobID,
-		BatchName:  batchName,
-		Schedd:     routedSchedd(ctx),
+		InstanceID:  instanceID,
+		ClusterID:   clusterID,
+		ProcID:      procID,
+		JobID:       jobID,
+		BatchName:   batchName,
+		Schedd:      routedSchedd(ctx),
+		DisplayName: req.DisplayName,
 	})
 }
 

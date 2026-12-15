@@ -422,6 +422,12 @@ func TestRFBBridgeIsAudited(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	defer func() { _ = ws.Close() }()
+	// The event is recorded after the upgrade and before any bytes are
+	// carried, so the greeting arriving means it is there.
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, _, err := ws.ReadMessage(); err != nil {
+		t.Fatalf("read the RFB greeting: %v", err)
+	}
 	ev := rec.one(t, audit.AppJobDesktop)
 	checkEvent(t, ev, audit.OutcomeSuccess, "alice", "alice", "12.0")
 	if ev.Details["Socket"] != "vnc.sock" {

@@ -512,6 +512,10 @@ type SubmitArgs struct {
 	// last so operator policy wins.
 	CallerSubmitLines string
 	ExtraSubmitLines  string
+
+	// DisplayName is the name the person gave the session, from
+	// displayname.Check. Empty for none.
+	DisplayName string
 }
 
 // BatchName is the JobBatchName for a session.
@@ -552,6 +556,7 @@ func BuildSubmitFile(a SubmitArgs) (string, error) {
 		Executable:        ExecutableName,
 		BatchName:         BatchName(a.SessionID),
 		AppValue:          AppAttrValue,
+		DisplayName:       a.DisplayName,
 		LogBase:           "desktop",
 		VNCSocket:         SocketName,
 	})

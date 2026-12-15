@@ -1818,8 +1818,14 @@
           "state":     {"type": "string", "enum": ["waiting", "starting", "running", "held", "ended"], "description": "A queued app and a dead one are identical through the proxy (both 502), so these distinguish them: 'waiting' is still being submitted or has no slot yet, 'starting' is running but not yet listening, 'running' is reachable."},
           "detail":    {"type": "string", "description": "Why, for a state that would otherwise have to be guessed at: what it waits for, or the HoldReason"},
           "url":       {"type": "string", "description": "Where to open it. Present only when there is something to open. The trailing slash matters: the app is served by stripping this prefix and emits relative URLs."},
-          "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"}
+          "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"},
+          "display_name": {"type": "string", "description": "The name the app was given, read off its job ad (SessionDisplayName). Absent when it was given none."}
         }
+      },
+      "SessionDisplayName": {
+        "type": "string",
+        "maxLength": 100,
+        "description": "Optional free-text name for the session, shown in place of its id. Kept on the session's job as the string attribute SessionDisplayName and nowhere else. Surrounding whitespace is trimmed and an empty name means none. Refused: more than 100 characters; control characters, including tab and line breaks; invisible formatting characters other than the zero-width joiner and non-joiner; \"$$\"; a dollar sign followed by a name, or by nothing, and an opening parenthesis, such as \"$(\" or \"$INT(\"; a backslash at the end or directly before a double quote; a connector file reference such as service+gdrive://id/name."
       },
       "DataSource": {
         "type": "object",
@@ -2768,7 +2774,8 @@
           "gpus_minimum_runtime": {"type": "string"},
           "cuda_version": {"type": "string"},
           "require_gpus": {"type": "string", "description": "A ClassAd expression, for a requirement the fields above cannot express."},
-          "submit_lines": {"type": "string", "description": "Extra submit-file lines, subject to whatever this deployment allows."}
+          "submit_lines": {"type": "string", "description": "Extra submit-file lines, subject to whatever this deployment allows."},
+          "display_name": {"$ref": "#/components/schemas/SessionDisplayName"}
         }
       },
       "Integration": {
@@ -15349,7 +15356,8 @@
                   "image":        {"type": "string", "description": "Container image. code-server: ignored when the operator has set HTTP_API_VSCODE_IMAGE, which wins outright. desktop: used when given, else HTTP_API_DESKTOP_IMAGE; with neither the request is refused. A desktop image needs TurboVNC, a desktop environment and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With profile, leave it out or empty."},
                   "workdir":      {"type": "string", "description": "code-server only: folder the editor opens. Defaults to the job's scratch directory."},
                   "submit_lines": {"type": "string", "description": "Extra submit commands. The ones that would redefine what the job is are refused. With profile, leave it out or empty."},
-                  "profile":      {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles). The app gets the profile's image and resources, and the server's defaults for those the profile leaves unset; a profile's image wins over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. A request with profile must leave image, cpus, memory_mb, disk_mb and submit_lines out, or at zero or empty; workdir is still taken."}
+                  "profile":      {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles). The app gets the profile's image and resources, and the server's defaults for those the profile leaves unset; a profile's image wins over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. A request with profile must leave image, cpus, memory_mb, disk_mb and submit_lines out, or at zero or empty; workdir is still taken."},
+                  "display_name": {"$ref": "#/components/schemas/SessionDisplayName"}
                 }
               }
             }
@@ -15446,7 +15454,8 @@
                   "cpus":      {"type": "integer", "description": "CPU cores requested. Default 2", "minimum": 1, "maximum": 64},
                   "memory_mb": {"type": "integer", "description": "Memory in MiB. Default 4096", "minimum": 256},
                   "disk_mb":   {"type": "integer", "description": "Scratch disk in MiB. Default 4096", "minimum": 256},
-                  "profile":   {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles) of type jupyter. The session gets the profile's image and resources, and the server's defaults for those the profile omits. A request with profile must leave image, cpus, memory_mb, disk_mb, gpus, the GPU constraints and submit_lines out, or at zero or empty."}
+                  "profile":   {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles) of type jupyter. The session gets the profile's image and resources, and the server's defaults for those the profile omits. A request with profile must leave image, cpus, memory_mb, disk_mb, gpus, the GPU constraints and submit_lines out, or at zero or empty."},
+                  "display_name": {"$ref": "#/components/schemas/SessionDisplayName"}
                 }
               }
             }
@@ -15461,7 +15470,8 @@
               "properties": {
                 "instance_id": {"type": "string", "description": "32-char hex id; use this for /events and /proxy"},
                 "cluster_id":  {"type": "string"},
-                "proxy_path":  {"type": "string", "description": "Path to iframe once the tunnel reports ready"}
+                "proxy_path":  {"type": "string", "description": "Path to iframe once the tunnel reports ready"},
+                "display_name": {"type": "string", "description": "The display name as stored, trimmed. Absent when none was given."}
               }
             }}}
           },

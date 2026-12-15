@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, UnexpectedResponseError, type InteractiveApp, type Session } from '@/lib/api';
@@ -9,6 +9,8 @@ const listJupyter = vi.fn();
 const listTerminals = vi.fn();
 const listProfiles = vi.fn();
 const createApp = vi.fn();
+const createJupyter = vi.fn();
+const createTerminal = vi.fn();
 const push = vi.fn();
 
 vi.mock('next/navigation', () => ({
@@ -32,11 +34,16 @@ vi.mock('@/lib/api', async () => {
         list: () => listApps(),
         create: (...args: unknown[]) => createApp(...args),
       },
-      jupyter: { ...actual.api.jupyter, list: () => listJupyter() },
+      jupyter: {
+        ...actual.api.jupyter,
+        list: () => listJupyter(),
+        create: (...args: unknown[]) => createJupyter(...args),
+      },
       interactive: {
         ...actual.api.interactive,
         listTerminals: () => listTerminals(),
         listProfiles: () => listProfiles(),
+        createTerminal: (...args: unknown[]) => createTerminal(...args),
       },
     },
   };
@@ -173,5 +180,65 @@ describe('the Interactive page', () => {
       expect(screen.getByText(/does not offer interactive sessions/)).toBeTruthy(),
     );
     expect(screen.queryByText('Launch JupyterLab')).toBeNull();
+  });
+
+  it('lists each session under its name', async () => {
+    listApps.mockResolvedValue({
+      apps: [
+        { id: 'aaaa', type: 'code-server', job_id: '1.0', state: 'waiting', display_name: 'Editor "one"' },
+        { id: 'bbbb', type: 'desktop', job_id: '2.0', state: 'waiting', display_name: 'QGIS — ünï' },
+        { id: 'cccc', type: 'desktop', job_id: '3.0', state: 'waiting' },
+      ],
+    });
+    listJupyter.mockResolvedValue({
+      instances: [
+        { instance_id: 'j-named', created_at: new Date().toISOString(), display_name: 'Notebook 日本' },
+        { instance_id: 'j-plain', created_at: new Date().toISOString() },
+      ],
+    });
+    listTerminals.mockResolvedValue({
+      terminals: [
+        { job_id: '12.0', job_status: 2, kind: 'session', name: 'build', display_name: 'Build box' },
+        { job_id: '13.0', job_status: 2, kind: 'terminal', display_name: 'Scratch shell' },
+      ],
+    });
+    await renderPage(['jupyter', 'vscode', 'desktop', 'terminal']);
+    await waitFor(() => expect(screen.getByText('Editor "one"')).toBeTruthy());
+    expect(screen.getByText('QGIS — ünï')).toBeTruthy();
+    expect(screen.getByText('3.0')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Notebook 日本' })).toHaveAttribute('href', '/interactive/jupyter/j-named');
+    expect(screen.getByRole('link', { name: 'j-plain' })).toBeTruthy();
+    expect(screen.getByText('Build box')).toBeTruthy();
+    expect(screen.getByText('build')).toBeTruthy();
+    expect(screen.getByText('Scratch shell')).toBeTruthy();
+  });
+
+  it('launches each kind with the name typed, and without one when blank', async () => {
+    createApp.mockReset().mockResolvedValue({ id: 'new', type: 'code-server', job_id: '9.0', state: 'waiting' });
+    createJupyter.mockReset().mockResolvedValue({ instance_id: 'jj' });
+    createTerminal.mockReset().mockResolvedValue({ job_id: '9.0' });
+    await renderPage(['jupyter', 'vscode', 'desktop', 'terminal']);
+    await waitFor(() => expect(screen.getByText('Launch JupyterLab')).toBeTruthy());
+
+    const launch = async (section: string, button: string, name: string) => {
+      const card = screen.getByRole('heading', { name: section }).closest('section')!;
+      fireEvent.change(within(card).getByLabelText('Name (optional)'), { target: { value: name } });
+      fireEvent.click(within(card).getByText(button));
+    };
+    await launch('VS Code', 'Launch VS Code', '  My editor  ');
+    await waitFor(() => expect(createApp).toHaveBeenCalledTimes(1));
+    expect(createApp.mock.calls[0][0]).toMatchObject({ display_name: 'My editor' });
+
+    await launch('Desktop', 'Launch desktop', 'Maps');
+    await waitFor(() => expect(createApp).toHaveBeenCalledTimes(2));
+    expect(createApp.mock.calls[1][0]).toMatchObject({ type: 'desktop', display_name: 'Maps' });
+
+    await launch('JupyterLab', 'Launch JupyterLab', 'Notebook');
+    await waitFor(() => expect(createJupyter).toHaveBeenCalledTimes(1));
+    expect(createJupyter.mock.calls[0][0]).toMatchObject({ display_name: 'Notebook' });
+
+    await launch('Terminal', 'Launch terminal', '   ');
+    await waitFor(() => expect(createTerminal).toHaveBeenCalledTimes(1));
+    expect(createTerminal.mock.calls[0][0].display_name).toBeUndefined();
   });
 });
