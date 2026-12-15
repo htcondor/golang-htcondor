@@ -6,6 +6,15 @@
 const nextConfig = {
   ...(process.env.NODE_ENV === 'production' ? { output: 'export' } : {}),
 
+  // noVNC (the desktop viewer) has a top-level await, which webpack
+  // compiles to an async function. Every browser Next.js supports has
+  // async functions; webpack's default target does not assume so, and
+  // warns.
+  webpack(config) {
+    config.output.environment = { ...config.output.environment, asyncFunction: true };
+    return config;
+  },
+
   // Dev-only: forward backend routes to the Go server on :8080 so the SPA
   // can call /api/v1/* etc. without CORS or absolute URLs.
   async rewrites() {

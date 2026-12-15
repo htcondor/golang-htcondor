@@ -2,15 +2,16 @@
 
 // /interactive is the landing page for "interactive" job types — things
 // the user attaches to in real time rather than batch-submits and walks
-// away from. Two types currently:
+// away from:
 //
 //   - JupyterLab (managed via the jupytertunnel registry)
+//   - VS Code and Desktop (apps: a server in a job, reached through the
+//                job proxy on a Unix socket)
 //   - Terminal  (vanilla-universe shell + heartbeat watchdog; the user
 //                attaches via the existing /jobs/{id}/ssh WebSocket)
 //
 // Each section lists the user's current sessions and provides a launch
-// form. Per-session detail pages live at /interactive/jupyter/[id] and
-// /interactive/terminal/[id].
+// form. Per-session detail pages live at /interactive/<kind>/[id].
 
 import { useState } from 'react';
 import {
@@ -48,6 +49,7 @@ import { ConfirmButton } from '@/components/ConfirmButton';
 import { SubmitTarget } from '@/components/SubmitTarget';
 import { useKindAssignment, useMultiAP } from '@/lib/multiap';
 import { useInteractiveAppOffered, useInteractiveApps } from '@/lib/interactiveApps';
+import { appRoute, appStateLabel, type AppRoute } from '@/lib/apps';
 
 const DEFAULT_JUPYTER_IMAGE = 'quay.io/jupyter/scipy-notebook:latest';
 
@@ -65,6 +67,7 @@ export default function InteractivePage() {
       <NoAppsOffered />
       <JupyterSection />
       <VSCodeSection />
+      <DesktopSection />
       <TerminalSection />
     </div>
   );
@@ -138,7 +141,8 @@ function VSCodeSection() {
     },
   });
 
-  const apps = data?.apps ?? [];
+  // The list holds every app type; this section shows the editors.
+  const apps = (data?.apps ?? []).filter((a) => appRoute(a) === 'vscode');
 
   // Not offered here, and nothing of this caller's still running: the
   // section has nothing left to say, so it goes rather than explaining
@@ -160,7 +164,7 @@ function VSCodeSection() {
       {!isLoading && apps.length === 0 && (
         <p className="text-gray-500 text-sm">No VS Code sessions.</p>
       )}
-      {apps.length > 0 && <VSCodeTable apps={apps} />}
+      {apps.length > 0 && <AppTable apps={apps} route="vscode" />}
 
       {offered === false ? (
         <p className="rounded-sm border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
@@ -210,7 +214,7 @@ function VSCodeSection() {
   );
 }
 
-function VSCodeTable({ apps }: { apps: AppSummary[] }) {
+function AppTable({ apps, route }: { apps: AppSummary[]; route: AppRoute }) {
   return (
     <table className="w-full text-sm">
       <thead>
@@ -222,14 +226,14 @@ function VSCodeTable({ apps }: { apps: AppSummary[] }) {
       </thead>
       <tbody>
         {apps.map((app) => (
-          <VSCodeRow key={app.id} app={app} />
+          <AppRow key={app.id} app={app} route={route} />
         ))}
       </tbody>
     </table>
   );
 }
 
-function VSCodeRow({ app }: { app: AppSummary }) {
+function AppRow({ app, route }: { app: AppSummary; route: AppRoute }) {
   const queryClient = useQueryClient();
 
   // The list does not probe whether the server is listening yet -- only
@@ -260,14 +264,14 @@ function VSCodeRow({ app }: { app: AppSummary }) {
         </Link>
       </td>
       <td className="py-2">
-        <span className="text-gray-800">{vscodeStateLabel(current.state)}</span>
+        <span className="text-gray-800">{appStateLabel(current.state)}</span>
         {current.detail && (
           <span className="ml-2 text-xs text-gray-500">{current.detail}</span>
         )}
       </td>
       <td className="py-2 text-right space-x-3">
         <Link
-          href={`/interactive/vscode/${encodeURIComponent(app.id)}`}
+          href={`/interactive/${route}/${encodeURIComponent(app.id)}`}
           className="text-brand-600 hover:underline"
         >
           {current.url ? 'Open' : 'Details'}
@@ -284,23 +288,111 @@ function VSCodeRow({ app }: { app: AppSummary }) {
   );
 }
 
-// vscodeStateLabel keeps the distinction the API is careful about: a
-// session with no slot yet is waiting, not broken.
-function vscodeStateLabel(state: string): string {
-  switch (state) {
-    case 'waiting':
-      return 'Waiting for a slot';
-    case 'starting':
-      return 'Starting';
-    case 'running':
-      return 'Ready';
-    case 'held':
-      return 'Held';
-    case 'ended':
-      return 'Ended';
-    default:
-      return state;
-  }
+// ----------------------------------------------------------------------
+// Desktop
+// ----------------------------------------------------------------------
+
+function DesktopSection() {
+  const offered = useInteractiveAppOffered('desktop');
+  const router = useRouter();
+  const queryClient = useQueryClient();
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['apps'],
+    queryFn: api.apps.list,
+    refetchInterval: 5_000,
+  });
+
+  // Matches the server's applyDefaults.
+  const [resources, setResources] = useState<ResourceRequest>({
+    ...DEFAULT_RESOURCE_REQUEST,
+    cpus: 1,
+    memoryMB: 4096,
+    diskMB: 10240,
+  });
+  const [image, setImage] = useState('');
+  const [submitLines, setSubmitLines] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const target = useLaunchTarget('interactive');
+
+  const submit = useMutation({
+    mutationFn: () =>
+      api.apps.create(
+        {
+          type: 'desktop',
+          ...resourceRequestToApi(resources),
+          image: image.trim() || undefined,
+          submit_lines: submitLines.trim() || undefined,
+        },
+        target.schedd,
+      ),
+    onMutate: () => setErrorMsg(null),
+    onSuccess: (app) => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] });
+      router.push(`/interactive/desktop/${encodeURIComponent(app.id)}`);
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof ApiError ? err.message : String(err));
+    },
+  });
+
+  const apps = (data?.apps ?? []).filter((a) => appRoute(a) === 'desktop');
+
+  // As for VS Code: gone when not offered and nothing is left to list.
+  if (offered === false && !isLoading && apps.length === 0) return null;
+
+  return (
+    <SectionCard
+      title="Desktop"
+      hint="Run a Linux desktop inside the pool and use it in this browser, for graphical applications such as QGIS. The container image decides which applications are there."
+    >
+      {isLoading && <p className="text-gray-400 text-sm">Loading sessions…</p>}
+      {error && (
+        <p className="text-red-600 text-sm">
+          Could not load sessions: {(error as Error).message}
+        </p>
+      )}
+      {!isLoading && apps.length === 0 && (
+        <p className="text-gray-500 text-sm">No desktop sessions.</p>
+      )}
+      {apps.length > 0 && <AppTable apps={apps} route="desktop" />}
+
+      {offered === false ? (
+        <p className="rounded-sm border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+          This access point does not offer desktop sessions. Any session
+          listed above is still yours to use and to stop.
+        </p>
+      ) : (
+        <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
+          <div className="text-sm font-medium text-gray-700">Launch new</div>
+          <Field label="Container image">
+            <input
+              type="text"
+              value={image}
+              onChange={(e) => setImage(e.target.value)}
+              className="w-full rounded-sm border border-gray-300 px-3 py-1.5 font-mono text-sm"
+              placeholder="leave blank for this pool's default desktop, if it has one"
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              The image needs TurboVNC and a desktop environment such as
+              Xfce.
+            </p>
+          </Field>
+          <ResourceRequestPanel value={resources} onChange={setResources} />
+          <SubmitLinesField value={submitLines} onChange={setSubmitLines} />
+          <LaunchTarget target={target} label="Access point for the desktop" />
+          {errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+          <button
+            onClick={() => submit.mutate()}
+            disabled={submit.isPending || target.blocked}
+            className="rounded-sm bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60"
+          >
+            {submit.isPending ? 'Submitting…' : 'Launch desktop'}
+          </button>
+        </div>
+      )}
+    </SectionCard>
+  );
 }
 
 // ----------------------------------------------------------------------

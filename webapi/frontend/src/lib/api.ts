@@ -245,9 +245,9 @@ export interface Session {
   // The built-in interactive applications this access point offers, in
   // the order the Interactive page shows them. An EMPTY list means none,
   // and the Interactive item leaves the navigation with them; ABSENT
-  // means a server too old to say, which is read as all three, since
-  // that is what every such server offers. Advisory: launching one the
-  // list does not name is refused by the server.
+  // means a server too old to say, which is read as all of them; such a
+  // server refuses a desktop, which it predates. Advisory: launching one
+  // the list does not name is refused by the server.
   interactive?: InteractiveApp[];
   // Whether anything may reach into a running job here: the terminal on
   // the job page, and the applications served through the job proxy.
@@ -279,7 +279,7 @@ export interface Session {
 }
 
 // The built-in interactive applications, as /auth/me names them.
-export type InteractiveApp = 'jupyter' | 'vscode' | 'terminal';
+export type InteractiveApp = 'jupyter' | 'vscode' | 'desktop' | 'terminal';
 
 export interface PlacementSessionIdentity {
   identity: string;
@@ -1017,7 +1017,7 @@ export interface JupyterInstanceSummary {
 
 // AppSummary mirrors the Go-side struct in handlers_apps.go. An "app"
 // is a long-lived server running inside a job, reached through the job
-// proxy; code-server is the only type so far.
+// proxy: code-server (VS Code) or desktop (TurboVNC, shown with noVNC).
 //
 // The states matter to the UI more than they look. Through the proxy a
 // queued app and a dead one are identical -- both 502 -- and queue
@@ -1042,10 +1042,12 @@ export interface AppSummary {
 }
 
 // AppCreateRequest is the JSON body of POST /api/v1/apps. All fields
-// are optional; the server fills defaults and an operator may pin the
-// image, in which case `image` here is ignored.
+// are optional; the server fills defaults. For code-server an operator
+// may pin the image, in which case `image` here is ignored; for a
+// desktop `image` wins over the site's default, and with neither the
+// server refuses.
 export interface AppCreateRequest {
-  type?: string;
+  type?: 'code-server' | 'desktop';
   cpus?: number;
   memory_mb?: number;
   disk_mb?: number;
@@ -3016,9 +3018,9 @@ export const api = {
   },
 
   apps: {
-    // POST /api/v1/apps — submits a job that runs a VS Code server on a
-    // Unix socket in its sandbox. Returns immediately, before the job
-    // has a slot: poll get() for the state.
+    // POST /api/v1/apps — submits a job that runs a VS Code server or a
+    // desktop on a Unix socket in its sandbox. Returns immediately,
+    // before the job has a slot: poll get() for the state.
     create: (req: AppCreateRequest, schedd?: string): Promise<AppSummary> =>
       fetchJSON(`${BASE}/apps${scheddQuery(schedd)}`, {
         method: "POST",

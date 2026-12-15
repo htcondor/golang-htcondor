@@ -52,9 +52,10 @@ describe('the Interactive page', () => {
   });
 
   it('offers every app the access point offers', async () => {
-    await renderPage(['jupyter', 'vscode', 'terminal']);
+    await renderPage(['jupyter', 'vscode', 'desktop', 'terminal']);
     await waitFor(() => expect(screen.getByText('Launch JupyterLab')).toBeTruthy());
     expect(screen.getByText('Launch VS Code')).toBeTruthy();
+    expect(screen.getByText('Launch desktop')).toBeTruthy();
     expect(screen.getByText('Launch terminal')).toBeTruthy();
   });
 
@@ -76,7 +77,24 @@ describe('the Interactive page', () => {
     await renderPage(['jupyter']);
     await waitFor(() => expect(screen.getByText('Launch JupyterLab')).toBeTruthy());
     expect(screen.queryByText('VS Code')).toBeNull();
+    expect(screen.queryByText('Desktop')).toBeNull();
     expect(screen.queryByText('Terminal')).toBeNull();
+  });
+
+  // A desktop is listed under Desktop and opens its own page, not VS
+  // Code's: the two share /api/v1/apps.
+  it('lists a desktop under Desktop and a VS Code server under VS Code', async () => {
+    listApps.mockResolvedValue({
+      apps: [
+        { id: 'aaaa', type: 'code-server', job_id: '1.0', state: 'waiting' },
+        { id: 'bbbb', type: 'desktop', job_id: '2.0', state: 'waiting' },
+      ],
+    });
+    await renderPage(['vscode', 'desktop']);
+    await waitFor(() => expect(screen.getByText('Launch desktop')).toBeTruthy());
+    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(links).toContain('/interactive/vscode/aaaa');
+    expect(links).toContain('/interactive/desktop/bbbb');
   });
 
   // A session the site has stopped offering is still the user's to open
