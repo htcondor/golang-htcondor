@@ -3,9 +3,10 @@
 // /placement: request a placement token for the signed-in person. Reached by
 // every session, including one with no local account on this access point.
 
-import { useCallback, useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type PlacementIssued } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { type PlacementIssued } from '@/lib/api';
+import { AccessCheckStatus, useOnboardingSession } from '@/components/AccessCheck';
 import { PlacementAccessRequest } from '@/components/PlacementAccessRequest';
 import {
   IssuedTokenDetails,
@@ -16,31 +17,24 @@ import {
 
 export default function PlacementPage() {
   const queryClient = useQueryClient();
-  const session = useQuery({ queryKey: ['session'], queryFn: api.auth.me });
+  const session = useOnboardingSession();
   const [issued, setIssued] = useState<PlacementIssued | null>(null);
   const placementOnly = !!session.data?.placement_only;
 
-  // Somebody onboarded while signed in gets their account on the next
-  // /auth/me; ask again whenever they come back to this page. The shell
-  // (AppShell) switches when the answer changes.
+  // Each later check of the session reads the token access again too: what
+  // lets the session in may also have changed it.
+  const checkedAt = session.dataUpdatedAt;
+  const firstCheck = useRef(0);
   useEffect(() => {
-    if (!placementOnly) return;
-    const recheck = () => {
-      if (document.visibilityState !== 'visible') return;
-      void queryClient.invalidateQueries({ queryKey: ['session'] });
-    };
-    window.addEventListener('focus', recheck);
-    document.addEventListener('visibilitychange', recheck);
-    return () => {
-      window.removeEventListener('focus', recheck);
-      document.removeEventListener('visibilitychange', recheck);
-    };
-  }, [placementOnly, queryClient]);
+    if (!checkedAt) return;
+    if (!firstCheck.current) {
+      firstCheck.current = checkedAt;
+      return;
+    }
+    if (checkedAt !== firstCheck.current)
+      void queryClient.invalidateQueries({ queryKey: ['placement', 'me'], exact: true });
+  }, [checkedAt, queryClient]);
 
-  const checkAgain = () => {
-    void queryClient.invalidateQueries({ queryKey: ['session'] });
-    void queryClient.invalidateQueries({ queryKey: ['placement', 'me'] });
-  };
   // An approved request: the session is asked for again, which gives a
   // signed-in person their account, and the token form reads their access.
   const onApproved = useCallback(() => {
@@ -67,19 +61,7 @@ export default function PlacementPage() {
           Signed in as <span className="font-mono">{session.data.placement.identity}</span>.
         </p>
       )}
-      {placementOnly && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
-          <span>Been given access to this access point since you signed in?</span>
-          <button
-            type="button"
-            onClick={checkAgain}
-            disabled={session.isFetching}
-            className="rounded-sm border border-gray-300 bg-white px-3 py-1 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-          >
-            {session.isFetching ? 'Checking…' : 'Check again'}
-          </button>
-        </div>
-      )}
+      {placementOnly && <AccessCheckStatus session={session} />}
 
       {issued ? (
         <IssuedToken issued={issued} name={name} onAnother={() => setIssued(null)} />

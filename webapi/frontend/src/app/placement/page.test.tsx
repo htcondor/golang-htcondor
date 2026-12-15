@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlacementMe, Session } from '@/lib/api';
@@ -73,27 +73,34 @@ describe('/placement for a placement-only session', () => {
     placementMe.mockResolvedValue(unauthorized);
   });
 
-  it('switches to the full shell when Check again finds an account', async () => {
-    me.mockResolvedValue(placementOnly);
-    await renderPage();
-    const button = await screen.findByRole('button', { name: 'Check again' });
-    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
-    const placementCalls = placementMe.mock.calls.length;
+  it('switches to the full shell when an automatic check finds an account', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      me.mockResolvedValue(placementOnly);
+      await renderPage();
+      expect((await screen.findByTestId('access-last-checked')).textContent).toMatch(/Last checked at/);
+      expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
+      await waitFor(() => expect(placementMe).toHaveBeenCalled());
+      const placementCalls = placementMe.mock.calls.length;
 
-    me.mockResolvedValue(onboarded);
-    fireEvent.click(button);
+      me.mockResolvedValue(onboarded);
+      await vi.advanceTimersByTimeAsync(31_000);
 
-    expect(await screen.findByRole('link', { name: 'Jobs' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Placement token' })).toBeInTheDocument();
-    // What the page read as the placement-only session is read again.
-    await waitFor(() => expect(placementMe.mock.calls.length).toBeGreaterThan(placementCalls));
+      expect(await screen.findByRole('link', { name: 'Jobs' })).toBeInTheDocument();
+      expect(screen.queryByTestId('access-last-checked')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Placement token' })).toBeInTheDocument();
+      // What the page read as the placement-only session is read again.
+      await waitFor(() => expect(placementMe.mock.calls.length).toBeGreaterThan(placementCalls));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('checks again when the window regains focus', async () => {
     me.mockResolvedValue(placementOnly);
     await renderPage();
-    await screen.findByRole('button', { name: 'Check again' });
+    await screen.findByTestId('access-last-checked');
     const calls = me.mock.calls.length;
 
     me.mockResolvedValue(onboarded);
@@ -107,7 +114,7 @@ describe('/placement for a placement-only session', () => {
   it('checks again when the tab becomes visible', async () => {
     me.mockResolvedValue(placementOnly);
     await renderPage();
-    await screen.findByRole('button', { name: 'Check again' });
+    await screen.findByTestId('access-last-checked');
     const calls = me.mock.calls.length;
 
     act(() => {
@@ -117,19 +124,25 @@ describe('/placement for a placement-only session', () => {
   });
 
   it('keeps the reduced shell while there is still no account', async () => {
-    me.mockResolvedValue(placementOnly);
-    await renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
-    await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole('button', { name: 'Check again' })).toBeEnabled();
-    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      me.mockResolvedValue(placementOnly);
+      await renderPage();
+      await screen.findByTestId('access-last-checked');
+      await vi.advanceTimersByTimeAsync(31_000);
+      await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
+      expect(await screen.findByTestId('access-last-checked')).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers no check to a full session', async () => {
     me.mockResolvedValue(onboarded);
     await renderPage();
     expect(await screen.findByRole('link', { name: 'Jobs' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('access-last-checked')).not.toBeInTheDocument();
   });
 });
