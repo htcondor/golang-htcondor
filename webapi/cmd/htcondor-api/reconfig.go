@@ -836,7 +836,9 @@ var reconfigParams = []reconfigParam{
 	// restart. The POLICY in HTTP_API_SITE_APP_* is not here: it is
 	// not one parameter per app, and a new app brings parameters this
 	// table could not have been watching, so it is re-read whole on
-	// every reconfigure (see reconfigure).
+	// every reconfigure (see reconfigure). The same goes for the
+	// settings a bundle declares in its app.yaml, which are named by
+	// the bundle rather than by knobs.yaml.
 	fromKnob(knobs.SiteAppsDir.Knob),
 	// The two grants that decide where a bundle may come from. Both
 	// restart-required: the upload route and the GitHub client are

@@ -59,6 +59,73 @@ type BundleManifest struct {
 	// human nothing.
 	Version  string `yaml:"version"`
 	Revision string `yaml:"revision"`
+	// Settings are the site settings the app reads. Each is configured
+	// as HTTP_API_SITE_APP_<ID>_<NAME>; see AppSettings.
+	Settings []SettingDecl `yaml:"settings"`
+}
+
+// SettingDecl is one setting an app declares in its app.yaml.
+//
+// The declaration is what makes a parameter readable at all: the
+// server reads only the names a bundle declares, so a site's other
+// HTTP_API_SITE_APP_* parameters never reach a page.
+type SettingDecl struct {
+	// Name is the setting's part of the parameter name, e.g. APPS for
+	// HTTP_API_SITE_APP_INTERACTIVE_APPS.
+	Name string `yaml:"name" json:"name"`
+	// Description is shown to administrators.
+	Description string `yaml:"description" json:"description,omitempty"`
+	// Default is shown to administrators as the value the app uses when
+	// the setting is unset. The server does not substitute it.
+	Default string `yaml:"default" json:"default,omitempty"`
+}
+
+// maxSettings bounds how many settings one app may declare.
+const maxSettings = 100
+
+// builtinSettings are the per-app parameters the server itself reads.
+// An app cannot declare one: its value is a policy decision, not
+// something to hand the page.
+var builtinSettings = map[string]bool{
+	"GROUPS": true, "HOME": true, "ENABLED": true,
+	"NAME": true, "DESCRIPTION": true, "ICON": true,
+}
+
+// validateSettings checks the declarations in an app.yaml.
+func validateSettings(decls []SettingDecl) error {
+	if len(decls) > maxSettings {
+		return fmt.Errorf("app.yaml: setting count %d is over the limit of %d", len(decls), maxSettings)
+	}
+	seen := make(map[string]bool, len(decls))
+	for _, d := range decls {
+		if !validSettingName(d.Name) {
+			return fmt.Errorf("app.yaml: setting name %q must be upper-case letters, digits "+
+				"and underscores, beginning with a letter", d.Name)
+		}
+		if builtinSettings[d.Name] {
+			return fmt.Errorf("app.yaml: setting %s is reserved for the server's own use", d.Name)
+		}
+		if seen[d.Name] {
+			return fmt.Errorf("app.yaml: setting %s is declared twice", d.Name)
+		}
+		seen[d.Name] = true
+	}
+	return nil
+}
+
+// validSettingName reports whether name matches ^[A-Z][A-Z0-9_]*$.
+func validSettingName(name string) bool {
+	if name == "" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // App is one loaded, publishable site app.
@@ -83,6 +150,12 @@ type App struct {
 	// present and verified. Empty when the bundle was loaded
 	// unverified or is a directory.
 	Digest string
+	// DeclaredSettings are the settings the bundle's app.yaml declares,
+	// in its order.
+	DeclaredSettings []SettingDecl
+	// Settings are the declared settings that are set, by name. Only
+	// declared names appear; an unset one is absent.
+	Settings map[string]string
 }
 
 // wildcardGroup in a site manifest's Groups means every authenticated
@@ -138,7 +211,33 @@ func Merge(id string, bundle BundleManifest, policy Policy) (App, error) {
 	if policy.Home != nil {
 		app.Home = *policy.Home
 	}
+	app.DeclaredSettings = bundle.Settings
+	app.Settings = AppSettings(bundle.Settings, policy.Settings)
 	return app, nil
+}
+
+// AppSettings looks up each declared setting in src and returns those
+// that are set.
+//
+// Only the declared names are asked for. That is the gate: a site's
+// configuration holds other HTTP_API_SITE_APP_* parameters, and none of
+// them may reach a page that did not declare it. A value that is empty
+// or all space counts as unset, as it does for every other parameter.
+// Values are otherwise passed through as written; the app parses them.
+func AppSettings(decls []SettingDecl, src SettingSource) map[string]string {
+	if src == nil || len(decls) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, d := range decls {
+		if v, ok := src.Setting(d.Name); ok && strings.TrimSpace(v) != "" {
+			out[d.Name] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // VisibleTo reports whether a caller holding these groups may see the
@@ -184,6 +283,9 @@ func ParseBundleManifest(data []byte) (BundleManifest, error) {
 	}
 	if strings.TrimSpace(m.Name) == "" {
 		return BundleManifest{}, fmt.Errorf("app.yaml names no app")
+	}
+	if err := validateSettings(m.Settings); err != nil {
+		return BundleManifest{}, err
 	}
 	return m, nil
 }

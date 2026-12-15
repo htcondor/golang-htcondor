@@ -1,0 +1,311 @@
+// Copyright 2026 Morgridge Institute for Research
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package siteapps
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const settingsManifest = `name: Interactive
+settings:
+  - name: APPS
+    description: Session types offered, in drop-down order.
+    default: jupyter, terminal
+  - name: JUPYTER_IMAGE
+    description: Default image in the Custom JupyterLab form.
+  - name: UNSET_ONE
+`
+
+func TestBundleManifestReadsSettings(t *testing.T) {
+	m, err := ParseBundleManifest([]byte(settingsManifest))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	want := []SettingDecl{
+		{Name: "APPS", Description: "Session types offered, in drop-down order.", Default: "jupyter, terminal"},
+		{Name: "JUPYTER_IMAGE", Description: "Default image in the Custom JupyterLab form."},
+		{Name: "UNSET_ONE"},
+	}
+	if len(m.Settings) != len(want) {
+		t.Fatalf("settings = %+v, want %+v", m.Settings, want)
+	}
+	for i := range want {
+		if m.Settings[i] != want[i] {
+			t.Errorf("setting %d = %+v, want %+v", i, m.Settings[i], want[i])
+		}
+	}
+}
+
+func TestBundleManifestRefusesBadSettings(t *testing.T) {
+	many := strings.Builder{}
+	many.WriteString("name: X\nsettings:\n")
+	for i := 0; i <= maxSettings; i++ {
+		fmt.Fprintf(&many, "  - name: S%d\n", i)
+	}
+	cases := map[string]string{
+		"lower case":        "name: X\nsettings:\n  - name: apps\n",
+		"leading digit":     "name: X\nsettings:\n  - name: 1APPS\n",
+		"leading _":         "name: X\nsettings:\n  - name: _APPS\n",
+		"hyphen":            "name: X\nsettings:\n  - name: MY-APPS\n",
+		"empty":             "name: X\nsettings:\n  - description: no name\n",
+		"duplicate":         "name: X\nsettings:\n  - name: APPS\n  - name: APPS\n",
+		"unknown field":     "name: X\nsettings:\n  - name: APPS\n    secret: true\n",
+		"too many":          many.String(),
+		"reserved GROUPS":   "name: X\nsettings:\n  - name: GROUPS\n",
+		"reserved HOME":     "name: X\nsettings:\n  - name: HOME\n",
+		"reserved ENABLED":  "name: X\nsettings:\n  - name: ENABLED\n",
+		"reserved NAME":     "name: X\nsettings:\n  - name: NAME\n",
+		"reserved DESCRIPT": "name: X\nsettings:\n  - name: DESCRIPTION\n",
+		"reserved ICON":     "name: X\nsettings:\n  - name: ICON\n",
+	}
+	for name, doc := range cases {
+		if _, err := ParseBundleManifest([]byte(doc)); err == nil {
+			t.Errorf("%s: manifest was accepted", name)
+		}
+	}
+
+	// Exactly the cap is fine.
+	atCap := strings.Builder{}
+	atCap.WriteString("name: X\nsettings:\n")
+	for i := 0; i < maxSettings; i++ {
+		fmt.Fprintf(&atCap, "  - name: S%d\n", i)
+	}
+	if _, err := ParseBundleManifest([]byte(atCap.String())); err != nil {
+		t.Errorf("%d settings refused: %v", maxSettings, err)
+	}
+}
+
+// recordingParams notes every parameter name it is asked for.
+type recordingParams struct {
+	*testParams
+	mu    sync.Mutex
+	asked map[string]bool
+}
+
+func (p *recordingParams) Get(key string) (string, bool) {
+	p.mu.Lock()
+	p.asked[strings.ToUpper(key)] = true
+	p.mu.Unlock()
+	return p.testParams.Get(key)
+}
+
+// pageGlobal fetches an app's page and decodes window.__HTCONDOR_APP__.
+func pageGlobal(t *testing.T, h *Handler, id string) (appGlobal, string) {
+	t.Helper()
+	rec := get(h, "/site/"+id+"/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /site/%s/: status %d", id, rec.Code)
+	}
+	body := rec.Body.String()
+	start := strings.Index(body, "window.__HTCONDOR_APP__=")
+	if start < 0 {
+		t.Fatalf("no app global: %s", body)
+	}
+	raw := body[start+len("window.__HTCONDOR_APP__="):]
+	end := strings.Index(raw, ";</script>")
+	if end < 0 {
+		t.Fatalf("the app global is not terminated: %s", raw)
+	}
+	var got appGlobal
+	if err := json.Unmarshal([]byte(raw[:end]), &got); err != nil {
+		t.Fatalf("app global is not JSON (%v): %s", err, raw[:end])
+	}
+	return got, body
+}
+
+func settingsHandler(t *testing.T, cfg Params, id string) (*Handler, *Library) {
+	t.Helper()
+	dir := t.TempDir()
+	writeBundle(t, dir, id, settingsManifest, defaultFiles())
+	lib := NewLibrary(dir, NewConfigPolicy(cfg))
+	t.Cleanup(func() { _ = lib.Close() })
+	if _, problems := lib.Reload(); len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	identify := func(*http.Request) Caller { return Caller{Authenticated: true, Groups: []string{"lab"}} }
+	return NewHandler(lib, identify, nil), lib
+}
+
+// A declared setting that is set reaches the page; one that is unset
+// is absent; a parameter the bundle did not declare is never even
+// read, let alone handed over.
+func TestOnlyDeclaredSettingsReachThePage(t *testing.T) {
+	cfg := &recordingParams{testParams: newTestParams(), asked: map[string]bool{}}
+	setPolicy(cfg.testParams, "interactive", "lab",
+		"APPS", "jupyter, desktop, vscode, terminal",
+		"JUPYTER_IMAGE", "docker://quay.io/jupyter/scipy-notebook",
+		// Set, but not declared by the bundle.
+		"SECRET_TOKEN", "hunter2")
+	h, _ := settingsHandler(t, cfg, "interactive")
+
+	got, body := pageGlobal(t, h, "interactive")
+	want := map[string]string{
+		"APPS":          "jupyter, desktop, vscode, terminal",
+		"JUPYTER_IMAGE": "docker://quay.io/jupyter/scipy-notebook",
+	}
+	if !maps.Equal(got.Settings, want) {
+		t.Errorf("settings = %v, want %v", got.Settings, want)
+	}
+	if strings.Contains(body, "hunter2") || strings.Contains(body, "SECRET_TOKEN") {
+		t.Errorf("an undeclared parameter reached the page: %s", body)
+	}
+	if cfg.asked["HTTP_API_SITE_APP_INTERACTIVE_SECRET_TOKEN"] {
+		t.Error("an undeclared parameter was read from the configuration")
+	}
+	if !cfg.asked["HTTP_API_SITE_APP_INTERACTIVE_UNSET_ONE"] {
+		t.Error("a declared parameter was not looked up; the gate test above proves nothing")
+	}
+}
+
+// An app with no settings still gets an object, so a page can index
+// it without a guard.
+func TestSettingsIsAlwaysAnObject(t *testing.T) {
+	h := twoAppHandler(t, true, "smith_lab")
+	rec := get(h, "/site/cryoem/")
+	if !strings.Contains(rec.Body.String(), `"settings":{}`) {
+		t.Errorf("no empty settings object: %s", rec.Body.String())
+	}
+}
+
+// An empty value is unset, as it is for every other parameter.
+func TestEmptySettingIsOmitted(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "interactive", "lab", "APPS", "   ", "JUPYTER_IMAGE", "img")
+	h, _ := settingsHandler(t, cfg, "interactive")
+	got, _ := pageGlobal(t, h, "interactive")
+	if _, ok := got.Settings["APPS"]; ok {
+		t.Errorf("an empty APPS was handed to the page: %v", got.Settings)
+	}
+}
+
+// The id is folded into the parameter name the way every other per-app
+// parameter folds it.
+func TestSettingKeyUsesTheMacroID(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "my-app", "lab")
+	cfg.m["HTTP_API_SITE_APP_MY_APP_APPS"] = "terminal"
+	h, _ := settingsHandler(t, cfg, "my-app")
+	got, _ := pageGlobal(t, h, "my-app")
+	if got.Settings["APPS"] != "terminal" {
+		t.Errorf("settings = %v, want APPS from HTTP_API_SITE_APP_MY_APP_APPS", got.Settings)
+	}
+}
+
+// A reconfigure installs a freshly read configuration and rescans; the
+// page must then carry the new value, not the one it was first built
+// with.
+func TestSettingsFollowAReconfigure(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "interactive", "lab", "APPS", "jupyter")
+	h, lib := settingsHandler(t, cfg, "interactive")
+	if got, _ := pageGlobal(t, h, "interactive"); got.Settings["APPS"] != "jupyter" {
+		t.Fatalf("APPS = %q before the change", got.Settings["APPS"])
+	}
+
+	next := newTestParams()
+	setPolicy(next, "interactive", "lab", "APPS", "terminal", "JUPYTER_IMAGE", "img")
+	lib.SetPolicySource(NewConfigPolicy(next))
+	if _, problems := lib.Reload(); len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	got, _ := pageGlobal(t, h, "interactive")
+	if got.Settings["APPS"] != "terminal" || got.Settings["JUPYTER_IMAGE"] != "img" {
+		t.Errorf("settings after reconfigure = %v", got.Settings)
+	}
+}
+
+// The value is the operator's, but it lands in an inline script. One
+// holding </script> must come back as data, not end the element.
+func TestSettingValueCannotLeaveTheScript(t *testing.T) {
+	hostile := "</script><script>alert(1)</script>  &<!--"
+	app := App{ID: "interactive", Name: "Interactive", Settings: map[string]string{"APPS": hostile}}
+	head, err := HeadHTML(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(head)
+	// One for the inline global, one for the overlay script.
+	if n := strings.Count(s, "</script>"); n != 2 {
+		t.Errorf("head holds %d </script>, want 2: %s", n, s)
+	}
+	for _, bad := range []string{"<script>alert", " ", " ", "<!--"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("head holds %q unescaped: %s", bad, s)
+		}
+	}
+
+	// And it still decodes to what was set.
+	start := strings.Index(s, "window.__HTCONDOR_APP__=") + len("window.__HTCONDOR_APP__=")
+	end := strings.Index(s[start:], ";</script>")
+	var got appGlobal
+	if err := json.Unmarshal([]byte(s[start:start+end]), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Settings["APPS"] != hostile {
+		t.Errorf("APPS = %q, want %q", got.Settings["APPS"], hostile)
+	}
+}
+
+// escapeScriptJSON is the second line of defence, behind json.Marshal's
+// own HTML escaping. It must hold on its own.
+func TestEscapeScriptJSON(t *testing.T) {
+	in := "\"</script>&  \""
+	out := escapeScriptJSON(in)
+	if strings.ContainsAny(out, "<>&  ") {
+		t.Errorf("escapeScriptJSON(%q) = %q, still holds a character it must escape", in, out)
+	}
+	var back string
+	if err := json.Unmarshal([]byte(out), &back); err != nil || back != "</script>&  " {
+		t.Errorf("escaped JSON decodes to %q (%v)", back, err)
+	}
+}
+
+// A database-backed source hands over its stored values the same way.
+func TestAppSettingsFromAMap(t *testing.T) {
+	decls := []SettingDecl{{Name: "APPS"}, {Name: "UNSET"}}
+	got := AppSettings(decls, SettingMap{"APPS": "terminal", "UNDECLARED": "x"})
+	if !maps.Equal(got, map[string]string{"APPS": "terminal"}) {
+		t.Errorf("AppSettings = %v", got)
+	}
+	if AppSettings(decls, nil) != nil {
+		t.Error("a nil source answered settings")
+	}
+}
+
+// A declared setting ending in _GROUPS has a name shaped like another
+// app's GROUPS. Setting it must not be reported as a policy with no
+// bundle.
+func TestASettingNamedLikeGroupsIsNotAnOrphan(t *testing.T) {
+	dir := t.TempDir()
+	writeBundle(t, dir, "interactive",
+		"name: Interactive\nsettings:\n  - name: ALLOWED_GROUPS\n", defaultFiles())
+	cfg := newTestParams()
+	setPolicy(cfg, "interactive", "lab", "ALLOWED_GROUPS", "gpu_users")
+	lib := NewLibrary(dir, NewConfigPolicy(cfg))
+	t.Cleanup(func() { _ = lib.Close() })
+	if _, problems := lib.Reload(); len(problems) != 0 {
+		t.Errorf("problems: %v", problems)
+	}
+	e, ok := lib.Get("interactive")
+	if !ok || e.App.Settings["ALLOWED_GROUPS"] != "gpu_users" {
+		t.Errorf("entry = %+v", e)
+	}
+}

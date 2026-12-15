@@ -295,8 +295,19 @@ func (l *Library) Reload() (published int, problems []error) {
 	for _, id := range found {
 		seen[MacroID(id)] = true
 	}
+	// An app's own setting may end in _GROUPS: ALLOWED_GROUPS of app
+	// "interactive" is HTTP_API_SITE_APP_INTERACTIVE_ALLOWED_GROUPS,
+	// which reads like the GROUPS of an app "interactive_allowed". It
+	// is not an orphaned policy, and reporting it as one on every scan
+	// would bury the real ones.
+	settingKeys := map[string]bool{}
+	for id, e := range next.byID {
+		for _, d := range e.App.DeclaredSettings {
+			settingKeys[ConfigKey(id, d.Name)] = true
+		}
+	}
 	for _, macro := range l.policy().DeclaredIDs() {
-		if !seen[macro] {
+		if !seen[macro] && !settingKeys[configPrefix+macro+"_GROUPS"] {
 			problems = append(problems, fmt.Errorf(
 				"%s names groups, but no bundle in %s has that id; nothing is served for it",
 				configPrefix+macro+"_GROUPS", l.dir))

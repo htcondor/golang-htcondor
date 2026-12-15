@@ -84,6 +84,38 @@ type Policy struct {
 	// Origin names where this policy came from, for a log line or an
 	// administrator asking why an app is visible.
 	Origin string
+	// Settings answers the app's declared settings. Nil answers none.
+	Settings SettingSource
+}
+
+// SettingSource answers an app's declared settings by name.
+//
+// It is asked only for names the bundle declares (see AppSettings), so
+// an implementation may read whatever backs it without exposing
+// anything undeclared.
+type SettingSource interface {
+	Setting(name string) (string, bool)
+}
+
+// SettingMap is a SettingSource over stored values.
+type SettingMap map[string]string
+
+// Setting implements SettingSource.
+func (m SettingMap) Setting(name string) (string, bool) {
+	v, ok := m[name]
+	return v, ok
+}
+
+// configSettings reads an app's declared settings from the
+// configuration, as HTTP_API_SITE_APP_<MACRO_ID>_<NAME>.
+type configSettings struct {
+	params Params
+	id     string
+}
+
+// Setting implements SettingSource.
+func (c configSettings) Setting(name string) (string, bool) {
+	return c.params.Get(ConfigKey(c.id, name))
 }
 
 // IsEnabled reports whether the policy publishes the app. Saying
@@ -282,6 +314,9 @@ type Params interface {
 //	HTTP_API_SITE_APP_CRYOEM_DESCRIPTION = Submit a reconstruction
 //	HTTP_API_SITE_APP_CRYOEM_ICON        = microscope
 //
+// plus one parameter for each setting the bundle declares in app.yaml,
+// e.g. HTTP_API_SITE_APP_CRYOEM_PIPELINES.
+//
 // GROUPS is what makes an app exist as far as this source is concerned.
 // The others are modifiers on an app that is already declared, so a
 // stray HTTP_API_SITE_APP_TYPO_HOME publishes nothing.
@@ -320,6 +355,7 @@ func (c *ConfigPolicy) Policy(id string) (Policy, bool) {
 	p.Name = set.Name().Get(c.params)
 	p.Description = set.Description().Get(c.params)
 	p.Icon = set.Icon().Get(c.params)
+	p.Settings = configSettings{params: c.params, id: id}
 	return p, true
 }
 

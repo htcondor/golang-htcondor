@@ -3047,7 +3047,10 @@ func (s PickerSettings) Source() config.StringKnob {
 // Each bundle in HTTP_API_SITE_APPS_DIR is configured by the settings
 // below with its id folded in, e.g. HTTP_API_SITE_APP_CRYOEM_GROUPS
 // for the bundle cryoem. GROUPS is what declares an app: a bundle
-// nobody has given groups to is not published.
+// nobody has given groups to is not published. A bundle may also
+// declare settings of its own in its app.yaml; each is read as
+// HTTP_API_SITE_APP_<ID>_<NAME>, re-read on every reconfigure, and
+// handed to the app's pages.
 type SiteAppSettings struct{ id string }
 
 // SiteApp returns the settings of one SiteApp instance. The name is
