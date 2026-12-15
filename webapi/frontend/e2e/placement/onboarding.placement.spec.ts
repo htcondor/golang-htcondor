@@ -312,19 +312,19 @@ test('unknown identities get access by request and by onboarding, and their toke
     const before = await sessionCookie();
     expect(before.startsWith('p.'), 'newbie starts with a placement-only session').toBe(true);
 
-    // The page looks at a pending request now and then, and the server
-    // re-checks a session at most every 30 seconds; keep asking until it
-    // is due.
-    const check = newbie.getByRole('button', { name: 'Check again' });
+    // The page checks the session on its own, and the server re-checks a
+    // session at most every 30 seconds; nudge it with focus events until
+    // that is due.
+    const status = newbie.getByTestId('access-last-checked');
     const jobs = newbie.getByRole('link', { name: 'Jobs' });
     await expect(async () => {
-      if (await check.isVisible()) await check.click();
+      await newbie.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(jobs).toBeVisible({ timeout: 2_000 });
     }).toPass({ intervals: [3_000], timeout: 90_000 });
 
     // The full shell, as the account, under a new session id.
     await expect(newbie.getByText(NEWBIE_ACCOUNT, { exact: true }).first()).toBeVisible();
-    await expect(check).toHaveCount(0);
+    await expect(status).toHaveCount(0);
     const after = await sessionCookie();
     expect(after).not.toBe('');
     expect(after).not.toBe(before);

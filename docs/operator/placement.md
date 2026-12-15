@@ -288,8 +288,8 @@ SCIM-deleted record gets no token.
 - `GET /api/v1/admin/users/{account}`, `POST
   /api/v1/admin/users/{account}/{suspend|unsuspend}` — the schedd record
   behind a placement account, with its job counters, and
-  `DISABLE_USERREC` / `ENABLE_USERREC` on it; the reason is `suspended by
-  <admin> via web UI`. Only names the placementd hands out. (Deprecated
+  `DISABLE_USERREC` / `ENABLE_USERREC` on it; the reason is the body's
+  `reason`, or `suspended by <admin> via web UI` without one. Only names the placementd hands out. (Deprecated
   aliases: `/api/v1/placement/records/accounts/{name}[...]`.)
 - `GET /api/v1/placement/records/projects`,
   `/api/v1/placement/records/projects/{name}[...]` — the projects the

@@ -15,6 +15,22 @@ export interface ProjectMember {
   listed: boolean;
 }
 
+export interface UsageCounts {
+  slot_seconds: number;
+  launched: number;
+  failed_to_start: number;
+  requeued: number;
+  held: number;
+}
+
+// The schedd's per-project usage: the last day, and the completed days
+// before it.
+export interface ProjectUsage {
+  last_day: UsageCounts;
+  days: number;
+  past_days: UsageCounts;
+}
+
 export interface Project {
   name: string;
   description?: string;
@@ -24,7 +40,10 @@ export interface Project {
   leads: string[];
   running: number;
   idle: number;
+  held?: number;
   expiring: number;
+  // The schedd's usage counters, when it publishes any.
+  usage?: ProjectUsage;
   member_list?: ProjectMember[];
   invalid_name?: boolean;
   // When and by whom htcondor-api created the project record.
@@ -94,6 +113,11 @@ export const projectsApi = {
   approve: (name: string, id: number): Promise<void> =>
     request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
 };
+
+// projectJobsConstraint selects the jobs submitted under project.
+export function projectJobsConstraint(project: string): string {
+  return `ProjectName == "${project.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
 
 // soon reports whether iso is within days from now.
 export function within(iso: string | undefined, days: number, now = Date.now()): boolean {

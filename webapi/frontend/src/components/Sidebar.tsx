@@ -110,12 +110,14 @@ function navActive(pathname: string, href: string): boolean {
 // placement identity.
 const PLACEMENT_NAV = [{ href: '/placement', label: 'Placement token' }];
 
-// Offered when projects live on the records.
+// Offered when projects live on the records: in the main section, or to an
+// administrator in the Admin section, beside Users.
 const PROJECTS_NAV = [{ href: '/projects', label: 'Projects' }];
 
 const ADMIN_NAV = [
   // Accounts and their access requests.
   { href: '/admin/users', label: 'Users' },
+  ...PROJECTS_NAV,
   // The placementd: tokens, authorizations and its own directory.
   { href: '/admin/placement', label: 'Placement tokens' },
   { href: '/admin/reservations', label: 'Reservations' },
@@ -219,7 +221,7 @@ export function Sidebar({
           {(!appOnly || expertActive) &&
             [
               ...(multiAP ? MULTI_AP_NAV : NAV),
-              ...(recordsDirectory && !multiAP ? PROJECTS_NAV : []),
+              ...(recordsDirectory && !multiAP && !isAdmin ? PROJECTS_NAV : []),
               ...(placement ? PLACEMENT_NAV : []),
             ]
               // Undefined is a session answered by a server too old to
@@ -300,6 +302,7 @@ export function Sidebar({
               {ADMIN_NAV.filter(
                 (item) =>
                   (!multiAP || item.href !== '/admin/users') &&
+                  ((recordsDirectory && !multiAP) || item.href !== '/projects') &&
                   ((!multiAP && !placementDisabled && (!recordsDirectory || !!placementd)) ||
                     item.href !== '/admin/placement') &&
                   // Reservations are off unless the server runs them.

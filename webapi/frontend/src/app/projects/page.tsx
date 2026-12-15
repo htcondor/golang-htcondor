@@ -4,10 +4,25 @@
 // the access requests naming them. Administrators see every project,
 // leads the projects they lead, members theirs (read-only). What each may
 // do is decided by the server at every action; this page only offers it.
+//
+// Click a row to open the project in place, under its row, the way the
+// jobs page opens a batch.
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type Project, type ProjectMember, projectsApi, within } from '@/lib/projects';
+import {
+  type Project,
+  type ProjectMember,
+  type UsageCounts,
+  projectJobsConstraint,
+  projectsApi,
+  within,
+} from '@/lib/projects';
+import { jobsDrilldown } from '@/lib/drilldown';
+import { SortableHeader, useSortState, useSortedRows } from '@/components/SortableTable';
+import { DisclosureCaret } from '@/components/DisclosureCaret';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,11 +31,46 @@ function when(iso?: string): string {
   return iso ? new Date(iso).toLocaleDateString() : '—';
 }
 
+type ProjectSortKey = 'name' | 'description' | 'members' | 'leads' | 'state' | 'running' | 'idle' | 'held';
+
+const COLUMNS: { key: ProjectSortKey; label: string; numeric?: boolean }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'description', label: 'Description' },
+  { key: 'members', label: 'Members', numeric: true },
+  { key: 'leads', label: 'Leads' },
+  { key: 'state', label: 'State' },
+  { key: 'running', label: 'Running', numeric: true },
+  { key: 'idle', label: 'Idle', numeric: true },
+  { key: 'held', label: 'Held', numeric: true },
+];
+
+function sortValue(p: Project, key: ProjectSortKey): string | number | undefined {
+  switch (key) {
+    case 'name':
+      return p.name;
+    case 'description':
+      return p.description;
+    case 'members':
+      return p.members;
+    case 'leads':
+      return p.leads.join(', ');
+    case 'state':
+      return p.enabled ? 'enabled' : 'disabled';
+    case 'running':
+      return p.running;
+    case 'idle':
+      return p.idle;
+    case 'held':
+      return p.held ?? 0;
+  }
+}
+
 export default function ProjectsPage() {
   const list = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, retry: false });
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled' | 'expiring'>('all');
+  const [sort, setSort] = useSortState<ProjectSortKey>('name', 'asc');
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (list.data?.projects ?? []).filter((p) => {
@@ -35,6 +85,7 @@ export default function ProjectsPage() {
       );
     });
   }, [list.data, search, filter]);
+  const sorted = useSortedRows(rows, sort, sortValue);
 
   return (
     <div className="space-y-4">
@@ -66,37 +117,66 @@ export default function ProjectsPage() {
         <table className="min-w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs text-gray-500">
             <tr>
-              <th className="px-3 py-2 font-medium">Name</th>
-              <th className="px-3 py-2 font-medium">Description</th>
-              <th className="px-3 py-2 font-medium">Members</th>
-              <th className="px-3 py-2 font-medium">Leads</th>
-              <th className="px-3 py-2 font-medium">State</th>
-              <th className="px-3 py-2 font-medium">Running / idle</th>
+              <th className="w-6 px-3 py-2">
+                <span className="sr-only">Open</span>
+              </th>
+              {COLUMNS.map((c) => (
+                <SortableHeader
+                  key={c.key}
+                  label={c.label}
+                  sortKey={c.key}
+                  sort={sort}
+                  onSort={setSort}
+                  className={`font-medium ${c.numeric ? 'text-right' : 'text-left'}`}
+                />
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.map((p) => (
-              <tr key={p.name} className="cursor-pointer hover:bg-gray-50" onClick={() => setSelected(p.name)} data-testid={`project-${p.name}`}>
-                <td className="px-3 py-2 font-mono text-xs">
-                  {p.name}
-                  {p.invalid_name && <span className="ml-1 text-red-600">(not a valid project name)</span>}
-                </td>
-                <td className="px-3 py-2 text-xs text-gray-700">{p.description || '—'}</td>
-                <td className="px-3 py-2 text-xs">
-                  {p.members}
-                  {p.expiring > 0 && <span className="ml-1 text-amber-700">({p.expiring} expiring)</span>}
-                </td>
-                <td className="px-3 py-2 text-xs">{p.leads.join(', ') || '—'}</td>
-                <td className="px-3 py-2 text-xs">{p.enabled ? 'enabled' : `disabled${p.disable_reason ? `: ${p.disable_reason}` : ''}`}</td>
-                <td className="px-3 py-2 text-xs">
-                  {p.running} / {p.idle}
-                </td>
-              </tr>
-            ))}
+            {sorted.map((p) => {
+              const expanded = open === p.name;
+              return (
+                <Fragment key={p.name}>
+                  <tr
+                    className="cursor-pointer hover:bg-gray-50"
+                    onClick={() => setOpen(expanded ? null : p.name)}
+                    aria-expanded={expanded}
+                    data-testid={`project-${p.name}`}
+                  >
+                    <td className="px-3 py-2 text-center text-gray-400">
+                      <DisclosureCaret expanded={expanded} />
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs">
+                      {p.name}
+                      {p.invalid_name && <span className="ml-1 text-red-600">(not a valid project name)</span>}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{p.description || '—'}</td>
+                    <td className="px-3 py-2 text-right text-xs">
+                      {p.members}
+                      {p.expiring > 0 && <span className="ml-1 text-amber-700">({p.expiring} expiring)</span>}
+                    </td>
+                    <td className="px-3 py-2 text-xs">{p.leads.join(', ') || '—'}</td>
+                    <td className="px-3 py-2 text-xs">
+                      {p.enabled ? 'enabled' : `disabled${p.disable_reason ? `: ${p.disable_reason}` : ''}`}
+                    </td>
+                    <td className="px-3 py-2 text-right text-xs tabular-nums">{p.running}</td>
+                    <td className="px-3 py-2 text-right text-xs tabular-nums">{p.idle}</td>
+                    <td className="px-3 py-2 text-right text-xs tabular-nums">{p.held ?? 0}</td>
+                  </tr>
+                  {expanded && (
+                    <tr>
+                      <td className="bg-gray-50 px-3 py-2" />
+                      <td colSpan={COLUMNS.length} className="bg-gray-50 p-0">
+                        <ProjectCard name={p.name} onClose={() => setOpen(null)} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       )}
-      {selected && <ProjectDetail name={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }
@@ -133,11 +213,18 @@ function CreateProject() {
 
 type DetailTab = 'members' | 'requests';
 
-function ProjectDetail({ name, onClose }: { name: string; onClose: () => void }) {
+// Pending confirmations in the card: disabling and deleting the project.
+type CardConfirm = 'disable' | 'delete' | null;
+
+function ProjectCard({ name, onClose }: { name: string; onClose: () => void }) {
   const qc = useQueryClient();
   const detail = useQuery({ queryKey: ['projects', name], queryFn: () => projectsApi.get(name) });
   const [tab, setTab] = useState<DetailTab>('members');
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [description, setDescription] = useState('');
+  const [confirm, setConfirm] = useState<CardConfirm>(null);
+  const [reason, setReason] = useState('');
   const refresh = () => {
     setError(null);
     void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -149,22 +236,54 @@ function ProjectDetail({ name, onClose }: { name: string; onClose: () => void })
   });
   const p = detail.data;
   const manage = p?.role === 'admin' || p?.role === 'lead';
+  const closeConfirm = () => {
+    setConfirm(null);
+    setReason('');
+  };
   return (
-    <section aria-label={`Project ${name}`} className="space-y-3 rounded-sm border border-gray-200 p-4">
-      <div className="flex items-start justify-between">
-        <div>
-          <h2 className="font-mono text-lg">{name}</h2>
-          {p && <p className="text-sm text-gray-600">{p.description || 'No description.'}</p>}
+    <section aria-label={`Project ${name}`} className="space-y-3 p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          {p && !editing && <p className="text-sm text-gray-700">{p.description || 'No description.'}</p>}
+          {p && editing && (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run.mutate(() => projectsApi.update(name, { description }).then(() => setEditing(false)));
+              }}
+            >
+              <input
+                aria-label="Project description"
+                autoFocus
+                className="w-96 max-w-full rounded-sm border border-gray-300 px-2 py-1 text-sm"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+              <button type="submit" disabled={run.isPending} className="rounded-sm bg-brand-600 px-3 py-1 text-sm text-white disabled:opacity-50">
+                Save
+              </button>
+              <button type="button" className="rounded-sm border border-gray-300 px-3 py-1 text-sm" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+            </form>
+          )}
           {p?.created_by && (
             <p className="text-xs text-gray-500" data-testid="project-created">
               Created {p.created_at ? new Date(p.created_at).toLocaleString() : ''} by {p.created_by}
             </p>
           )}
+          <p className="text-sm">
+            <Link href={jobsDrilldown(projectJobsConstraint(name), `jobs in project ${name}`)} className="text-brand-700 hover:underline">
+              View jobs
+            </Link>
+          </p>
         </div>
-        <button type="button" onClick={onClose} className="text-sm text-gray-500 hover:text-gray-800">
+        <button type="button" onClick={onClose} className="shrink-0 text-sm text-gray-500 hover:text-gray-800">
           Close
         </button>
       </div>
+      {p && <UsageSummary project={p} />}
       {error && (
         <p role="alert" className="rounded-sm border border-red-200 bg-red-50 p-2 text-xs text-red-700">
           {error}
@@ -172,37 +291,70 @@ function ProjectDetail({ name, onClose }: { name: string; onClose: () => void })
       )}
       {p && manage && (
         <div className="flex flex-wrap gap-2 text-sm">
-          <button
-            type="button"
-            className="rounded-sm border border-gray-300 px-2 py-0.5"
-            onClick={() => {
-              const d = window.prompt('Description', p.description ?? '');
-              if (d !== null) run.mutate(() => projectsApi.update(name, { description: d }));
-            }}
-          >
-            Edit description
-          </button>
+          {!editing && (
+            <button
+              type="button"
+              className="rounded-sm border border-gray-300 bg-white px-2 py-0.5"
+              onClick={() => {
+                setDescription(p.description ?? '');
+                setEditing(true);
+              }}
+            >
+              Edit description
+            </button>
+          )}
           {p.role === 'admin' && (
             <>
               <button
                 type="button"
-                className="rounded-sm border border-gray-300 px-2 py-0.5"
-                onClick={() => run.mutate(() => projectsApi.update(name, { enabled: !p.enabled }))}
+                className="rounded-sm border border-gray-300 bg-white px-2 py-0.5"
+                onClick={() => (p.enabled ? setConfirm('disable') : run.mutate(() => projectsApi.update(name, { enabled: true })))}
               >
                 {p.enabled ? 'Disable' : 'Enable'}
               </button>
-              <button
-                type="button"
-                className="rounded-sm border border-red-300 px-2 py-0.5 text-red-700"
-                onClick={() => {
-                  if (window.confirm(`Delete project ${name}?`)) run.mutate(() => projectsApi.remove(name).then(onClose));
-                }}
-              >
+              <button type="button" className="rounded-sm border border-red-300 bg-white px-2 py-0.5 text-red-700" onClick={() => setConfirm('delete')}>
                 Delete
               </button>
             </>
           )}
         </div>
+      )}
+      {confirm === 'disable' && (
+        <ConfirmDialog
+          title={`Disable project ${name}`}
+          confirmLabel="Disable"
+          pending={run.isPending}
+          onClose={closeConfirm}
+          onConfirm={() => {
+            const r = reason.trim();
+            run.mutate(() => projectsApi.update(name, r ? { enabled: false, disable_reason: r } : { enabled: false }));
+            closeConfirm();
+          }}
+        >
+          <label className="block text-xs text-gray-600">
+            Reason (optional)
+            <input
+              aria-label="Reason"
+              className="mt-1 w-full rounded-sm border border-gray-300 px-2 py-1 text-sm"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      )}
+      {confirm === 'delete' && (
+        <ConfirmDialog
+          title={`Delete project ${name}`}
+          confirmLabel="Delete"
+          pending={run.isPending}
+          onClose={closeConfirm}
+          onConfirm={() => {
+            run.mutate(() => projectsApi.remove(name).then(onClose));
+            closeConfirm();
+          }}
+        >
+          <p>The project and its member list are deleted. If jobs still name it, it is disabled instead.</p>
+        </ConfirmDialog>
       )}
       {manage && (
         <div role="tablist" className="inline-flex overflow-hidden rounded-sm border border-gray-300 text-sm">
@@ -223,6 +375,66 @@ function ProjectDetail({ name, onClose }: { name: string; onClose: () => void })
       {p && tab === 'members' && <Members project={p} run={(f) => run.mutate(f)} />}
       {p && manage && tab === 'requests' && <Requests project={name} onDone={refresh} onError={setError} />}
     </section>
+  );
+}
+
+function hours(seconds: number): string {
+  const h = seconds / 3600;
+  return h >= 10 ? Math.round(h).toLocaleString() : h.toFixed(1);
+}
+
+const USAGE_ROWS: { key: keyof UsageCounts; label: string; ifNonZero?: boolean }[] = [
+  { key: 'slot_seconds', label: 'Slot hours' },
+  { key: 'launched', label: 'Jobs started' },
+  { key: 'held', label: 'Jobs held' },
+  { key: 'failed_to_start', label: 'Failed to start', ifNonZero: true },
+  { key: 'requeued', label: 'Requeued', ifNonZero: true },
+];
+
+function usageValue(c: UsageCounts, key: keyof UsageCounts): string {
+  return key === 'slot_seconds' ? hours(c.slot_seconds) : c[key].toLocaleString();
+}
+
+// UsageSummary is the project's jobs now and the schedd's usage counters.
+function UsageSummary({ project: p }: { project: Project }) {
+  const u = p.usage;
+  const past = !!u && u.days > 0;
+  return (
+    <div className="space-y-2 text-sm" data-testid="project-usage">
+      <p className="text-gray-700">
+        {p.running} running, {p.idle} idle, {p.held ?? 0} held
+      </p>
+      {!u ? (
+        <p className="text-xs text-gray-500">No recent usage.</p>
+      ) : (
+        <table className="text-xs">
+          <thead className="text-left text-gray-500">
+            <tr>
+              <th className="py-1 pr-4 font-medium">
+                <span className="sr-only">Usage</span>
+              </th>
+              <th className="py-1 pr-4 text-right font-medium">Last 24 hours</th>
+              {past && (
+                <th className="py-1 pr-4 text-right font-medium">
+                  Previous {u.days} {u.days === 1 ? 'day' : 'days'}
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {USAGE_ROWS.filter((r) => !r.ifNonZero || u.last_day[r.key] > 0 || (past && u.past_days[r.key] > 0)).map((r) => (
+              <tr key={r.key}>
+                <th scope="row" className="py-0.5 pr-4 text-left font-normal text-gray-600">
+                  {r.label}
+                </th>
+                <td className="py-0.5 pr-4 text-right tabular-nums">{usageValue(u.last_day, r.key)}</td>
+                {past && <td className="py-0.5 pr-4 text-right tabular-nums">{usageValue(u.past_days, r.key)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 
@@ -252,13 +464,13 @@ function Members({ project, run }: { project: Project; run: (f: () => Promise<un
             Add member
           </button>
           {project.role === 'admin' && (
-            <button type="button" disabled={!account.trim()} className="rounded-sm border border-gray-300 px-3 py-1 disabled:opacity-50" onClick={() => run(() => projectsApi.appointLead(project.name, account.trim()))}>
+            <button type="button" disabled={!account.trim()} className="rounded-sm border border-gray-300 bg-white px-3 py-1 disabled:opacity-50" onClick={() => run(() => projectsApi.appointLead(project.name, account.trim()))}>
               Appoint lead
             </button>
           )}
         </form>
       )}
-      <table className="min-w-full text-sm">
+      <table className="min-w-full bg-white text-sm">
         <thead className="bg-gray-50 text-left text-xs text-gray-500">
           <tr>
             <th className="px-3 py-2 font-medium">Account</th>
@@ -278,9 +490,24 @@ function Members({ project, run }: { project: Project; run: (f: () => Promise<un
   );
 }
 
+// The member action that takes a number of days, open in the row.
+type DaysAction = { kind: 'expiry' | 'extend'; days: string } | null;
+
 function MemberRow({ project, member: m, manage, run }: { project: Project; member: ProjectMember; manage: boolean; run: (f: () => Promise<unknown>) => void }) {
   const isAdmin = project.role === 'admin';
   const canChange = isAdmin || m.role !== 'lead';
+  const [action, setAction] = useState<DaysAction>(null);
+  const submit = () => {
+    if (!action) return;
+    const d = Number(action.days);
+    if (!Number.isFinite(d) || d <= 0) return;
+    if (action.kind === 'expiry') {
+      run(() => projectsApi.setMemberExpiry(project.name, m.account, new Date(Date.now() + d * DAY_MS).toISOString()));
+    } else {
+      run(() => projectsApi.extendAccess(project.name, m.account, d));
+    }
+    setAction(null);
+  };
   return (
     <tr data-testid={`member-${m.account}`}>
       <td className="px-3 py-2 font-mono text-xs">{m.account}</td>
@@ -300,39 +527,56 @@ function MemberRow({ project, member: m, manage, run }: { project: Project; memb
       )}
       {manage && (
         <td className="whitespace-nowrap px-3 py-2 text-right text-xs">
-          {canChange && (
-            <button
-              type="button"
-              className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5"
-              onClick={() => {
-                const d = window.prompt('New expiry, in days from now', '90');
-                if (d) run(() => projectsApi.setMemberExpiry(project.name, m.account, new Date(Date.now() + Number(d) * DAY_MS).toISOString()));
+          {action ? (
+            <form
+              className="inline-flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit();
               }}
             >
-              Set expiry
-            </button>
-          )}
-          {m.provisional_expires && (
-            <button
-              type="button"
-              className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5"
-              onClick={() => {
-                const d = window.prompt('Extend provisional access by how many days from now?', '30');
-                if (d) run(() => projectsApi.extendAccess(project.name, m.account, Number(d)));
-              }}
-            >
-              Extend access
-            </button>
-          )}
-          {isAdmin && m.role === 'lead' && (
-            <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={() => run(() => projectsApi.removeLead(project.name, m.account))}>
-              Remove lead
-            </button>
-          )}
-          {canChange && m.listed && (
-            <button type="button" className="rounded-sm border border-red-300 px-2 py-0.5 text-red-700" onClick={() => run(() => projectsApi.removeMember(project.name, m.account))}>
-              Remove
-            </button>
+              <label className="text-gray-600">
+                {action.kind === 'expiry' ? 'Expires in days' : 'Extend by days'}
+                <input
+                  aria-label={action.kind === 'expiry' ? 'Expires in days' : 'Extend by days'}
+                  type="number"
+                  min={1}
+                  autoFocus
+                  className="ml-1 w-16 rounded-sm border border-gray-300 px-1 py-0.5"
+                  value={action.days}
+                  onChange={(e) => setAction({ ...action, days: e.target.value })}
+                />
+              </label>
+              <button type="submit" disabled={!(Number(action.days) > 0)} className="rounded-sm bg-brand-600 px-2 py-0.5 text-white disabled:opacity-50">
+                Save
+              </button>
+              <button type="button" className="rounded-sm border border-gray-300 px-2 py-0.5" onClick={() => setAction(null)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <>
+              {canChange && (
+                <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={() => setAction({ kind: 'expiry', days: '90' })}>
+                  Set expiry
+                </button>
+              )}
+              {m.provisional_expires && (
+                <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={() => setAction({ kind: 'extend', days: '30' })}>
+                  Extend access
+                </button>
+              )}
+              {isAdmin && m.role === 'lead' && (
+                <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={() => run(() => projectsApi.removeLead(project.name, m.account))}>
+                  Remove lead
+                </button>
+              )}
+              {canChange && m.listed && (
+                <button type="button" className="rounded-sm border border-red-300 px-2 py-0.5 text-red-700" onClick={() => run(() => projectsApi.removeMember(project.name, m.account))}>
+                  Remove
+                </button>
+              )}
+            </>
           )}
         </td>
       )}
@@ -357,7 +601,7 @@ function Requests({ project, onDone, onError }: { project: string; onDone: () =>
   return (
     <ul className="space-y-2">
       {rows.map((r) => (
-        <li key={r.id} className="flex items-center justify-between rounded-sm border border-gray-200 p-2 text-sm">
+        <li key={r.id} className="flex items-center justify-between rounded-sm border border-gray-200 bg-white p-2 text-sm">
           <span>
             <span className="font-mono text-xs">{r.identity}</span>
             {r.display_name && <span className="text-gray-500"> ({r.display_name})</span>}

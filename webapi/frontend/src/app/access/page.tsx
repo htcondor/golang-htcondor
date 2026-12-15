@@ -5,32 +5,18 @@
 // sees what became of it -- and where a signed-in person with provisional
 // access sees when it ends.
 
-import { useCallback, useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, provisionalAccess } from '@/lib/api';
+import { useCallback, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { provisionalAccess } from '@/lib/api';
+import { AccessCheckStatus, useOnboardingSession } from '@/components/AccessCheck';
 import { PlacementAccessRequest } from '@/components/PlacementAccessRequest';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export default function AccessPage() {
   const queryClient = useQueryClient();
-  const session = useQuery({ queryKey: ['session'], queryFn: api.auth.me });
+  const session = useOnboardingSession();
   const onboarding = !!session.data?.placement_only;
-
-  // An onboarding session that was approved meanwhile becomes a full one
-  // when the session is read again; look whenever the tab comes back.
-  useEffect(() => {
-    if (!onboarding) return;
-    const recheck = () => {
-      if (document.visibilityState === 'visible') void queryClient.invalidateQueries({ queryKey: ['session'] });
-    };
-    window.addEventListener('focus', recheck);
-    document.addEventListener('visibilitychange', recheck);
-    return () => {
-      window.removeEventListener('focus', recheck);
-      document.removeEventListener('visibilitychange', recheck);
-    };
-  }, [onboarding, queryClient]);
   const onApproved = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['session'] });
   }, [queryClient]);
@@ -51,20 +37,9 @@ export default function AccessPage() {
       {onboarding ? (
         <>
           <p className="text-sm text-gray-700">
-            Your sign-in is not linked to an account on this access point yet. Ask for access below; an administrator,
-            or a lead of a project you name, decides.
+            Your sign-in is not linked to an account on this access point yet. Fill in the form below to request access.
           </p>
-          <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
-            <span>Been given access since you signed in?</span>
-            <button
-              type="button"
-              onClick={() => void queryClient.invalidateQueries({ queryKey: ['session'] })}
-              disabled={session.isFetching}
-              className="rounded-sm border border-gray-300 bg-white px-3 py-1 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-            >
-              {session.isFetching ? 'Checking…' : 'Check again'}
-            </button>
-          </div>
+          <AccessCheckStatus session={session} />
           <PlacementAccessRequest onApproved={onApproved} />
         </>
       ) : (

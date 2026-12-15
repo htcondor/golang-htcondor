@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -257,16 +259,20 @@ func (h *Handler) sweepProjectMembers(ctx context.Context) {
 
 // projectView is a project as the pages show it.
 type projectView struct {
-	Name          string          `json:"name"`
-	Description   string          `json:"description,omitempty"`
-	Enabled       bool            `json:"enabled"`
-	DisableReason string          `json:"disable_reason,omitempty"`
-	Members       int             `json:"members"`
-	Leads         []string        `json:"leads"`
-	Running       int64           `json:"running"`
-	Idle          int64           `json:"idle"`
-	Expiring      int             `json:"expiring"`
-	MemberList    []projectMember `json:"member_list,omitempty"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	Enabled       bool     `json:"enabled"`
+	DisableReason string   `json:"disable_reason,omitempty"`
+	Members       int      `json:"members"`
+	Leads         []string `json:"leads"`
+	Running       int64    `json:"running"`
+	Idle          int64    `json:"idle"`
+	Held          int64    `json:"held"`
+	Expiring      int      `json:"expiring"`
+	// Usage is the schedd's recent usage counters for the project, when
+	// it publishes any.
+	Usage      *projectUsage   `json:"usage,omitempty"`
+	MemberList []projectMember `json:"member_list,omitempty"`
 	// CreatedAt and CreatedBy are the record's creation metadata, when
 	// htcondor-api created it.
 	CreatedAt *time.Time `json:"created_at,omitempty"`
@@ -289,6 +295,8 @@ func projectViewOf(rec *htcondor.UserRecord) projectView {
 	v.Members = len(recattrs.MembersOf(rec.Ad))
 	v.Running, _ = rec.Ad.EvaluateAttrInt("NumRunning")
 	v.Idle, _ = rec.Ad.EvaluateAttrInt("NumIdle")
+	v.Held, _ = rec.Ad.EvaluateAttrInt("NumHeld")
+	v.Usage = projectUsageOf(rec.Ad)
 	v.InvalidName = isAccessGroupName(v.Name)
 	if at, by := recattrs.Created(rec.Ad); !at.IsZero() || by != "" {
 		v.CreatedBy = by
@@ -297,6 +305,88 @@ func projectViewOf(rec *htcondor.UserRecord) projectView {
 		}
 	}
 	return v
+}
+
+// projectUsage sums the schedd's per-project usage counters
+// (schedd_daily_usage_stats, published with the "Jobs" tag). Each counter
+// is two lists, newest first: Hourly<counter> holds the last day in
+// HourlyStatsUnitSize buckets (4 hours), Daily<counter> the completed
+// days before it (up to 10). The schedd leaves both out for a counter
+// that has never been non-zero.
+type projectUsage struct {
+	// LastDay sums the Hourly lists.
+	LastDay usageCounts `json:"last_day"`
+	// Days is how many completed days PastDays covers.
+	Days     int         `json:"days"`
+	PastDays usageCounts `json:"past_days"`
+}
+
+type usageCounts struct {
+	// SlotSeconds is the time the project's jobs held slots.
+	SlotSeconds   int64 `json:"slot_seconds"`
+	Launched      int64 `json:"launched"`
+	FailedToStart int64 `json:"failed_to_start"`
+	Requeued      int64 `json:"requeued"`
+	Held          int64 `json:"held"`
+}
+
+// projectUsageCounters maps each counter's published name, after the
+// Hourly/Daily prefix, to where it is summed.
+var projectUsageCounters = []struct {
+	attr string
+	into func(*usageCounts) *int64
+}{
+	{"JobsSlotTime", func(c *usageCounts) *int64 { return &c.SlotSeconds }},
+	{"JobsLaunched", func(c *usageCounts) *int64 { return &c.Launched }},
+	{"JobsFailedToStart", func(c *usageCounts) *int64 { return &c.FailedToStart }},
+	{"JobsRequeued", func(c *usageCounts) *int64 { return &c.Requeued }},
+	{"JobsHeld", func(c *usageCounts) *int64 { return &c.Held }},
+}
+
+// projectUsageOf reads ad's usage counters, or nil when it carries none.
+func projectUsageOf(ad *classad.ClassAd) *projectUsage {
+	if ad == nil {
+		return nil
+	}
+	var u projectUsage
+	found := false
+	for _, c := range projectUsageCounters {
+		if sum, _, ok := sumNumberList(ad, "Hourly"+c.attr); ok {
+			*c.into(&u.LastDay) = sum
+			found = true
+		}
+		if sum, n, ok := sumNumberList(ad, "Daily"+c.attr); ok {
+			*c.into(&u.PastDays) = sum
+			u.Days = max(u.Days, n)
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &u
+}
+
+// sumNumberList sums attr's list of numbers, rounding each, and says how
+// many it held; ok is false when attr is not a list.
+func sumNumberList(ad *classad.ClassAd, attr string) (sum int64, n int, ok bool) {
+	if _, present := ad.Lookup(attr); !present {
+		return 0, 0, false
+	}
+	v := ad.EvaluateAttr(attr)
+	if !v.IsList() {
+		return 0, 0, false
+	}
+	items, err := v.ListValue()
+	if err != nil {
+		return 0, 0, false
+	}
+	for _, item := range items {
+		if f, err := item.NumberValue(); err == nil {
+			sum += int64(math.Round(f))
+		}
+	}
+	return sum, len(items), true
 }
 
 // projectLeadsOf is project's leads from every source, for display: the db

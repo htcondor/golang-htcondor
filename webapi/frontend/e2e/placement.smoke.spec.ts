@@ -59,15 +59,16 @@ test('placement: onboarded while signed in, the full navigation appears', async 
     route.fulfill({ json: onboarded ? onboardedSession : placementOnlySession }),
   );
   await page.goto('/placement');
-  const check = page.getByRole('button', { name: 'Check again' });
-  await expect(check).toBeVisible();
+  const status = page.getByTestId('access-last-checked');
+  await expect(status).toContainText('Last checked at');
   await expect(page.getByRole('link', { name: 'Jobs' })).toHaveCount(0);
 
+  // The page checks on its own; coming back to the window checks at once.
   onboarded = true;
-  await check.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('link', { name: 'Jobs' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Placement token' })).toBeVisible();
-  await expect(check).toHaveCount(0);
+  await expect(status).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
