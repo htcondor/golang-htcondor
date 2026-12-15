@@ -237,6 +237,15 @@ session, lands on `/access`, and files an access request there
 Requests tab (`/admin/users`) or with
 `POST /api/v1/admin/access-requests/{id}/approve`.
 
+An invite link, `/access?project=NAME`, starts the request form with the
+project named; it keeps its query through sign-in. `project` may repeat
+or hold a comma-separated list, at most 10 names; a name that is not a
+project name (letters, digits, `_`, `-`, at most 64) is dropped. The
+person can change the list and still files the request. Somebody with an
+account or a pending request sees what they would without it. An
+administrator or the project's lead gets the link and its QR code (PNG or
+SVG) from **Invite link** on the project at `/projects`.
+
 `GET /api/v1/admin/access-requests/{id}/proposal` is what the form
 proposes: the person's own account when the local identity strategies
 (`gecos`, `username`) find one for the sign-in, else an account name

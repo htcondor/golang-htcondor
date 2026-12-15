@@ -24,6 +24,8 @@ import { SortableHeader, useSortState, useSortedRows } from '@/components/Sortab
 import { DisclosureCaret } from '@/components/DisclosureCaret';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
+import { ProjectInviteDialog } from '@/components/ProjectInviteDialog';
+import { invitableProjectName } from '@/lib/projectInvite';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -213,8 +215,9 @@ function CreateProject() {
 
 type DetailTab = 'members' | 'requests';
 
-// Pending confirmations in the card: disabling and deleting the project.
-type CardConfirm = 'disable' | 'delete' | null;
+// The dialog open over the card: confirming a disable or a delete, or the
+// invite link.
+type CardConfirm = 'disable' | 'delete' | 'invite' | null;
 
 function ProjectCard({ name, onClose }: { name: string; onClose: () => void }) {
   const qc = useQueryClient();
@@ -303,6 +306,11 @@ function ProjectCard({ name, onClose }: { name: string; onClose: () => void }) {
               Edit description
             </button>
           )}
+          {invitableProjectName(name) && (
+            <button type="button" className="rounded-sm border border-gray-300 bg-white px-2 py-0.5" onClick={() => setConfirm('invite')}>
+              Invite link
+            </button>
+          )}
           {p.role === 'admin' && (
             <>
               <button
@@ -342,6 +350,7 @@ function ProjectCard({ name, onClose }: { name: string; onClose: () => void }) {
           </label>
         </ConfirmDialog>
       )}
+      {confirm === 'invite' && <ProjectInviteDialog project={name} onClose={closeConfirm} />}
       {confirm === 'delete' && (
         <ConfirmDialog
           title={`Delete project ${name}`}

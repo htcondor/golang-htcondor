@@ -5,17 +5,22 @@
 // sees what became of it -- and where a signed-in person with provisional
 // access sees when it ends.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { provisionalAccess } from '@/lib/api';
 import { AccessCheckStatus, useOnboardingSession } from '@/components/AccessCheck';
 import { PlacementAccessRequest } from '@/components/PlacementAccessRequest';
+import { invitedProjects } from '@/lib/projectInvite';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export default function AccessPage() {
   const queryClient = useQueryClient();
   const session = useOnboardingSession();
+  // An invite link, /access?project=NAME, names the projects to ask for.
+  const searchParams = useSearchParams();
+  const invited = useMemo(() => invitedProjects(searchParams), [searchParams]);
   const onboarding = !!session.data?.placement_only;
   const onApproved = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['session'] });
@@ -40,7 +45,7 @@ export default function AccessPage() {
             Your sign-in is not linked to an account on this access point yet. Fill in the form below to request access.
           </p>
           <AccessCheckStatus session={session} />
-          <PlacementAccessRequest onApproved={onApproved} />
+          <PlacementAccessRequest onApproved={onApproved} initialProjects={invited} />
         </>
       ) : (
         <AccessSummary provisionalUntil={provisional?.expires_at} groups={(session.data?.access ?? []).map((a) => a.group)} />

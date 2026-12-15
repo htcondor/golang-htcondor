@@ -222,4 +222,38 @@ describe('Projects page', () => {
     expect(days).toBeLessThan(10.01);
     expect(promptSpy).not.toHaveBeenCalled();
   });
+
+  describe('the invite link', () => {
+    it.each(['admin', 'lead'] as const)('is offered to a project %s', async (role) => {
+      list.mockResolvedValue({ projects: [lab(role)], admin: role === 'admin' });
+      get.mockResolvedValue(lab(role));
+      renderPage();
+      fireEvent.click(await screen.findByTestId('project-lab'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Invite link' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Invite to lab' });
+      expect(within(dialog).getByText(`${window.location.origin}/access?project=lab`)).toBeTruthy();
+      expect(within(dialog).getByTestId('invite-qr')).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('is not offered to a member', async () => {
+      list.mockResolvedValue({ projects: [lab('member')], admin: false });
+      get.mockResolvedValue(lab('member'));
+      renderPage();
+      fireEvent.click(await screen.findByTestId('project-lab'));
+      await screen.findByTestId('member-mo@ap.example');
+      expect(screen.queryByRole('button', { name: 'Invite link' })).toBeNull();
+    });
+
+    it('is not offered for a name an invite cannot carry', async () => {
+      const odd = { ...lab('admin'), name: 'lab.2024' };
+      list.mockResolvedValue({ projects: [odd], admin: true });
+      get.mockResolvedValue(odd);
+      renderPage();
+      fireEvent.click(await screen.findByTestId('project-lab.2024'));
+      await screen.findByRole('button', { name: 'Edit description' });
+      expect(screen.queryByRole('button', { name: 'Invite link' })).toBeNull();
+    });
+  });
 });

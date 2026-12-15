@@ -3,9 +3,11 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,42 @@ func TestUnmappedLoginLandsOnAccess(t *testing.T) {
 		if sessionCookieFrom(rec) == nil || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("from %s: %d %s", from, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// An invite link, /access?project=..., keeps its query through the whole
+// sign-in: /login, the provider, and the callback.
+func TestInviteLinkQuerySurvivesLogin(t *testing.T) {
+	srv := placementSSOServer(t, map[string]any{"sub": "nobody-here"})
+	invite := "/access?project=cs101&project=ml-lab"
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/login?return_to="+url.QueryEscape(invite), nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("/login: %d %s", rec.Code, rec.Body.String())
+	}
+	authURL, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := authURL.Query().Get("state")
+	var binding *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == loginBindingCookieName {
+			binding = c
+		}
+	}
+	if state == "" || binding == nil {
+		t.Fatalf("no state or binding: %q %v", authURL, binding)
+	}
+
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, webUICallbackPath+"?state="+url.QueryEscape(state)+"&code=c", nil)
+	req.AddCookie(binding)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if sessionCookieFrom(rec) == nil || !strings.Contains(rec.Body.String(), html.EscapeString(invite)) {
+		t.Errorf("not sent back to %s: %d %s", invite, rec.Code, rec.Body.String())
 	}
 }
 
