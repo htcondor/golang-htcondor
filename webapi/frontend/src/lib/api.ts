@@ -2056,6 +2056,13 @@ export interface AdminSiteAppSetting {
   effective?: string;
   effective_from?: string;
   editable: boolean;
+  // A setting the app declares in its app.yaml, as against one the
+  // server reads. Its value is handed to every user of the app.
+  declared?: boolean;
+  // The app author's description, and the value the app uses when the
+  // setting is unset. The server does not substitute the default.
+  description?: string;
+  default?: string;
 }
 
 export interface AdminSiteAppConfig {

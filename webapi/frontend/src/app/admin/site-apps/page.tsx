@@ -28,7 +28,7 @@
 // change for such an id rather than letting either look like it
 // worked.
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
@@ -205,8 +205,20 @@ function SettingValue({ s }: { s: AdminSiteAppSetting }) {
           {s.effective_from === 'bundle' ? ', from the bundle’s app.yaml' : ' by default'}
         </div>
       ) : null}
+      {s.declared && !s.value && s.default ? (
+        <div className="mt-0.5 text-xs text-gray-500">
+          The app uses <span className="font-mono">{s.default}</span> when unset
+        </div>
+      ) : null}
     </>
   );
+}
+
+// settingTestID keeps an app-declared setting's row apart from the
+// server's own: an app may name a setting TABLE or ERROR, which as a
+// bare suffix would collide with the panel's other test ids.
+function settingTestID(s: AdminSiteAppSetting): string {
+  return s.declared ? `config-app-${s.setting.toLowerCase()}` : `config-${s.setting.toLowerCase()}`;
 }
 
 // AppConfig is the app's settings, as the configuration's key-value
@@ -326,36 +338,52 @@ function AppConfig({ id }: { id: string }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {cfg.settings.map((s) => (
-              <tr key={s.key} data-testid={`config-${s.setting.toLowerCase()}`}>
-                <td className={`${TD} whitespace-nowrap`}>
-                  <span className="font-mono text-xs text-gray-700">{s.key}</span>
-                </td>
-                <td className={TD}>
-                  {editing && s.editable ? (
-                    s.setting === 'HOME' ? (
-                      <select
-                        className={INPUT}
-                        data-testid={`config-input-${s.setting.toLowerCase()}`}
-                        value={draft[s.key] ?? ''}
-                        onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}
-                      >
-                        <option value="false">false</option>
-                        <option value="true">true</option>
-                      </select>
+            {cfg.settings.map((s, i) => (
+              <Fragment key={s.key}>
+                {s.declared && !cfg.settings[i - 1]?.declared ? (
+                  <tr data-testid="config-app-settings">
+                    <td colSpan={2} className={`${TD} bg-gray-50 text-xs text-gray-600`}>
+                      Declared by the app’s <Code>app.yaml</Code> and passed to its pages. Every
+                      user who can open the app can read these values: put no secrets here.
+                    </td>
+                  </tr>
+                ) : null}
+                <tr data-testid={settingTestID(s)}>
+                  <td className={`${TD} whitespace-nowrap`}>
+                    <span className="font-mono text-xs text-gray-700">{s.key}</span>
+                    {s.description ? (
+                      <div className="mt-0.5 whitespace-normal text-xs text-gray-500">
+                        {s.description}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className={TD}>
+                    {editing && s.editable ? (
+                      !s.declared && s.setting === 'HOME' ? (
+                        <select
+                          className={INPUT}
+                          data-testid={`config-input-${s.setting.toLowerCase()}`}
+                          value={draft[s.key] ?? ''}
+                          onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}
+                        >
+                          <option value="false">false</option>
+                          <option value="true">true</option>
+                        </select>
+                      ) : (
+                        <input
+                          className={INPUT}
+                          data-testid={`config-input-${s.setting.toLowerCase()}`}
+                          placeholder={s.declared ? s.default : undefined}
+                          value={draft[s.key] ?? ''}
+                          onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}
+                        />
+                      )
                     ) : (
-                      <input
-                        className={INPUT}
-                        data-testid={`config-input-${s.setting.toLowerCase()}`}
-                        value={draft[s.key] ?? ''}
-                        onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}
-                      />
-                    )
-                  ) : (
-                    <SettingValue s={s} />
-                  )}
-                </td>
-              </tr>
+                      <SettingValue s={s} />
+                    )}
+                  </td>
+                </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>

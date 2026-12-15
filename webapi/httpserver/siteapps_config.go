@@ -48,6 +48,11 @@ import (
 //   - An app uploaded here keeps its settings in this server's own
 //     database, and a change takes effect on the rescan the write
 //     triggers -- no restart.
+//
+// After the server's own settings come the ones the app declares in
+// its app.yaml, with the author's description and default. They follow
+// the same rule: read-only for a configured app, editable for an
+// uploaded one.
 
 // siteAppSettableSettings are the settings an uploaded app's policy
 // may be changed through this page, in the order they are shown.
@@ -80,6 +85,14 @@ type AdminSiteAppSetting struct {
 	EffectiveFrom string `json:"effective_from,omitempty"`
 	// Editable is whether a PUT to this endpoint may change it.
 	Editable bool `json:"editable"`
+	// Declared marks a setting the app's app.yaml declares, as against
+	// one the server itself reads. Its value is handed to the page.
+	Declared bool `json:"declared,omitempty"`
+	// Description and Default are the app author's, for a declared
+	// setting. Default is what the app uses when the setting is unset;
+	// the server does not substitute it.
+	Description string `json:"description,omitempty"`
+	Default     string `json:"default,omitempty"`
 }
 
 // AdminSiteAppConfigResponse is GET /api/v1/admin/site-apps/{id}/config.
@@ -148,6 +161,7 @@ func (s *Handler) adminSiteAppConfig(w http.ResponseWriter, r *http.Request, id 
 			set = siteapps.Policy{
 				Groups: u.Groups, Home: &home, Enabled: &enabled,
 				Name: u.Name, Description: u.Description, Icon: u.Icon,
+				Settings: siteapps.SettingMap(u.Settings),
 			}
 		}
 	}
@@ -193,6 +207,18 @@ func siteAppSettingRows(id string, set siteapps.Policy, app siteapps.App, editab
 			row.Effective, row.EffectiveFrom = "", ""
 		}
 		out = append(out, row)
+	}
+	values := siteapps.AppSettings(app.DeclaredSettings, set.Settings)
+	for _, d := range app.DeclaredSettings {
+		out = append(out, AdminSiteAppSetting{
+			Key:         siteapps.ConfigKey(id, d.Name),
+			Setting:     d.Name,
+			Value:       values[d.Name],
+			Editable:    editable,
+			Declared:    true,
+			Description: d.Description,
+			Default:     d.Default,
+		})
 	}
 	return out
 }
@@ -261,6 +287,20 @@ func (s *Handler) adminSetSiteAppConfig(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	// The settings the published bundle declares. Only these may be
+	// set beside the server's own: storing an undeclared name would
+	// record a value nothing reads.
+	declared := map[string]bool{}
+	if entry, ok := s.siteApps.Get(id); ok {
+		for _, d := range entry.App.DeclaredSettings {
+			declared[d.Name] = true
+		}
+	}
+	settings := make(map[string]string, len(up.Settings))
+	for k, v := range up.Settings {
+		settings[k] = v
+	}
+
 	// Applied to a copy and written once at the end, so a request with
 	// one bad parameter in it changes nothing at all rather than
 	// half-applying in map order.
@@ -306,12 +346,22 @@ func (s *Handler) adminSetSiteAppConfig(w http.ResponseWriter, r *http.Request, 
 					"back. Withdraw the app to stop serving it.", siteapps.ConfigKey(id, "ENABLED")))
 			return
 		default:
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-				"%q is not a setting this page can change; it changes %s",
-				rawKey, strings.Join(siteAppSettableSettings, ", ")))
-			return
+			if !declared[setting] {
+				s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
+					"%q is not a setting this page can change; it changes %s and the "+
+						"settings the app's app.yaml declares",
+					rawKey, strings.Join(siteAppSettableSettings, ", ")))
+				return
+			}
+			// Empty unsets, as an empty parameter does.
+			if v := strings.TrimSpace(value); v != "" {
+				settings[setting] = v
+			} else {
+				delete(settings, setting)
+			}
 		}
 	}
+	up.Settings = settings
 
 	if err := s.siteAppUploads.Put(r.Context(), up); err != nil {
 		s.logger.Error(logging.DestinationHTTP, "site app config", "app", id, "error", err)

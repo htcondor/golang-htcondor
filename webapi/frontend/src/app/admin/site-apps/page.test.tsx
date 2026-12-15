@@ -474,6 +474,89 @@ describe('an app’s settings', () => {
   });
 });
 
+// --- Settings the app declares ------------------------------------
+
+// declaredRows are two settings an app's app.yaml declares: one set,
+// one left to the app's default.
+function declaredRows(editable: boolean): AdminSiteAppConfig['settings'] {
+  return [
+    {
+      key: 'HTTP_API_SITE_APP_CRYOEM_APPS',
+      setting: 'APPS',
+      value: 'jupyter, desktop',
+      editable,
+      declared: true,
+      description: 'Session types offered, in drop-down order.',
+      default: 'jupyter, terminal',
+    },
+    {
+      key: 'HTTP_API_SITE_APP_CRYOEM_JUPYTER_IMAGE',
+      setting: 'JUPYTER_IMAGE',
+      value: '',
+      editable,
+      declared: true,
+      description: 'Default image in the Custom JupyterLab form.',
+      default: 'docker://quay.io/jupyter/scipy-notebook',
+    },
+  ];
+}
+
+describe('settings an app declares', () => {
+  it('lists them read-only for a configured app, with the author’s words', async () => {
+    listSiteApps.mockResolvedValue(listing({ upload_allowed: true }));
+    const c = config();
+    siteAppConfig.mockResolvedValue({ ...c, settings: [...c.settings, ...declaredRows(false)] });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('app-cryoem'));
+
+    const header = await screen.findByTestId('config-app-settings');
+    expect(header).toHaveTextContent('app.yaml');
+    expect(header).toHaveTextContent('no secrets');
+
+    const apps = screen.getByTestId('config-app-apps');
+    expect(apps).toHaveTextContent('HTTP_API_SITE_APP_CRYOEM_APPS');
+    expect(apps).toHaveTextContent('Session types offered, in drop-down order.');
+    expect(apps).toHaveTextContent('jupyter, desktop');
+    // Set, so the default is not what is in force.
+    expect(apps).not.toHaveTextContent('when unset');
+
+    const image = screen.getByTestId('config-app-jupyter_image');
+    expect(image).toHaveTextContent('not set');
+    expect(image).toHaveTextContent('docker://quay.io/jupyter/scipy-notebook');
+    expect(image).toHaveTextContent('when unset');
+
+    expect(screen.queryByTestId('config-edit')).toBeNull();
+  });
+
+  it('saves them under their parameter names for an uploaded app', async () => {
+    listSiteApps.mockResolvedValue(
+      listing({ upload_allowed: true, apps: [app({ managed: true })] }),
+    );
+    const c = editableConfig();
+    siteAppConfig.mockResolvedValue({ ...c, settings: [...c.settings, ...declaredRows(true)] });
+    setSiteAppConfig.mockResolvedValue(listing({ upload_allowed: true }));
+    renderPage();
+    fireEvent.click(await screen.findByTestId('app-cryoem'));
+
+    fireEvent.click(await screen.findByTestId('config-edit'));
+    const image = await screen.findByTestId('config-input-jupyter_image');
+    // The default is what an empty field means, so it is shown there.
+    expect(image).toHaveAttribute('placeholder', 'docker://quay.io/jupyter/scipy-notebook');
+    fireEvent.change(image, { target: { value: 'docker://example/lab' } });
+    fireEvent.click(screen.getByTestId('config-save'));
+
+    await waitFor(() =>
+      expect(setSiteAppConfig).toHaveBeenCalledWith(
+        'cryoem',
+        expect.objectContaining({
+          HTTP_API_SITE_APP_CRYOEM_APPS: 'jupyter, desktop',
+          HTTP_API_SITE_APP_CRYOEM_JUPYTER_IMAGE: 'docker://example/lab',
+        }),
+      ),
+    );
+  });
+});
+
 // --- The publish form ----------------------------------------------
 
 describe('the publish form', () => {

@@ -395,6 +395,18 @@ func (s *Handler) adminUploadSiteApp(w http.ResponseWriter, r *http.Request) {
 		Digest: digest, SizeBytes: size,
 		SourceRepo: src.Repo, SourceRef: src.Ref, SourceAsset: src.Asset,
 	}
+	// A replacement bundle keeps the settings already set for the app:
+	// the form does not carry them, and losing them on every upload
+	// would make a new release a reconfiguration.
+	prev, found, err := s.siteAppUploads.Get(r.Context(), id)
+	if err != nil {
+		s.logger.Error(logging.DestinationHTTP, "site app upload", "app", id, "error", err)
+		s.writeError(w, http.StatusInternalServerError, "Could not read this app's settings")
+		return
+	}
+	if found {
+		up.Settings = prev.Settings
+	}
 	if err := s.siteAppUploads.Put(r.Context(), up); err != nil {
 		s.logger.Error(logging.DestinationHTTP, "site app upload", "app", id, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not record the app")
