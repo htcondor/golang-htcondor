@@ -1,10 +1,12 @@
 package httpserver
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
 
@@ -170,5 +172,29 @@ func TestDesktopSpoolHoldIsWaiting(t *testing.T) {
 	sum, _ = appSummaryFromAd(held, "alice")
 	if sum.State != appStateHeld || sum.Detail != "Transfer input files failure" {
 		t.Errorf("held desktop: state %q detail %q, want held with its reason", sum.State, sum.Detail)
+	}
+}
+
+// A spool hold that has gone on past spoolHoldPatience is input that is
+// not coming, and reads as held, saying so.
+func TestDesktopStuckSpoolHoldIsHeld(t *testing.T) {
+	batch := desktop.BatchName("d1")
+	ad := func(extra string) *classad.ClassAd {
+		return appAd(t, `[ ClusterId = 7; ProcId = 0; JobStatus = 5; HoldReasonCode = 16; HoldReason = "Spooling input data files"; HTCondorAPIApp = "desktop"; JobBatchName = "`+batch+`"; `+extra+` ]`)
+	}
+	hourAgo := time.Now().Add(-time.Hour).Unix()
+	minuteAgo := time.Now().Add(-time.Minute).Unix()
+
+	sum, _ := appSummaryFromAd(ad(fmt.Sprintf("QDate = %d", hourAgo)), "alice")
+	if sum.State != appStateHeld || sum.Detail != appDetailSpoolStuck {
+		t.Errorf("spooling for an hour: state %q detail %q, want held, %q", sum.State, sum.Detail, appDetailSpoolStuck)
+	}
+	sum, _ = appSummaryFromAd(ad(fmt.Sprintf("QDate = %d", minuteAgo)), "alice")
+	if sum.State != appStateWaiting {
+		t.Errorf("spooling for a minute: state %q, want waiting", sum.State)
+	}
+	sum, _ = appSummaryFromAd(ad(fmt.Sprintf("QDate = %d; StageInStart = %d", hourAgo, minuteAgo)), "alice")
+	if sum.State != appStateWaiting {
+		t.Errorf("an upload that began a minute ago: state %q, want waiting", sum.State)
 	}
 }

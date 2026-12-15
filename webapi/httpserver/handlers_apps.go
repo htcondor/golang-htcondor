@@ -155,6 +155,9 @@ const (
 	// appDetailSpooling is a waiting app's detail while its job is
 	// held for its input files to arrive.
 	appDetailSpooling = "sending the session's files to the access point"
+	// appDetailSpoolStuck is a held app's detail once that has gone on
+	// past spoolHoldPatience.
+	appDetailSpoolStuck = "the session's files never finished uploading"
 )
 
 // AppSummary is one app as reported to a caller.
@@ -570,7 +573,7 @@ var appConstraint = func() string {
 // appAdAttrs is what an app listing reads off a job.
 var appAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName",
-	"HoldReason", "HoldReasonCode", "QDate", "Owner", appjob.AppAttr,
+	"HoldReason", "HoldReasonCode", "QDate", "StageInStart", "Owner", appjob.AppAttr,
 }
 
 // appBatchConstraint matches the one app whose id is id, of any type.
@@ -846,10 +849,16 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 	case 5:
 		// Every app is submitted held on SpoolingInput until its
 		// launcher is spooled: that is still submitting, not a hold
-		// anybody needs to read about.
+		// anybody needs to read about -- unless it has gone on so long
+		// that the files are not coming.
 		if code, _ := ad.EvaluateAttrInt("HoldReasonCode"); code == holdReasonCodeSpoolingInput {
-			sum.State = appStateWaiting
-			sum.Detail = appDetailSpooling
+			if spoolHoldIsRecent(ad, time.Now()) {
+				sum.State = appStateWaiting
+				sum.Detail = appDetailSpooling
+			} else {
+				sum.State = appStateHeld
+				sum.Detail = appDetailSpoolStuck
+			}
 			break
 		}
 		sum.State = appStateHeld

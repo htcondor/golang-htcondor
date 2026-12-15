@@ -268,15 +268,18 @@ type Info struct {
 	Name  string `json:"name"`
 	JobID string `json:"job_id"`
 	// Schedd is the access point the session is on, in multi-AP mode.
-	Schedd         string    `json:"schedd,omitempty"`
-	ClusterID      int       `json:"cluster_id"`
-	ProcID         int       `json:"proc_id"`
-	JobStatus      int       `json:"job_status"`
-	Status         string    `json:"status"`
-	HoldReason     string    `json:"hold_reason,omitempty"`
-	HoldReasonCode int       `json:"hold_reason_code,omitempty"`
-	SubmittedAt    time.Time `json:"submitted_at,omitempty"`
-	LeaseExpires   time.Time `json:"lease_expires,omitempty"`
+	Schedd         string `json:"schedd,omitempty"`
+	ClusterID      int    `json:"cluster_id"`
+	ProcID         int    `json:"proc_id"`
+	JobStatus      int    `json:"job_status"`
+	Status         string `json:"status"`
+	HoldReason     string `json:"hold_reason,omitempty"`
+	HoldReasonCode int    `json:"hold_reason_code,omitempty"`
+	// spooling: held only while its files arrive, recently (see
+	// spooling), and so reported as starting.
+	spooling     bool
+	SubmittedAt  time.Time `json:"submitted_at,omitempty"`
+	LeaseExpires time.Time `json:"lease_expires,omitempty"`
 	// LeaseDuration is what the session was created with, read back off
 	// the job ad. Zero when the ad does not carry it -- a session
 	// submitted before SessionLeaseAttr existed -- which falls back to
@@ -731,7 +734,7 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		ClusterID:    clusterID,
 		ProcID:       procID,
 		JobStatus:    jobStatusIdle,
-		Status:       statusText(jobStatusIdle, 0),
+		Status:       statusText(jobStatusIdle, false),
 		LeaseExpires: sess.leaseExpires,
 	}
 	return info, nil

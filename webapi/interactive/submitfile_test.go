@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildSubmitFileShape(t *testing.T) {
@@ -221,12 +222,28 @@ func TestCallerSubmitLinesCannotLiftTheSessionLimits(t *testing.T) {
 }
 
 // A session is submitted held, on SpoolingInput, until its files are
-// spooled: that is still starting. Any other hold is a hold.
+// spooled: that is still starting, for spoolHoldPatience. Past it, or
+// on any other hold, it is held.
 func TestStatusTextSpoolHoldIsStarting(t *testing.T) {
-	if got := statusText(jobStatusHeld, holdReasonSpoolingInput); got != "starting" {
-		t.Errorf("held on SpoolingInput: %q, want starting", got)
+	now := time.Unix(1_800_000_000, 0)
+	recent := now.Add(-time.Minute).Unix()
+	old := now.Add(-time.Hour).Unix()
+	cases := []struct {
+		name          string
+		code          int
+		stageIn, qdat int64
+		want          string
+	}{
+		{"spooling, just submitted", holdReasonSpoolingInput, 0, recent, "starting"},
+		{"spooling, no dates", holdReasonSpoolingInput, 0, 0, "starting"},
+		{"spooling for an hour", holdReasonSpoolingInput, 0, old, "held"},
+		{"upload began recently on an old submit", holdReasonSpoolingInput, recent, old, "starting"},
+		{"a transfer failure", 13, 0, recent, "held"},
 	}
-	if got := statusText(jobStatusHeld, 13); got != "held" {
-		t.Errorf("held on a transfer failure: %q, want held", got)
+	for _, c := range cases {
+		got := statusText(jobStatusHeld, spooling(jobStatusHeld, c.code, c.stageIn, c.qdat, now))
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }
