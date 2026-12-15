@@ -476,3 +476,48 @@ func TestProjectCreationMetadata(t *testing.T) {
 		t.Errorf("approved by %q", by)
 	}
 }
+
+// A project's row carries the schedd's live counters and sums its usage
+// counters: the Hourly lists (the last day) and the Daily ones (the
+// completed days before it), as schedd_daily_usage_stats publishes them.
+func TestProjectsListUsage(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.recs.add(t, `[Name = "busy"; _htc_Members = {}; _htc_MembersVersion = 1;
+		NumRunning = 4; NumIdle = 5; NumHeld = 6;
+		HourlyStatsStartTime = 1700000000; HourlyStatsUnitSize = 14400;
+		HourlyJobsSlotTime = {3600, 7200, 0}; DailyJobsSlotTime = {36000, 0, 18000};
+		HourlyJobsWeightedIdle = {0.5, 1.25};
+		HourlyJobsLaunched = {2, 1}; DailyJobsLaunched = {10};
+		HourlyJobsFailedToStart = {0, 1}; DailyJobsRequeued = {3, 4};
+		HourlyJobsHeld = {1}; DailyJobsHeld = {}]`)
+	rec := e.as(t, "root", true, http.MethodGet, projectsPath, "")
+	var body struct {
+		Projects []projectView `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	byName := map[string]projectView{}
+	for _, p := range body.Projects {
+		byName[p.Name] = p
+	}
+	busy := byName["busy"]
+	if busy.Running != 4 || busy.Idle != 5 || busy.Held != 6 {
+		t.Errorf("counters = %d/%d/%d", busy.Running, busy.Idle, busy.Held)
+	}
+	want := projectUsage{
+		LastDay:  usageCounts{SlotSeconds: 10800, Launched: 3, FailedToStart: 1, Held: 1},
+		Days:     3,
+		PastDays: usageCounts{SlotSeconds: 54000, Launched: 10, Requeued: 7},
+	}
+	if busy.Usage == nil || *busy.Usage != want {
+		t.Errorf("usage = %+v, want %+v", busy.Usage, want)
+	}
+	if lab := byName["lab"]; lab.Usage != nil || lab.Held != 0 {
+		t.Errorf("a record with no counters: %+v", lab)
+	}
+	if !strings.Contains(rec.Body.String(), `"held":6`) || !strings.Contains(rec.Body.String(), `"slot_seconds":10800`) {
+		t.Errorf("wire form: %s", rec.Body.String())
+	}
+}
