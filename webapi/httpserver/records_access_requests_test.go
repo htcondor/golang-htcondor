@@ -630,10 +630,10 @@ func TestRecordCreatesFindExistingRecords(t *testing.T) {
 	})
 }
 
-// The OS account an approval writes is a user account of this host, and
-// one that is this person's: the site's identity mapping gives it them,
-// or the administrator confirms it. With neither, nothing is assigned. An
-// explicit SCIM osUser may not be a generic account.
+// The OS account an approval writes is not a system account, and is the
+// one the site's identity mapping gives the person or one the
+// administrator names; this host need not know it. With neither, nothing
+// is assigned. An explicit SCIM osUser may not be a generic account.
 func TestApprovalOSAccountRules(t *testing.T) {
 	t.Parallel()
 	e := newRecordsEnv(t, "")
@@ -642,16 +642,16 @@ func TestApprovalOSAccountRules(t *testing.T) {
 	e.osUIDs["ghost"] = -1
 	e.osUIDs["newperson"] = -1
 	for body, want := range map[string]int{
-		`{"account":"d1@ap.example","os_user":"daemon","os_user_verified":true}`: http.StatusBadRequest,
-		`{"account":"d2@ap.example","os_user":"ghost","os_user_verified":true}`:  http.StatusBadRequest,
+		`{"account":"d1@ap.example","os_user":"daemon"}`: http.StatusBadRequest,
+		`{"account":"d2@ap.example","os_user":"ghost"}`:  http.StatusOK,
 		// No pool, no site account: the account name's local part is
 		// never used, whether it exists or not.
 		`{"account":"bin@ap.example"}`:       http.StatusBadRequest,
 		`{"account":"newperson@ap.example"}`: http.StatusBadRequest,
 		`{"account":"alice@ap.example"}`:     http.StatusBadRequest,
-		// A named account needs the administrator's confirmation.
-		`{"account":"d3@ap.example","os_user":"alice"}`:                         http.StatusBadRequest,
-		`{"account":"d4@ap.example","os_user":"alice","os_user_verified":true}`: http.StatusOK,
+		// A named account; os_user_verified is accepted and ignored.
+		`{"account":"d3@ap.example","os_user":"carol"}`:                        http.StatusOK,
+		`{"account":"d4@ap.example","os_user":"dave","os_user_verified":true}`: http.StatusOK,
 	} {
 		id := e.request(t, strings.Split(body, `"`)[3]+".id@uni.example")
 		if rec := e.approve(t, id, body); rec.Code != want {

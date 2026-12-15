@@ -133,12 +133,25 @@ describe('a request on the records', () => {
     const flag = await within(dialog).findByTestId('missing-projects');
     expect(flag).toHaveTextContent('No such project: bbockelm_test, foo. Approving creates them');
 
-    fireEvent.change(within(dialog).getByLabelText('Projects (comma separated)'), { target: { value: 'physics, foo' } });
-    fireEvent.change(within(dialog).getByLabelText('Default project'), { target: { value: 'physics' } });
+    // The projects are pills; one that is no project is marked.
+    expect(within(dialog).getAllByTestId('missing-project-pill').map((e) => e.firstChild?.textContent)).toEqual([
+      'bbockelm_test',
+      'foo',
+    ]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove bbockelm_test' }));
     expect(within(dialog).getByTestId('missing-projects')).toHaveTextContent('No such project: foo. Approving creates it');
 
-    fireEvent.change(within(dialog).getByLabelText('Projects (comma separated)'), { target: { value: 'Physics, chem' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove foo' }));
+    const input = within(dialog).getByRole('combobox', { name: 'Projects' });
+    // The access point's projects are offered as the name is typed.
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'ch' } });
+    const offered = within(dialog).getByRole('listbox', { name: 'Projects on this access point' });
+    expect(within(offered).getAllByRole('option').map((o) => o.textContent)).toEqual(['Chem']);
+    fireEvent.mouseDown(within(offered).getByRole('option', { name: 'Chem' }));
+    expect(within(dialog).getByRole('list', { name: 'Chosen projects' })).toHaveTextContent('Physics×Chem×');
     expect(within(dialog).queryByTestId('missing-projects')).toBeNull();
+    expect(input).toHaveValue('');
   });
 
   it('flags nothing while the projects are unknown', () => {

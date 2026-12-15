@@ -495,9 +495,11 @@ const DefaultOsUserMinUID = 1000
 var reservedOsUserNames = map[string]bool{"root": true, "condor": true, "condor_pool": true, "nobody": true}
 
 // osUserRefusal says why osUser may not be put on a record as the account
-// jobs run as: a reserved name, one of the schedd's QUEUE_SUPER_USERS, an
-// account this host does not know, or a system account (uid below
-// HTTP_API_OS_USER_MIN_UID). nil when it may.
+// jobs run as: a reserved name, one of the schedd's QUEUE_SUPER_USERS, or
+// a system account (one this host knows, with a uid below
+// HTTP_API_OS_USER_MIN_UID). nil when it may. A name this host does not
+// know is allowed: the API server's host need not have the access
+// point's accounts.
 func (h *Handler) osUserRefusal(osUser string) error {
 	name := strings.ToLower(osUser)
 	if reservedOsUserNames[name] {
@@ -518,7 +520,7 @@ func (h *Handler) osUserRefusal(osUser string) error {
 	}
 	uid, err := lookup(osUser)
 	if err != nil {
-		return fmt.Errorf("%q is not an account on this host: %w", osUser, err)
+		return nil
 	}
 	minUID := h.osUserMinUID
 	if minUID <= 0 {
