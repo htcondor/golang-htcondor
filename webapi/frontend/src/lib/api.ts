@@ -979,8 +979,8 @@ export interface JupyterCreateRequest {
   // Extra submit commands the user typed (validated server-side;
   // session-defining commands like executable/universe/queue are rejected).
   submit_lines?: string;
-  // An interactive profile's id. The profile decides the image and the
-  // resources, so a request naming one sets neither.
+  // An interactive profile's id. The profile is the whole launch, so a
+  // request naming one sets no image, resources or submit_lines.
   profile?: string;
 }
 

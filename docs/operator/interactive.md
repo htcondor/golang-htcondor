@@ -107,7 +107,7 @@ do.
 ## Profiles
 
 A profile is a named launch of one application: its image, its
-resources, and who may use it. A user picks "QGIS desktop" instead of
+resources, and who is offered it. A user picks "QGIS desktop" instead of
 typing an image and resource requests.
 
 ```
@@ -121,13 +121,16 @@ HTTP_API_INTERACTIVE_PROFILE_QGIS_CPUS         = 2
 HTTP_API_INTERACTIVE_PROFILE_QGIS_MEMORY       = 8192
 HTTP_API_INTERACTIVE_PROFILE_QGIS_DISK         = 30000
 HTTP_API_INTERACTIVE_PROFILE_QGIS_GROUPS       = gis_lab
-HTTP_API_INTERACTIVE_PROFILE_QGIS_EXTRA_SUBMIT = +WantGISNodes = true
 
-HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_TYPE  = jupyter
-HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_LABEL = Notebook with a GPU
-HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_IMAGE = quay.io/jupyter/pytorch-notebook:cuda12-latest
-HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_GPUS  = 1
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_TYPE         = jupyter
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_LABEL        = Notebook with a GPU
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_IMAGE        = quay.io/jupyter/pytorch-notebook:cuda12-latest
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_GPUS         = 1
+HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_EXTRA_SUBMIT = gpus_minimum_capability = 8.0
 ```
+
+Here the QGIS desktop is listed only for members of `gis_lab`, and the
+GPU notebook asks for a recent GPU on everyone's behalf.
 
 - The id is the name in the list, lower-cased: letters, digits, `-`
   and `_`. The list's order is the order users see.
@@ -151,12 +154,13 @@ HTTP_API_INTERACTIVE_PROFILE_JUPYTER_GPU_GPUS  = 1
 `GET /api/v1/interactive/profiles` lists the profiles the caller may
 use. A launch request names one with `"profile": "<id>"`; the server
 then takes the image and resources from the profile and adds its
-`EXTRA_SUBMIT`. The profile locks them: a request with a profile that
-sets `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus` or a GPU
-constraint is refused, whether or not the profile sets that field. The
-caller's `submit_lines` are still accepted, checked as without a
-profile. A profile of another application is refused, and one the
-caller may not use is refused as one that does not exist.
+`EXTRA_SUBMIT`. A profile is the whole launch. A request naming one must
+leave `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus`, the GPU
+constraints and `submit_lines` out, or at zero or empty; otherwise it is
+refused, whether or not the profile sets that field. A user who wants
+to choose those launches without a profile. A profile of another
+application is refused, naming the request that launches it, and one
+the caller may not use is refused as one that does not exist.
 
 **Groups.** Without `GROUPS`, a profile is offered to everyone who may
 start its application. With it, only to members of a group it names,
@@ -165,6 +169,14 @@ array; `*` is every signed-in user. Membership comes from the caller's
 sign-in session, else from this machine's account database; a caller
 whose groups neither can read is offered only the profiles without
 `GROUPS`.
+
+`GROUPS` decides who sees and can launch that preset, and nothing more.
+It does not control access to what the profile's image, resources or
+`EXTRA_SUBMIT` select: any user can submit a job with the same image,
+requests and submit lines, through a launch without a profile or an
+ordinary submit. To restrict who may run on particular machines or use
+particular attributes, use HTCondor policy: the execute nodes' `START`
+expressions, or schedd submit transforms.
 
 **Disabled applications.** A profile whose application is turned off
 (`HTTP_API_INTERACTIVE_<APP> = false`, or forced off by
@@ -175,7 +187,8 @@ Turning the application back on offers it again.
 read. One that is not valid — a missing `TYPE` or `LABEL`, a setting its
 application does not take, a value its launch would refuse, a `GROUPS`
 that names no group, an `EXTRA_SUBMIT` that discards
-`HTTP_API_INTERACTIVE_REQUIREMENTS` — is left out, with an error in the
+`HTTP_API_INTERACTIVE_REQUIREMENTS` or sets an attribute
+`HTTP_API_SUBMIT_FILE_OVERRIDES` controls — is left out, with an error in the
 log naming the setting. The others load, and the server starts.
 
 All of these are re-read on SIGHUP (or `condor_reconfig`).

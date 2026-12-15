@@ -15332,13 +15332,13 @@
                 "type": "object",
                 "properties": {
                   "type":         {"type": "string", "enum": ["code-server", "desktop"], "description": "App type. Default code-server; with profile, the profile's type, and a type that disagrees with the profile is refused."},
-                  "cpus":         {"type": "integer", "description": "CPU cores requested. Default 1. Refused with profile.", "minimum": 1, "maximum": 64},
-                  "memory_mb":    {"type": "integer", "description": "Memory in MiB. Default 4096. Refused with profile.", "minimum": 256},
-                  "disk_mb":      {"type": "integer", "description": "Scratch disk in MiB. Default 10240. Refused with profile.", "minimum": 256},
-                  "image":        {"type": "string", "description": "Container image. code-server: ignored when the operator has set HTTP_API_VSCODE_IMAGE, which wins outright. desktop: used when given, else HTTP_API_DESKTOP_IMAGE; with neither the request is refused. A desktop image needs TurboVNC, a desktop environment and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). Refused with profile."},
+                  "cpus":         {"type": "integer", "description": "CPU cores requested. Default 1. With profile, leave it out or 0.", "minimum": 1, "maximum": 64},
+                  "memory_mb":    {"type": "integer", "description": "Memory in MiB. Default 4096. With profile, leave it out or 0.", "minimum": 256},
+                  "disk_mb":      {"type": "integer", "description": "Scratch disk in MiB. Default 10240. With profile, leave it out or 0.", "minimum": 256},
+                  "image":        {"type": "string", "description": "Container image. code-server: ignored when the operator has set HTTP_API_VSCODE_IMAGE, which wins outright. desktop: used when given, else HTTP_API_DESKTOP_IMAGE; with neither the request is refused. A desktop image needs TurboVNC, a desktop environment and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With profile, leave it out or empty."},
                   "workdir":      {"type": "string", "description": "code-server only: folder the editor opens. Defaults to the job's scratch directory."},
-                  "submit_lines": {"type": "string", "description": "Extra submit commands. The ones that would redefine what the job is are refused."},
-                  "profile":      {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles). The app gets the profile's image and resources, and the server's defaults for those the profile leaves unset; a profile's image wins over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. Setting image, cpus, memory_mb or disk_mb as well is refused."}
+                  "submit_lines": {"type": "string", "description": "Extra submit commands. The ones that would redefine what the job is are refused. With profile, leave it out or empty."},
+                  "profile":      {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles). The app gets the profile's image and resources, and the server's defaults for those the profile leaves unset; a profile's image wins over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. A request with profile must leave image, cpus, memory_mb, disk_mb and submit_lines out, or at zero or empty; workdir is still taken."}
                 }
               }
             }
@@ -15346,7 +15346,7 @@
         },
         "responses": {
           "201": {"description": "Job submitted; no slot yet", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/App"}}}},
-          "400": {"description": "Invalid request body, unknown app type, no image (a desktop with neither image nor HTTP_API_DESKTOP_IMAGE), a profile of another type, or a profile with image or a resource set as well", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "400": {"description": "Invalid request body, unknown app type, no image (a desktop with neither image nor HTTP_API_DESKTOP_IMAGE), a profile of another type, or a request with profile that also sets image, a resource or submit_lines", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such profile is offered to the caller", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "502": {"description": "Schedd refused the submit, or spooling the launcher failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -15380,7 +15380,7 @@
     "/interactive/profiles": {
       "get": {
         "summary": "List the interactive profiles the caller may launch",
-        "description": "Profiles are set by the operator (HTTP_API_INTERACTIVE_PROFILES). Listed are those whose application is offered and whose groups, if any, include the caller, in the configured order. A resource the profile does not set is omitted. Launch one by naming its id as profile in the launch request of its type: POST /jupyter/instances (jupyter), POST /apps (vscode and desktop), POST /interactive/terminal (terminal). The profile decides the image and resources: a launch that also sets image, cpus, memory_mb, disk_mb, gpus or a GPU constraint is refused, and what the profile omits gets the server's default.",
+        "description": "Profiles are set by the operator (HTTP_API_INTERACTIVE_PROFILES). Listed are those whose application is offered and whose groups, if any, include the caller, in the configured order. A resource the profile does not set is omitted. Launch one by naming its id as profile in the launch request of its type: POST /jupyter/instances (jupyter), POST /apps (vscode and desktop), POST /interactive/terminal (terminal). A profile is the whole launch: a request naming one must leave image, cpus, memory_mb, disk_mb, gpus, the GPU constraints and submit_lines out, or at zero or empty, and what the profile omits gets the server's default.",
         "operationId": "listInteractiveProfiles",
         "responses": {
           "200": {"description": "The caller's profiles; an empty list when there are none", "content": {"application/json": {"schema": {
@@ -15422,7 +15422,7 @@
                   "cpus":      {"type": "integer", "description": "CPU cores requested. Default 2", "minimum": 1, "maximum": 64},
                   "memory_mb": {"type": "integer", "description": "Memory in MiB. Default 4096", "minimum": 256},
                   "disk_mb":   {"type": "integer", "description": "Scratch disk in MiB. Default 4096", "minimum": 256},
-                  "profile":   {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles) of type jupyter. The session gets the profile's image and resources, and the server's defaults for those the profile omits. Setting image, cpus, memory_mb, disk_mb, gpus or a GPU constraint as well is refused."}
+                  "profile":   {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles) of type jupyter. The session gets the profile's image and resources, and the server's defaults for those the profile omits. A request with profile must leave image, cpus, memory_mb, disk_mb, gpus, the GPU constraints and submit_lines out, or at zero or empty."}
                 }
               }
             }
@@ -15441,7 +15441,7 @@
               }
             }}}
           },
-          "400": {"description": "Invalid request body, a profile of another type, or a field the profile sets", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "400": {"description": "Invalid request body, a profile of another type, or a request with profile that also sets image, a resource, a GPU field or submit_lines", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "401": {"description": "Authentication required", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "404": {"description": "No such profile is offered to the caller", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "502": {"description": "Schedd refused submit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},

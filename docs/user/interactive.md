@@ -267,9 +267,11 @@ apcurl -X POST -H 'Content-Type: application/json' \
 ```
 
 The session gets the profile's image and resources, and the site's
-defaults for any the profile does not set. A request with a profile may
-not set `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus` or a GPU
-constraint; `submit_lines` and `workdir` work as usual.
+defaults for any the profile does not set. A request with a profile
+must leave out `image`, `cpus`, `memory_mb`, `disk_mb`, `gpus`, the GPU
+constraints and `submit_lines` (or leave them at zero or empty);
+`workdir` works as usual. To choose those yourself, launch without a
+profile.
 `POST /api/v1/apps` also accepts the `type` alongside `profile`, and
 refuses one that disagrees with the profile.
 

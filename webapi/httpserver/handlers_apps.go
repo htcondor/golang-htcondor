@@ -185,8 +185,8 @@ type AppCreateRequest struct {
 	Workdir     string `json:"workdir,omitempty"`
 	SubmitLines string `json:"submit_lines,omitempty"`
 	// Profile names an interactive profile whose image and resources
-	// the app gets; the request may not also set them. Without a Type,
-	// the profile's decides it.
+	// the app gets; the request may not also set them, or submit_lines.
+	// Without a Type, the profile's decides it.
 	Profile string `json:"profile,omitempty"`
 }
 

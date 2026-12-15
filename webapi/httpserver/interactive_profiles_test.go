@@ -15,8 +15,10 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
+	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
 )
 
 func profileConfig(t *testing.T, lines ...string) *config.Config {
@@ -437,9 +439,9 @@ func TestTerminalLaunchWithProfile(t *testing.T) {
 	ps := newProfileServer(t)
 	const path = "/api/v1/interactive/terminal"
 
-	ps.do(t, http.MethodPost, path, `{"profile":"shell","submit_lines":"+Mine = 1"}`, []string{"staff"})
+	ps.do(t, http.MethodPost, path, `{"profile":"shell"}`, []string{"staff"})
 	sub := ps.lastSubmit(t)
-	for _, want := range []string{"request_cpus = 4", "request_memory = 16384", "+SiteWide = true", `+ShellProfile = "big"`, "+Mine = 1"} {
+	for _, want := range []string{"request_cpus = 4", "request_memory = 16384", "+SiteWide = true", `+ShellProfile = "big"`} {
 		if !strings.Contains(sub, want) {
 			t.Errorf("submit file lacks %q:\n%s", want, sub)
 		}
@@ -457,7 +459,7 @@ func TestTerminalLaunchWithProfile(t *testing.T) {
 		says   string
 	}{
 		{"override", `{"profile":"shell","cpus":8,"memory_mb":2048}`, []string{"staff"}, http.StatusBadRequest, "leave cpus, memory_mb out"},
-		{"wrong type", `{"profile":"qgis"}`, []string{"staff"}, http.StatusBadRequest, "VS Code sessions"},
+		{"wrong type", `{"profile":"qgis"}`, []string{"staff"}, http.StatusBadRequest, "is a vscode profile, and this request starts Terminal sessions; launch it with POST /api/v1/apps (type"},
 		{"other group's", `{"profile":"labshell"}`, []string{"staff"}, http.StatusNotFound, "offered to you"},
 		{"unknown", `{"profile":"nope"}`, []string{"staff"}, http.StatusNotFound, "offered to you"},
 	} {
@@ -522,7 +524,7 @@ func TestAppLaunchWithProfile(t *testing.T) {
 		says   string
 	}{
 		{"override image", `{"profile":"qgis","image":"ubuntu"}`, http.StatusBadRequest, "leave image out"},
-		{"type disagrees", `{"type":"code-server","profile":"shell"}`, http.StatusBadRequest, "Terminal sessions"},
+		{"type disagrees", `{"type":"code-server","profile":"shell"}`, http.StatusBadRequest, "is a terminal profile, and this request starts VS Code sessions; launch it with POST /api/v1/interactive/terminal"},
 		{"other group's", `{"profile":"jupyter_gpu"}`, http.StatusNotFound, "offered to you"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -671,20 +673,133 @@ func TestProfileRefusesOverrides(t *testing.T) {
 		}
 	}
 
-	// The caller's submit lines are still taken, and still checked.
-	// (The submit hook's job cannot be spooled to, so a launch that
-	// submits answers 502 here; what was submitted is what counts.)
-	ps.do(t, http.MethodPost, "/api/v1/apps", `{"profile":"qgis","submit_lines":"+Mine = 1"}`, []string{"staff"})
-	if ps.submitCount() != 1 || !strings.Contains(ps.lastSubmit(t), "+Mine = 1") {
-		t.Errorf("submit_lines with a profile were not submitted")
+	// A blank image is an image the request set, not a malformed one.
+	blank := JupyterCreateRequest{Image: " "}
+	w := httptest.NewRecorder()
+	if _, ok := h.launchProfile(ctx, w, r, "alice", appJupyter, "jupyter_gpu", blank.profileFields()); ok ||
+		w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "leave image out") {
+		t.Errorf("jupyter blank image: ok=%v status %d %s", ok, w.Code, w.Body.String())
 	}
-	if rec := ps.do(t, http.MethodPost, "/api/v1/apps", `{"profile":"qgis","submit_lines":"executable = /bin/sh"}`, []string{"staff"}); rec.Code != http.StatusBadRequest {
-		t.Errorf("a session-owned submit line with a profile: status %d", rec.Code)
+	if rec := ps.do(t, http.MethodPost, "/api/v1/apps", `{"profile":"qgis","image":" "}`, []string{"staff"}); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "leave image out") {
+		t.Errorf("apps blank image: status %d %s", rec.Code, rec.Body.String())
 	}
-	// workdir is not a profile field.
+
+	// workdir is not a profile field. (The submit hook's job cannot be
+	// spooled to, so a launch that submits answers 502 here; what was
+	// submitted is what counts.)
 	ps.do(t, http.MethodPost, "/api/v1/apps", `{"profile":"qgis","workdir":"/srv"}`, []string{"staff"})
-	if ps.submitCount() != 2 {
+	if ps.submitCount() != 1 {
 		t.Errorf("workdir with a profile was not submitted")
+	}
+}
+
+// profileJobAd is the job ad a submit file makes, for the attributes
+// a profile decides.
+func profileJobAd(t *testing.T, sub string) map[string]string {
+	t.Helper()
+	sf, err := htcondor.ParseSubmitFile(strings.NewReader(sub))
+	if err != nil {
+		t.Fatalf("parse: %v\n%s", err, sub)
+	}
+	ad, err := sf.MakeJobAd(htcondor.JobID{Cluster: 1, Proc: 0}, nil)
+	if err != nil {
+		t.Fatalf("job ad: %v\n%s", err, sub)
+	}
+	out := map[string]string{}
+	for _, a := range []string{"ContainerImage", "RequestCpus", "RequestMemory", "RequestGPUs", "QGISProfile", "ShellProfile"} {
+		if e, ok := ad.Lookup(a); ok {
+			out[a] = e.String()
+		}
+	}
+	return out
+}
+
+// A launch that names a profile takes no submit lines, on every
+// endpoint: the profile is the whole launch. Without a profile they
+// are taken as before.
+func TestProfileLaunchTakesNoSubmitLines(t *testing.T) {
+	ps := newProfileServer(t)
+	for _, tc := range []struct{ path, body, profile string }{
+		{"/api/v1/apps", `{"profile":"qgis","submit_lines":"container_image = docker://other/img:1\nrequest_cpus = 64"}`, "qgis"},
+		{"/api/v1/apps", `{"profile":"qgis","submit_lines":"+QGISProfile = false"}`, "qgis"},
+		{"/api/v1/apps", `{"profile":"desk","submit_lines":"request_memory = 262144"}`, "desk"},
+		{"/api/v1/apps", `{"type":"desktop","profile":"plaindesk","submit_lines":"+Mine = 1"}`, "plaindesk"},
+		{"/api/v1/interactive/terminal", `{"profile":"shell","submit_lines":"request_cpus = 64\nrequest_gpus = 4"}`, "shell"},
+		{"/api/v1/interactive/terminal", `{"profile":"shell","submit_lines":"MY.ShellProfile = \"small\""}`, "shell"},
+	} {
+		rec := ps.do(t, http.MethodPost, tc.path, tc.body, []string{"staff"})
+		want := `profile \"` + tc.profile + `\" decides the submit file; leave submit_lines out`
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s %s: status %d %s; want 400 saying %s", tc.path, tc.body, rec.Code, rec.Body.String(), want)
+		}
+	}
+	if n := ps.submitCount(); n != 0 {
+		t.Fatalf("refused launches submitted %d jobs", n)
+	}
+
+	// JupyterLab, where the launch is decided.
+	h := &Handler{}
+	h.SetInteractiveProfiles(profileConfig(t, profileTestLines...))
+	ctx, r := groupCaller(t, h, "alice", []string{"gpu_lab"})
+	req := JupyterCreateRequest{SubmitLines: "request_gpus = 8"}
+	w := httptest.NewRecorder()
+	if _, ok := h.launchProfile(ctx, w, r, "alice", appJupyter, "jupyter_gpu", req.profileFields()); ok ||
+		w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "leave submit_lines out") {
+		t.Errorf("jupyter: ok=%v status %d %s", ok, w.Code, w.Body.String())
+	}
+
+	// The job a profile launch submits has the profile's values.
+	ps.do(t, http.MethodPost, "/api/v1/apps", `{"profile":"qgis"}`, []string{"staff"})
+	ad := profileJobAd(t, ps.lastSubmit(t))
+	if ad["ContainerImage"] != `"docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214"` ||
+		ad["RequestCpus"] != "2" || ad["RequestMemory"] != "8192" || ad["QGISProfile"] != "true" {
+		t.Errorf("qgis job ad = %v", ad)
+	}
+	ps.do(t, http.MethodPost, "/api/v1/interactive/terminal", `{"profile":"shell"}`, []string{"staff"})
+	if ad := profileJobAd(t, ps.lastSubmit(t)); ad["RequestCpus"] != "4" || ad["ShellProfile"] != `"big"` {
+		t.Errorf("shell job ad = %v", ad)
+	}
+
+	// Without a profile, a caller's lines are taken as before.
+	ps.do(t, http.MethodPost, "/api/v1/interactive/terminal", `{"submit_lines":"+Mine = 1"}`, []string{"staff"})
+	if !strings.Contains(ps.lastSubmit(t), "+Mine = 1") {
+		t.Errorf("a launch without a profile lost its submit lines:\n%s", ps.lastSubmit(t))
+	}
+}
+
+// A profile's EXTRA_SUBMIT that site policy refuses at every launch is
+// refused at load, whether or not HTTP_API_INTERACTIVE_REQUIREMENTS is
+// set.
+func TestProfileExtraSubmitCheckedAgainstSitePolicy(t *testing.T) {
+	lines := []string{
+		"HTTP_API_INTERACTIVE_PROFILES = x, ok",
+		"HTTP_API_INTERACTIVE_PROFILE_X_TYPE = terminal",
+		"HTTP_API_INTERACTIVE_PROFILE_X_LABEL = x",
+		`HTTP_API_INTERACTIVE_PROFILE_X_EXTRA_SUBMIT = +AcctGroup = "gis_lab"`,
+		"HTTP_API_INTERACTIVE_PROFILE_OK_TYPE = terminal",
+		"HTTP_API_INTERACTIVE_PROFILE_OK_LABEL = ok",
+		"HTTP_API_INTERACTIVE_PROFILE_OK_EXTRA_SUBMIT = +Fine = true",
+	}
+	policy := submitpolicy.Policy{Overrides: "accounting_group = site"}
+	for _, reqs := range []string{"", "TARGET.AllowsSSH =?= true"} {
+		h := &Handler{submitPolicy: policy, interactiveRequirements: reqs}
+		set, errs := loadInteractiveProfiles(profileConfig(t, lines...), profileChecks{extraSubmit: h.checkProfileExtraSubmit})
+		if got := profileIDs(set); !slices.Equal(got, []string{"ok"}) {
+			t.Errorf("requirements %q: loaded %v, want only ok", reqs, got)
+		}
+		if len(errs) != 1 || errs[0].param != "HTTP_API_INTERACTIVE_PROFILE_X_EXTRA_SUBMIT" ||
+			!strings.Contains(errs[0].msg, "HTTP_API_SUBMIT_FILE_OVERRIDES") || !strings.Contains(errs[0].msg, "AcctGroup") {
+			t.Errorf("requirements %q: errors = %+v", reqs, errs)
+		}
+		// What loaded launches under the policy.
+		sub := buildInteractiveTerminalSubmitFile(interactive.SubmitArgs{
+			InstanceID: "i", BatchName: "b", Cpus: 1, MemoryMB: 1024, DiskMB: 1024,
+			Requirements: reqs, ExtraSubmitLines: h.launchExtraSubmit(set.byID["ok"]),
+		})
+		if _, err := policy.Apply(sub); err != nil {
+			t.Errorf("requirements %q: a loaded profile's launch is refused: %v", reqs, err)
+		}
 	}
 }
 
@@ -759,8 +874,8 @@ func TestDesktopLaunchWithProfile(t *testing.T) {
 		body, says string
 		status     int
 	}{
-		{`{"type":"code-server","profile":"desk"}`, "Desktop sessions", http.StatusBadRequest},
-		{`{"type":"desktop","profile":"qgis"}`, "VS Code sessions", http.StatusBadRequest},
+		{`{"type":"code-server","profile":"desk"}`, "is a desktop profile, and this request starts VS Code sessions; launch it with POST /api/v1/apps (type", http.StatusBadRequest},
+		{`{"type":"desktop","profile":"qgis"}`, "is a vscode profile, and this request starts Desktop sessions", http.StatusBadRequest},
 		{`{"profile":"desk","workdir":"/srv"}`, "workdir", http.StatusBadRequest},
 	} {
 		rec := ps.do(t, http.MethodPost, "/api/v1/apps", tc.body, []string{"staff"})

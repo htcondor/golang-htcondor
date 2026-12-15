@@ -77,6 +77,9 @@ type profileFields struct {
 	// alsoSet names the request's other resource fields that are set:
 	// no profile sets them, and a launch with a profile may not either.
 	alsoSet []string
+	// submitLines is the request's own submit commands, which a launch
+	// with a profile may not have: the profile decides the submit file.
+	submitLines *string
 }
 
 // gpuDetailsSet names the GPU constraint fields a request sets.
@@ -108,16 +111,18 @@ type profileRequest interface {
 
 func (req *JupyterCreateRequest) profileFields() profileFields {
 	return profileFields{image: &req.Image, cpus: &req.Cpus, memoryMB: &req.MemoryMB, diskMB: &req.DiskMB, gpus: &req.Gpus,
-		alsoSet: gpuDetailsSet(req.GpusMinimumCapability, req.GpusMinimumMemory, req.GpusMinimumRuntime, req.CudaVersion, req.RequireGpus)}
+		alsoSet:     gpuDetailsSet(req.GpusMinimumCapability, req.GpusMinimumMemory, req.GpusMinimumRuntime, req.CudaVersion, req.RequireGpus),
+		submitLines: &req.SubmitLines}
 }
 
 func (r *AppCreateRequest) profileFields() profileFields {
-	return profileFields{image: &r.Image, cpus: &r.Cpus, memoryMB: &r.MemoryMB, diskMB: &r.DiskMB}
+	return profileFields{image: &r.Image, cpus: &r.Cpus, memoryMB: &r.MemoryMB, diskMB: &r.DiskMB, submitLines: &r.SubmitLines}
 }
 
 func (req *InteractiveCreateTerminalRequest) profileFields() profileFields {
 	return profileFields{cpus: &req.Cpus, memoryMB: &req.MemoryMB, diskMB: &req.DiskMB, gpus: &req.Gpus,
-		alsoSet: gpuDetailsSet(req.GpusMinimumCapability, req.GpusMinimumMemory, req.GpusMinimumRuntime, req.CudaVersion, req.RequireGpus)}
+		alsoSet:     gpuDetailsSet(req.GpusMinimumCapability, req.GpusMinimumMemory, req.GpusMinimumRuntime, req.CudaVersion, req.RequireGpus),
+		submitLines: &req.SubmitLines}
 }
 
 // profileLaunch is how one application's launch reads a profile.
@@ -149,6 +154,15 @@ var profileLaunches = map[interactiveApp]profileLaunch{
 	appTerminal: {
 		request: func() profileRequest { return &InteractiveCreateTerminalRequest{} },
 	},
+}
+
+// profileEndpoint is the request that launches each application's
+// profiles, for a refusal that sent one to the wrong place.
+var profileEndpoint = map[interactiveApp]string{
+	appJupyter:  "POST /api/v1/jupyter/instances",
+	appVSCode:   `POST /api/v1/apps (type "code-server", or none)`,
+	appDesktop:  `POST /api/v1/apps (type "desktop", or none)`,
+	appTerminal: "POST /api/v1/interactive/terminal",
 }
 
 // appsEndpointTypes is the POST /api/v1/apps type that starts each
@@ -394,10 +408,13 @@ func profileAppNames() []string {
 // fill writes the profile's settings into a launch request. It refuses,
 // naming them, the image and resource fields the request sets: the
 // profile decides those, and where it leaves one unset the server's
-// default does, not the caller.
+// default does, not the caller. It refuses submit lines too: a profile
+// is the whole launch, and a launch to customise is one without a
+// profile.
 func (p *InteractiveProfile) fill(f profileFields) error {
 	var set []string
-	if f.image != nil && strings.TrimSpace(*f.image) != "" {
+	// Any image at all, blank included: it is not the request's to set.
+	if f.image != nil && *f.image != "" {
 		set = append(set, "image")
 	}
 	for _, c := range []struct {
@@ -417,6 +434,9 @@ func (p *InteractiveProfile) fill(f profileFields) error {
 	if len(set) > 0 {
 		return fmt.Errorf("profile %q decides the image and resources; leave %s out of the request",
 			p.ID, strings.Join(set, ", "))
+	}
+	if f.submitLines != nil && strings.TrimSpace(*f.submitLines) != "" {
+		return fmt.Errorf("profile %q decides the submit file; leave submit_lines out", p.ID)
 	}
 	if p.Image != "" && f.image != nil {
 		*f.image = p.Image
@@ -468,8 +488,9 @@ func (h *Handler) SetInteractiveProfiles(params *config.Config) {
 }
 
 // checkProfileExtraSubmit refuses a profile's EXTRA_SUBMIT that breaks
-// the session's submit file: one that does not parse, or one that
-// discards HTTP_API_INTERACTIVE_REQUIREMENTS, which the server-wide
+// the session's submit file: one the site submit policy refuses
+// (HTTP_API_SUBMIT_FILE_OVERRIDES), one that does not parse, or one
+// that discards HTTP_API_INTERACTIVE_REQUIREMENTS, which the server-wide
 // block is refused at startup for (verifyInteractiveRequirementsSurvive).
 func (h *Handler) checkProfileExtraSubmit(extra string) error {
 	combined := h.profileExtraSubmit(extra)
@@ -484,6 +505,12 @@ func (h *Handler) checkProfileExtraSubmit(extra string) error {
 		DiskMB:           1024,
 		ExtraSubmitLines: combined,
 	})
+	// As every launch is: the site policy first, which refuses a file
+	// that sets an attribute it controls.
+	src, err := h.submitPolicy.Apply(src)
+	if err != nil {
+		return fmt.Errorf("the session's submit file conflicts with HTTP_API_SUBMIT_FILE_OVERRIDES: %w", err)
+	}
 	if _, err := htcondor.ParseSubmitFile(strings.NewReader(src)); err != nil {
 		return fmt.Errorf("the session's submit file does not parse with it: %w", err)
 	}
@@ -569,8 +596,8 @@ func (h *Handler) applyProfile(w http.ResponseWriter, p *InteractiveProfile, id 
 		return false
 	}
 	if p.app != app {
-		h.writeError(w, http.StatusBadRequest, fmt.Sprintf("profile %q starts %s, and this request starts %s",
-			p.ID, interactiveAppTitleOr(p.app), interactiveAppTitleOr(app)))
+		h.writeError(w, http.StatusBadRequest, fmt.Sprintf("profile %q is a %s profile, and this request starts %s; launch it with %s",
+			p.ID, p.app, interactiveAppTitleOr(app), profileEndpoint[p.app]))
 		return false
 	}
 	if err := p.fill(f); err != nil {

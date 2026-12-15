@@ -2974,14 +2974,14 @@ func (s DataSourceSettings) Connector() config.StringKnob {
 // InteractiveProfileSettings names the InteractiveProfile settings of one instance.
 //
 // A named launch of one interactive application -- its image and
-// resources, and who may use it -- offered by GET
+// resources, and who is offered it -- listed by GET
 // /api/v1/interactive/profiles and started by naming it in the
-// application's launch request. The profile decides the image and
-// resources: a launch request naming it that also sets image, cpus,
-// memory_mb, disk_mb, gpus or a GPU constraint is refused, and what
-// the profile leaves unset gets the server's default. A profile whose
-// settings are not valid is left out, with an error in the log naming
-// the setting; the others still load.
+// application's launch request. A profile is the whole launch: a
+// request naming it must leave image, cpus, memory_mb, disk_mb, gpus,
+// the GPU constraints and submit_lines out, or at zero or empty, and
+// what the profile leaves unset gets the server's default. A profile
+// whose settings are not valid is left out, with an error in the log
+// naming the setting; the others still load.
 type InteractiveProfileSettings struct{ id string }
 
 // InteractiveProfile returns the settings of one InteractiveProfile instance. The name is
@@ -3072,20 +3072,24 @@ func (s InteractiveProfileSettings) Gpus() config.IntKnob {
 // Group(s) whose members may see and launch the profile, read as
 // HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a JSON
 // array; "*" is every signed-in user. A value naming no group leaves
-// the profile out.
+// the profile out. It decides who is offered the preset, not who may
+// use what the preset selects: any user can submit a job with the same
+// image, requests and submit lines. Restrict those with HTCondor
+// policy (START expressions, schedd submit transforms).
 func (s InteractiveProfileSettings) Groups() config.StringKnob {
 	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_GROUPS", "", config.Reconfig,
-		"Group(s) whose members may see and launch the profile, read as HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a JSON array; \"*\" is every signed-in user. A value naming no group leaves the profile out.")
+		"Group(s) whose members may see and launch the profile, read as HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a JSON array; \"*\" is every signed-in user. A value naming no group leaves the profile out. It decides who is offered the preset, not who may use what the preset selects: any user can submit a job with the same image, requests and submit lines. Restrict those with HTCondor policy (START expressions, schedd submit transforms).")
 }
 
 // ExtraSubmit is HTTP_API_INTERACTIVE_PROFILE_<instance>_EXTRA_SUBMIT.
 //
 // Submit-file lines added to every session the profile starts, after
 // HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only configuration,
-// spliced in as written. Not shown to users.
+// spliced in as written. Not shown to users. A block that
+// HTTP_API_SUBMIT_FILE_OVERRIDES would refuse leaves the profile out.
 func (s InteractiveProfileSettings) ExtraSubmit() config.StringKnob {
 	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_EXTRA_SUBMIT", "", config.Reconfig,
-		"Submit-file lines added to every session the profile starts, after HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only configuration, spliced in as written. Not shown to users.")
+		"Submit-file lines added to every session the profile starts, after HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only configuration, spliced in as written. Not shown to users. A block that HTTP_API_SUBMIT_FILE_OVERRIDES would refuse leaves the profile out.")
 }
 
 // PickerSettings names the Picker settings of one instance.

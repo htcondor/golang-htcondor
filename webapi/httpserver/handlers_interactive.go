@@ -95,12 +95,13 @@ type InteractiveCreateTerminalRequest struct {
 	// form (e.g. "+ProjectName = ...", "environment = ..."). Untrusted:
 	// validated with interactive.ValidateCallerSubmitLines, which rejects
 	// anything that would redefine the session (executable, universe,
-	// queue, ...). Merged before the operator's block so operator policy
-	// still wins.
+	// queue, ...). Written before the operator's block. Refused with a
+	// profile, which decides the submit file.
 	SubmitLines string `json:"submit_lines,omitempty"`
 
 	// Profile names an interactive profile of type terminal, whose
-	// resources the session gets; the request may not also set them.
+	// resources the session gets; the request may not also set them,
+	// or submit_lines.
 	Profile string `json:"profile,omitempty"`
 }
 
