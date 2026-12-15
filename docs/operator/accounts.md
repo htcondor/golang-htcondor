@@ -362,9 +362,7 @@ audited, and a failure names the step and what was done before it.
 Reserved accounts are refused. With `HTTP_API_ACCOUNT_DIRECTORY =
 placementd` the endpoint answers `501`.
 
-The Unix account is shown and not changed (`os_user` answers `409`): the
-schedd stores an `OsUser` written to an existing owner record, but keeps
-starting the account's jobs as the `OsUser` it loaded until it restarts.
+The Unix account is shown, not changed.
 
 ## Projects
 

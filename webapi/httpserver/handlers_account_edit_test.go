@@ -125,10 +125,8 @@ func TestAccountEditRefusals(t *testing.T) {
 		"bad project name":          {`{"add_projects":["a b"]}`, http.StatusBadRequest, "not a project name"},
 		"added and removed":         {`{"add_projects":["third"],"remove_projects":["Third"]}`, http.StatusBadRequest, "both added and removed"},
 		"unknown field":             {`{"projects":["lab"]}`, http.StatusBadRequest, "Invalid request body"},
-		"a different Unix account":  {`{"os_user":"gen02"}`, http.StatusConflict, "can't be changed"},
-		"a pool Unix account":       {`{"os_user":"pool"}`, http.StatusConflict, "can't be changed"},
+		"a Unix account":            {`{"os_user":"gen02"}`, http.StatusBadRequest, "Invalid request body"},
 		"leave a project not in it": {`{"remove_projects":["Other"],"default_project":"lab"}`, http.StatusOK, ""},
-		"the current Unix account":  {`{"os_user":"gen01"}`, http.StatusOK, ""},
 	} {
 		rec := e.do(t, http.MethodPost, deeEdit, tc.body)
 		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.want) {

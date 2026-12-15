@@ -25,12 +25,7 @@ import (
 // (editProjectMembers); the default project is the owner record's
 // _htc_DefaultProject. Each change is audited.
 //
-// The Unix account (OsUser) is shown and not changed. The schedd stores an
-// OsUser written to an existing record, and the record reads back with it,
-// but it keeps starting the account's jobs as the OsUser it read when it
-// loaded the record, until it restarts: it reads OsUser from the record
-// only while its cached one is empty. A change made here would leave the
-// record and the account jobs run as disagreeing.
+// The Unix account (OsUser) is shown, not changed.
 
 const accountEditAction = "edit"
 
@@ -55,13 +50,7 @@ type accountEditBody struct {
 	AddProjects    []string `json:"add_projects,omitempty"`
 	RemoveProjects []string `json:"remove_projects,omitempty"`
 	DefaultProject *string  `json:"default_project,omitempty"`
-	// OsUser is refused unless it is the account's current one.
-	OsUser *string `json:"os_user,omitempty"`
 }
-
-// errOsUserNotEditable is the answer to an os_user change.
-const errOsUserNotEditable = "The Unix account of an existing account can't be changed: " +
-	"the access point would keep running this account's jobs as the old one until it restarts."
 
 func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, account string) {
 	if s.accountDirectory != AccountDirectoryRecords || s.placementRecords() == nil {
@@ -109,11 +98,7 @@ func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, acco
 	}
 	plan, msg := planAccountEdit(account, rec, projects, body)
 	if msg != "" {
-		status := http.StatusBadRequest
-		if msg == errOsUserNotEditable {
-			status = http.StatusConflict
-		}
-		s.writeError(w, status, msg)
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	admin := s.sessionAdmin(r)
@@ -214,9 +199,6 @@ func (p accountEditPlan) changed() bool {
 // the account is in, or leaving one it is not in, is no change.
 func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[string]projectEntry, body accountEditBody) (accountEditPlan, string) {
 	plan := accountEditPlan{oldDefault: recordString(*rec, recattrs.DefaultProject)}
-	if body.OsUser != nil && strings.TrimSpace(*body.OsUser) != recordString(*rec, "OsUser") {
-		return plan, errOsUserNotEditable
-	}
 	lookup := func(name string) (projectEntry, string) {
 		name = strings.TrimSpace(name)
 		if name == "" || sanitizePlacementProject(name) != name {

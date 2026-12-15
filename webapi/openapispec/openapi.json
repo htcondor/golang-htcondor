@@ -8625,7 +8625,7 @@
         "tags": [
           "users"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: adds the account to projects and removes it from others (each project's _htc_Members, by compare-and-set), and sets or clears its default project (_htc_DefaultProject on the owner record). Projects are joined, then the default is set, then projects are left; each step is audited, and a failure names the step and what was done before it. The default project must be one of the account's projects after the edit. os_user is refused unless it is the current one: the schedd stores an OsUser written to an existing record but keeps running the account's jobs as the one it loaded until it restarts. Reserved accounts are refused. Administrators only.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: adds the account to projects and removes it from others (each project's _htc_Members, by compare-and-set), and sets or clears its default project (_htc_DefaultProject on the owner record). Projects are joined, then the default is set, then projects are left; each step is audited, and a failure names the step and what was done before it. The default project must be one of the account's projects after the edit. Reserved accounts are refused. Administrators only.",
         "parameters": [
           {
             "name": "account",
@@ -8660,10 +8660,6 @@
                   "default_project": {
                     "type": "string",
                     "description": "Absent: unchanged; empty: cleared"
-                  },
-                  "os_user": {
-                    "type": "string",
-                    "description": "Accepted only when it is the current one"
                   }
                 }
               }
