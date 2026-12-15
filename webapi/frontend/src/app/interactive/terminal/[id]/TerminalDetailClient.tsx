@@ -26,9 +26,10 @@ import { useResolvedParams } from '@/lib/useResolvedParams';
 import { useJobWatch } from '@/lib/useJobWatch';
 import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { ReconnectingNote } from '@/components/ReconnectingNote';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import {
   HOLD_REASON_SPOOLING_INPUT,
+  holdReason,
   interpretJobStatus,
   statusLabel,
   statusPillStyle,
@@ -54,7 +55,7 @@ export default function TerminalDetailClient() {
   // first read returns; the hook writes into this same cache entry.
   const watch = useJobWatch(id);
 
-  const { data, ended, reconnecting, error } = useSessionLookup<ClassAd>({
+  const { data, ended, reconnecting, signIn, error } = useSessionLookup<ClassAd>({
     queryKey: ['job', id],
     queryFn: () => api.jobs.get(id),
     enabled: !!id && id !== '_',
@@ -167,8 +168,9 @@ export default function TerminalDetailClient() {
       )}
 
       {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
 
-      {status === 'loading' && !reconnecting && (
+      {status === 'loading' && !reconnecting && !signIn && (
         <Banner kind="info">Looking up job…</Banner>
       )}
 
@@ -196,7 +198,7 @@ export default function TerminalDetailClient() {
         <Banner kind="error">
           Job is held.{' '}
           {(() => {
-            const reason = str(data.HoldReason);
+            const reason = holdReason(data);
             return reason ? `Reason: ${reason}` : null;
           })()}
         </Banner>

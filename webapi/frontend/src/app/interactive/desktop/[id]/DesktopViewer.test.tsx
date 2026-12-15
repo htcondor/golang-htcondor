@@ -50,8 +50,11 @@ async function connection(n: number): Promise<FakeRFB> {
 describe('DesktopViewer', () => {
   beforeEach(() => {
     FakeRFB.instances = [];
+    // The middle of the jitter: each wait is its backoff exactly.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 

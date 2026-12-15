@@ -22,9 +22,10 @@ import {
   type JupyterInstanceSummary,
 } from '@/lib/api';
 import { useSessionLookup } from '@/lib/sessionLiveness';
-import { ReconnectingNote } from '@/components/ReconnectingNote';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import {
+  holdReason,
   interpretJobStatus,
   statusLabel,
   statusPillStyle,
@@ -49,7 +50,7 @@ export default function JupyterDetailClient() {
   // A 404 is the end only once it persists, and a failed lookup keeps
   // the lab mounted and is retried (sessionLiveness): one 404 or 502 is
   // as likely the server restarting.
-  const { data, ended, reconnecting, error, refetch } = useSessionLookup<JupyterInstanceSummary>({
+  const { data, ended, reconnecting, signIn, error, refetch } = useSessionLookup<JupyterInstanceSummary>({
     queryKey: ['jupyter', 'instance', id],
     queryFn: () => api.jupyter.get(id),
     enabled: !!id && id !== '_',
@@ -234,6 +235,7 @@ export default function JupyterDetailClient() {
       {blocked && <AppsBlockedNotice />}
 
       {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
 
       {status === 'loading' && <Banner kind="info">Loading session…</Banner>}
 
@@ -281,7 +283,7 @@ export default function JupyterDetailClient() {
         <Banner kind="error">
           Job is held by the schedd; the helper will not start.
           {(() => {
-            const reason = str(jobQuery.data?.HoldReason);
+            const reason = holdReason(jobQuery.data);
             return reason ? <> Reason: <code>{reason}</code></> : null;
           })()}{' '}
           <Link href="/interactive" className="underline">

@@ -21,9 +21,15 @@ import { Terminal, type IDisposable } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { api } from '@/lib/api';
-import { retryDelay } from '@/lib/sessionLiveness';
+import { jittered, retryDelay } from '@/lib/sessionLiveness';
 
 type ConnState = 'connecting' | 'open' | 'closed' | 'error';
+
+// A reconnected socket counts as a good one, and the backoff starts
+// over, once it has carried shell output or stayed up this long. Not on
+// open: a server that upgrades and then drops would otherwise be
+// redialled every second for good.
+const STABLE_AFTER_MS = 10_000;
 
 interface ExitFrame {
   type: 'exit';
@@ -93,7 +99,7 @@ export function JobTerminal({
   const everOpened = useRef(false);
   const [exit, setExit] = useState<ExitFrame | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  // Bumped to open a new connection; failed reconnects in a row.
+  // Bumped to open a new connection; reconnects since the last good one.
   const [generation, setGeneration] = useState(0);
   const [reconnecting, setReconnecting] = useState(false);
   const attempts = useRef(0);
@@ -147,6 +153,9 @@ export function JobTerminal({
     if (!term) return;
     const resumed = everOpened.current;
     let disposed = false;
+    // When this socket opened, and whether a shell has spoken on it.
+    let openedAt: number | null = null;
+    let shell = false;
     let retry: ReturnType<typeof setTimeout> | null = null;
     // The session said it is over: it exited, or the server refused it.
     let over = false;
@@ -166,13 +175,10 @@ export function JobTerminal({
 
     ws.addEventListener('open', () => {
       everOpened.current = true;
-      attempts.current = 0;
+      openedAt = Date.now();
       setState('open');
       setReconnecting(false);
       setErrorMsg(null);
-      if (resumed) {
-        term.write('\r\n\x1b[2m[reconnected: this is a new shell]\x1b[0m\r\n');
-      }
       term.focus();
     });
 
@@ -186,13 +192,14 @@ export function JobTerminal({
     });
 
     ws.addEventListener('close', (ev) => {
-      if (disposed) return;
+      if (disposed || retry) return;
       const cleanEnd = ev.wasClean && (ev.code === 1000 || ev.code === 1005);
       if (reconnect && everOpened.current && !over && !cleanEnd) {
         setState('connecting');
         setReconnecting(true);
-        const delay = retryDelay(attempts.current + 1);
+        if (openedAt !== null && Date.now() - openedAt >= STABLE_AFTER_MS) attempts.current = 0;
         attempts.current += 1;
+        const delay = jittered(retryDelay(attempts.current));
         retry = setTimeout(() => setGeneration((g) => g + 1), delay);
         return;
       }
@@ -224,6 +231,14 @@ export function JobTerminal({
         return;
       }
       // Binary frame — stdio bytes. xterm.js's `write` accepts Uint8Array.
+      // The first is the shell, there: say so if it is a new one.
+      if (!shell) {
+        shell = true;
+        attempts.current = 0;
+        if (resumed) {
+          term.write('\r\n\x1b[2m[reconnected: this is a new shell]\x1b[0m\r\n');
+        }
+      }
       const buf = ev.data as ArrayBuffer;
       term.write(new Uint8Array(buf));
     });

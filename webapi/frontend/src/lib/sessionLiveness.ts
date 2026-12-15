@@ -4,80 +4,130 @@
 // is only out of reach for now.
 //
 // While the API server restarts, a poll can fail with a network error,
-// 502 or 503, or 404 from the ingress or a pod not yet serving (not
-// always as our JSON). None of those says the session ended, and a page
+// 502 or 503, or a 404 from the ingress or a pod not yet serving -- a
+// page, not our JSON. None of those says the session ended, and a page
 // that took one 404 for the end gave up on a desktop that ran on.
 //
-// So a session has ended when the server says so (the page's `ended`),
-// or when lookups answer 404 GONE_AFTER_NOT_FOUND times, the first and
-// last at least GONE_AFTER_MS apart, with no success between. Other
-// failures neither count toward that nor reset it. Each failure is
-// retried, backing off from RETRY_FIRST_MS to RETRY_MAX_MS, and the page
-// shows a note that it is reconnecting rather than an error.
+// A 404 carrying our API's own JSON error is the server saying the
+// session is not there: it answers 503, not 404, for what it cannot
+// know yet. So a session has ended when:
+//   - the server says so (the page's `ended`);
+//   - our API answers 404 GONE_AFTER_API_NOT_FOUND times in a row, the
+//     first and last at least GONE_AFTER_API_MS apart; or
+//   - 404s of any kind go on: GONE_AFTER_NOT_FOUND of them, the first
+//     and last at least GONE_AFTER_MS apart, with no success between.
+// Each failure is retried, backing off from RETRY_FIRST_MS to
+// RETRY_MAX_MS with jitter, and the page shows a note that it is
+// reconnecting rather than an error. A success whose body is not JSON is
+// most likely a sign-in page from a proxy in front of us, and asks the
+// reader to sign in again.
 
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 
-import { ApiError } from '@/lib/api';
+import { ApiError, UnexpectedResponseError } from '@/lib/api';
 
+export const GONE_AFTER_API_NOT_FOUND = 2;
+export const GONE_AFTER_API_MS = 3_000;
 export const GONE_AFTER_NOT_FOUND = 3;
 export const GONE_AFTER_MS = 30_000;
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 10_000;
+// Each backoff is spread by up to this fraction either way, so pages
+// that lost the same server do not all come back at the same moment.
+export const JITTER = 0.25;
 
 export interface SessionHealth {
   // Lookups that have failed in a row.
   failures: number;
-  // 404s since the last success, and when the first of them came.
+  // 404s of any kind since the last success, and when the first came.
   notFound: number;
   notFoundSince: number | null;
+  // Our API's own 404s in a row, and when the first came.
+  apiNotFound: number;
+  apiNotFoundSince: number | null;
   // The 404s have gone on long enough: the session has ended.
   gone: boolean;
   // The latest failure; null after a success.
   error: unknown;
+  // How long to wait before the next lookup. It is drawn once, when the
+  // failure is recorded, so every reading of it agrees.
+  retryIn: number;
 }
 
 export const HEALTHY: SessionHealth = {
   failures: 0,
   notFound: 0,
   notFoundSince: null,
+  apiNotFound: 0,
+  apiNotFoundSince: null,
   gone: false,
   error: null,
+  retryIn: 0,
 };
 
 export function isNotFound(e: unknown): boolean {
   return e instanceof ApiError && e.status === 404;
 }
 
+// isApiNotFound: a 404 whose body is our API's own error.
+export function isApiNotFound(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404 && e.fromServer === true;
+}
+
+// needsSignIn: a success whose body was not JSON, as a proxy's sign-in
+// page would be.
+export function needsSignIn(e: unknown): boolean {
+  return e instanceof UnexpectedResponseError;
+}
+
 // isTransient says whether a failed request is worth asking again
-// quietly: anything that is not an answer from our API (the network,
-// or a body that was not our JSON), and the statuses a restart gives.
+// quietly: the network, and the statuses a restart gives.
 export function isTransient(e: unknown): boolean {
+  if (needsSignIn(e)) return false;
   if (!(e instanceof ApiError)) return true;
   return e.status === 404 || e.status === 408 || e.status === 429 || e.status >= 500;
 }
 
-// recordFailure is health after one more failed lookup, at now.
-export function recordFailure(prev: SessionHealth, error: unknown, now: number): SessionHealth {
-  const notFound = isNotFound(error) ? prev.notFound + 1 : prev.notFound;
-  const notFoundSince = isNotFound(error) ? (prev.notFoundSince ?? now) : prev.notFoundSince;
-  return {
-    failures: prev.failures + 1,
-    notFound,
-    notFoundSince,
-    gone:
-      prev.gone ||
-      (notFound >= GONE_AFTER_NOT_FOUND &&
-        notFoundSince !== null &&
-        now - notFoundSince >= GONE_AFTER_MS),
-    error,
-  };
+// jittered spreads ms by up to JITTER either way; random is in [0, 1).
+export function jittered(ms: number, random: number = Math.random()): number {
+  return Math.round(ms * (1 - JITTER + 2 * JITTER * random));
 }
 
-// retryDelay is how long to wait before the next lookup after this many
-// failures in a row.
+// retryDelay is the backoff, before jitter, after this many failures in
+// a row.
 export function retryDelay(failures: number): number {
   if (failures <= 0) return 0;
   return Math.min(RETRY_FIRST_MS * 2 ** (failures - 1), RETRY_MAX_MS);
+}
+
+// recordFailure is health after one more failed lookup, at now.
+export function recordFailure(
+  prev: SessionHealth,
+  error: unknown,
+  now: number,
+  random: number = Math.random(),
+): SessionHealth {
+  const nf = isNotFound(error);
+  const ours = isApiNotFound(error);
+  const notFound = nf ? prev.notFound + 1 : prev.notFound;
+  const notFoundSince = nf ? (prev.notFoundSince ?? now) : prev.notFoundSince;
+  const apiNotFound = ours ? prev.apiNotFound + 1 : 0;
+  const apiNotFoundSince = ours ? (prev.apiNotFoundSince ?? now) : null;
+  const failures = prev.failures + 1;
+  const gone =
+    prev.gone ||
+    (apiNotFound >= GONE_AFTER_API_NOT_FOUND &&
+      apiNotFoundSince !== null &&
+      now - apiNotFoundSince >= GONE_AFTER_API_MS) ||
+    (notFound >= GONE_AFTER_NOT_FOUND &&
+      notFoundSince !== null &&
+      now - notFoundSince >= GONE_AFTER_MS);
+  // After our own 404, ask again as soon as a second one would settle
+  // it, and no sooner.
+  const retryIn = ours
+    ? Math.max((apiNotFoundSince ?? now) + GONE_AFTER_API_MS + 150 - now, RETRY_FIRST_MS)
+    : jittered(retryDelay(failures), random);
+  return { failures, notFound, notFoundSince, apiNotFound, apiNotFoundSince, gone, error, retryIn };
 }
 
 export interface SessionLookup<T> {
@@ -88,6 +138,9 @@ export interface SessionLookup<T> {
   ended: boolean;
   // The last lookup failed in a way a restart explains.
   reconnecting: boolean;
+  // The last lookup answered with something that is not our API, as a
+  // proxy does when the reader's sign-in has expired.
+  signIn: boolean;
   // The last lookup failed in a way worth showing.
   error: Error | null;
   refetch: () => void;
@@ -136,7 +189,7 @@ export function useSessionLookup<T>(opts: {
       const h = qc.getQueryData<SessionHealth>(healthKey) ?? HEALTHY;
       const d = q.state.data as T | undefined;
       if (h.gone || (d !== undefined && endedBy?.(d))) return false;
-      if (h.failures > 0) return retryDelay(h.failures);
+      if (h.failures > 0) return h.retryIn;
       return interval(d);
     },
   });
@@ -144,13 +197,15 @@ export function useSessionLookup<T>(opts: {
   const data = query.data as T | undefined;
   const ended = health.gone || (data !== undefined && (endedBy?.(data) ?? false));
   const failing = !ended && health.failures > 0;
+  const signIn = failing && needsSignIn(health.error);
   return {
     data,
     isLoading: query.isLoading,
     ended,
     reconnecting: failing && isTransient(health.error),
+    signIn,
     error:
-      failing && !isTransient(health.error)
+      failing && !signIn && !isTransient(health.error)
         ? health.error instanceof Error
           ? health.error
           : new Error(String(health.error))

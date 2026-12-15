@@ -17,7 +17,7 @@ import { desktopWebSocketURL } from '@/lib/apps';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { ReconnectingNote } from '@/components/ReconnectingNote';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
 import { DesktopViewer, type ViewerState } from './DesktopViewer';
 
@@ -32,7 +32,7 @@ export default function DesktopDetailClient() {
   // than leaving it reconnecting to nothing. A removed job leaves the
   // queue, and its session then answers 404 for good; one 404, or a
   // 502, is as likely a server restarting (sessionLiveness).
-  const { data, isLoading, ended: gone, reconnecting, error } = useSessionLookup<AppSummary>({
+  const { data, isLoading, ended: gone, reconnecting, signIn, error } = useSessionLookup<AppSummary>({
     queryKey: ['apps', id],
     queryFn: () => api.apps.get(id),
     interval: (d) => (d?.url && viewer === 'connected' ? false : 3_000),
@@ -78,6 +78,7 @@ export default function DesktopDetailClient() {
 
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
       {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
       {gone && (
         <div className="rounded-sm border border-gray-200 bg-white p-6">
           <p className="text-gray-800">This session has ended.</p>

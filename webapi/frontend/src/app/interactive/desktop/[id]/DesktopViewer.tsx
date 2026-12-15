@@ -10,11 +10,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type RFB from '@novnc/novnc';
 
+import { jittered } from '@/lib/sessionLiveness';
+
 export type ViewerState = 'connecting' | 'connected' | 'disconnected';
 
 // How long to wait before reconnecting, by attempt: quick at first, for
 // a network blip, then backing off, but to no more than 10s, so a
-// desktop reconnects soon after a restarting API server is back.
+// desktop reconnects soon after a restarting API server is back. Each
+// wait is spread a little (jittered), so that the desktops a restart
+// cut off do not all come back at the same moment.
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000];
 
 export function reconnectDelay(attempt: number): number {
@@ -54,6 +58,8 @@ export function DesktopViewer({
   const [attempt, setAttempt] = useState(0);
   // When the connection was lost, and the clock the countdown reads.
   const [lostAt, setLostAt] = useState<number | null>(null);
+  // Where in its jitter this wait falls, drawn when the connection went.
+  const [spread, setSpread] = useState(0.5);
   const [now, setNow] = useState(() => Date.now());
 
   // Remote resize follows the browser window; scaling is the fallback
@@ -116,6 +122,7 @@ export function DesktopViewer({
         setState('disconnected');
         setReason(refused ?? (clean ? 'the connection closed' : 'the connection was lost'));
         setLostAt(t);
+        setSpread(Math.random());
         setNow(t);
         rfbRef.current = null;
       });
@@ -156,7 +163,7 @@ export function DesktopViewer({
 
   // Reconnect by itself after a disconnect, backing off, with the
   // countdown shown.
-  const retryAt = lostAt === null || !autoReconnect ? null : lostAt + reconnectDelay(attempt);
+  const retryAt = lostAt === null || !autoReconnect ? null : lostAt + jittered(reconnectDelay(attempt), spread);
   useEffect(() => {
     if (retryAt === null) return;
     const tick = setInterval(() => setNow(Date.now()), 500);

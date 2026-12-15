@@ -17,7 +17,7 @@ import { api, type AppSummary } from '@/lib/api';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { ReconnectingNote } from '@/components/ReconnectingNote';
+import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
 
 export default function VSCodeDetailClient() {
@@ -25,7 +25,7 @@ export default function VSCodeDetailClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, ended, reconnecting, error } = useSessionLookup<AppSummary>({
+  const { data, isLoading, ended, reconnecting, signIn, error } = useSessionLookup<AppSummary>({
     queryKey: ['apps', id],
     queryFn: () => api.apps.get(id),
     // Only while it is still coming up. Once the editor is mounted the
@@ -98,6 +98,7 @@ export default function VSCodeDetailClient() {
 
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
       {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
       {ended && (
         <div className="rounded-sm border border-gray-200 bg-white p-6">
           <p className="text-gray-800">This session has ended.</p>

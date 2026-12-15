@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InteractiveApp, Session } from '@/lib/api';
+import { ApiError, UnexpectedResponseError, type InteractiveApp, type Session } from '@/lib/api';
 
 const me = vi.fn();
 const listApps = vi.fn();
@@ -109,6 +109,25 @@ describe('the Interactive page', () => {
     expect(
       screen.getByText(/does not offer Terminal sessions/),
     ).toBeTruthy();
+  });
+
+  // A server that has not read its stored sessions back yet answers
+  // 503: the list says it is reconnecting, not that there are none.
+  it('does not call a list it could not read empty', async () => {
+    listJupyter.mockImplementation(() =>
+      Promise.reject(Object.assign(new ApiError(503, 'try again'), { fromServer: true })),
+    );
+    await renderPage(['jupyter']);
+    await waitFor(() => expect(screen.getByText('Reconnecting to the server…')).toBeTruthy());
+    expect(screen.queryByText(/No JupyterLab sessions/)).toBeNull();
+  });
+
+  // A proxy's sign-in page in place of the list: sign in, not wait.
+  it('asks to sign in when the list is not the API', async () => {
+    listTerminals.mockImplementation(() => Promise.reject(new UnexpectedResponseError(200)));
+    await renderPage(['terminal']);
+    await waitFor(() => expect(screen.getByRole('link', { name: /sign in again/i })).toBeTruthy());
+    expect(screen.queryByText(/No active terminal sessions/)).toBeNull();
   });
 
   it('says so when the access point offers none of them', async () => {

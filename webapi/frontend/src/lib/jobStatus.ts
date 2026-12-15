@@ -25,8 +25,30 @@ export type Status =
   | 'error'; // generic load failure
 
 // HTCondor's HoldReasonCode 16 == "Spooling input data files". This is
-// the schedd's normal pause-while-we-upload state, not a real hold.
+// the schedd's normal pause-while-we-upload state, not a real hold --
+// for a while. An upload that never finished leaves the job in it (the
+// schedd removes it only after many hours), so past SPOOL_HOLD_PATIENCE_S
+// from the upload's start (StageInStart, else the submit, QDate) it is
+// read as held after all, and said why in SPOOL_STUCK_REASON.
 export const HOLD_REASON_SPOOLING_INPUT = 16;
+export const SPOOL_HOLD_PATIENCE_S = 15 * 60;
+export const SPOOL_STUCK_REASON = "the session's files never finished uploading";
+
+// spoolHoldIsRecent says whether a job's spool hold began recently
+// enough to be an upload in progress. One whose start is unknown is.
+export function spoolHoldIsRecent(job: ClassAd, now: number = Date.now()): boolean {
+  const since = num(job.StageInStart) || num(job.QDate);
+  if (!since) return true;
+  return now / 1000 - since < SPOOL_HOLD_PATIENCE_S;
+}
+
+// holdReason is what to say about a held job: its HoldReason, or for an
+// upload that never finished, that.
+export function holdReason(job: ClassAd | null | undefined): string {
+  if (!job) return '';
+  if (num(job.HoldReasonCode) === HOLD_REASON_SPOOLING_INPUT) return SPOOL_STUCK_REASON;
+  return typeof job.HoldReason === 'string' ? job.HoldReason : '';
+}
 
 interface InterpretInputs {
   // Job ad polled from /api/v1/jobs/{id}. May be undefined while the
@@ -40,6 +62,8 @@ interface InterpretInputs {
   // so the helper doesn't downgrade us when the job ad hasn't caught
   // up yet.
   override?: Status;
+  // The time, in ms since the epoch; Date.now() when not given.
+  now?: number;
 }
 
 /**
@@ -65,6 +89,8 @@ export const STATUS_AD_ATTRS = [
   'JobStatus',
   'HoldReasonCode',
   'JobCurrentStartExecutingDate',
+  'QDate',
+  'StageInStart',
 ] as const;
 
 export function interpretJobStatus(inp: InterpretInputs): Status {
@@ -99,8 +125,12 @@ export function interpretJobStatus(inp: InterpretInputs): Status {
     case 5:
       // Distinguish the "spooling input files" transient hold from a
       // real hold. The spool finishes within seconds for our small
-      // submits; surfacing red "Held" briefly is alarming.
-      if (num(inp.job.HoldReasonCode) === HOLD_REASON_SPOOLING_INPUT) {
+      // submits; surfacing red "Held" briefly is alarming. One that has
+      // gone on far longer is not finishing.
+      if (
+        num(inp.job.HoldReasonCode) === HOLD_REASON_SPOOLING_INPUT &&
+        spoolHoldIsRecent(inp.job, inp.now)
+      ) {
         return 'spooling';
       }
       return 'held';

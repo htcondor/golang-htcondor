@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError } from '@/lib/api';
+import { ApiError, UnexpectedResponseError } from '@/lib/api';
 import {
+  GONE_AFTER_API_MS,
   GONE_AFTER_MS,
   GONE_AFTER_NOT_FOUND,
   HEALTHY,
   isTransient,
+  jittered,
+  JITTER,
+  needsSignIn,
   recordFailure,
   retryDelay,
+  RETRY_FIRST_MS,
   RETRY_MAX_MS,
   type SessionHealth,
 } from '@/lib/sessionLiveness';
 
-const notFound = new ApiError(404, 'no such app');
+// A 404 that is not our JSON: a page from an ingress, say.
+const notFound = new ApiError(404, 'Not Found');
+// Our API's own 404.
+const ours = Object.assign(new ApiError(404, 'no such app'), { fromServer: true });
 
 function failAt(times: number[], errors: unknown[] = times.map(() => notFound)): SessionHealth {
-  return times.reduce((h, t, i) => recordFailure(h, errors[i], t), HEALTHY);
+  return times.reduce((h, t, i) => recordFailure(h, errors[i], t, 0.5), HEALTHY);
 }
 
 describe('session liveness', () => {
@@ -42,6 +50,41 @@ describe('session liveness', () => {
     const h = failAt(times, errors);
     expect(h.gone).toBe(false);
     expect(h.failures).toBe(10);
+  });
+
+  it('is gone on two of our own 404s far enough apart', () => {
+    expect(failAt([0, GONE_AFTER_API_MS], [ours, ours]).gone).toBe(true);
+  });
+
+  it('is not gone on two of our own 404s close together', () => {
+    expect(failAt([0, GONE_AFTER_API_MS - 1], [ours, ours]).gone).toBe(false);
+  });
+
+  it('is not gone on our own 404s with another failure between', () => {
+    const h = failAt([0, 1_000, GONE_AFTER_API_MS], [ours, new ApiError(503, 'x'), ours]);
+    expect(h.gone).toBe(false);
+  });
+
+  it('asks again just after the second of our 404s would settle it', () => {
+    const h = failAt([0], [ours]);
+    expect(h.retryIn).toBeGreaterThanOrEqual(GONE_AFTER_API_MS);
+    expect(h.retryIn).toBeLessThan(GONE_AFTER_API_MS + 500);
+    const next = recordFailure(h, ours, h.retryIn, 0.5);
+    expect(next.gone).toBe(true);
+  });
+
+  it('backs off with jitter on other failures, drawn once per failure', () => {
+    expect(failAt([0]).retryIn).toBe(RETRY_FIRST_MS);
+    expect(recordFailure(HEALTHY, notFound, 0, 0).retryIn).toBe(RETRY_FIRST_MS * (1 - JITTER));
+    expect(recordFailure(HEALTHY, notFound, 0, 0.999).retryIn).toBeGreaterThan(RETRY_FIRST_MS * 1.2);
+    expect(jittered(10_000, 0.5)).toBe(10_000);
+  });
+
+  it('takes a success that is not JSON for an expired sign-in, not a restart', () => {
+    const e = new UnexpectedResponseError(200);
+    expect(needsSignIn(e)).toBe(true);
+    expect(isTransient(e)).toBe(false);
+    expect(needsSignIn(new TypeError('Failed to fetch'))).toBe(false);
   });
 
   it('treats the network, 404 and 5xx as transient, and a refusal as not', () => {

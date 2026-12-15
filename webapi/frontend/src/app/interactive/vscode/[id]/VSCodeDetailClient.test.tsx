@@ -85,10 +85,13 @@ const reconnecting = () => screen.queryByText('Reconnecting to the server…');
 describe('VS Code page', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    // The middle of the jitter: each wait is its backoff exactly.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     answer.calls = 0;
     answer.get = ok(waiting);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -124,6 +127,27 @@ describe('VS Code page', () => {
     expect(answer.calls).toBe(calls);
   });
 
+  // One 404 of our own, then the session again: not ended. Two, a few
+  // seconds apart: ended, without waiting out the half minute a 404
+  // from something in front of the API gets.
+  it('ends the session on our own 404 only once it is repeated', async () => {
+    const ours = () => Object.assign(new ApiError(404, 'no such app'), { fromServer: true });
+    renderPage();
+    await step(200);
+    answer.get = fail(ours());
+    await step(3_500);
+    answer.get = ok(waiting);
+    await step(3_500);
+    expect(ended()).toBeNull();
+    expect(reconnecting()).toBeNull();
+    expect(waitingNote()).not.toBeNull();
+
+    answer.get = fail(ours());
+    await step(7_000);
+    expect(ended()).not.toBeNull();
+    expect(waitingNote()).toBeNull();
+  });
+
   it('ends the session when the server says it has ended', async () => {
     renderPage();
     await step(200);
@@ -143,13 +167,13 @@ describe('VS Code page', () => {
     expect(reconnecting()).not.toBeNull();
     await step(60_000);
     const calls = answer.calls;
-    await step(10_500);
+    await step(13_000);
     expect(answer.calls).toBeGreaterThan(calls);
     expect(ended()).toBeNull();
     expect(screen.queryByText(/Could not load this session/)).toBeNull();
 
     answer.get = ok(running);
-    await step(10_500);
+    await step(13_000);
     expect(reconnecting()).toBeNull();
     expect(editor()).not.toBeNull();
   });

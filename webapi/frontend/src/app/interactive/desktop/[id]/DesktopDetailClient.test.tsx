@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, type AppSummary } from '@/lib/api';
+import { ApiError, UnexpectedResponseError, type AppSummary } from '@/lib/api';
 import DesktopDetailClient from './DesktopDetailClient';
 
 vi.mock('next/navigation', () => ({
@@ -75,10 +75,13 @@ const reconnecting = () => screen.queryByText('Reconnecting to the server…');
 describe('desktop page', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    // The middle of the jitter: each wait is its backoff exactly.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     answer.calls = 0;
     answer.get = ok(running);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -123,6 +126,39 @@ describe('desktop page', () => {
     expect(answer.calls).toBe(calls);
   });
 
+  // Our API's own 404, twice a few seconds apart, is the session gone:
+  // the page says so promptly rather than after half a minute.
+  it('ends the session on two of our own 404s a few seconds apart', async () => {
+    renderPage();
+    await step(200);
+    answer.get = fail(Object.assign(new ApiError(404, 'no such app'), { fromServer: true }));
+
+    // The next poll, at 3s, is the first 404; the one after waits until
+    // a second would settle it.
+    await step(5_000);
+    expect(answer.calls).toBe(2);
+    expect(ended()).toBeNull();
+    expect(viewer()).not.toBeNull();
+
+    await step(1_500);
+    expect(answer.calls).toBe(3);
+    expect(ended()).not.toBeNull();
+    expect(viewer()).toBeNull();
+  });
+
+  // A success that is not our JSON is a proxy's sign-in page: asking
+  // again will not help, so the page says to sign in.
+  it('asks the reader to sign in when the answer is not the API', async () => {
+    renderPage();
+    await step(200);
+    answer.get = fail(new UnexpectedResponseError(200));
+    await step(3_500);
+    expect(screen.getByRole('link', { name: /sign in again/i })).toBeTruthy();
+    expect(screen.getByText(/login may have expired/i)).toBeTruthy();
+    expect(reconnecting()).toBeNull();
+    expect(ended()).toBeNull();
+  });
+
   it('ends the session when the server says it has ended', async () => {
     renderPage();
     await step(200);
@@ -153,16 +189,17 @@ describe('desktop page', () => {
     expect(screen.queryByText(/Could not load this session/)).toBeNull();
     expect(viewer()).not.toBeNull();
 
-    // A minute of it: still asking, at least every 10s, and never ended.
+    // A minute of it: still asking, at least every 10s give or take its
+    // jitter, and never ended.
     await step(60_000);
     const calls = answer.calls;
-    await step(10_500);
+    await step(13_000);
     expect(answer.calls).toBeGreaterThan(calls);
     expect(ended()).toBeNull();
     expect(viewer()).not.toBeNull();
 
     answer.get = ok(running);
-    await step(10_500);
+    await step(13_000);
     expect(reconnecting()).toBeNull();
     expect(viewer()).not.toBeNull();
   });

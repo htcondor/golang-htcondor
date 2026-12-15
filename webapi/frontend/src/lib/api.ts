@@ -34,10 +34,26 @@ export class ApiError extends Error {
   // A refusal of one field of a request, as the server names it (an
   // annex customization's job_attributes, batch_args, execute_config).
   field?: string;
+  // The body was this API's own JSON error ({error, message, code}),
+  // not a page from a proxy or ingress in front of it. A 404 that is
+  // ours means the thing is not there; one that is not may only mean
+  // the server is restarting.
+  fromServer?: boolean;
   constructor(status: number, message: string, candidates?: JobCandidate[]) {
     super(message);
     this.status = status;
     this.candidates = candidates;
+  }
+}
+
+// UnexpectedResponseError is a success status whose body is not this
+// API's JSON: typically a sign-in page that an authenticating proxy in
+// front of the server answered with, its session having expired.
+export class UnexpectedResponseError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`the server answered ${status} with something other than the expected JSON`);
+    this.status = status;
   }
 }
 
@@ -137,7 +153,11 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
     throw new ApiError(401, "Unauthorized");
   }
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
+    const parsed: unknown = await res.json().catch(() => null);
+    const body = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown> & {
+      message?: string;
+      error?: string;
+    };
     // The Go side returns { error: "<status text>", message: "<detail>",
     // code: <int> }. Prefer the detail; fall back to the short status
     // text and finally to the HTTP status line so the user always sees
@@ -146,8 +166,9 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
     const err = new ApiError(
       res.status,
       detail,
-      Array.isArray(body.candidates) ? body.candidates : undefined,
+      Array.isArray(body.candidates) ? (body.candidates as JobCandidate[]) : undefined,
     );
+    err.fromServer = typeof body.error === "string" || typeof body.message === "string";
     if (typeof body.field === "string" && body.field) err.field = body.field;
     if (res.status === 409 && typeof body.idempotency_key === "string") {
       err.duplicate = { job_id: typeof body.job_id === "string" && body.job_id ? body.job_id : undefined };
@@ -155,7 +176,11 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
     throw err;
   }
   if (res.status === 204) return undefined as T;
-  return res.json();
+  try {
+    return await res.json();
+  } catch {
+    throw new UnexpectedResponseError(res.status);
+  }
 }
 
 // --- Types ---
