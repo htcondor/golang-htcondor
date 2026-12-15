@@ -698,10 +698,11 @@ var InteractiveDesktop = config.DefineBool("HTTP_API_INTERACTIVE_DESKTOP", true,
 // InteractiveExtraSubmit is HTTP_API_INTERACTIVE_EXTRA_SUBMIT.
 //
 // Extra submit-file lines added to every interactive session job --
-// terminal, VS Code and JupyterLab. Operator-only configuration,
-// spliced in as written, as with the submit-file settings above.
+// terminal, VS Code, desktop and JupyterLab. Operator-only
+// configuration, spliced in as written, as with the submit-file
+// settings above.
 var InteractiveExtraSubmit = config.DefineString("HTTP_API_INTERACTIVE_EXTRA_SUBMIT", "", config.Startup,
-	"Extra submit-file lines added to every interactive session job -- terminal, VS Code and JupyterLab. Operator-only configuration, spliced in as written, as with the submit-file settings above.")
+	"Extra submit-file lines added to every interactive session job -- terminal, VS Code, desktop and JupyterLab. Operator-only configuration, spliced in as written, as with the submit-file settings above.")
 
 // InteractiveJupyter is HTTP_API_INTERACTIVE_JUPYTER.
 //

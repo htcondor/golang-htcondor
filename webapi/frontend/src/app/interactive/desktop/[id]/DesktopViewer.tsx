@@ -157,9 +157,9 @@ export function DesktopViewer({
     const el = frameRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
-      void document.exitFullscreen();
+      void document.exitFullscreen().catch(() => undefined);
     } else {
-      void el.requestFullscreen?.();
+      void el.requestFullscreen?.().catch(() => undefined);
     }
   }, []);
 

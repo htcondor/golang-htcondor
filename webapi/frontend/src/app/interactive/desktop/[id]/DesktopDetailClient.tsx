@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { api, type AppSummary } from '@/lib/api';
+import { api, ApiError, type AppSummary } from '@/lib/api';
 import { desktopWebSocketURL } from '@/lib/apps';
 import { useResolvedParams } from '@/lib/useResolvedParams';
 import { ConfirmButton } from '@/components/ConfirmButton';
@@ -30,11 +30,17 @@ export default function DesktopDetailClient() {
     queryFn: () => api.apps.get(id),
     // While it is coming up, and again while the viewer is not
     // connected: a desktop that has ended takes the viewer away rather
-    // than leaving it reconnecting to nothing.
-    refetchInterval: (q) =>
-      (q.state.data as AppSummary | undefined)?.url && viewer === 'connected' ? false : 3_000,
+    // than leaving it reconnecting to nothing. A removed job leaves the
+    // queue, so its session answers 404: that is the end too, and there
+    // is nothing more to poll for.
+    refetchInterval: (q) => {
+      if (isGone(q.state.error)) return false;
+      return (q.state.data as AppSummary | undefined)?.url && viewer === 'connected' ? false : 3_000;
+    },
+    retry: (n, e) => !isGone(e) && n < 3,
     enabled: Boolean(id) && id !== '_',
   });
+  const gone = isGone(error);
   const blocked = useAppsBlockedBySuperuser();
   const onViewerState = useCallback((s: ViewerState) => setViewer(s), []);
 
@@ -73,17 +79,22 @@ export default function DesktopDetailClient() {
       </div>
 
       {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
-      {error && (
+      {gone && (
+        <div className="rounded-sm border border-gray-200 bg-white p-6">
+          <p className="text-gray-800">This session has ended.</p>
+        </div>
+      )}
+      {error && !gone && (
         <p className="text-red-600 text-sm">
           Could not load this session: {(error as Error).message}
         </p>
       )}
 
-      {data && !data.url && <Waiting app={data} />}
+      {data && !gone && !data.url && <Waiting app={data} />}
 
-      {data?.url && blocked && <AppsBlockedNotice />}
+      {data?.url && !gone && blocked && <AppsBlockedNotice />}
 
-      {data?.url && !blocked && (
+      {data?.url && !gone && !blocked && (
         <DesktopViewer
           wsURL={desktopWebSocketURL(window.location, data.url)}
           onStateChange={onViewerState}
@@ -91,6 +102,10 @@ export default function DesktopDetailClient() {
       )}
     </div>
   );
+}
+
+function isGone(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
 }
 
 function Waiting({ app }: { app: AppSummary }) {

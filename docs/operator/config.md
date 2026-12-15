@@ -971,8 +971,9 @@ default, and otherwise exactly as above.
 **String.** Unset by default. Changing it needs a restart.
 
 Extra submit-file lines added to every interactive session job --
-terminal, VS Code and JupyterLab. Operator-only configuration, spliced
-in as written, as with the submit-file settings above.
+terminal, VS Code, desktop and JupyterLab. Operator-only
+configuration, spliced in as written, as with the submit-file settings
+above.
 
 ### `HTTP_API_INTERACTIVE_JUPYTER`
 

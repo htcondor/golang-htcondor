@@ -62,7 +62,7 @@ else
 		candidate="$base/.condor-app-$$"
 		# A stale directory from a reused pid would otherwise make the
 		# mkdir fail and take the session with it.
-		rm -rf "$candidate" 2>/dev/null
+		rm -rf "$candidate" 2>/dev/null || true
 		if mkdir "$candidate" 2>/dev/null; then
 			SOCKDIR="$candidate"
 			break
