@@ -6,7 +6,7 @@ replace github.com/htcondor/golang-htcondor => ../..
 
 require (
 	github.com/PelicanPlatform/classad v0.55.0
-	github.com/htcondor/cedar v0.7.27-0.20261215025637-5afb9eae5bbc
+	github.com/htcondor/cedar v0.7.27
 	github.com/htcondor/golang-htcondor v0.0.0-00010101000000-000000000000
 )
 
