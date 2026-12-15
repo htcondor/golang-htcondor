@@ -3,7 +3,7 @@ module github.com/htcondor/golang-htcondor/examples/security_config
 go 1.26.0
 
 require (
-	github.com/htcondor/cedar v0.7.25
+	github.com/htcondor/cedar v0.7.27-0.20261215025637-5afb9eae5bbc
 	github.com/htcondor/golang-htcondor v0.0.0-20251113012241-ab2a8efb0537
 )
 
@@ -19,9 +19,9 @@ require (
 	github.com/jcmturner/gokrb5/v8 v8.4.4 // indirect
 	github.com/jcmturner/rpc/v2 v2.0.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
 
