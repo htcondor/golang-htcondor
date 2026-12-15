@@ -39,6 +39,10 @@ type SessionData struct {
 	// session with a placement identity: it goes on an access request,
 	// for the administrators deciding it.
 	Email string
+	// SignInClaims are the provider's identity claims named in
+	// signInClaimNames, kept like Email: they go on an access request for
+	// the administrators deciding it. Nothing matches on them.
+	SignInClaims map[string]string
 	// Scope is sessionScopeFull for an ordinary session, or
 	// sessionScopePlacement for one whose person maps to no local
 	// account. A placement session has an empty Username and reaches only
@@ -217,8 +221,8 @@ func (s *SessionStore) createTable() error {
 
 	// Migrate existing tables: add groups_json column if it doesn't exist
 	_, _ = s.db.ExecContext(ctx, `ALTER TABLE http_sessions ADD COLUMN groups_json TEXT`)
-	// And the placement identity columns (migrations 0023, 0025 and 0026).
-	for _, col := range []string{"placement_identity", "display_name", "scope", "identity_source", "placement_json", "idp_subject", "email", "access_groups_json"} {
+	// And the placement identity columns (migrations 0023, 0025, 0026 and 0060).
+	for _, col := range []string{"placement_identity", "display_name", "scope", "identity_source", "placement_json", "idp_subject", "email", "access_groups_json", "sign_in_claims"} {
 		_, _ = s.db.ExecContext(ctx, `ALTER TABLE http_sessions ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`)
 	}
 
@@ -313,8 +317,9 @@ func (s *SessionStore) Rotate(oldID string, data SessionData) (string, *SessionD
 }
 
 const insertSessionSQL = `INSERT INTO http_sessions (session_id, username, created_at, expires_at, groups_json,
-	placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email, access_groups_json)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email, access_groups_json,
+	sign_in_claims)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // newSession checks data and makes the session to store: its id, the
 // session, and the arguments to insertSessionSQL.
@@ -346,6 +351,7 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 		PlacementIdentity: data.PlacementIdentity,
 		DisplayName:       data.DisplayName,
 		Email:             data.Email,
+		SignInClaims:      data.SignInClaims,
 		Scope:             data.Scope,
 		IdentitySource:    data.IdentitySource,
 		Placement:         data.Placement,
@@ -386,9 +392,17 @@ func (s *SessionStore) newSession(data SessionData) (string, *SessionData, []any
 		}
 		accessJSON = string(raw)
 	}
+	claimsJSON := ""
+	if len(session.SignInClaims) > 0 {
+		raw, err := json.Marshal(session.SignInClaims)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("failed to serialize sign-in claims: %w", err)
+		}
+		claimsJSON = string(raw)
+	}
 	args := []any{sessionKey(sessionID), session.Username, session.CreatedAt, session.ExpiresAt, groupsJSON,
 		session.PlacementIdentity, session.DisplayName, session.Scope, session.IdentitySource, placementJSON,
-		session.IDPSubject, session.Email, accessJSON}
+		session.IDPSubject, session.Email, accessJSON, claimsJSON}
 	return sessionID, session, args, nil
 }
 
@@ -416,17 +430,17 @@ func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 
 	var session SessionData
 	var groupsJSON sql.NullString
-	var placementJSON, accessJSON string
+	var placementJSON, accessJSON, claimsJSON string
 
 	err := s.db.QueryRowContext(ctx,
 		`SELECT username, created_at, expires_at, groups_json,
 		        placement_identity, display_name, scope, identity_source, placement_json, idp_subject, email,
-		        access_groups_json
+		        access_groups_json, sign_in_claims
 		 FROM http_sessions
 		 WHERE session_id = ? AND expires_at > ?`,
 		key, now).Scan(&session.Username, &session.CreatedAt, &session.ExpiresAt, &groupsJSON,
 		&session.PlacementIdentity, &session.DisplayName, &session.Scope, &session.IdentitySource, &placementJSON,
-		&session.IDPSubject, &session.Email, &accessJSON)
+		&session.IDPSubject, &session.Email, &accessJSON, &claimsJSON)
 
 	if err != nil {
 		// Session not found or expired. Whatever the cache remembers of
@@ -437,6 +451,11 @@ func (s *SessionStore) GetFresh(sessionID string) *SessionData {
 
 	if groupsJSON.Valid && groupsJSON.String != "" {
 		_ = json.Unmarshal([]byte(groupsJSON.String), &session.Groups)
+	}
+	if claimsJSON != "" {
+		// Shown to administrators only; one that cannot be read is
+		// simply not shown.
+		_ = json.Unmarshal([]byte(claimsJSON), &session.SignInClaims)
 	}
 	if accessJSON != "" {
 		if err := json.Unmarshal([]byte(accessJSON), &session.AccessGroups); err != nil || len(session.AccessGroups) == 0 {

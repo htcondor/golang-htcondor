@@ -88,13 +88,34 @@ func (h *Handler) siteAccountFor(ctx context.Context, req *placementAccessReques
 	return account
 }
 
-func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRequest) recordsProposal {
-	now := h.access.clock()
-	p := recordsProposal{
-		OsUser:                  OsUserPoolValue,
-		ProvisionalGroup:        h.access.provisionalGroup,
-		ProvisionalExpiresAt:    now.Add(h.access.defaultDuration).UTC().Truncate(time.Second),
-		ProvisionalMaxExpiresAt: now.Add(h.access.maxDuration).UTC().Truncate(time.Second),
+// accessRequestProposed is the account an approval of a pending request
+// would create or attach to, as the approval form proposes it: shown with
+// the request in the administrators' list.
+type accessRequestProposed struct {
+	// Account is the AP account; "" when none can be suggested.
+	Account string `json:"account,omitempty"`
+	// OsUser is the site account, "pool" for a generic account, or ""
+	// when the approver must name one.
+	OsUser string `json:"os_user"`
+	// SiteAccount is the local account the identity strategies find.
+	SiteAccount string `json:"site_account,omitempty"`
+	// ExistingAccount is set when Account's record exists already: the
+	// approval attaches the identity to it.
+	ExistingAccount bool `json:"existing_account"`
+}
+
+// accessRequestProposalLimit is the most pending requests a listing
+// proposes an account for: each costs a lookup of the site account and of
+// the owner record.
+const accessRequestProposalLimit = 50
+
+// recordsAccountFor proposes the account for req: the site account in
+// UID_DOMAIN, else the one suggested from the identity, and the OS account
+// -- the site account, else a generic one when there is a pool.
+func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessRequest) accessRequestProposed {
+	var p accessRequestProposed
+	if h.genericOS.configured() {
+		p.OsUser = OsUserPoolValue
 	}
 	if site := h.siteAccountFor(ctx, req); site != "" {
 		p.SiteAccount, p.OsUser = site, site
@@ -110,6 +131,21 @@ func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRe
 			p.ExistingAccount = true
 		}
 	}
+	return p
+}
+
+func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRequest) recordsProposal {
+	now := h.access.clock()
+	a := h.recordsAccountFor(ctx, req)
+	p := recordsProposal{
+		SiteAccount:             a.SiteAccount,
+		Account:                 a.Account,
+		OsUser:                  a.OsUser,
+		ExistingAccount:         a.ExistingAccount,
+		ProvisionalGroup:        h.access.provisionalGroup,
+		ProvisionalExpiresAt:    now.Add(h.access.defaultDuration).UTC().Truncate(time.Second),
+		ProvisionalMaxExpiresAt: now.Add(h.access.maxDuration).UTC().Truncate(time.Second),
+	}
 	if h.genericOS.configured() {
 		free, state, err := h.genericFreeList(ctx)
 		if err != nil {
@@ -121,8 +157,6 @@ func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRe
 			state.FreeNames = free
 			p.Pool = &state
 		}
-	} else if p.OsUser == OsUserPoolValue {
-		p.OsUser = ""
 	}
 	return p
 }

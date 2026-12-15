@@ -170,6 +170,24 @@ export interface AccessRequest {
   // The identity's part before its last "@", in UID_DOMAIN: what a map
   // file line with "*" would give it.
   suggested_account?: string;
+  // What the identity provider said about the person at sign-in (eppn,
+  // idp_name, email, ...). The email there is unverified unless
+  // email_verified is "true".
+  sign_in?: Record<string, string>;
+  // In the list, for a pending request approved on the records: the
+  // account an approval would create or attach to.
+  proposed?: AccessRequestProposed;
+}
+
+// AccessRequestProposed is the account an approval would create or attach
+// to.
+export interface AccessRequestProposed {
+  account?: string;
+  // The site account, "pool" for a generic account, or "" when the
+  // approver names one.
+  os_user: string;
+  site_account?: string;
+  existing_account: boolean;
 }
 
 export interface AccessRequestList {

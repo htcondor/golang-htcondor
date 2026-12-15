@@ -222,12 +222,13 @@ func (s *Handler) createPlacementAccessRequest(w http.ResponseWriter, r *http.Re
 	}
 
 	req, err := po.requests.create(r.Context(), placementAccessRequest{
-		Identity:    identity,
-		IDPSubject:  session.IDPSubject,
-		DisplayName: session.DisplayName,
-		Email:       session.Email,
-		Projects:    projects,
-		Note:        note,
+		Identity:     identity,
+		IDPSubject:   session.IDPSubject,
+		DisplayName:  session.DisplayName,
+		Email:        session.Email,
+		SignInClaims: session.SignInClaims,
+		Projects:     projects,
+		Note:         note,
 	})
 	if errors.Is(err, errAccessRequestPending) {
 		s.writeError(w, http.StatusConflict, "You already have a pending request.")
@@ -301,6 +302,13 @@ type placementAccessRequestJSON struct {
 	// SuggestedAccount is the account a map file line with "*" would give
 	// this identity: its part before the last "@", in UID_DOMAIN.
 	SuggestedAccount string `json:"suggested_account,omitempty"`
+	// SignIn is what the provider said about the person at sign-in
+	// (signInClaimNames), for deciding the request. The email there is
+	// unverified unless email_verified is "true".
+	SignIn map[string]string `json:"sign_in,omitempty"`
+	// Proposed is, for a pending request in the list on the records, the
+	// account its approval would create or attach to.
+	Proposed *accessRequestProposed `json:"proposed,omitempty"`
 }
 
 // placementAccessRequestList is GET /api/v1/placement/admin/requests.
@@ -440,6 +448,7 @@ func (s *Handler) accessRequestJSON(req *placementAccessRequest) *placementAcces
 		Account:          req.Account,
 		ChangesetID:      req.ChangesetID,
 		SuggestedAccount: s.suggestedPlacementAccount(req.Identity),
+		SignIn:           req.SignInClaims,
 	}
 }
 
@@ -556,8 +565,15 @@ func (s *Handler) listPlacementAccessRequests(w http.ResponseWriter, r *http.Req
 		return
 	}
 	out := placementAccessRequestList{Requests: make([]placementAccessRequestJSON, 0, len(reqs)), Pending: pending}
+	proposals := 0
 	for i := range reqs {
-		out.Requests = append(out.Requests, *s.accessRequestJSON(&reqs[i]))
+		j := s.accessRequestJSON(&reqs[i])
+		if reqs[i].Status == accessRequestPending && s.recordsOnboardingEnabled() && proposals < accessRequestProposalLimit {
+			proposals++
+			p := s.recordsAccountFor(r.Context(), &reqs[i])
+			j.Proposed = &p
+		}
+		out.Requests = append(out.Requests, *j)
 	}
 	out.CanApprove = s.recordsOnboardingEnabled() || (s.placementdReady(r.Context()) &&
 		s.placementAPIVersion(r.Context()) >= htcondor.PlacementdAPIVersionDirectory)

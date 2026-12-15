@@ -244,6 +244,19 @@ suggested from the identity
 ([`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains))
 with a generic OS account, and how many generic accounts are free.
 
+A request keeps what the identity provider said about the person at
+sign-in, from a fixed list of identity claims: `eppn`, `eptid`, `email`,
+`email_verified`, `given_name`, `family_name`, `name`, `idp`, `idp_name`,
+`affiliation`, `ou`, `sub`, `iss` (the request's `sign_in`). They are for
+the person deciding it; nothing matches a sign-in to an account by them.
+An email the provider did not mark verified shows as unverified. The list
+(`GET /api/v1/admin/access-requests`) gives each pending request its
+`proposed` account (at most 50 per listing): the AP account, the OS
+account, and whether the account exists already. The Requests tab marks
+requested projects that have no project record; approving creates them
+(step 3 below). The dashboard shows administrators the requests waiting,
+and a project lead those naming a project they lead.
+
 The approval's body names the AP account (`account`, `user@domain`), the
 OS account (`os_user`: a name, `"pool"`, or empty for the person's own
 account or else the pool; `os_user_verified` confirms a name),

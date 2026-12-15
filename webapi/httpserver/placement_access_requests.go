@@ -80,6 +80,9 @@ type placementAccessRequest struct {
 	DecisionNote string
 	Account      string
 	ChangesetID  int64
+	// SignInClaims are the sign-in's identity claims (signInClaimNames),
+	// copied from the session when the request is filed.
+	SignInClaims map[string]string
 }
 
 // placementAccessRequestStore reads and writes placement_access_requests.
@@ -89,21 +92,24 @@ type placementAccessRequestStore struct {
 }
 
 const accessRequestColumns = `id, identity, idp_subject, display_name, email, requested_projects, note, status,
-	created_at, updated_at, decided_by, decided_at, decision_note, account, changeset_id`
+	created_at, updated_at, decided_by, decided_at, decision_note, account, changeset_id, sign_in_claims`
 
 func scanAccessRequest(row interface{ Scan(...any) error }) (*placementAccessRequest, error) {
 	var (
 		req                         placementAccessRequest
-		projects                    string
+		projects, claims            string
 		created, updated, decidedAt int64
 	)
 	if err := row.Scan(&req.ID, &req.Identity, &req.IDPSubject, &req.DisplayName, &req.Email, &projects,
 		&req.Note, &req.Status, &created, &updated, &req.DecidedBy, &decidedAt, &req.DecisionNote,
-		&req.Account, &req.ChangesetID); err != nil {
+		&req.Account, &req.ChangesetID, &claims); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(projects), &req.Projects); err != nil {
 		req.Projects = nil
+	}
+	if err := json.Unmarshal([]byte(claims), &req.SignInClaims); err != nil || len(req.SignInClaims) == 0 {
+		req.SignInClaims = nil
 	}
 	req.CreatedAt = time.Unix(created, 0).UTC()
 	req.UpdatedAt = time.Unix(updated, 0).UTC()
@@ -121,13 +127,20 @@ func (st *placementAccessRequestStore) create(ctx context.Context, req placement
 	if err != nil {
 		return nil, err
 	}
+	claims := []byte("{}")
+	if len(req.SignInClaims) > 0 {
+		if claims, err = json.Marshal(req.SignInClaims); err != nil {
+			return nil, err
+		}
+	}
 	now := st.now().Unix()
 	res, err := st.db.ExecContext(ctx,
 		`INSERT INTO placement_access_requests
-		   (identity, idp_subject, display_name, email, requested_projects, note, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   (identity, idp_subject, display_name, email, requested_projects, note, status, created_at, updated_at,
+		    sign_in_claims)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		req.Identity, req.IDPSubject, req.DisplayName, req.Email, string(projects), req.Note,
-		accessRequestPending, now, now)
+		accessRequestPending, now, now, string(claims))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return nil, errAccessRequestPending

@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { api } from '@/lib/api';
+import { api, type Session } from '@/lib/api';
 import {
   Goodput,
   HoldReasons,
@@ -15,6 +15,7 @@ import { CALENDAR_DAYS } from '@/lib/calendar';
 import { useActivityStream } from '@/lib/useActivityStream';
 import { ScopeToggle, useScope } from '@/components/ScopeToggle';
 import { AccessPointsTable } from '@/components/AccessPointsTable';
+import { PendingAccessRequestsPane } from '@/components/PendingAccessRequestsPane';
 
 export default function Dashboard() {
   const { data: session, isLoading: sessionLoading } = useQuery({
@@ -38,6 +39,7 @@ export default function Dashboard() {
     <AuthenticatedDashboard
       username={session.username ?? ''}
       isAdmin={!!session.is_admin}
+      session={session}
     />
   );
 }
@@ -85,9 +87,11 @@ function LandingPage() {
 function AuthenticatedDashboard({
   username,
   isAdmin,
+  session,
 }: {
   username: string;
   isAdmin: boolean;
+  session: Session;
 }) {
   // Shared with /jobs and /archive; see lib/scope.ts. Default is "mine"
   // for everyone — admin pool-wide counts are explicit, not surprising.
@@ -147,6 +151,8 @@ function AuthenticatedDashboard({
         </div>
         {isAdmin && <ScopeToggle className="ml-auto" />}
       </div>
+
+      <PendingAccessRequestsPane session={session} />
 
       {isLoading && <p className="text-gray-400">Loading job counts...</p>}
 

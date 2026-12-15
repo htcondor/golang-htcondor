@@ -3085,7 +3085,14 @@
           "decision_note": {"type": "string"},
           "account": {"type": "string"},
           "changeset_id": {"type": "integer", "description": "The directory change set an approval made, when known."},
-          "suggested_account": {"type": "string", "description": "The identity's part before its last @, in UID_DOMAIN; only for an identity in a domain listed in HTTP_API_PLACEMENT_PREFILL_DOMAINS."}
+          "suggested_account": {"type": "string", "description": "The identity's part before its last @, in UID_DOMAIN; only for an identity in a domain listed in HTTP_API_PLACEMENT_PREFILL_DOMAINS."},
+          "sign_in": {"type": "object", "additionalProperties": {"type": "string"}, "description": "What the provider said about the person at sign-in, from a fixed list of identity claims: eppn, eptid, email, email_verified, given_name, family_name, name, idp, idp_name, affiliation, ou, sub, iss. Lists are joined with \"; \". The email here is unverified unless email_verified is \"true\". Shown only; nothing matches on these."},
+          "proposed": {"type": "object", "description": "In the list, for a pending request with HTTP_API_ACCOUNT_DIRECTORY = records (at most 50 per listing): the account an approval would create or attach to, as the approval form proposes it.", "properties": {
+            "account": {"type": "string", "description": "The AP account; absent when none can be suggested."},
+            "os_user": {"type": "string", "description": "The site account, \"pool\" for a generic account, or empty when the approver must name one."},
+            "site_account": {"type": "string", "description": "The local account the identity strategies find for the sign-in."},
+            "existing_account": {"type": "boolean", "description": "The account exists already; the approval attaches the identity to it."}
+          }}
         }
       },
       "PlacementIssued": {

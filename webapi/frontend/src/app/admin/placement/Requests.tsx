@@ -16,10 +16,11 @@ import {
   PlacementAdminError,
   placementAdmin,
 } from '@/lib/placementAdmin';
-import { ChipList } from '@/components/ChipList';
+import { EmailText, SignInDetails, SignInSummary } from '@/components/SignInDetails';
 import { ScrollableTable } from '@/components/SortableTable';
 import { OnboardWizard, type OnboardInput } from './OnboardWizard';
 import { RecordsApproveForm } from './RecordsApproveForm';
+import { ProjectChips, ProposedAccount, useProjectNames } from './RequestDetails';
 import { Field, Modal, formatWhen, inputClass } from './directoryShared';
 
 type Filter = AccessRequestStatus | 'all';
@@ -117,6 +118,12 @@ export function Requests() {
   const projectNames = useMemo(() => ((projects.data ?? []) as DirProject[]).map((p) => p.name), [projects.data]);
   const accountList = useMemo(() => (accounts.data ?? []) as DirAccount[], [accounts.data]);
   const formReady = onRecords || (authz.isSuccess && projects.isSuccess && accounts.isSuccess);
+  // The projects that exist, to mark requested ones that do not.
+  const recordProjects = useProjectNames(onRecords);
+  const knownProjects = useMemo(
+    () => (onRecords ? recordProjects : projects.isSuccess ? new Set(projectNames.map((p) => p.toLowerCase())) : null),
+    [onRecords, recordProjects, projects.isSuccess, projectNames],
+  );
 
   const done = (text: string) => {
     setNotice({ tone: 'ok', text });
@@ -135,6 +142,7 @@ export function Requests() {
   });
 
   const rows = requests.data?.requests ?? [];
+  const showProposed = rows.some((r) => r.proposed);
 
   return (
     <div className="space-y-3">
@@ -195,6 +203,7 @@ export function Requests() {
                 <th className="px-3 py-2 font-medium">Identity</th>
                 <th className="px-3 py-2 font-medium">Email</th>
                 <th className="px-3 py-2 font-medium">Projects</th>
+                {showProposed && <th className="px-3 py-2 font-medium">Proposed account</th>}
                 <th className="px-3 py-2 font-medium">Note</th>
                 <th className="px-3 py-2 font-medium">Requested</th>
                 <th className="px-3 py-2 font-medium">Status</th>
@@ -209,11 +218,20 @@ export function Requests() {
                   <td className="px-3 py-2">
                     <span className="font-mono text-xs">{r.identity}</span>
                     {r.display_name && <span className="block text-xs text-gray-500">{r.display_name}</span>}
+                    <SignInSummary claims={r.sign_in} />
+                    <SignInDetails claims={r.sign_in} />
                   </td>
-                  <td className="px-3 py-2 text-xs text-gray-700">{r.email || '—'}</td>
+                  <td className="px-3 py-2 text-xs text-gray-700">
+                    <EmailText req={r} />
+                  </td>
                   <td className="px-3 py-2">
-                    {r.projects.length > 0 ? <ChipList items={r.projects} max={4} /> : <span className="text-xs text-gray-400">—</span>}
+                    <ProjectChips projects={r.projects} known={r.status === 'pending' ? knownProjects : null} />
                   </td>
+                  {showProposed && (
+                    <td className="px-3 py-2">
+                      {r.proposed ? <ProposedAccount proposed={r.proposed} /> : <span className="text-xs text-gray-400">—</span>}
+                    </td>
+                  )}
                   <td className="max-w-xs px-3 py-2 text-xs text-gray-700">
                     <span className="whitespace-pre-wrap break-words">{r.note || '—'}</span>
                   </td>

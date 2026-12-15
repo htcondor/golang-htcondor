@@ -8,6 +8,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type Project, type ProjectMember, projectsApi, within } from '@/lib/projects';
+import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -360,7 +361,9 @@ function Requests({ project, onDone, onError }: { project: string; onDone: () =>
           <span>
             <span className="font-mono text-xs">{r.identity}</span>
             {r.display_name && <span className="text-gray-500"> ({r.display_name})</span>}
+            <SignInSummary claims={r.sign_in} />
             {r.note && <span className="block whitespace-pre-wrap text-xs text-gray-600">{r.note}</span>}
+            <SignInDetails claims={r.sign_in} />
           </span>
           <button
             type="button"

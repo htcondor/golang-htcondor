@@ -545,6 +545,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// Kept only with a placement identity: it goes on an access request.
 	if placementID != "" {
 		li.email = placementEmail(userInfo.Claims)
+		li.signInClaims = signInClaims(userInfo.Claims)
 	}
 	mapped, handled := s.resolveLoginIdentity(w, r, li)
 	if handled {
@@ -830,6 +831,7 @@ func (s *Handler) startPlacementOnlySession(w http.ResponseWriter, r *http.Reque
 		PlacementIdentity: li.placementID,
 		DisplayName:       li.placementName,
 		Email:             li.email,
+		SignInClaims:      li.signInClaims,
 		Scope:             sessionScopePlacement,
 		IDPSubject:        li.subject,
 	})
@@ -878,8 +880,10 @@ var errNoPlacementAccount = errors.New("the placement service maps this sign-in 
 // loginIdentity is what the SSO callback knows when it maps a login.
 type loginIdentity struct {
 	subject, placementID, placementName, originalURL string
-	// email is the provider's, kept when there is a placement identity.
-	email string
+	// email is the provider's, kept when there is a placement identity;
+	// signInClaims likewise (signInClaimNames).
+	email        string
+	signInClaims map[string]string
 	// issuer names the provider and clientID the OAuth2 client a
 	// non-browser sign-in authorizes, for the audit event.
 	issuer, clientID string
@@ -1094,6 +1098,7 @@ func browserSessionData(li loginIdentity, m loginMapping) SessionData {
 		PlacementIdentity: li.placementID,
 		DisplayName:       li.placementName,
 		Email:             li.email,
+		SignInClaims:      li.signInClaims,
 		AccessGroups:      m.accessGroups,
 	}
 	if m.placement != nil {

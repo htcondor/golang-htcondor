@@ -14,6 +14,8 @@ import {
   placementAdmin,
 } from '@/lib/placementAdmin';
 import { Field, Modal, inputClass } from './directoryShared';
+import { missingProjects, useProjectNames } from './RequestDetails';
+import { SignInDetails } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -126,6 +128,10 @@ function ApproveFields({
     onSuccess: onDone,
   });
   const err = approve.error as PlacementAdminError | null;
+  const knownProjects = useProjectNames(true);
+  const chosenProjects = splitProjects(projects);
+  if (defaultProject.trim() !== '' && !chosenProjects.includes(defaultProject.trim())) chosenProjects.push(defaultProject.trim());
+  const missing = missingProjects(chosenProjects, knownProjects);
   const exhausted = hasPool && proposal.pool!.free === 0;
 
   return (
@@ -140,6 +146,7 @@ function ApproveFields({
         <span className="font-mono">{req.identity}</span>
         {req.display_name && <span className="text-gray-500"> ({req.display_name})</span>}
       </p>
+      <SignInDetails claims={req.sign_in} open />
       {req.note && (
         <p className="rounded-sm border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
           <span className="font-medium">Note: </span>
@@ -230,6 +237,12 @@ function ApproveFields({
       <Field label="Default project">
         <input className={inputClass} value={defaultProject} onChange={(e) => setDefaultProject(e.target.value)} />
       </Field>
+      {missing.length > 0 && (
+        <p className="text-xs text-amber-700" data-testid="missing-projects">
+          No such project: <span className="font-mono">{missing.join(', ')}</span>. Approving creates{' '}
+          {missing.length === 1 ? 'it' : 'them'}; remove any you do not want.
+        </p>
+      )}
       <Field label={`Provisional access, days (at most ${maxDays})`}>
         <input
           className={inputClass}
