@@ -67,7 +67,7 @@ func (s *Service) GetJob(ctx context.Context, user string, id jobid.ID, projecti
 	}
 	m, ok := v.members[strings.ToLower(id.Schedd)]
 	if !ok {
-		return nil, errorf(http.StatusNotFound, "%q is not an access point this server serves", id.Schedd)
+		return nil, s.unknownAP(http.StatusNotFound, fmt.Sprintf("%q is not an access point this server serves", id.Schedd))
 	}
 	id.Schedd = m.Name
 	var degraded *Degraded

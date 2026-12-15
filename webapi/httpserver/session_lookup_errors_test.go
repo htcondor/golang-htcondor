@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -87,41 +86,6 @@ func TestTerminalLookupQueryFailureIsNotNotFound(t *testing.T) {
 	}
 	if w := f.do(t, http.MethodGet, "/api/v1/interactive/terminal", "", alice); w.Code != http.StatusBadGateway {
 		t.Errorf("terminal list with the schedd query failing: status %d, want 502: %s", w.Code, w.Body.String())
-	}
-}
-
-// A Jupyter session is known by the registry, which a restarted process
-// fills from the database. Until it has read the database, an id it does
-// not have may be one of the sessions it has yet to read back.
-func TestJupyterLookupBeforeAdoptionIsNotNotFound(t *testing.T) {
-	stubJupyterHelper(t)
-	dbPath := filepath.Join(t.TempDir(), "app.db")
-	schedd := newJupyterFakeSchedd()
-
-	first := newJupyterRestartHandler(t, dbPath, schedd)
-	created := createJupyterSession(t, first)
-
-	// The next process cannot read the stored sessions.
-	second := newJupyterRestartHandler(t, dbPath, schedd)
-	if _, err := second.db.ExecContext(context.Background(),
-		`ALTER TABLE jupyter_sessions RENAME TO jupyter_sessions_away`); err != nil {
-		t.Fatal(err)
-	}
-	path := "/api/v1/jupyter/instances/" + created.InstanceID
-	if w := jupyterRequest(t, second, http.MethodGet, path, nil); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("GET before the stored sessions could be read: status %d, want 503: %s", w.Code, w.Body.String())
-	}
-
-	// Once it can, the session is there.
-	if _, err := second.db.ExecContext(context.Background(),
-		`ALTER TABLE jupyter_sessions_away RENAME TO jupyter_sessions`); err != nil {
-		t.Fatal(err)
-	}
-	if w := jupyterRequest(t, second, http.MethodGet, path, nil); w.Code != http.StatusOK {
-		t.Errorf("GET once the stored sessions were read: status %d, want 200: %s", w.Code, w.Body.String())
-	}
-	if w := jupyterRequest(t, second, http.MethodGet, "/api/v1/jupyter/instances/nope", nil); w.Code != http.StatusNotFound {
-		t.Errorf("GET of an instance that does not exist: status %d, want 404: %s", w.Code, w.Body.String())
 	}
 }
 

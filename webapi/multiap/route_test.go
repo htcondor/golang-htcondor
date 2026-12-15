@@ -9,6 +9,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
+	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
 )
 
 func routeService(t *testing.T) (*Service, *testDB) {
@@ -149,5 +150,28 @@ func TestUntrustedAPIsFlagged(t *testing.T) {
 				t.Errorf("%s trust = %+v", ap.Schedd, ap.Trust)
 			}
 		}
+	}
+}
+
+// unpolledRegistry is an AP set that has not yet been read from the
+// collector.
+type unpolledRegistry struct{ *multiaptest.Registry }
+
+func (unpolledRegistry) Polled() bool { return false }
+
+// Before the AP set is first read, a name missing from it is not yet
+// unknown: a 404 would make a session page give up a session that is
+// fine, so it is 503 until then.
+func TestUnknownAPBeforeTheFirstPollIsUnavailable(t *testing.T) {
+	s := &Service{Registry: unpolledRegistry{newFakeRegistry()}, Codec: jobid.Default(), Stale: StaleInclude, UIDDomain: "d"}
+	_, err := s.Member("ap9")
+	if StatusOf(err) != http.StatusServiceUnavailable || ReasonOf(err) != ReasonAPsNotYetKnown {
+		t.Errorf("before the first poll: %v (status %d reason %q), want 503 %q", err, StatusOf(err), ReasonOf(err), ReasonAPsNotYetKnown)
+	}
+
+	s.Registry = newFakeRegistry()
+	_, err = s.Member("ap9")
+	if StatusOf(err) != http.StatusNotFound || ReasonOf(err) != ReasonUnknownAP {
+		t.Errorf("once polled: %v (status %d reason %q), want 404 %q", err, StatusOf(err), ReasonOf(err), ReasonUnknownAP)
 	}
 }
