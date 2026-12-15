@@ -12,6 +12,7 @@ import (
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
@@ -116,6 +117,7 @@ var interactiveTerminalAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName",
 	"HoldReason", "HoldReasonCode", "QDate",
 	"JobCurrentStartExecutingDate",
+	displayname.Attr,
 }
 
 // interactiveTerminalSummary reads one terminal or session job's ad, or
@@ -151,6 +153,7 @@ func (h *Handler) interactiveTerminalSummary(ad *classad.ClassAd, schedd string)
 		JobCurrentStartExecutingDate: startExec,
 		HoldReasonCode:               int(holdCode),
 		HoldReason:                   holdReason,
+		DisplayName:                  displayname.FromAd(ad),
 	}
 	if h.multi != nil && schedd != "" {
 		summary.JobID = h.multi.codec.Format(jobid.ID{Schedd: schedd, Cluster: clusterID, Proc: procID})

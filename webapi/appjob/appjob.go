@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/jobvnc"
 )
 
@@ -172,6 +173,10 @@ type Submit struct {
 	// AppValue is the value of AppAttr: what the server queries by.
 	AppValue string
 
+	// DisplayName is the name the person gave the session, from
+	// displayname.Check. Empty writes nothing.
+	DisplayName string
+
 	// LogBase names the job's log, output and error files
 	// (<LogBase>.log, .out, .err).
 	LogBase string
@@ -244,6 +249,7 @@ func BuildSubmitFile(a Submit) (string, error) {
 	if a.VNCSocket != "" {
 		fmt.Fprintf(&sb, "+%s = %q\n", jobvnc.Attr, a.VNCSocket)
 	}
+	sb.WriteString(displayname.SubmitLine(a.DisplayName))
 
 	if expr := PeriodicRemoveExpr(a.MaxLifetime); expr != "" {
 		fmt.Fprintf(&sb, "%s\n", expr)

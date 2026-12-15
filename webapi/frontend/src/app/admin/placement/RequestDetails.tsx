@@ -10,12 +10,19 @@ import type { AccessRequest, AccessRequestProposed, AccessRequestValues } from '
 import { projectsApi } from '@/lib/projects';
 import { formatWhen } from './directoryShared';
 
+// useProjectList is the access point's project names, sorted; null until
+// they are read, or when they cannot be.
+export function useProjectList(enabled: boolean): string[] | null {
+  const list = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled, retry: false });
+  if (!enabled || !list.data) return null;
+  return list.data.projects.map((p) => p.name).sort((a, b) => a.localeCompare(b));
+}
+
 // useProjectNames is the access point's project names, lower-cased, from
 // the projects list; null until it is read, or when it cannot be.
 export function useProjectNames(enabled: boolean): Set<string> | null {
-  const list = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled, retry: false });
-  if (!enabled || !list.data) return null;
-  return new Set(list.data.projects.map((p) => p.name.toLowerCase()));
+  const list = useProjectList(enabled);
+  return list ? new Set(list.map((p) => p.toLowerCase())) : null;
 }
 
 // missingProjects is the names in projects that known does not have;
@@ -97,7 +104,6 @@ const FIELD_LABEL: Record<keyof AccessRequestValues, string> = {
   default_project: 'Default project',
   account: 'Account',
   os_user: 'Unix account',
-  os_user_verified: 'Unix account confirmed',
   comment: 'Comment',
 };
 
@@ -108,8 +114,6 @@ export function describeValue(field: keyof AccessRequestValues, v: AccessRequest
       return v.projects.length > 0 ? v.projects.join(', ') : 'none';
     case 'os_user':
       return v.os_user === 'pool' ? 'a generic account' : v.os_user || 'not chosen';
-    case 'os_user_verified':
-      return v.os_user_verified ? 'yes' : 'no';
     default:
       return (v[field] as string | undefined) || 'not set';
   }

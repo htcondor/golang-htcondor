@@ -414,9 +414,10 @@ type placementApproveBody struct {
 	// OsUser, on the records, is the OS account: a name, "pool" for a
 	// generic account, or "" for the site account or else the pool.
 	OsUser string `json:"os_user,omitempty"`
-	// OsUserVerified confirms that OsUser, a name that is not the
-	// account the site's identity mapping gives this identity, is the
-	// person's own account. Audited.
+	// OsUserVerified is accepted and ignored.
+	//
+	// Deprecated: an administrator's named account needs no
+	// confirmation.
 	OsUserVerified bool `json:"os_user_verified,omitempty"`
 	// Revision, when given, is the request's revision the approval was
 	// made from: refused with 409 when it was edited since.
@@ -1227,7 +1228,11 @@ type placementEditRequestBody struct {
 	// Account is the access point account; "" leaves it to the proposal.
 	Account string `json:"account"`
 	// OsUser is as an approval's, on the records only.
-	OsUser         string `json:"os_user"`
+	OsUser string `json:"os_user"`
+	// OsUserVerified is accepted and ignored.
+	//
+	// Deprecated: an administrator's named account needs no
+	// confirmation.
 	OsUserVerified bool   `json:"os_user_verified"`
 	Comment        string `json:"comment"`
 }
@@ -1274,7 +1279,6 @@ func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 	c := approvalChoice{
 		account:        strings.TrimSpace(body.Account),
 		osUser:         strings.TrimSpace(body.OsUser),
-		osUserVerified: body.OsUserVerified,
 		projects:       projects,
 		defaultProject: strings.TrimSpace(body.DefaultProject),
 	}
@@ -1283,7 +1287,7 @@ func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 			refused(msg)
 			return
 		}
-		if err := s.osUserChoiceRefusal(ctx, req, c.osUser, c.osUserVerified); err != nil {
+		if err := s.osUserChoiceRefusal(ctx, c.osUser); err != nil {
 			if !errors.Is(err, errOsUserRefused) {
 				s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the generic account pool: %v", err))
 				return
@@ -1293,7 +1297,7 @@ func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 		}
 	} else {
 		// The placementd's approval names no OS account.
-		if c.osUser != "" || c.osUserVerified {
+		if c.osUser != "" {
 			refused("The Unix account is chosen only when approvals write the account records.")
 			return
 		}
@@ -1307,16 +1311,11 @@ func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 			c.projects = append(c.projects, c.defaultProject)
 		}
 	}
-	if c.osUser == "" || c.osUser == OsUserPoolValue {
-		// Only a named account is confirmed.
-		c.osUserVerified = false
-	}
 	edited, e, err := s.placementOnboard.requests.edit(ctx, id, *body.Revision, admin, accessRequestValues{
 		Projects:       c.projects,
 		DefaultProject: c.defaultProject,
 		Account:        c.account,
 		OsUser:         c.osUser,
-		OsUserVerified: c.osUserVerified,
 		Comment:        comment,
 	})
 	if !s.writeDecisionError(w, id, err) {

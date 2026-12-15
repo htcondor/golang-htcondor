@@ -19,6 +19,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/webapi/desktop"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/jobvnc"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
@@ -944,4 +945,36 @@ func hasFieldNamed(typ reflect.Type, part string) bool {
 		}
 	}
 	return false
+}
+
+// A display name is not one of the fields a profile decides: a launch
+// naming a profile takes one, and the job carries it; a bad one is
+// refused before anything is submitted.
+func TestProfileLaunchTakesADisplayName(t *testing.T) {
+	ps := newProfileServer(t)
+	want := `MY.` + displayname.Attr + ` = "Field maps"`
+	for _, tc := range []struct{ path, profile string }{
+		{"/api/v1/apps", "qgis"},
+		{"/api/v1/apps", "desk"},
+		{"/api/v1/interactive/terminal", "shell"},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			before := ps.submitCount()
+			rec := ps.do(t, http.MethodPost, tc.path, `{"profile":"`+tc.profile+`","display_name":"  Field maps "}`, []string{"staff"})
+			if ps.submitCount() != before+1 {
+				t.Fatalf("did not submit: %d %s", rec.Code, rec.Body.String())
+			}
+			if sub := ps.lastSubmit(t); !slices.Contains(strings.Split(sub, "\n"), want) {
+				t.Errorf("submit file lacks %q:\n%s", want, sub)
+			}
+
+			rec = ps.do(t, http.MethodPost, tc.path, `{"profile":"`+tc.profile+`","display_name":"a$$b"}`, []string{"staff"})
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("bad name: status %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if ps.submitCount() != before+1 {
+				t.Error("a refused name submitted a job")
+			}
+		})
+	}
 }

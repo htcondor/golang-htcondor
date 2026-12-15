@@ -9,6 +9,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 )
 
 // HTCondor JobStatus values, named where this package uses them.
@@ -79,7 +80,7 @@ func jobIDOf(cluster, proc int) string { return fmt.Sprintf("%d.%d", cluster, pr
 var sessionAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName", "Owner",
 	"QDate", "StageInStart", "HoldReason", "HoldReasonCode", "JobCurrentStartExecutingDate",
-	SessionLeaseAttr,
+	SessionLeaseAttr, displayname.Attr,
 }
 
 // liveSessionClause restricts a lookup to jobs that could still be a
@@ -177,6 +178,7 @@ func (m *Manager) infoFromAd(ad *classad.ClassAd, caller Caller, name, ap string
 		Status:         statusText(int(status), isSpooling),
 		HoldReason:     holdReason,
 		HoldReasonCode: int(holdCode),
+		DisplayName:    displayname.FromAd(ad),
 	}
 	if leaseSecs > 0 {
 		info.LeaseDuration = time.Duration(leaseSecs) * time.Second

@@ -20,17 +20,16 @@ describe('initialUnixAccount', () => {
   });
 
   it("starts at an administrator's choice over the proposal", () => {
-    expect(initialUnixAccount(base, 'alice', true)).toMatchObject({ choice: 'named', named: 'alice', verified: true });
+    expect(initialUnixAccount(base, 'alice')).toMatchObject({ choice: 'named', named: 'alice' });
     expect(initialUnixAccount({ ...base, site_account: 'zoe', os_user: 'zoe' }, 'pool').choice).toBe('pool');
     expect(initialUnixAccount(base, 'gen03')).toMatchObject({ choice: 'pick', picked: 'gen03' });
-    // A confirmation goes with a named account only.
-    expect(initialUnixAccount({ ...base, site_account: 'zoe' }, 'zoe', true)).toMatchObject({ choice: 'site', verified: false });
+    expect(initialUnixAccount({ ...base, site_account: 'zoe' }, 'zoe')).toMatchObject({ choice: 'site' });
   });
 
   it('gives back what an approval sends', () => {
     const p = { ...base, site_account: 'zoe' };
     expect(unixOsUser(initialUnixAccount(p, 'zoe'), p)).toBe('zoe');
-    expect(unixOsUser(initialUnixAccount(p, 'alice', true), p)).toBe('alice');
+    expect(unixOsUser(initialUnixAccount(p, 'alice'), p)).toBe('alice');
     expect(unixOsUser(initialUnixAccount(p, 'pool'), p)).toBe('pool');
   });
 });

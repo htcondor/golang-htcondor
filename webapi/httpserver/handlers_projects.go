@@ -775,7 +775,7 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 	}
 	if !c.admin && proposal.OsUser == "" {
 		// The OS account is the person's own, as the local identity
-		// strategies find it or an administrator named and confirmed it,
+		// strategies find it or an administrator named it,
 		// or a generic one; never one named after the identity.
 		h.refuseProject(w, r, c, project, req.Identity, "approve",
 			"No site account is known for this identity and there is no generic account pool; an administrator approves it.")
@@ -783,7 +783,7 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 	}
 	a := recordsApproval{account: proposal.Account, projects: []string{project}, defaultProject: project}
 	if e := req.Edited; e != nil {
-		a.osUser, a.osUserVerified = e.OsUser, e.OsUserVerified
+		a.osUser = e.OsUser
 	}
 	if body.ExpiresAt != nil {
 		a.expires = *body.ExpiresAt

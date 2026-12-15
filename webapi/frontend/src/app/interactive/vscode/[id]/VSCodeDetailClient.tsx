@@ -19,6 +19,12 @@ import { useSessionLookup } from '@/lib/sessionLiveness';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ReconnectingNote, SignInNote } from '@/components/ReconnectingNote';
 import { AppsBlockedNotice, useAppsBlockedBySuperuser } from '@/components/AppsBlockedNotice';
+import {
+  FullFrame,
+  FullFrameMessage,
+  FullWindowLink,
+  useFullFrame,
+} from '@/components/SessionFrame';
 
 export default function VSCodeDetailClient() {
   const { id } = useResolvedParams<{ id: string }>('/interactive/vscode/[id]');
@@ -43,6 +49,7 @@ export default function VSCodeDetailClient() {
   // where React reconciled the element and it never recovered.
   const [reloads, setReloads] = useState(0);
   const blocked = useAppsBlockedBySuperuser();
+  const fullFrame = useFullFrame();
 
   const remove = useMutation({
     mutationFn: () => api.apps.remove(id),
@@ -52,10 +59,51 @@ export default function VSCodeDetailClient() {
     },
   });
 
+  const states = (
+    <>
+      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
+      {reconnecting && <ReconnectingNote />}
+      {signIn && <SignInNote />}
+      {ended && (
+        <div className="rounded-sm border border-gray-200 bg-white p-6">
+          <p className="text-gray-800">This session has ended.</p>
+          {data?.state === 'ended' && data.detail && (
+            <p className="mt-1 text-sm text-gray-500">{data.detail}</p>
+          )}
+        </div>
+      )}
+      {error && !ended && (
+        <p className="text-red-600 text-sm">Could not load this session: {error.message}</p>
+      )}
+
+      {data && !ended && !data.url && <Waiting app={data} />}
+
+      {data?.url && !ended && blocked && <AppsBlockedNotice />}
+    </>
+  );
+
+  if (fullFrame) {
+    return (
+      <FullFrame>
+        {data?.url && !ended && !blocked ? (
+          <iframe
+            key={`${data.url}#${reloads}`}
+            src={data.url}
+            title={data.display_name || 'VS Code'}
+            className="block h-full w-full border-0 bg-white"
+          />
+        ) : (
+          <FullFrameMessage>{states}</FullFrameMessage>
+        )}
+      </FullFrame>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-bold text-gray-900">VS Code</h1>
+        <h1 className="text-2xl font-bold text-gray-900">{data?.display_name || 'VS Code'}</h1>
+        {data?.display_name && <span className="text-sm text-gray-500">VS Code</span>}
         {data?.job_id && (
           <Link
             href={`/jobs/${encodeURIComponent(data.job_id)}`}
@@ -65,6 +113,7 @@ export default function VSCodeDetailClient() {
           </Link>
         )}
         <div className="ml-auto flex items-center gap-3">
+          <FullWindowLink />
           {data?.url && !ended && !blocked && (
             <>
               <button
@@ -96,24 +145,7 @@ export default function VSCodeDetailClient() {
         </div>
       </div>
 
-      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
-      {reconnecting && <ReconnectingNote />}
-      {signIn && <SignInNote />}
-      {ended && (
-        <div className="rounded-sm border border-gray-200 bg-white p-6">
-          <p className="text-gray-800">This session has ended.</p>
-          {data?.state === 'ended' && data.detail && (
-            <p className="mt-1 text-sm text-gray-500">{data.detail}</p>
-          )}
-        </div>
-      )}
-      {error && !ended && (
-        <p className="text-red-600 text-sm">Could not load this session: {error.message}</p>
-      )}
-
-      {data && !ended && !data.url && <Waiting app={data} />}
-
-      {data?.url && !ended && blocked && <AppsBlockedNotice />}
+      {states}
 
       {data?.url && !ended && !blocked && (
         <iframe

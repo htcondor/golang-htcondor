@@ -32,6 +32,8 @@ export function DesktopViewer({
   focusOnConnect = true,
   acceptClipboard = true,
   scaleOnly = false,
+  fill = false,
+  toolbarExtra,
 }: {
   wsURL: string;
   onStateChange?: (state: ViewerState) => void;
@@ -46,6 +48,11 @@ export function DesktopViewer({
   acceptClipboard?: boolean;
   // Scale the desktop to the window and never resize it.
   scaleOnly?: boolean;
+  // Fill the container instead of a fixed height, for the full-window
+  // page: the desktop then takes the whole window.
+  fill?: boolean;
+  // Goes at the end of the toolbar.
+  toolbarExtra?: React.ReactNode;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -192,9 +199,17 @@ export function DesktopViewer({
     rfbRef.current?.focus();
   }, [toSend]);
 
+  const hoverText = fill ? 'hover:text-white' : 'hover:text-gray-800';
+
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
+    <div className={fill ? 'flex h-full flex-col' : 'space-y-2'}>
+      <div
+        className={
+          fill
+            ? 'flex flex-wrap items-center gap-3 bg-gray-900 px-2 py-1 text-xs text-gray-300'
+            : 'flex flex-wrap items-center gap-3 text-xs text-gray-600'
+        }
+      >
         <StatusLabel state={state} reason={reason} retryIn={retryIn} />
         {state === 'disconnected' && (
           <button onClick={reconnectNow} className="text-brand-600 hover:underline">
@@ -210,14 +225,15 @@ export function DesktopViewer({
           )}
           <button
             onClick={() => setClipboardOpen((o) => !o)}
-            className="hover:text-gray-800"
+            className={hoverText}
             aria-expanded={clipboardOpen}
           >
             Clipboard
           </button>
-          <button onClick={fullscreen} className="hover:text-gray-800">
+          <button onClick={fullscreen} className={hoverText}>
             Full screen
           </button>
+          {toolbarExtra}
         </div>
       </div>
 
@@ -261,8 +277,13 @@ export function DesktopViewer({
 
       <div
         ref={frameRef}
-        className="relative w-full overflow-hidden rounded-sm border border-gray-200 bg-gray-800"
-        style={{ height: 'calc(100vh - 13rem)' }}
+        className={
+          fill
+            ? 'relative min-h-0 w-full flex-1 overflow-hidden bg-gray-800'
+            : 'relative w-full overflow-hidden rounded-sm border border-gray-200 bg-gray-800'
+        }
+        style={fill ? undefined : { height: 'calc(100vh - 13rem)' }}
+        data-fill={fill ? 'true' : undefined}
       >
         <div ref={screenRef} className="h-full w-full" data-testid="desktop-screen" />
       </div>

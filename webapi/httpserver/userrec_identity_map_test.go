@@ -740,7 +740,7 @@ func TestOsUserRefusal(t *testing.T) {
 		}
 		return 0, errors.New("unknown user")
 	}}
-	for name, ok := range map[string]bool{"root": false, "Nobody": false, "daemon": false, "ghost": false, "alice": true, "edge": true} {
+	for name, ok := range map[string]bool{"root": false, "Nobody": false, "daemon": false, "ghost": true, "alice": true, "edge": true} {
 		if err := h.osUserRefusal(name); (err == nil) != ok {
 			t.Errorf("%s: %v", name, err)
 		}

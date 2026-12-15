@@ -1,15 +1,16 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/api';
 
 const me = vi.fn();
 const replace = vi.fn();
 let pathname = '/placement';
+let search = '';
 vi.mock('next/navigation', () => ({
   usePathname: () => pathname,
   useRouter: () => ({ replace, push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
@@ -133,5 +134,53 @@ describe('AppShell on a documentation page', () => {
     me.mockResolvedValue({ authenticated: false });
     await renderShell();
     await waitFor(() => expect(screen.queryByText('page body')).not.toBeInTheDocument());
+  });
+});
+
+// A session page opened full-window drops the console's navigation but
+// not its warnings.
+describe('AppShell around a full-window session page', () => {
+  const armed = {
+    authenticated: true,
+    is_admin: true,
+    username: 'admin',
+    superuser_allowed: true,
+    superuser_active: true,
+    superuser_expires_at: new Date(Date.now() + 600_000).toISOString(),
+  };
+
+  beforeEach(() => {
+    me.mockReset();
+    replace.mockReset();
+    pathname = '/interactive/terminal/1234.0';
+  });
+  afterEach(() => {
+    search = '';
+  });
+
+  it('shows the superuser banner in the console', async () => {
+    search = '';
+    me.mockResolvedValue(armed);
+    await renderShell();
+    await screen.findByText('page body');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Superuser mode/i);
+  });
+
+  it('shows the superuser banner full-window too, without the navigation', async () => {
+    search = 'frame=full';
+    me.mockResolvedValue(armed);
+    await renderShell();
+    await screen.findByText('page body');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Superuser mode/i);
+    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
+  });
+
+  it('shows nothing above the session when no mode is armed', async () => {
+    search = 'frame=full';
+    me.mockResolvedValue({ authenticated: true, is_admin: false, username: 'alice' });
+    await renderShell();
+    await screen.findByText('page body');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
   });
 });

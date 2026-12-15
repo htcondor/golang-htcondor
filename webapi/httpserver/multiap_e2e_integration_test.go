@@ -24,6 +24,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
+	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
@@ -635,9 +636,12 @@ UPDATE_INTERVAL = 2
 `, name, constraint) + opt.hub
 	}
 	s.hub = startHTCondorDB(t, s.harness, bin, filepath.Join(s.dir, "hub"), hubCfg("hub@127.0.0.1", e2eAPConstraint))
+	hubs := []string{"hub@127.0.0.1"}
 	if opt.secondHub != "" {
 		s.hub2 = startHTCondorDB(t, s.harness, bin, filepath.Join(s.dir, "hub2"), hubCfg("standby@127.0.0.1", opt.secondHub))
+		hubs = append(hubs, "standby@127.0.0.1")
 	}
+	s.waitHubs(t, hubs...)
 
 	// AP assignment: the test user's new work goes to ap2, the other
 	// user's to ap1.
@@ -658,6 +662,37 @@ func (s *multiAPStack) waitSchedds(t *testing.T) {
 		defer cancel()
 		ads, _, err := coll.QueryAdsWithOptions(ctx, "Schedd", e2eAPConstraint, &htcondor.QueryOptions{Limit: -1, Projection: []string{"Name"}})
 		return err == nil && len(ads) == 2
+	})
+}
+
+// waitHubs waits for the collector to list every named hub as the API
+// server's discovery reads it. The server discovers hubs once at
+// startup and then every multiap.DefaultHubDiscoverInterval, and
+// selects among those it found: started while only the standby is
+// listed, it reads from the standby, and keeps it -- selection is
+// sticky -- until the full hub has been fresher for the switch delay.
+func (s *multiAPStack) waitHubs(t *testing.T, names ...string) {
+	t.Helper()
+	coll := htcondor.NewCollector(s.harness.GetCollectorAddr())
+	waitFor(t, fmt.Sprintf("the collector to list hubs %v", names), 60*time.Second, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ads, _, err := coll.QueryAdsWithOptions(ctx, dbmirror.AdType, dbmirror.HubConstraint, &htcondor.QueryOptions{
+			Limit: -1, Projection: []string{"Name", "MyAddress", "FederationConstraint"},
+		})
+		if err != nil {
+			return false
+		}
+		found := map[string]bool{}
+		for _, info := range dbmirror.PickHubs(ads) {
+			found[strings.ToLower(info.Name)] = true
+		}
+		for _, n := range names {
+			if !found[strings.ToLower(n)] {
+				return false
+			}
+		}
+		return true
 	})
 }
 

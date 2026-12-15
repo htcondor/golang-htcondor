@@ -474,6 +474,7 @@ func (h *Handler) sshConsentCreateSession(ctx context.Context, username, session
 		CudaVersion:           req.CudaVersion,
 		RequireGpus:           req.RequireGpus,
 		SubmitLines:           req.SubmitLines,
+		DisplayName:           req.DisplayName,
 	})
 	switch {
 	case err == nil:
