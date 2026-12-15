@@ -54,11 +54,11 @@ collection, so you need no job to fetch it. Fetch it with a shell command
 (`curl -fsSL '<url>' -o file`, or `curl -fsSL '<url>' | tar xz -C ./dir`)
 rather than reading it in. The URL needs no credentials and reads as the user.
 
-Outputs written to OSDF with transfer_output_remaps are never overwritten:
-writing to a name that already exists holds the job ("remote object already
-exists"). Give every output a name that is new each time, with the cluster,
-process or a version in it, and when an input on OSDF changes, upload it
-under a new name and point the jobs at that.
+If using OSDF/Pelican, objects are never overwritten: writing an output to a
+name that already exists holds the job ("remote object already exists"). Give
+every output a name that is new each time, with the cluster, process or a
+version in it, and when an input there changes, upload it under a new name and
+point the jobs at that.
 
 ## One job before many
 

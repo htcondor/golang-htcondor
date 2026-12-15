@@ -72,23 +72,25 @@ run as root, so it cannot install them. A missing command does not hold the
 job: the script exits 127 with "command not found" in stderr and the job
 completes, which is easy to miss.
 
-Before submitting, list every command the script runs and check the image
-locally:
-
-    podman run --rm <image> sh -c 'for c in curl git python3; do command -v $c || echo MISSING $c; done'
+If you have podman, docker or apptainer where you are running, trying the
+script in the image first is a quick way to find a missing command.
 
 Bring a missing tool in as a URL in transfer_input_files (a static binary or
 a tarball), or install it in user space inside the job (pip --user, pixi,
-micromamba). A job that builds or installs software needs a full local run of
-the same command in the same image, as a non-root user: build systems call
-tools the script never names (a Makefile that calls rsync, for example).
+micromamba). Build systems also call tools the script never names (a Makefile
+that calls rsync, for example).
 
 ## Threads
 
-Set OMP_NUM_THREADS (and the equivalents for MKL, OpenBLAS, numba or your
-framework) to request_cpus. Many libraries start one thread per core of the
-execute node, and some access points hold a job that uses far more CPU than
-it requested; get_access_point_policy says whether this one does.
+HTCondor sets OMP_NUM_THREADS, MKL_NUM_THREADS, OPENBLAS_NUM_THREADS and
+similar variables to the number of CPUs in the job's slot, so you do not need
+to. A value the job sets itself is kept.
+
+A program that takes its thread count as an option (`make -j`), or from a
+variable HTCondor does not set (NUMBA_NUM_THREADS), has to be told: pass it
+$OMP_NUM_THREADS in the job's script. Some access points hold a job that uses
+far more CPU than it requested; get_access_point_policy says whether this one
+does.
 
 ## Looking things up
 

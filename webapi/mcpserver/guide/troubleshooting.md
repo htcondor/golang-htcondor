@@ -35,8 +35,9 @@ Common causes:
 - Memory or disk over the request: raise RequestMemory / RequestDisk.
 - "Spooling input data files" right after submit_job: the job is waiting
   for its upload_job_input. Upload, and it moves on by itself.
-- "remote object already exists" on output transfer: the output name is
-  already on OSDF, which never overwrites. Change the name and resubmit.
+- "remote object already exists" on output transfer: if using OSDF/Pelican,
+  the output name is already taken, and objects there are never overwritten.
+  Change the name and resubmit.
 - "local file ... does not exist" on output transfer: the program died before
   writing that output. The real error is in its stderr.
 - "Job credentials are not available": the access point requires an OAuth
