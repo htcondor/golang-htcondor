@@ -24,7 +24,7 @@ func TestSignInClaimsAreAllowlisted(t *testing.T) {
 		"email":          "bbockelm@example.edu",
 		"email_verified": false,
 		"affiliation":    []any{"faculty@wisc.edu", "member@wisc.edu", 7},
-		"given_name":     "Bri‮an\x07",
+		"given_name":     "Bri\u202ean\x07",
 		"family_name":    "",
 		"ou":             12.0,
 		"access_token":   "secret-access",
