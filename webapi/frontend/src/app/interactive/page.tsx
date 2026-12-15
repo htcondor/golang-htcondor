@@ -27,6 +27,7 @@ import {
   ApiError,
   submitTargets,
   type AppSummary,
+  type InteractiveProfile,
   type InteractiveTerminalSummary,
   type JupyterInstanceSummary,
 } from '@/lib/api';
@@ -65,6 +66,7 @@ export default function InteractivePage() {
       </div>
 
       <NoAppsOffered />
+      <ProfilesSection />
       <JupyterSection />
       <VSCodeSection />
       <DesktopSection />
@@ -85,6 +87,106 @@ function NoAppsOffered() {
       This access point does not offer interactive sessions. Work here is
       submitted as batch jobs.
     </p>
+  );
+}
+
+// ----------------------------------------------------------------------
+// Profiles
+// ----------------------------------------------------------------------
+
+const profileAppTitle: Record<InteractiveProfile['type'], string> = {
+  jupyter: 'JupyterLab',
+  vscode: 'VS Code',
+  desktop: 'Desktop',
+  terminal: 'Terminal',
+};
+
+// profileSummary is what a profile asks for, in a line: the server's
+// defaults fill in whatever it leaves out.
+function profileSummary(p: InteractiveProfile): string {
+  const parts = [profileAppTitle[p.type] ?? p.type];
+  if (p.cpus) parts.push(`${p.cpus} CPU${p.cpus === 1 ? '' : 's'}`);
+  if (p.memory_mb) parts.push(`${Math.round((p.memory_mb / 1024) * 10) / 10} GB memory`);
+  if (p.gpus) parts.push(`${p.gpus} GPU${p.gpus === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+// launchProfile starts a session from a profile and answers the page
+// to open: the request for its application, naming only the profile.
+async function launchProfile(p: InteractiveProfile, schedd?: string): Promise<string> {
+  switch (p.type) {
+    case 'jupyter': {
+      const resp = await api.jupyter.create({ profile: p.id }, schedd);
+      return `/interactive/jupyter/${resp.instance_id}`;
+    }
+    case 'terminal': {
+      const resp = await api.interactive.createTerminal({ profile: p.id }, schedd);
+      return `/interactive/terminal/${encodeURIComponent(resp.job_id)}`;
+    }
+    default: {
+      const app = await api.apps.create({ profile: p.id }, schedd);
+      return `/interactive/${appRoute(app)}/${encodeURIComponent(app.id)}`;
+    }
+  }
+}
+
+// The operator's profiles: one button each, no form. Absent when the
+// site defines none for this caller.
+function ProfilesSection() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ['interactive', 'profiles'],
+    queryFn: api.interactive.listProfiles,
+  });
+  const interactiveTarget = useLaunchTarget('interactive');
+  const jupyterTarget = useLaunchTarget('jupyter');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const targetFor = (p: InteractiveProfile) =>
+    p.type === 'jupyter' ? jupyterTarget : interactiveTarget;
+
+  const launch = useMutation({
+    mutationFn: (p: InteractiveProfile) => launchProfile(p, targetFor(p).schedd),
+    onMutate: () => setErrorMsg(null),
+    onSuccess: (path) => {
+      invalidateInteractiveLists(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['apps'] });
+      router.push(path);
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof ApiError ? err.message : String(err));
+    },
+  });
+
+  const profiles = data?.profiles ?? [];
+  if (profiles.length === 0) return null;
+
+  return (
+    <SectionCard
+      title="Profiles"
+      hint="Sessions set up by your site, with the image and resources chosen for you."
+    >
+      <ul className="divide-y divide-gray-200 rounded-sm border border-gray-200 bg-white">
+        {profiles.map((p) => (
+          <li key={p.id} className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-gray-900">{p.label}</div>
+              {p.description && <div className="text-xs text-gray-600">{p.description}</div>}
+              <div className="text-xs text-gray-500">{profileSummary(p)}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => launch.mutate(p)}
+              disabled={launch.isPending || targetFor(p).blocked}
+              className="shrink-0 rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {launch.isPending && launch.variables?.id === p.id ? 'Launching…' : 'Launch'}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+    </SectionCard>
   );
 }
 

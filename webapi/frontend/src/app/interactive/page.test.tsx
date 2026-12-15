@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InteractiveApp, Session } from '@/lib/api';
@@ -7,10 +7,13 @@ const me = vi.fn();
 const listApps = vi.fn();
 const listJupyter = vi.fn();
 const listTerminals = vi.fn();
+const listProfiles = vi.fn();
+const createApp = vi.fn();
+const push = vi.fn();
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/interactive',
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push }),
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock('@/lib/multiap', () => ({
@@ -24,9 +27,17 @@ vi.mock('@/lib/api', async () => {
     api: {
       ...actual.api,
       auth: { ...actual.api.auth, me: () => me() },
-      apps: { ...actual.api.apps, list: () => listApps() },
+      apps: {
+        ...actual.api.apps,
+        list: () => listApps(),
+        create: (...args: unknown[]) => createApp(...args),
+      },
       jupyter: { ...actual.api.jupyter, list: () => listJupyter() },
-      interactive: { ...actual.api.interactive, listTerminals: () => listTerminals() },
+      interactive: {
+        ...actual.api.interactive,
+        listTerminals: () => listTerminals(),
+        listProfiles: () => listProfiles(),
+      },
     },
   };
 });
@@ -49,6 +60,32 @@ describe('the Interactive page', () => {
     listApps.mockReset().mockResolvedValue({ apps: [] });
     listJupyter.mockReset().mockResolvedValue({ instances: [] });
     listTerminals.mockReset().mockResolvedValue({ terminals: [] });
+    listProfiles.mockReset().mockResolvedValue({ profiles: [] });
+    createApp.mockReset();
+    push.mockReset();
+  });
+
+  it('shows no profiles section when the site defines none', async () => {
+    await renderPage(['vscode']);
+    await waitFor(() => expect(screen.getByText('Launch VS Code')).toBeTruthy());
+    expect(screen.queryByText('Profiles')).toBeNull();
+  });
+
+  // A profile launches with its id alone: the server refuses a request
+  // that also sets the image or resources.
+  it('launches a profile by its id and opens the session', async () => {
+    listProfiles.mockResolvedValue({
+      profiles: [
+        { id: 'qgis', type: 'desktop', label: 'QGIS desktop', description: 'GIS in a browser', cpus: 2, memory_mb: 8192 },
+      ],
+    });
+    createApp.mockResolvedValue({ id: 'dddd', type: 'desktop', job_id: '3.0', state: 'waiting' });
+    await renderPage(['desktop']);
+    await waitFor(() => expect(screen.getByText('QGIS desktop')).toBeTruthy());
+    expect(screen.getByText('Desktop · 2 CPUs · 8 GB memory')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Launch' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/interactive/desktop/dddd'));
+    expect(createApp).toHaveBeenCalledWith({ profile: 'qgis' }, undefined);
   });
 
   it('offers every app the access point offers', async () => {
