@@ -32,7 +32,7 @@ func decodeAdminRequest(t *testing.T, rec *httptest.ResponseRecorder) placementA
 
 // An edit changes the values the approval starts from; the requester's own
 // values stay as they were, and the list shows both with the history.
-func TestAccessRequestEditKeepsTheOriginal(t *testing.T) {
+func TestAccessRequestEditKeepsTheOriginal(t *testing.T) { //nolint:gocyclo // one request, edited, approved and swept
 	t.Parallel()
 	e := newRecordsEnv(t, "gen%02d:1-3")
 	id := e.request(t, "zoe@uni.example", "phys1", "bogus")

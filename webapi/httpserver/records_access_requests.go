@@ -550,10 +550,10 @@ func (h *Handler) namedOsUserRefusal(want, site string, verified bool) error {
 // from the pool, or a named one namedOsUserRefusal allows. nil for
 // osUser "" (the proposal's) and OsUserPoolValue when there is a pool.
 func (h *Handler) osUserChoiceRefusal(ctx context.Context, req *placementAccessRequest, osUser string, verified bool) error {
-	switch {
-	case osUser == "":
+	switch osUser {
+	case "":
 		return nil
-	case osUser == OsUserPoolValue:
+	case OsUserPoolValue:
 		if !h.genericOS.configured() {
 			return fmt.Errorf("%w: there is no generic account pool", errOsUserRefused)
 		}
