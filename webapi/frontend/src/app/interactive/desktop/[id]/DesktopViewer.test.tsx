@@ -91,6 +91,22 @@ describe('DesktopViewer', () => {
     expect(second.url).toBe(URL);
   });
 
+  it('leaves the reconnecting to the page when told to', async () => {
+    const states: string[] = [];
+    render(<DesktopViewer wsURL={URL} autoReconnect={false} onStateChange={(s) => states.push(s)} />);
+    const first = await connection(1);
+    first.fire('connect');
+    vi.useFakeTimers();
+    first.fire('disconnect', { clean: false });
+    expect(screen.queryByText(/Reconnecting in/)).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    vi.useRealTimers();
+    expect(FakeRFB.instances.length).toBe(1);
+    expect(states.at(-1)).toBe('disconnected');
+  });
+
   it('reconnects at once when asked', async () => {
     render(<DesktopViewer wsURL={URL} />);
     const first = await connection(1);

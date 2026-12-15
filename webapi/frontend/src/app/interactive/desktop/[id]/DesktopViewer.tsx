@@ -24,9 +24,13 @@ export function reconnectDelay(attempt: number): number {
 export function DesktopViewer({
   wsURL,
   onStateChange,
+  autoReconnect = true,
 }: {
   wsURL: string;
   onStateChange?: (state: ViewerState) => void;
+  // Off where the page decides what follows a disconnect, as the job
+  // page does by probing again.
+  autoReconnect?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -139,7 +143,7 @@ export function DesktopViewer({
 
   // Reconnect by itself after a disconnect, backing off, with the
   // countdown shown.
-  const retryAt = lostAt === null ? null : lostAt + reconnectDelay(attempt);
+  const retryAt = lostAt === null || !autoReconnect ? null : lostAt + reconnectDelay(attempt);
   useEffect(() => {
     if (retryAt === null) return;
     const tick = setInterval(() => setNow(Date.now()), 500);

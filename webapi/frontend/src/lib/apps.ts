@@ -20,9 +20,15 @@ export function desktopWebSocketURL(
   location: Pick<Location, 'protocol' | 'host'>,
   appURL: string,
 ): string {
-  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const path = appURL.endsWith('/') ? appURL : `${appURL}/`;
-  return `${scheme}//${location.host}${path}websockify`;
+  return webSocketURL(location, `${path}websockify`);
+}
+
+// webSocketURL is a path on this page's own origin as a WebSocket URL,
+// wss under https.
+export function webSocketURL(location: Pick<Location, 'protocol' | 'host'>, path: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${scheme}//${location.host}${path}`;
 }
 
 // appStateLabel keeps the distinction the API is careful about: an app

@@ -1027,6 +1027,19 @@ export interface JupyterInstanceSummary {
 // latency is the likeliest reason somebody gives up, so it must not
 // also look like a failure. `url` is only ever set when there is
 // genuinely something to open.
+// GET /api/v1/jobs/{id}/vnc: whether the VNC desktop a job declares
+// with VNCSocket is serving. A job that declares none is never probed.
+export interface JobVNC {
+  declared: boolean;
+  socket?: string;
+  state?: "not_running" | "waiting" | "ready" | "invalid";
+  // When ready: what the server speaks, and the WebSocket path noVNC
+  // opens on this origin (the RFB bridge, or the job proxy).
+  protocol?: "rfb" | "websocket";
+  url?: string;
+  detail?: string;
+}
+
 export interface AppSummary {
   // In multi-AP mode "<id>@<access point>".
   id: string;
@@ -2970,6 +2983,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ jobs: ids }),
       }),
+
+    // Whether the job's declared VNC desktop answers, and where.
+    vnc: (id: string): Promise<JobVNC> =>
+      fetchJSON(`${BASE}/jobs/${encodeURIComponent(id)}/vnc`),
 
     // Mint a short-lived public URL to share with someone else.
     shareOutput: (
