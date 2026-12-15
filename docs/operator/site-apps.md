@@ -97,8 +97,15 @@ HTTP_API_SITE_APP_INTERACTIVE_JUPYTER_IMAGE = docker://quay.io/jupyter/scipy-not
 
 - Only names the bundle declares are read. Other parameters under the
   app's prefix never reach the page.
-- Values are passed as written; the app parses them. An empty value is
-  unset.
+- Values are passed as strings, with surrounding whitespace trimmed;
+  the app parses them. An empty value is unset.
+- A value may be at most 4 KiB, and an app's values at most 64 KiB in
+  total. A value over the first limit is not passed to the app; over
+  the second, none is. Each case is logged.
+- A setting whose parameter name is also another app's parameter is
+  passed to neither, and logged. Setting `PRIVATE_TOKEN` of app `lab`
+  and setting `TOKEN` of app `lab-private` are both
+  `HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN`.
 - Re-read on every `condor_reconfig` and directory rescan.
 - The admin page lists each declared setting with the author's
   description and default.
@@ -269,7 +276,8 @@ force -- a `NAME` nobody set reads as the bundle's own label rather
 than as a value to maintain.
 
 The settings the app declares follow, with its author's description and
-the default the app uses when one is unset.
+the default the app uses when one is unset. One that is set but not
+passed to the app is marked so.
 
 For an app this page published, those settings can be changed there.
 They are kept in the application database, and the change takes effect
@@ -407,7 +415,8 @@ settings:
 
 - `name` is upper-case letters, digits and underscores, beginning with
   a letter. `GROUPS`, `HOME`, `ENABLED`, `NAME`, `DESCRIPTION` and
-  `ICON` are reserved. At most 100 settings.
+  `ICON` are reserved, and so is any name ending in `_` and one of
+  them (`ALLOWED_GROUPS`, `QUEUE_NAME`). At most 100 settings.
 - `description` and `default` are shown to administrators. The server
   does not apply `default`; the app does.
 - The page reads the configured values from
@@ -463,6 +472,8 @@ a browser looks the same whatever the reason.
 | `bundle digest mismatch` | The file on disk is not the one that was built. Copy it again. |
 | `app.yaml names groups, which a bundle cannot set` | The group put `groups` in their bundle. It belongs in your configuration. |
 | `app.yaml: setting ...` | A declared setting has a bad, reserved or repeated name, or there are more than 100. |
+| `both have a parameter named` | A setting of one app has the same parameter name as a parameter of another. Neither app gets it; rename the setting or a bundle. |
+| `over the limit of` / `settings total` | A setting value is over 4 KiB, or an app's values total over 64 KiB. |
 | `bundle has no web/index.html` | The bundle is laid out wrongly; `make bundle` in the starter repository gets this right. |
 
 An app that loads but is not visible to the person asking is a group
