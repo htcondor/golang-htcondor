@@ -14,12 +14,11 @@ import {
   placementAdmin,
 } from '@/lib/placementAdmin';
 import { Field, Modal, inputClass } from './directoryShared';
+import { AccountChoice, initialUnixAccount, unixOsUser } from './AccountChoice';
 import { missingProjects, useProjectNames } from './RequestDetails';
 import { SignInDetails } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-type OsChoice = 'site' | 'pool' | 'pick' | 'named';
 
 // daysUntil is how many whole days from now until iso, at least 1.
 function daysUntil(iso: string, now: number): number {
@@ -91,34 +90,27 @@ function ApproveFields({
 }) {
   const [now] = useState(() => Date.now());
   const maxDays = daysUntil(proposal.provisional_max_expires_at, now);
-  const hasPool = !!proposal.pool;
+  // Starts from the request as it stands: an administrator's edit, if
+  // there was one, else what was requested and the proposal.
+  const current = req.current;
   const [account, setAccount] = useState(proposal.account ?? '');
-  const [osChoice, setOsChoice] = useState<OsChoice>(proposal.site_account ? 'site' : hasPool ? 'pool' : 'named');
-  const [picked, setPicked] = useState(proposal.pool?.free_names?.[0] ?? '');
-  const [named, setNamed] = useState('');
-  const [verified, setVerified] = useState(false);
+  const [unix, setUnix] = useState(() =>
+    initialUnixAccount(proposal, current?.os_user, current?.os_user_verified),
+  );
   const [projects, setProjects] = useState(req.projects.join(', '));
-  const [defaultProject, setDefaultProject] = useState(req.projects[0] ?? '');
+  const [defaultProject, setDefaultProject] = useState(current?.default_project || (req.projects[0] ?? ''));
   const [days, setDays] = useState(daysUntil(proposal.provisional_expires_at, now));
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(current?.comment ?? '');
   const [attach, setAttach] = useState(false);
 
-  const osUser =
-    osChoice === 'site'
-      ? (proposal.site_account ?? '')
-      : osChoice === 'pick'
-        ? picked
-        : osChoice === 'named'
-          ? named.trim()
-          : hasPool
-            ? 'pool'
-            : '';
+  const osUser = unixOsUser(unix, proposal);
   const approve = useMutation({
     mutationFn: () =>
       placementAdmin.approveRecordsRequest(req.id, {
+        revision: req.revision,
         account: account.trim(),
         os_user: osUser,
-        os_user_verified: osChoice === 'named' && verified,
+        os_user_verified: unix.choice === 'named' && unix.verified,
         projects: splitProjects(projects),
         default_project: defaultProject.trim(),
         expires_at: new Date(now + days * DAY_MS).toISOString(),
@@ -132,7 +124,6 @@ function ApproveFields({
   const chosenProjects = splitProjects(projects);
   if (defaultProject.trim() !== '' && !chosenProjects.includes(defaultProject.trim())) chosenProjects.push(defaultProject.trim());
   const missing = missingProjects(chosenProjects, knownProjects);
-  const exhausted = hasPool && proposal.pool!.free === 0;
 
   return (
     <form
@@ -153,84 +144,21 @@ function ApproveFields({
           <span className="whitespace-pre-wrap break-words">{req.note}</span>
         </p>
       )}
-      <Field label="Access point account">
-        <input className={inputClass} value={account} onChange={(e) => setAccount(e.target.value)} placeholder="user@domain" required />
-      </Field>
-      {proposal.existing_account && !attach && (
-        <p className="text-xs text-amber-700">This account exists already. Approving adds the identity to it once you confirm below.</p>
-      )}
-      <fieldset className="space-y-1 text-sm">
-        <legend className="text-xs font-medium text-gray-600">Unix account jobs run as</legend>
-        {proposal.site_account && (
-          <label className="flex items-center gap-2">
-            <input type="radio" name="os" checked={osChoice === 'site'} onChange={() => setOsChoice('site')} />
-            Their own account, <span className="font-mono">{proposal.site_account}</span>
-          </label>
-        )}
-        {hasPool && (
-          <>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="os" checked={osChoice === 'pool'} onChange={() => setOsChoice('pool')} />
-              A generic account from the pool ({proposal.pool!.free} of {proposal.pool!.size} free)
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                name="os"
-                checked={osChoice === 'pick'}
-                onChange={() => setOsChoice('pick')}
-                disabled={(proposal.pool!.free_names ?? []).length === 0}
-              />
-              This generic account:
-              <select
-                aria-label="Generic account"
-                className={inputClass + ' w-auto'}
-                value={picked}
-                onChange={(e) => {
-                  setPicked(e.target.value);
-                  setOsChoice('pick');
-                }}
-                disabled={(proposal.pool!.free_names ?? []).length === 0}
-              >
-                {(proposal.pool!.free_names ?? []).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-        <label className="flex items-center gap-2">
-          <input type="radio" name="os" checked={osChoice === 'named'} onChange={() => setOsChoice('named')} />
-          Their own account, named:
-          <input
-            aria-label="Their own account"
-            className={inputClass + ' w-auto'}
-            value={named}
-            onChange={(e) => {
-              setNamed(e.target.value);
-              setOsChoice('named');
-            }}
-          />
-        </label>
-        {osChoice === 'named' && (
-          <label className="flex items-center gap-2 pl-6 text-xs">
-            <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} required />
-            I have verified this is this person&apos;s own account
-          </label>
-        )}
-        {!hasPool && !proposal.site_account && (
-          <p className="text-xs text-gray-500">
-            No generic account pool is configured and the site maps this identity to no account: name the person&apos;s own
-            account and confirm it.
-          </p>
-        )}
-        {proposal.pool_error && <p className="text-xs text-red-600">The pool could not be read: {proposal.pool_error}</p>}
-        {exhausted && osChoice !== 'site' && (
-          <p className="text-xs text-red-600">Every generic account is assigned or in quarantine.</p>
-        )}
-      </fieldset>
+      <AccountChoice
+        proposal={proposal}
+        account={account}
+        onAccount={setAccount}
+        unix={unix}
+        onUnix={setUnix}
+        existingNote={
+          proposal.existing_account &&
+          !attach && (
+            <p className="text-xs text-amber-700">
+              This account exists already. Approving adds the identity to it once you confirm below.
+            </p>
+          )
+        }
+      />
       <Field label="Projects (comma separated)">
         <input className={inputClass} value={projects} onChange={(e) => setProjects(e.target.value)} />
       </Field>

@@ -126,6 +126,15 @@ func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessReq
 	if p.Account == "" {
 		p.Account = h.suggestedPlacementAccount(req.Identity)
 	}
+	// An administrator's edit of the request chose these.
+	if e := req.Edited; e != nil {
+		if e.Account != "" {
+			p.Account = e.Account
+		}
+		if e.OsUser != "" {
+			p.OsUser = e.OsUser
+		}
+	}
 	if p.Account != "" {
 		if rec, err := h.ownerRecord(ctx, p.Account); err == nil && rec != nil {
 			p.ExistingAccount = true
@@ -226,7 +235,7 @@ type recordsApproval struct {
 // approvePlacementAccessRequest.
 func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Request, id int64, body placementApproveBody, in approveInput, comment string) {
 	req, ok := h.pendingAccessRequest(w, r, id)
-	if !ok {
+	if !ok || !h.checkRevision(w, req, body.Revision) {
 		return
 	}
 	ctx := r.Context()
@@ -237,13 +246,15 @@ func (h *Handler) approveRecordsAccessRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	h.executeRecordsApproval(w, r, id, req, a, accessActor{Name: h.sessionAdmin(r), Role: "admin"}, comment,
-		body.DryRun || placementDryRun(r))
+		body.DryRun || placementDryRun(r), revisionOf(body.Revision))
 }
 
 // executeRecordsApproval writes an approval a checked: by an administrator
 // (approveRecordsAccessRequest) or a project lead (handlers_projects.go).
+// revision is the request's revision the approval was made from, or
+// anyRevision.
 func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request, id int64, req *placementAccessRequest,
-	a recordsApproval, by accessActor, comment string, dryRun bool) {
+	a recordsApproval, by accessActor, comment string, dryRun bool, revision int64) {
 	ctx := r.Context()
 	admin := by.Name
 	a.by = creatorStamp(by.Role, by.Name)
@@ -284,7 +295,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	}
 
 	store := h.placementOnboard.requests
-	if _, err := store.beginApproval(ctx, id, admin); !h.writeDecisionError(w, id, err) {
+	if _, err := store.beginApproval(ctx, id, admin, revision); !h.writeDecisionError(w, id, err) {
 		return
 	}
 	fail := func(status int, msg string, created bool) {
@@ -343,9 +354,50 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	h.logger.Info(logging.DestinationSecurity, "Access request approved on the records",
 		"admin", admin, "request", id, "identity", req.Identity, "account", a.account, "os_user", osUser,
 		"attached", existing != nil, "projects", a.projects)
+	j := h.accessRequestJSON(decided)
+	if by.Role != "admin" {
+		j = j.forLead()
+	}
 	h.writeJSON(w, http.StatusOK, map[string]any{
-		"committed": true, "account": a.account, "os_user": osUser, "request": h.accessRequestJSON(decided),
+		"committed": true, "account": a.account, "os_user": osUser, "request": j,
 	})
+}
+
+// approvalChoice is what an administrator chooses for a request's
+// approval: in the approval itself, or ahead of it in an edit of the
+// request. Both are checked by checkApprovalChoice.
+type approvalChoice struct {
+	// account is "" in an edit that leaves it to the proposal.
+	account string
+	// osUser is a name, OsUserPoolValue, or "" for the proposal's.
+	osUser         string
+	osUserVerified bool
+	projects       []string
+	defaultProject string
+}
+
+// checkApprovalChoice checks c as an approval on the records does, and
+// adds the default project to the projects. It returns a message for a
+// 400, or "". Whether a named OS account may be assigned to the person is
+// checked when it is (namedOsUserRefusal).
+func (h *Handler) checkApprovalChoice(ctx context.Context, c *approvalChoice) string {
+	for _, p := range append(slices.Clone(c.projects), c.defaultProject) {
+		if p != "" && sanitizePlacementProject(p) != p {
+			return fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", p)
+		}
+	}
+	if c.defaultProject != "" && !slices.Contains(c.projects, c.defaultProject) {
+		c.projects = append(c.projects, c.defaultProject)
+	}
+	if c.account != "" {
+		if why := h.accountProtected(ctx, c.account); why != "" {
+			return capitalize(why) + "."
+		}
+	}
+	if c.osUser != "" && c.osUser != OsUserPoolValue && (!genericNameRE.MatchString(c.osUser) || reservedOsUserNames[strings.ToLower(c.osUser)]) {
+		return fmt.Sprintf("%q is not an OS account an approval may assign.", c.osUser)
+	}
+	return ""
 }
 
 // recordsApprovalFrom checks an approval's body for the records, returning
@@ -370,20 +422,12 @@ func (h *Handler) recordsApprovalFrom(ctx context.Context, body placementApprove
 	if t, ok := in.expires.(time.Time); ok {
 		a.expires = t
 	}
-	for _, p := range append(slices.Clone(a.projects), a.defaultProject) {
-		if p != "" && sanitizePlacementProject(p) != p {
-			return a, fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", p)
-		}
+	c := approvalChoice{account: a.account, osUser: a.osUser, osUserVerified: a.osUserVerified,
+		projects: a.projects, defaultProject: a.defaultProject}
+	if msg := h.checkApprovalChoice(ctx, &c); msg != "" {
+		return a, msg
 	}
-	if a.defaultProject != "" && !slices.Contains(a.projects, a.defaultProject) {
-		a.projects = append(a.projects, a.defaultProject)
-	}
-	if why := h.accountProtected(ctx, a.account); why != "" {
-		return a, capitalize(why) + "."
-	}
-	if a.osUser != "" && a.osUser != OsUserPoolValue && (!genericNameRE.MatchString(a.osUser) || reservedOsUserNames[strings.ToLower(a.osUser)]) {
-		return a, fmt.Sprintf("%q is not an OS account an approval may assign.", a.osUser)
-	}
+	a.projects = c.projects
 	if h.access.enabled {
 		if _, err := h.checkProvisionalExpiry(a.expires); err != nil {
 			return a, capitalize(err.Error()) + "."
@@ -473,23 +517,58 @@ func (h *Handler) writeApprovalRecord(ctx context.Context, req *placementAccessR
 			return osUser, created, err
 		}
 	}
-	// Never an existing account of this host for somebody it may not
-	// belong to: the account must be the one the site's identity mapping
-	// gives this identity, or one the administrator confirmed is theirs.
-	// With neither, the schedd's default (the account name's local part)
-	// is not used either.
+	if err := h.namedOsUserRefusal(want, site, a.osUserVerified); err != nil {
+		return "", false, err
+	}
+	return want, created, create(ctx, want)
+}
+
+// namedOsUserRefusal says why want, an OS account that is not a generic
+// one, may not be assigned to the person whose site account is site, or
+// nil. Never an existing account of this host for somebody it may not
+// belong to: the account must be the one the site's identity mapping
+// gives this identity, or one the administrator confirmed (verified) is
+// theirs. With neither, the schedd's default (the account name's local
+// part) is not used either.
+func (h *Handler) namedOsUserRefusal(want, site string, verified bool) error {
 	switch {
 	case want == "":
-		return "", false, fmt.Errorf("%w: no OS account is known for this person; pick a generic account, "+
+		return fmt.Errorf("%w: no OS account is known for this person; pick a generic account, "+
 			"or name their own account and confirm it is theirs", errOsUserRefused)
-	case want != site && !a.osUserVerified:
-		return "", false, fmt.Errorf("%w: %q is not the account the site maps this identity to; "+
+	case want != site && !verified:
+		return fmt.Errorf("%w: %q is not the account the site maps this identity to; "+
 			"confirm it is this person's own account (os_user_verified)", errOsUserRefused, want)
 	}
 	if err := h.osUserRefusal(want); err != nil {
-		return "", false, fmt.Errorf("%w: %w", errOsUserRefused, err)
+		return fmt.Errorf("%w: %w", errOsUserRefused, err)
 	}
-	return want, created, create(ctx, want)
+	return nil
+}
+
+// osUserChoiceRefusal checks, for an edit of req, the OS account an
+// approval would assign as writeApprovalRecord does: a generic account
+// from the pool, or a named one namedOsUserRefusal allows. nil for
+// osUser "" (the proposal's) and OsUserPoolValue when there is a pool.
+func (h *Handler) osUserChoiceRefusal(ctx context.Context, req *placementAccessRequest, osUser string, verified bool) error {
+	switch {
+	case osUser == "":
+		return nil
+	case osUser == OsUserPoolValue:
+		if !h.genericOS.configured() {
+			return fmt.Errorf("%w: there is no generic account pool", errOsUserRefused)
+		}
+		return nil
+	}
+	if h.genericOS.configured() {
+		in, err := h.genericPoolHolds(ctx, osUser)
+		if err != nil {
+			return err
+		}
+		if in {
+			return nil
+		}
+	}
+	return h.namedOsUserRefusal(osUser, h.siteAccountFor(ctx, req), verified)
 }
 
 // errOsUserRefused is an OS account an approval may not assign.

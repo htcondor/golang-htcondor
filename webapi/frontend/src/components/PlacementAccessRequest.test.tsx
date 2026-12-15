@@ -91,6 +91,20 @@ describe('PlacementAccessRequest', () => {
     expect(await screen.findByRole('region', { name: 'Access requested' })).toBeInTheDocument();
   });
 
+  it('says when an administrator changed the request, with the projects as changed', async () => {
+    myRequest.mockResolvedValue(withRequest({ projects: ['Chemistry'], edited: true }));
+    renderIt();
+    expect(await screen.findByText('Chemistry')).toBeInTheDocument();
+    expect(screen.getByTestId('request-edited')).toHaveTextContent('An administrator changed your request.');
+  });
+
+  it('says nothing of changes on a request nobody changed', async () => {
+    myRequest.mockResolvedValue(withRequest({}));
+    renderIt();
+    expect(await screen.findByText('Physics')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-edited')).toBeNull();
+  });
+
   it('shows a pending request and withdraws it', async () => {
     myRequest.mockResolvedValue(withRequest({ note: '<b>not bold</b>' }));
     withdrawRequest.mockResolvedValue(withRequest({ status: 'withdrawn' }));

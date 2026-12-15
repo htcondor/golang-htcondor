@@ -177,6 +177,45 @@ export interface AccessRequest {
   // In the list, for a pending request approved on the records: the
   // account an approval would create or attach to.
   proposed?: AccessRequestProposed;
+  // The projects the requester named; `projects` are those in force,
+  // an administrator's edit's when there was one.
+  requested_projects?: string[];
+  // How many times administrators edited the request. An edit or an
+  // approval gives back the revision it was made from.
+  revision?: number;
+  // What the approval starts from: the latest edit's values, or the
+  // requested projects alone.
+  current?: AccessRequestValues;
+  // The administrators' edits, oldest first.
+  edits?: AccessRequestEdit[];
+}
+
+// AccessRequestValues are what an administrator may change on a pending
+// request. An empty field leaves the choice to the approval.
+export interface AccessRequestValues {
+  projects: string[];
+  default_project?: string;
+  account?: string;
+  // A name, or "pool" for a generic account.
+  os_user?: string;
+  os_user_verified?: boolean;
+  comment?: string;
+}
+
+export interface AccessRequestEdit {
+  revision: number;
+  edited_by: string;
+  edited_at: string;
+  before: AccessRequestValues;
+  after: AccessRequestValues;
+  // The fields the edit changed, as AccessRequestValues names them.
+  changed: (keyof AccessRequestValues)[];
+}
+
+// AccessRequestEditInput replaces the values a request's approval starts
+// from, made from the request's revision.
+export interface AccessRequestEditInput extends AccessRequestValues {
+  revision: number;
 }
 
 // AccessRequestProposed is the account an approval would create or attach
@@ -239,6 +278,8 @@ export interface RecordsApproveInput {
   expires_at?: string | null;
   comment?: string;
   attach_to_existing?: boolean;
+  // The request's revision the form was filled from.
+  revision?: number;
 }
 
 export interface RecordsApproveResponse {
@@ -259,6 +300,8 @@ export interface ApproveInput {
   // Map the identity to an account that already exists, leaving the
   // account as it is.
   attach_to_existing?: boolean;
+  // The request's revision the form was filled from.
+  revision?: number;
 }
 
 export interface ApproveResponse extends EditResponse {
@@ -435,6 +478,10 @@ export const placementAdmin = {
   requestProposal: (id: number): Promise<RecordsProposal> => request(`${REQUESTS}/${id}/proposal`),
   approveRecordsRequest: (id: number, input: RecordsApproveInput): Promise<RecordsApproveResponse> =>
     request(`${REQUESTS}/${id}/approve`, { method: "POST", body: JSON.stringify(input) }),
+  // editRequest changes what a pending request's approval starts from;
+  // refused when the request changed since input.revision.
+  editRequest: (id: number, input: AccessRequestEditInput): Promise<AccessRequest> =>
+    request(`${REQUESTS}/${id}/edit`, { method: "POST", body: JSON.stringify(input) }),
   denyRequest: (id: number, reason: string): Promise<AccessRequest> =>
     request(`${REQUESTS}/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
   // resolve marks a request approved for an identity given access some

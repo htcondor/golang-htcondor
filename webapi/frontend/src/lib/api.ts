@@ -688,6 +688,9 @@ export interface PlacementMyRequest {
   reason?: string;
   // The account access was granted as, on an approval.
   account?: string;
+  // Set when an administrator changed the request; projects are then as
+  // they changed them.
+  edited?: boolean;
 }
 
 // PlacementMyRequestState is the signed-in person's latest access request,

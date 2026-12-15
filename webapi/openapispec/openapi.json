@@ -3063,7 +3063,8 @@
             "updated_at": {"type": "string", "format": "date-time"},
             "decided_at": {"type": "string", "format": "date-time"},
             "reason": {"type": "string", "description": "The administrator's reason, on a denial."},
-            "account": {"type": "string", "description": "The account access was granted as, on an approval."}
+            "account": {"type": "string", "description": "The account access was granted as, on an approval."},
+            "edited": {"type": "boolean", "description": "An administrator changed the request; projects are as they changed them."}
           }}
         }
       },
@@ -3092,7 +3093,33 @@
             "os_user": {"type": "string", "description": "The site account, \"pool\" for a generic account, or empty when the approver must name one."},
             "site_account": {"type": "string", "description": "The local account the identity strategies find for the sign-in."},
             "existing_account": {"type": "boolean", "description": "The account exists already; the approval attaches the identity to it."}
+          }},
+          "requested_projects": {"type": "array", "items": {"type": "string"}, "description": "The projects the requester named, never changed. projects are those in force: the latest administrator's edit's, else these."},
+          "revision": {"type": "integer", "description": "How many times administrators edited the request. An edit and an approval give back the revision they were made from."},
+          "current": {"$ref": "#/components/schemas/AccessRequestValues"},
+          "edits": {"type": "array", "description": "The administrators' edits, oldest first; in the list and in a request read by id.", "items": {
+            "type": "object",
+            "properties": {
+              "revision": {"type": "integer"},
+              "edited_by": {"type": "string"},
+              "edited_at": {"type": "string", "format": "date-time"},
+              "before": {"$ref": "#/components/schemas/AccessRequestValues"},
+              "after": {"$ref": "#/components/schemas/AccessRequestValues"},
+              "changed": {"type": "array", "items": {"type": "string"}, "description": "The fields the edit changed."}
+            }
           }}
+        }
+      },
+      "AccessRequestValues": {
+        "type": "object",
+        "description": "What an approval of an access request starts from, as an administrator may edit it. An empty field leaves the choice to the approval's proposal.",
+        "properties": {
+          "projects": {"type": "array", "items": {"type": "string"}},
+          "default_project": {"type": "string"},
+          "account": {"type": "string", "description": "The access point account."},
+          "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account, as an approval's os_user."},
+          "os_user_verified": {"type": "boolean", "description": "The editing administrator confirmed os_user, a name other than the site account, is the person's own."},
+          "comment": {"type": "string", "description": "For the administrators; never shown to the requester."}
         }
       },
       "PlacementIssued": {
@@ -10019,7 +10046,7 @@
           "projects",
           "access"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request naming the project: the account the proposal makes (the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request whose projects in force name the project: the account the proposal makes (an administrator's choice in an edit of the request, else the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator.",
         "parameters": [
           {
             "name": "project",
@@ -10051,6 +10078,10 @@
                   },
                   "comment": {
                     "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "description": "The request's revision the lead saw: refused with 409 when an administrator edited the request since."
                   }
                 }
               }
@@ -10576,6 +10607,10 @@
                   },
                   "dry_run": {
                     "type": "boolean"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "description": "The request's revision the approval was made from: refused with 409 when an administrator edited the request since."
                   }
                 }
               }
@@ -10636,7 +10671,7 @@
             }
           },
           "409": {
-            "description": "The request is not pending; the identity is already in the directory (identity_exists); or the account exists and attach_to_existing was not set (account_exists, with the account: its identities and grants)",
+            "description": "The request is not pending, or was edited since revision; the identity is already in the directory (identity_exists); or the account exists and attach_to_existing was not set (account_exists, with the account: its identities and grants)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10675,6 +10710,39 @@
               }
             }
           }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/edit": {
+      "post": {
+        "summary": "Edit a pending access request",
+        "description": "Replaces what the request's approval starts from: projects, default_project, account, os_user (with HTTP_API_ACCOUNT_DIRECTORY = records) and an administrators' comment. Checked as an approval checks them. The requester's projects and note are kept; each edit is recorded with who made it, when, and the values before and after, and audited. projects in force, the proposed account, and project leads' view of the request follow the latest edit. An edit that changes nothing records nothing.",
+        "operationId": "editAccessRequest",
+        "tags": ["access"],
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["revision", "projects"],
+            "properties": {
+              "revision": {"type": "integer", "description": "The request's revision the edit was made from."},
+              "projects": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+              "default_project": {"type": "string"},
+              "account": {"type": "string", "description": "user@domain, or empty to leave it to the proposal."},
+              "os_user": {"type": "string", "description": "Records only: a name, \"pool\" for a generic account, or empty to leave it to the proposal. A name other than the site account needs os_user_verified."},
+              "os_user_verified": {"type": "boolean"},
+              "comment": {"type": "string", "maxLength": 2048}
+            }
+          }}}
+        },
+        "responses": {
+          "200": {"description": "The request as edited, with its edits", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PlacementAccessRequest"}}}},
+          "400": {"description": "A value an approval would refuse, or an invalid body", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "403": {"description": "Not an administrator", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "No such request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "The request is not pending, or was edited since revision", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "502": {"description": "The generic account pool could not be read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
     },

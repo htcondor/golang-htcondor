@@ -2,11 +2,13 @@
 
 // Pieces of an access request as the Requests tab and the approval form
 // show it: the requested projects, marked when there is no such project,
-// and the account an approval would create or attach to.
+// the account an approval would create or attach to, and the request's
+// history of edits.
 
 import { useQuery } from '@tanstack/react-query';
-import type { AccessRequestProposed } from '@/lib/placementAdmin';
+import type { AccessRequest, AccessRequestProposed, AccessRequestValues } from '@/lib/placementAdmin';
 import { projectsApi } from '@/lib/projects';
+import { formatWhen } from './directoryShared';
 
 // useProjectNames is the access point's project names, lower-cased, from
 // the projects list; null until it is read, or when it cannot be.
@@ -59,12 +61,16 @@ export function ProjectChips({ projects, known }: { projects: string[]; known: S
 export function ProposedAccount({ proposed }: { proposed?: AccessRequestProposed }) {
   if (!proposed) return <span className="text-xs text-gray-400">—</span>;
   const os =
-    proposed.site_account ? (
+    proposed.os_user === 'pool' ? (
+      <>runs as a generic account</>
+    ) : proposed.os_user && proposed.os_user === proposed.site_account ? (
       <>
         runs as their own account <span className="font-mono">{proposed.site_account}</span>
       </>
-    ) : proposed.os_user === 'pool' ? (
-      <>runs as a generic account</>
+    ) : proposed.os_user ? (
+      <>
+        runs as <span className="font-mono">{proposed.os_user}</span>
+      </>
     ) : (
       <>Unix account to be named on approval</>
     );
@@ -82,5 +88,71 @@ export function ProposedAccount({ proposed }: { proposed?: AccessRequestProposed
       )}
       {!proposed.existing_account && <span className="block text-gray-500">{os}</span>}
     </span>
+  );
+}
+
+// FIELD_LABEL names an edited field as the history shows it.
+const FIELD_LABEL: Record<keyof AccessRequestValues, string> = {
+  projects: 'Projects',
+  default_project: 'Default project',
+  account: 'Account',
+  os_user: 'Unix account',
+  os_user_verified: 'Unix account confirmed',
+  comment: 'Comment',
+};
+
+// describeValue is one edited field's value as the history shows it.
+export function describeValue(field: keyof AccessRequestValues, v: AccessRequestValues): string {
+  switch (field) {
+    case 'projects':
+      return v.projects.length > 0 ? v.projects.join(', ') : 'none';
+    case 'os_user':
+      return v.os_user === 'pool' ? 'a generic account' : v.os_user || 'not chosen';
+    case 'os_user_verified':
+      return v.os_user_verified ? 'yes' : 'no';
+    default:
+      return (v[field] as string | undefined) || 'not set';
+  }
+}
+
+// RequestHistory is a request that administrators edited: what was asked
+// for, then each edit, with who made it and when. Nothing for a request
+// never edited.
+export function RequestHistory({ req }: { req: AccessRequest }) {
+  const edits = req.edits ?? [];
+  if (edits.length === 0) return null;
+  const requested = req.requested_projects ?? [];
+  return (
+    <details className="mt-1 text-xs text-gray-600" data-testid="request-history">
+      <summary className="cursor-pointer">
+        <span className="rounded-sm bg-sky-50 px-1 py-0.5 font-medium text-sky-800 ring-1 ring-inset ring-sky-200">edited</span>{' '}
+        History
+      </summary>
+      <ol className="mt-1 space-y-1 border-l border-gray-200 pl-2">
+        <li>
+          <span className="font-medium">Requested</span>, {formatWhen(req.created_at)}: projects{' '}
+          <span className="font-mono">{requested.length > 0 ? requested.join(', ') : 'none'}</span>
+        </li>
+        {edits.map((e) => (
+          <li key={e.revision}>
+            <span className="font-medium">Edited by {e.edited_by}</span>, {formatWhen(e.edited_at)}
+            <ul className="pl-2">
+              {e.changed.map((f) =>
+                f === 'comment' ? (
+                  <li key={f}>
+                    {FIELD_LABEL[f]}: <span className="whitespace-pre-wrap break-words">{describeValue(f, e.after)}</span>
+                  </li>
+                ) : (
+                  <li key={f}>
+                    {FIELD_LABEL[f]}: <span className="font-mono">{describeValue(f, e.before)}</span> →{' '}
+                    <span className="font-mono">{describeValue(f, e.after)}</span>
+                  </li>
+                ),
+              )}
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }

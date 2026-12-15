@@ -705,17 +705,19 @@ func (h *Handler) projectRequests(w http.ResponseWriter, r *http.Request, projec
 	out := []placementAccessRequestJSON{}
 	for i := range reqs {
 		if containsFold(reqs[i].Projects, project) {
-			out = append(out, *h.accessRequestJSON(&reqs[i]))
+			out = append(out, *h.accessRequestJSON(&reqs[i]).forLead())
 		}
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"requests": out})
 }
 
 // leadApprove approves a request naming the project. A lead's approval adds
-// the person to this project only, with the account the proposal makes (the
-// person's own, else the suggested name with a generic account assigned):
-// a lead chooses neither the account name nor the OS account, and attaches
-// to no existing account.
+// the person to this project only, with the account the proposal makes (an
+// administrator's choice in an edit of the request, else the person's own,
+// else the suggested name with a generic account assigned): a lead chooses
+// neither the account name nor the OS account, and attaches to no existing
+// account. The request's projects are those in force: an administrator's
+// edit that took the project off it takes it out of the lead's hands.
 func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, idText string, c projectCaller) {
 	if !c.admin && !c.lead {
 		h.writeError(w, http.StatusForbidden, "Only an administrator or a lead approves requests.")
@@ -739,12 +741,14 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 	var body struct {
 		ExpiresAt *time.Time `json:"expires_at"`
 		Comment   string     `json:"comment"`
+		// Revision, when given, is the request's revision the lead saw.
+		Revision *int64 `json:"revision"`
 	}
 	if !decodeProjectBody(w, r, h, &body) {
 		return
 	}
 	req, ok := h.pendingAccessRequest(w, r, id)
-	if !ok {
+	if !ok || !h.checkRevision(w, req, body.Revision) {
 		return
 	}
 	if !containsFold(req.Projects, project) {
@@ -766,15 +770,18 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 			fmt.Sprintf("The account %s exists already; an administrator decides whether to attach this identity to it.", proposal.Account))
 		return
 	}
-	if !c.admin && proposal.SiteAccount == "" && !h.genericOS.configured() {
+	if !c.admin && proposal.OsUser == "" {
 		// The OS account is the person's own, as the local identity
-		// strategies find it, or a generic one; never one named after
-		// the identity.
+		// strategies find it or an administrator named and confirmed it,
+		// or a generic one; never one named after the identity.
 		h.refuseProject(w, r, c, project, req.Identity, "approve",
 			"No site account is known for this identity and there is no generic account pool; an administrator approves it.")
 		return
 	}
 	a := recordsApproval{account: proposal.Account, projects: []string{project}, defaultProject: project}
+	if e := req.Edited; e != nil {
+		a.osUser, a.osUserVerified = e.OsUser, e.OsUserVerified
+	}
 	if body.ExpiresAt != nil {
 		a.expires = *body.ExpiresAt
 	}
@@ -788,5 +795,5 @@ func (h *Handler) leadApprove(w http.ResponseWriter, r *http.Request, project, i
 			return
 		}
 	}
-	h.executeRecordsApproval(w, r, id, req, a, c.actor(project), comment, false)
+	h.executeRecordsApproval(w, r, id, req, a, c.actor(project), comment, false, req.Revision)
 }

@@ -208,9 +208,11 @@
 //     the server shut down).
 //   - app.placement.changeset: one PLACEMENT_EDIT batch this server sent,
 //     with its operations and the entities they touched (not field
-//     values). app.placement.access_request: an access request denied or
-//     resolved without a change. app.placement.record: a schedd user
-//     record suspended or unsuspended.
+//     values). app.placement.access_request: an access request denied,
+//     resolved without a change, or edited before its approval (Reason
+//     "edit"; Details: Revision, Changed, Before, After).
+//     app.placement.record: a schedd user record suspended or
+//     unsuspended.
 //   - app.scim.user, app.scim.group: a SCIM write (Details.Op: create,
 //     replace, activate, deactivate, delete, member_add, member_remove,
 //     retake), with the target, the credential and its holder, the
