@@ -69,6 +69,28 @@ describe('the Access page', () => {
     }
   });
 
+  it('picks up an approval quickly and then links to the console', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onboarding = { authenticated: true, is_admin: false, placement_only: true, placement: { identity: 'zoe@uni.example' } };
+      me.mockResolvedValue(onboarding);
+      myRequest.mockResolvedValue({
+        identity: 'zoe@uni.example',
+        request: { id: 1, status: 'approved', account: 'zoe@ap.example', projects: [], created_at: '2026-12-01T00:00:00Z' },
+      });
+      renderPage();
+      expect(await screen.findByText(/Your access is being set up/)).toBeTruthy();
+      expect(screen.queryByText(/Fill in the form below/)).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Open the web console' })).toBeNull();
+
+      me.mockResolvedValue({ authenticated: true, is_admin: false, username: 'zoe@ap.example', access: [] });
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(await screen.findByRole('link', { name: 'Open the web console' })).toHaveAttribute('href', '/');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tells a provisional account when its access ends', async () => {
     const soon = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
     me.mockResolvedValue({
