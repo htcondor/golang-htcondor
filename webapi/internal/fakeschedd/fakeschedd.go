@@ -377,7 +377,7 @@ func (f *Schedd) queryJobs(ctx context.Context, c *cedarserver.Conn) error {
 	}
 	constraint, _ := req.Lookup("Requirements")
 	f.mu.Lock()
-	ads := snapshot(matching(f.jobs, constraint))
+	ads := snapshot(projected(matching(f.jobs, constraint), req))
 	f.jobQueries++
 	if constraint != nil {
 		f.lastConstraint = constraint.String()
