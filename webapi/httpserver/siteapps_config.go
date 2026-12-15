@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/htcondor/golang-htcondor/config"
@@ -48,6 +49,11 @@ import (
 //   - An app uploaded here keeps its settings in this server's own
 //     database, and a change takes effect on the rescan the write
 //     triggers -- no restart.
+//
+// After the server's own settings come the ones the app declares in
+// its app.yaml, with the author's description and default. They follow
+// the same rule: read-only for a configured app, editable for an
+// uploaded one.
 
 // siteAppSettableSettings are the settings an uploaded app's policy
 // may be changed through this page, in the order they are shown.
@@ -80,6 +86,18 @@ type AdminSiteAppSetting struct {
 	EffectiveFrom string `json:"effective_from,omitempty"`
 	// Editable is whether a PUT to this endpoint may change it.
 	Editable bool `json:"editable"`
+	// Declared marks a setting the app's app.yaml declares, as against
+	// one the server itself reads. Its value is handed to the page.
+	Declared bool `json:"declared,omitempty"`
+	// Description and Default are the app author's, for a declared
+	// setting. Default is what the app uses when the setting is unset;
+	// the server does not substitute it.
+	Description string `json:"description,omitempty"`
+	Default     string `json:"default,omitempty"`
+	// Withheld marks a declared setting that is set but not passed to
+	// the app: its parameter name is also another app's, or its value
+	// is over the size limit. The server log says which.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // AdminSiteAppConfigResponse is GET /api/v1/admin/site-apps/{id}/config.
@@ -148,6 +166,7 @@ func (s *Handler) adminSiteAppConfig(w http.ResponseWriter, r *http.Request, id 
 			set = siteapps.Policy{
 				Groups: u.Groups, Home: &home, Enabled: &enabled,
 				Name: u.Name, Description: u.Description, Icon: u.Icon,
+				Settings: siteapps.SettingMap(u.Settings),
 			}
 		}
 	}
@@ -193,6 +212,19 @@ func siteAppSettingRows(id string, set siteapps.Policy, app siteapps.App, editab
 			row.Effective, row.EffectiveFrom = "", ""
 		}
 		out = append(out, row)
+	}
+	values := siteapps.AppSettings(app.DeclaredSettings, set.Settings)
+	for _, d := range app.DeclaredSettings {
+		out = append(out, AdminSiteAppSetting{
+			Key:         siteapps.ConfigKey(id, d.Name),
+			Setting:     d.Name,
+			Value:       values[d.Name],
+			Editable:    editable,
+			Declared:    true,
+			Description: d.Description,
+			Default:     d.Default,
+			Withheld:    values[d.Name] != "" && app.Settings[d.Name] != values[d.Name],
+		})
 	}
 	return out
 }
@@ -249,7 +281,7 @@ func (s *Handler) adminSetSiteAppConfig(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	up, found, err := s.siteAppUploads.Get(r.Context(), id)
+	cur, found, err := s.siteAppUploads.Get(r.Context(), id)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "site app config", "app", id, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not read this app's settings")
@@ -261,72 +293,149 @@ func (s *Handler) adminSetSiteAppConfig(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Applied to a copy and written once at the end, so a request with
-	// one bad parameter in it changes nothing at all rather than
-	// half-applying in map order.
-	prefix := siteapps.ConfigKey(id, "")
-	for rawKey, value := range req.Settings {
-		key := strings.ToUpper(strings.TrimSpace(rawKey))
-		setting, ok := strings.CutPrefix(key, prefix)
-		if !ok || setting == "" {
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-				"%q is not a parameter of site app %q; its parameters are named %s and the like",
-				rawKey, id, siteapps.ConfigKey(id, "GROUPS")))
-			return
-		}
-		switch setting {
-		case "GROUPS":
-			groups := siteapps.ParseGroupList(value)
-			if len(groups) == 0 {
-				s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-					"%s names no groups. Name the groups that may see this app, or * for every "+
-						"authenticated user; withdraw it to stop serving it.",
-					siteapps.ConfigKey(id, "GROUPS")))
-				return
-			}
-			up.Groups = groups
-		case "HOME":
-			b, ok := config.StringIsBooleanParam(strings.TrimSpace(value))
-			if !ok {
-				s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-					"%s = %q is not a boolean; set it to true or false",
-					siteapps.ConfigKey(id, "HOME"), value))
-				return
-			}
-			up.Home = b
-		case "NAME":
-			up.Name = strings.TrimSpace(value)
-		case "DESCRIPTION":
-			up.Description = strings.TrimSpace(value)
-		case "ICON":
-			up.Icon = strings.TrimSpace(value)
-		case "ENABLED":
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-				"%s cannot be set from here: an app it disables leaves this page with no way "+
-					"back. Withdraw the app to stop serving it.", siteapps.ConfigKey(id, "ENABLED")))
-			return
-		default:
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
-				"%q is not a setting this page can change; it changes %s",
-				rawKey, strings.Join(siteAppSettableSettings, ", ")))
-			return
+	// The settings the published bundle declares. Only these may be
+	// set beside the server's own: storing an undeclared name would
+	// record a value nothing reads.
+	declared := map[string]bool{}
+	if entry, ok := s.siteApps.Get(id); ok {
+		for _, d := range entry.App.DeclaredSettings {
+			declared[d.Name] = true
 		}
 	}
 
-	if err := s.siteAppUploads.Put(r.Context(), up); err != nil {
+	// Validated in full before anything is written, so a request with
+	// one bad parameter in it changes nothing at all. What is written
+	// is only what the request names (see UploadStore.Update): a change
+	// made concurrently to anything else -- a new bundle, another
+	// setting -- is not reverted by this one.
+	var change siteapps.PolicyChange
+	var changed []string
+	for rawKey, value := range req.Settings {
+		key, err := applySiteAppSetting(id, rawKey, value, declared, &change)
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		changed = append(changed, key)
+	}
+	if total := settingsTotal(cur.Settings, change.Settings, declared); total > siteapps.MaxSettingsBytes {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"this app's settings would total %d bytes; they may total at most %d",
+			total, siteapps.MaxSettingsBytes))
+		return
+	}
+
+	found, err = s.siteAppUploads.Update(r.Context(), id, change)
+	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "site app config", "app", id, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not record the change")
 		return
 	}
+	if !found {
+		s.writeError(w, http.StatusNotFound, fmt.Sprintf(
+			"%q was not published through this page, so its settings are not kept here", id))
+		return
+	}
 	// Worth a log line for the same reason the upload is: who may see
 	// an app that runs in their session is a grant, and the access log
-	// alone does not say what it was changed to.
-	s.logger.Info(logging.DestinationHTTP, "Site app settings changed",
-		"app", id, "by", sessionUsername(s, r), "groups", strings.Join(up.Groups, ","),
-		"home", up.Home)
+	// alone does not say what it was changed to. Setting values are
+	// not logged; the keys say what changed.
+	sort.Strings(changed)
+	logArgs := []any{"app", id, "by", sessionUsername(s, r), "changed", strings.Join(changed, ",")}
+	if change.Groups != nil {
+		logArgs = append(logArgs, "groups", strings.Join(change.Groups, ","))
+	}
+	if change.Home != nil {
+		logArgs = append(logArgs, "home", *change.Home)
+	}
+	s.logger.Info(logging.DestinationHTTP, "Site app settings changed", logArgs...)
 
 	// Reloaded before answering, so the listing in the response is the
 	// state the change produced rather than the one before it.
 	s.logSiteAppReload(s.siteApps.Reload())
 	s.adminListSiteApps(w, r)
+}
+
+// applySiteAppSetting validates one parameter of a settings change and
+// records it in change. It returns the full parameter name, or an
+// error to refuse the whole request with.
+func applySiteAppSetting(id, rawKey, value string, declared map[string]bool, change *siteapps.PolicyChange) (string, error) {
+	prefix := siteapps.ConfigKey(id, "")
+	key := strings.ToUpper(strings.TrimSpace(rawKey))
+	setting, ok := strings.CutPrefix(key, prefix)
+	if !ok || setting == "" {
+		return "", fmt.Errorf(
+			"%q is not a parameter of site app %q; its parameters are named %s and the like",
+			rawKey, id, siteapps.ConfigKey(id, "GROUPS"))
+	}
+	value = strings.TrimSpace(value)
+	switch setting {
+	case "GROUPS":
+		groups := siteapps.ParseGroupList(value)
+		if len(groups) == 0 {
+			return "", fmt.Errorf(
+				"%s names no groups. Name the groups that may see this app, or * for every "+
+					"authenticated user; withdraw it to stop serving it",
+				siteapps.ConfigKey(id, "GROUPS"))
+		}
+		change.Groups = groups
+	case "HOME":
+		b, ok := config.StringIsBooleanParam(value)
+		if !ok {
+			return "", fmt.Errorf("%s = %q is not a boolean; set it to true or false",
+				siteapps.ConfigKey(id, "HOME"), value)
+		}
+		change.Home = &b
+	case "NAME":
+		change.Name = &value
+	case "DESCRIPTION":
+		change.Description = &value
+	case "ICON":
+		change.Icon = &value
+	case "ENABLED":
+		return "", fmt.Errorf(
+			"%s cannot be set from here: an app it disables leaves this page with no way "+
+				"back. Withdraw the app to stop serving it", siteapps.ConfigKey(id, "ENABLED"))
+	default:
+		if !declared[setting] && value != "" {
+			return "", fmt.Errorf(
+				"%q is not a setting this page can change; it changes %s and the "+
+					"settings the app's app.yaml declares",
+				rawKey, strings.Join(siteAppSettableSettings, ", "))
+		}
+		if len(value) > siteapps.MaxSettingValueBytes {
+			return "", fmt.Errorf("%s is %d bytes; a setting may be at most %d",
+				siteapps.ConfigKey(id, setting), len(value), siteapps.MaxSettingValueBytes)
+		}
+		if change.Settings == nil {
+			change.Settings = map[string]*string{}
+		}
+		// Empty unsets, as an empty parameter does. So does a name the
+		// bundle no longer declares, which can only be unset.
+		if value == "" {
+			change.Settings[setting] = nil
+		} else {
+			change.Settings[setting] = &value
+		}
+	}
+	return siteapps.ConfigKey(id, setting), nil
+}
+
+// settingsTotal is the size of an app's declared setting values once
+// patch is applied to stored. A stored value the bundle no longer
+// declares is not counted: it is never read, as the library's own
+// limit does not count it.
+func settingsTotal(stored map[string]string, patch map[string]*string, declared map[string]bool) int {
+	total := 0
+	for name, v := range stored {
+		if _, replaced := patch[name]; !replaced && declared[name] {
+			total += len(v)
+		}
+	}
+	for name, v := range patch {
+		if v != nil && declared[name] {
+			total += len(*v)
+		}
+	}
+	return total
 }

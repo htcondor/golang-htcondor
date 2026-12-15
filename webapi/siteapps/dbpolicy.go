@@ -17,9 +17,11 @@ package siteapps
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -56,6 +58,38 @@ type Upload struct {
 	SourceRepo  string
 	SourceRef   string
 	SourceAsset string
+
+	// Settings are the values of the app's declared settings, by name.
+	// Names the bundle does not declare may be stored -- a newer
+	// bundle may have dropped one -- but are never read.
+	Settings map[string]string
+}
+
+// encodeSettings renders stored settings for the settings column.
+func encodeSettings(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		// Unreachable for map[string]string.
+		return ""
+	}
+	return string(b)
+}
+
+// decodeSettings reads the settings column. A value that does not
+// parse reads as no settings: the app still publishes, unconfigured,
+// rather than being withdrawn over a column it can live without.
+func decodeSettings(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil
+	}
+	return m
 }
 
 // DBPolicy reads policy from the uploads table.
@@ -91,7 +125,7 @@ func (p *DBPolicy) Refresh(ctx context.Context) error {
 		return nil
 	}
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT app_id, app_groups, home, enabled, name, description, icon
+		SELECT app_id, app_groups, home, enabled, name, description, icon, settings
 		  FROM site_app_uploads`)
 	if err != nil {
 		return fmt.Errorf("site app uploads: %w", err)
@@ -101,10 +135,10 @@ func (p *DBPolicy) Refresh(ctx context.Context) error {
 	next := map[string]Policy{}
 	for rows.Next() {
 		var (
-			id, groups, name, desc, icon string
-			home, enabled                int
+			id, groups, name, desc, icon, settings string
+			home, enabled                          int
 		)
-		if err := rows.Scan(&id, &groups, &home, &enabled, &name, &desc, &icon); err != nil {
+		if err := rows.Scan(&id, &groups, &home, &enabled, &name, &desc, &icon, &settings); err != nil {
 			return fmt.Errorf("site app uploads: %w", err)
 		}
 		h, e := home != 0, enabled != 0
@@ -116,6 +150,7 @@ func (p *DBPolicy) Refresh(ctx context.Context) error {
 			Description: desc,
 			Icon:        icon,
 			Origin:      OriginUpload,
+			Settings:    SettingMap(decodeSettings(settings)),
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -161,6 +196,24 @@ func (p *DBPolicy) DeclaredIDs() []string {
 		if len(pol.Groups) > 0 {
 			out = append(out, MacroID(id))
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// KnownIDs lists every uploaded app, as macro ids, whatever its
+// groups.
+func (p *DBPolicy) KnownIDs() []string {
+	if p == nil {
+		return nil
+	}
+	m := p.snap.Load()
+	if m == nil {
+		return nil
+	}
+	out := make([]string, 0, len(*m))
+	for id := range *m {
+		out = append(out, MacroID(id))
 	}
 	sort.Strings(out)
 	return out
@@ -214,6 +267,25 @@ func (c Chain) Refresh(ctx context.Context) error {
 	return firstErr
 }
 
+// KnownIDs is the union of what each member knows of.
+func (c Chain) KnownIDs() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range c {
+		if s == nil {
+			continue
+		}
+		for _, id := range knownIDs(s) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // DeclaredIDs implements PolicySource: the union, deduplicated.
 func (c Chain) DeclaredIDs() []string {
 	seen := map[string]bool{}
@@ -245,6 +317,11 @@ func NewUploadStore(db *sql.DB) *UploadStore {
 }
 
 // Put records an uploaded app's policy, replacing any previous one.
+//
+// The settings column is written only for a new row. An existing app
+// keeps the settings it has: a new bundle does not carry them, and
+// writing the column here would undo a settings change made while the
+// bundle was being uploaded.
 func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("no database is configured to record uploaded apps")
@@ -253,8 +330,8 @@ func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 		INSERT INTO site_app_uploads
 			(app_id, app_groups, home, enabled, name, description, icon,
 			 uploaded_by, uploaded_at, digest, size_bytes,
-			 source_repo, source_ref, source_asset)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			 source_repo, source_ref, source_asset, settings)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(app_id) DO UPDATE SET
 			app_groups=excluded.app_groups, home=excluded.home, enabled=excluded.enabled,
 			name=excluded.name, description=excluded.description, icon=excluded.icon,
@@ -264,11 +341,82 @@ func (s *UploadStore) Put(ctx context.Context, u Upload) error {
 			source_asset=excluded.source_asset`,
 		u.AppID, FormatGroupList(u.Groups), boolToInt(u.Home), boolToInt(u.Enabled),
 		u.Name, u.Description, u.Icon, u.UploadedBy, u.UploadedAt.Unix(), u.Digest, u.SizeBytes,
-		u.SourceRepo, u.SourceRef, u.SourceAsset)
+		u.SourceRepo, u.SourceRef, u.SourceAsset, encodeSettings(u.Settings))
 	if err != nil {
 		return fmt.Errorf("record uploaded app %q: %w", u.AppID, err)
 	}
 	return nil
+}
+
+// PolicyChange is a change to an uploaded app's policy. A nil field is
+// left as it is.
+type PolicyChange struct {
+	Groups      []string
+	Home        *bool
+	Name        *string
+	Description *string
+	Icon        *string
+	// Settings sets each named setting to its value; a nil value
+	// unsets it. Settings not named are left as they are.
+	Settings map[string]*string
+}
+
+// Update applies a change to an uploaded app's policy, in one
+// statement, touching only the columns -- and the settings -- it names.
+// Nothing it does not name can be reverted by it, whatever else is
+// written concurrently. Reports false, and writes nothing, when there
+// is no row for the app.
+func (s *UploadStore) Update(ctx context.Context, id string, c PolicyChange) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, fmt.Errorf("no database is configured to record uploaded apps")
+	}
+	var (
+		sets []string
+		args []any
+	)
+	if c.Groups != nil {
+		sets, args = append(sets, "app_groups = ?"), append(args, FormatGroupList(c.Groups))
+	}
+	if c.Home != nil {
+		sets, args = append(sets, "home = ?"), append(args, boolToInt(*c.Home))
+	}
+	if c.Name != nil {
+		sets, args = append(sets, "name = ?"), append(args, *c.Name)
+	}
+	if c.Description != nil {
+		sets, args = append(sets, "description = ?"), append(args, *c.Description)
+	}
+	if c.Icon != nil {
+		sets, args = append(sets, "icon = ?"), append(args, *c.Icon)
+	}
+	if len(c.Settings) > 0 {
+		// A JSON merge patch: a null removes the key, so each setting
+		// is changed in place rather than the whole object rewritten
+		// from a copy read earlier.
+		patch, err := json.Marshal(c.Settings)
+		if err != nil {
+			return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+		}
+		sets = append(sets, "settings = json_patch("+
+			"CASE WHEN json_valid(settings) THEN settings ELSE '{}' END, ?)")
+		args = append(args, string(patch))
+	}
+	if len(sets) == 0 {
+		_, found, err := s.Get(ctx, id)
+		return found, err
+	}
+	args = append(args, id)
+	//nolint:gosec // G202: the SET clauses are fixed strings chosen above; values are parameters.
+	res, err := s.db.ExecContext(ctx, "UPDATE site_app_uploads SET "+strings.Join(sets, ", ")+
+		" WHERE app_id = ?", args...)
+	if err != nil {
+		return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("update uploaded app %q: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // SetBundle records a new bundle for an app already uploaded, leaving
@@ -307,19 +455,19 @@ func (s *UploadStore) Get(ctx context.Context, id string) (Upload, bool, error) 
 		return Upload{}, false, nil
 	}
 	var (
-		u             Upload
-		groups        string
-		home, enabled int
-		at            int64
+		u                Upload
+		groups, settings string
+		home, enabled    int
+		at               int64
 	)
 	err := s.db.QueryRowContext(ctx, `
 		SELECT app_id, app_groups, home, enabled, name, description, icon,
 		       uploaded_by, uploaded_at, digest, size_bytes,
-		       source_repo, source_ref, source_asset
+		       source_repo, source_ref, source_asset, settings
 		  FROM site_app_uploads WHERE app_id = ?`, id).
 		Scan(&u.AppID, &groups, &home, &enabled, &u.Name, &u.Description, &u.Icon,
 			&u.UploadedBy, &at, &u.Digest, &u.SizeBytes,
-			&u.SourceRepo, &u.SourceRef, &u.SourceAsset)
+			&u.SourceRepo, &u.SourceRef, &u.SourceAsset, &settings)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Upload{}, false, nil
@@ -327,6 +475,7 @@ func (s *UploadStore) Get(ctx context.Context, id string) (Upload, bool, error) 
 		return Upload{}, false, fmt.Errorf("read uploaded app %q: %w", id, err)
 	}
 	u.Groups, u.Home, u.Enabled, u.UploadedAt = ParseGroupList(groups), home != 0, enabled != 0, time.Unix(at, 0)
+	u.Settings = decodeSettings(settings)
 	return u, true, nil
 }
 
@@ -352,7 +501,7 @@ func (s *UploadStore) List(ctx context.Context) ([]Upload, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT app_id, app_groups, home, enabled, name, description, icon,
 		       uploaded_by, uploaded_at, digest, size_bytes,
-		       source_repo, source_ref, source_asset
+		       source_repo, source_ref, source_asset, settings
 		  FROM site_app_uploads ORDER BY app_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list uploaded apps: %w", err)
@@ -361,17 +510,18 @@ func (s *UploadStore) List(ctx context.Context) ([]Upload, error) {
 	var out []Upload
 	for rows.Next() {
 		var (
-			u             Upload
-			groups        string
-			home, enabled int
-			at            int64
+			u                Upload
+			groups, settings string
+			home, enabled    int
+			at               int64
 		)
 		if err := rows.Scan(&u.AppID, &groups, &home, &enabled, &u.Name, &u.Description, &u.Icon,
 			&u.UploadedBy, &at, &u.Digest, &u.SizeBytes,
-			&u.SourceRepo, &u.SourceRef, &u.SourceAsset); err != nil {
+			&u.SourceRepo, &u.SourceRef, &u.SourceAsset, &settings); err != nil {
 			return nil, fmt.Errorf("list uploaded apps: %w", err)
 		}
 		u.Groups, u.Home, u.Enabled, u.UploadedAt = ParseGroupList(groups), home != 0, enabled != 0, time.Unix(at, 0)
+		u.Settings = decodeSettings(settings)
 		out = append(out, u)
 	}
 	if err := rows.Err(); err != nil {

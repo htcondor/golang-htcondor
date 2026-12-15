@@ -395,6 +395,9 @@ func (s *Handler) adminUploadSiteApp(w http.ResponseWriter, r *http.Request) {
 		Digest: digest, SizeBytes: size,
 		SourceRepo: src.Repo, SourceRef: src.Ref, SourceAsset: src.Asset,
 	}
+	// Put leaves an existing app's settings column alone, so a
+	// replacement bundle keeps what was set and cannot undo a settings
+	// change made while it was uploading.
 	if err := s.siteAppUploads.Put(r.Context(), up); err != nil {
 		s.logger.Error(logging.DestinationHTTP, "site app upload", "app", id, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not record the app")

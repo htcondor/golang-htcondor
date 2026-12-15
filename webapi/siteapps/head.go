@@ -14,6 +14,9 @@ type appGlobal struct {
 	ID   string `json:"id"`
 	Base string `json:"base"`
 	Name string `json:"name"`
+	// Settings are the app's declared settings that are set. Always an
+	// object, so a page can index it without a guard.
+	Settings map[string]string `json:"settings"`
 }
 
 // HeadHTML is the block spliced into every page a site app serves.
@@ -40,7 +43,11 @@ type appGlobal struct {
 // depends on it.
 func HeadHTML(app App) ([]byte, error) {
 	base := MountPath(app.ID)
-	payload, err := json.Marshal(appGlobal{ID: app.ID, Base: base, Name: app.Name})
+	settings := app.Settings
+	if settings == nil {
+		settings = map[string]string{}
+	}
+	payload, err := json.Marshal(appGlobal{ID: app.ID, Base: base, Name: app.Name, Settings: settings})
 	if err != nil {
 		return nil, fmt.Errorf("encode the app global: %w", err)
 	}
@@ -53,8 +60,8 @@ func HeadHTML(app App) ([]byte, error) {
 	// JSON is not script-safe on its own: "</script>" inside a string
 	// value ends the element early, and U+2028/U+2029 are line
 	// terminators to a JavaScript parser but legal inside a JSON
-	// string. The name comes from a manifest the site wrote, so this
-	// is not a hostile input, but it is an input.
+	// string. The name and the settings come from the site's own
+	// configuration, so they are not hostile, but they are inputs.
 	b.WriteString(escapeScriptJSON(string(payload)))
 	b.WriteString(`;</script>`)
 	// The overlay goes last, deferred, so it never blocks the page it
@@ -72,13 +79,16 @@ func escapeAttr(s string) string {
 }
 
 // escapeScriptJSON makes a JSON document safe to embed in a <script>.
-func escapeScriptJSON(s string) string {
-	r := strings.NewReplacer(
-		"<", `<`,
-		">", `>`,
-		"&", `&`,
-		" ", ` `,
-		" ", ` `,
-	)
-	return r.Replace(s)
-}
+//
+// json.Marshal already escapes these by default; this does not rely on
+// that, because a change of encoder would otherwise turn a setting
+// value into markup.
+func escapeScriptJSON(s string) string { return scriptJSONEscaper.Replace(s) }
+
+var scriptJSONEscaper = strings.NewReplacer(
+	"<", "\\u003c",
+	">", "\\u003e",
+	"&", "\\u0026",
+	"\u2028", "\\u2028",
+	"\u2029", "\\u2029",
+)

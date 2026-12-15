@@ -287,6 +287,21 @@ func (l *Library) Reload() (published int, problems []error) {
 		}
 	}
 
+	// Every id known here, by macro, for the collision check: what the
+	// policy sources name, and every bundle found in any state. A
+	// bundle's own id is preferred for reporting.
+	known := map[string]string{}
+	for _, macro := range knownIDs(l.policy()) {
+		known[macro] = macro
+	}
+	for _, id := range found {
+		known[MacroID(id)] = id
+	}
+	problems = append(problems, withholdCollidingSettings(next, known)...)
+	for _, id := range sortedIDs(next) {
+		problems = append(problems, LimitSettings(id, next.byID[id].App.Settings)...)
+	}
+
 	// A policy naming an app with no bundle is usually a typo in the
 	// parameter name or a bundle that was never copied across. Neither
 	// is visible any other way: nothing is served, and nothing in the
@@ -506,4 +521,92 @@ func (l *Library) recorder() Recorder {
 		return *r
 	}
 	return nil
+}
+
+// withholdCollidingSettings drops settings read from the configuration
+// whose parameter name is also another app's, and reports each.
+//
+// The id and the setting name are joined with "_" and either may
+// contain one, so setting PRIVATE_TOKEN of app "lab" is read from
+// HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN -- which is equally setting TOKEN
+// of app "lab-private". Nothing says which app the operator wrote it
+// for. So a setting of app X is withheld when its parameter name
+// begins with the prefix of any other id known here, HTTP_API_SITE_APP_
+// <M>_ with M longer than X's own: the bundles in the directory in any
+// state, the uploaded apps, and every id the configuration gives a
+// built-in parameter to. Whether that other app is published does not
+// matter; its parameters are the operator's either way. Where it is
+// published and reads the same parameter as one of its own declared
+// settings, it is withheld from that app too.
+//
+// Only values read from the configuration are withheld. An uploaded
+// app's settings come from its own row, which no other app reads.
+//
+// Not covered, and accepted: a parameter for an id that has no bundle,
+// no upload and no built-in parameter anywhere. Nothing names that app,
+// so nothing can tell that the parameter was meant for it.
+//
+// Called with l.mu held.
+func withholdCollidingSettings(next *snapshot, known map[string]string) []error {
+	var problems []error
+	for _, id := range sortedIDs(next) {
+		app := next.byID[id].App
+		if !app.settingsFromConfig || len(app.Settings) == 0 {
+			continue
+		}
+		own := MacroID(id) + "_"
+		for _, d := range app.DeclaredSettings {
+			if _, set := app.Settings[d.Name]; !set {
+				continue
+			}
+			key := ConfigKey(id, d.Name)
+			rest := strings.TrimPrefix(key, configPrefix)
+			for _, macro := range sortedKeys(known) {
+				if !strings.HasPrefix(macro, own) || !strings.HasPrefix(rest, macro+"_") {
+					continue
+				}
+				other := known[macro]
+				problems = append(problems, fmt.Errorf("site app %q: setting %s is read from "+
+					"%s, which is also a parameter name of site app %q; not passed to %q. "+
+					"Rename the setting in its app.yaml", id, d.Name, key, other, id))
+				delete(app.Settings, d.Name)
+				if e, ok := next.byID[other]; ok && e.App.settingsFromConfig {
+					for _, od := range e.App.DeclaredSettings {
+						if ConfigKey(other, od.Name) != key {
+							continue
+						}
+						if _, set := e.App.Settings[od.Name]; set {
+							delete(e.App.Settings, od.Name)
+							problems = append(problems, fmt.Errorf("site app %q: setting %s "+
+								"is read from %s, which is also setting %s of site app %q; "+
+								"not passed to %q", other, od.Name, key, d.Name, id, other))
+						}
+					}
+				}
+				break
+			}
+		}
+	}
+	return problems
+}
+
+// sortedKeys is a map's keys in order.
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// sortedIDs is the snapshot's ids in order, so problems are reported
+// the same way on every scan.
+func sortedIDs(next *snapshot) []string {
+	ids := make([]string, 0, len(next.byID))
+	for id := range next.byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }

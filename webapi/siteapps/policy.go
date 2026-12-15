@@ -84,6 +84,38 @@ type Policy struct {
 	// Origin names where this policy came from, for a log line or an
 	// administrator asking why an app is visible.
 	Origin string
+	// Settings answers the app's declared settings. Nil answers none.
+	Settings SettingSource
+}
+
+// SettingSource answers an app's declared settings by name.
+//
+// It is asked only for names the bundle declares (see AppSettings), so
+// an implementation may read whatever backs it without exposing
+// anything undeclared.
+type SettingSource interface {
+	Setting(name string) (string, bool)
+}
+
+// SettingMap is a SettingSource over stored values.
+type SettingMap map[string]string
+
+// Setting implements SettingSource.
+func (m SettingMap) Setting(name string) (string, bool) {
+	v, ok := m[name]
+	return v, ok
+}
+
+// configSettings reads an app's declared settings from the
+// configuration, as HTTP_API_SITE_APP_<MACRO_ID>_<NAME>.
+type configSettings struct {
+	params Params
+	id     string
+}
+
+// Setting implements SettingSource.
+func (c configSettings) Setting(name string) (string, bool) {
+	return c.params.Get(ConfigKey(c.id, name))
 }
 
 // IsEnabled reports whether the policy publishes the app. Saying
@@ -282,6 +314,9 @@ type Params interface {
 //	HTTP_API_SITE_APP_CRYOEM_DESCRIPTION = Submit a reconstruction
 //	HTTP_API_SITE_APP_CRYOEM_ICON        = microscope
 //
+// plus one parameter for each setting the bundle declares in app.yaml,
+// e.g. HTTP_API_SITE_APP_CRYOEM_PIPELINES.
+//
 // GROUPS is what makes an app exist as far as this source is concerned.
 // The others are modifiers on an app that is already declared, so a
 // stray HTTP_API_SITE_APP_TYPO_HOME publishes nothing.
@@ -320,6 +355,7 @@ func (c *ConfigPolicy) Policy(id string) (Policy, bool) {
 	p.Name = set.Name().Get(c.params)
 	p.Description = set.Description().Get(c.params)
 	p.Icon = set.Icon().Get(c.params)
+	p.Settings = configSettings{params: c.params, id: id}
 	return p, true
 }
 
@@ -353,6 +389,45 @@ func (c *ConfigPolicy) DeclaredIDs() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// KnownIDs lists, as macro ids, every app the configuration gives any
+// built-in parameter to -- GROUPS, but also ENABLED, HOME and the
+// rest, set or empty. It is a wider question than DeclaredIDs: not
+// "which apps are published" but "which ids have parameters here".
+func (c *ConfigPolicy) KnownIDs() []string {
+	if c == nil || c.params == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, k := range c.params.Keys() {
+		up := strings.ToUpper(k)
+		rest, ok := strings.CutPrefix(up, configPrefix)
+		if !ok {
+			continue
+		}
+		for _, b := range builtinSettings {
+			macro, ok := strings.CutSuffix(rest, "_"+b)
+			if ok && macro != "" && plausibleMacroID(macro) {
+				seen[macro] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for m := range seen {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// knownIDs asks a source for every id it has anything for, falling
+// back to DeclaredIDs for a source that cannot say more.
+func knownIDs(src PolicySource) []string {
+	if k, ok := src.(interface{ KnownIDs() []string }); ok {
+		return k.KnownIDs()
+	}
+	return src.DeclaredIDs()
 }
 
 // UnconfiguredMessage is what an operator is told about a bundle with

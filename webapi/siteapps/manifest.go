@@ -59,6 +59,94 @@ type BundleManifest struct {
 	// human nothing.
 	Version  string `yaml:"version"`
 	Revision string `yaml:"revision"`
+	// Settings are the site settings the app reads. Each is configured
+	// as HTTP_API_SITE_APP_<ID>_<NAME>; see AppSettings.
+	Settings []SettingDecl `yaml:"settings"`
+}
+
+// SettingDecl is one setting an app declares in its app.yaml.
+//
+// The declaration is what makes a parameter readable at all: the
+// server reads only the names a bundle declares, so a site's other
+// HTTP_API_SITE_APP_* parameters never reach a page.
+type SettingDecl struct {
+	// Name is the setting's part of the parameter name, e.g. APPS for
+	// HTTP_API_SITE_APP_INTERACTIVE_APPS.
+	Name string `yaml:"name" json:"name"`
+	// Description is shown to administrators.
+	Description string `yaml:"description" json:"description,omitempty"`
+	// Default is shown to administrators as the value the app uses when
+	// the setting is unset. The server does not substitute it.
+	Default string `yaml:"default" json:"default,omitempty"`
+}
+
+// maxSettings bounds how many settings one app may declare.
+const maxSettings = 100
+
+// MaxSettingValueBytes and MaxSettingsBytes bound one setting's value
+// and the sum of an app's values. Every value is inlined into the head
+// of every page the app serves, where escaping can grow it severalfold.
+const (
+	MaxSettingValueBytes = 4 << 10
+	MaxSettingsBytes     = 64 << 10
+)
+
+// builtinSettings are the per-app parameters the server itself reads,
+// in the order the admin page lists them. An app cannot declare one:
+// its value is a policy decision, not something to hand the page.
+var builtinSettings = []string{"GROUPS", "HOME", "ENABLED", "NAME", "DESCRIPTION", "ICON"}
+
+// reservedSettingName reports whether an app may not declare name: a
+// built-in, or a name ending in _ and a built-in. The second because
+// the id and the name are joined with "_" and both may contain one:
+// setting X_GROUPS of app "a" is HTTP_API_SITE_APP_A_X_GROUPS, which
+// is also the GROUPS of an app "a_x" or "a-x".
+func reservedSettingName(name string) bool {
+	for _, b := range builtinSettings {
+		if name == b || strings.HasSuffix(name, "_"+b) {
+			return true
+		}
+	}
+	return false
+}
+
+// validateSettings checks the declarations in an app.yaml.
+func validateSettings(decls []SettingDecl) error {
+	if len(decls) > maxSettings {
+		return fmt.Errorf("app.yaml: setting count %d is over the limit of %d", len(decls), maxSettings)
+	}
+	seen := make(map[string]bool, len(decls))
+	for _, d := range decls {
+		if !validSettingName(d.Name) {
+			return fmt.Errorf("app.yaml: setting name %q must be upper-case letters, digits "+
+				"and underscores, beginning with a letter", d.Name)
+		}
+		if reservedSettingName(d.Name) {
+			return fmt.Errorf("app.yaml: setting %s is refused: a setting may not be named "+
+				"%s, nor end in _ followed by one of them",
+				d.Name, strings.Join(builtinSettings, ", "))
+		}
+		if seen[d.Name] {
+			return fmt.Errorf("app.yaml: setting %s is declared twice", d.Name)
+		}
+		seen[d.Name] = true
+	}
+	return nil
+}
+
+// validSettingName reports whether name matches ^[A-Z][A-Z0-9_]*$.
+func validSettingName(name string) bool {
+	if name == "" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // App is one loaded, publishable site app.
@@ -83,6 +171,16 @@ type App struct {
 	// present and verified. Empty when the bundle was loaded
 	// unverified or is a directory.
 	Digest string
+	// DeclaredSettings are the settings the bundle's app.yaml declares,
+	// in its order.
+	DeclaredSettings []SettingDecl
+	// Settings are the declared settings that are set, by name. Only
+	// declared names appear; an unset one is absent.
+	Settings map[string]string
+	// settingsFromConfig is whether Settings were read from the
+	// configuration, where another app's parameters also live, rather
+	// than from an uploaded app's own row.
+	settingsFromConfig bool
 }
 
 // wildcardGroup in a site manifest's Groups means every authenticated
@@ -138,7 +236,62 @@ func Merge(id string, bundle BundleManifest, policy Policy) (App, error) {
 	if policy.Home != nil {
 		app.Home = *policy.Home
 	}
+	app.DeclaredSettings = bundle.Settings
+	app.Settings = AppSettings(bundle.Settings, policy.Settings)
+	_, app.settingsFromConfig = policy.Settings.(configSettings)
 	return app, nil
+}
+
+// AppSettings looks up each declared setting in src and returns those
+// that are set.
+//
+// Only the declared names are asked for. That is the gate: a site's
+// configuration holds other HTTP_API_SITE_APP_* parameters, and none of
+// them may reach a page that did not declare it. Surrounding
+// whitespace is trimmed, and a value left empty counts as unset, as it
+// does for every other parameter. Values are otherwise passed through
+// as written; the app parses them. Size limits are applied by the
+// library, which can report them (see LimitSettings).
+func AppSettings(decls []SettingDecl, src SettingSource) map[string]string {
+	if src == nil || len(decls) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, d := range decls {
+		if v, ok := src.Setting(d.Name); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				out[d.Name] = v
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// LimitSettings withholds values over the size limits and reports
+// each. A value over MaxSettingValueBytes is dropped alone; if what
+// remains is still over MaxSettingsBytes, all of the app's settings are
+// withheld, so which ones reach the page never depends on map order.
+func LimitSettings(id string, settings map[string]string) []error {
+	var problems []error
+	total := 0
+	for name, v := range settings {
+		if len(v) > MaxSettingValueBytes {
+			problems = append(problems, fmt.Errorf("site app %q: %s is %d bytes, over the "+
+				"limit of %d; not passed to the app", id, ConfigKey(id, name), len(v), MaxSettingValueBytes))
+			delete(settings, name)
+			continue
+		}
+		total += len(v)
+	}
+	if total > MaxSettingsBytes {
+		problems = append(problems, fmt.Errorf("site app %q: its settings total %d bytes, over "+
+			"the limit of %d; none is passed to the app", id, total, MaxSettingsBytes))
+		clear(settings)
+	}
+	return problems
 }
 
 // VisibleTo reports whether a caller holding these groups may see the
@@ -184,6 +337,9 @@ func ParseBundleManifest(data []byte) (BundleManifest, error) {
 	}
 	if strings.TrimSpace(m.Name) == "" {
 		return BundleManifest{}, fmt.Errorf("app.yaml names no app")
+	}
+	if err := validateSettings(m.Settings); err != nil {
+		return BundleManifest{}, err
 	}
 	return m, nil
 }
