@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -384,7 +385,8 @@ func TestASettingNamedLikeAnotherAppsBuiltinIsWithheld(t *testing.T) {
 	lab := snap.byID["lab"]
 	lab.App.DeclaredSettings = []SettingDecl{{Name: "X_GROUPS"}}
 	lab.App.Settings = map[string]string{"X_GROUPS": "pi_only"}
-	problems := withholdCollidingSettings(snap, []string{"lab", "lab-x"})
+	lab.App.settingsFromConfig = true
+	problems := withholdCollidingSettings(snap, map[string]string{"LAB": "lab", "LAB_X": "lab-x"})
 	if _, ok := lab.App.Settings["X_GROUPS"]; ok || len(problems) != 1 {
 		t.Errorf("settings %v, problems %v", lab.App.Settings, problems)
 	}
@@ -485,5 +487,151 @@ func TestSettingValuesAreBounded(t *testing.T) {
 	e, _ = lib.Get("c")
 	if len(e.App.Settings) != MaxSettingsBytes/MaxSettingValueBytes || len(problems) != 0 {
 		t.Errorf("at the limits: %d settings, problems %v", len(e.App.Settings), problems)
+	}
+}
+
+// The parameter is lab-private's whether or not lab-private is being
+// served: disabled, unconfigured, absent from the directory, or known
+// only by a built-in parameter.
+func TestASettingIsWithheldWhateverTheOtherAppsState(t *testing.T) {
+	both := map[string]string{
+		"lab":         "name: Lab\nsettings:\n  - name: PRIVATE_TOKEN\n",
+		"lab-private": "name: Lab Private\nsettings:\n  - name: TOKEN\n",
+	}
+	labOnly := map[string]string{"lab": both["lab"]}
+	cases := []struct {
+		name    string
+		bundles map[string]string
+		setup   func(cfg *testParams)
+	}{
+		{"published", both, func(cfg *testParams) {
+			setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi")
+		}},
+		{"disabled", both, func(cfg *testParams) {
+			setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi", "ENABLED", "false")
+		}},
+		{"bundle found, unconfigured", both, func(cfg *testParams) {
+			cfg.m["HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN"] = "only-for-pi"
+		}},
+		{"configured, bundle absent", labOnly, func(cfg *testParams) {
+			setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi")
+		}},
+		{"known only by ENABLED", labOnly, func(cfg *testParams) {
+			cfg.m["HTTP_API_SITE_APP_LAB_PRIVATE_ENABLED"] = "false"
+			cfg.m["HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN"] = "only-for-pi"
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newTestParams()
+			setPolicy(cfg, "lab", "*", "OPEN", "fine")
+			tc.setup(cfg)
+			bundles := map[string]string{}
+			for id, m := range tc.bundles {
+				bundles[id] = strings.Replace(m, "  - name: PRIVATE_TOKEN\n",
+					"  - name: PRIVATE_TOKEN\n  - name: OPEN\n", 1)
+			}
+			lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), bundles)
+			lab, ok := lib.Get("lab")
+			if !ok {
+				t.Fatalf("lab not published: %v", problems)
+			}
+			if v, leaked := lab.App.Settings["PRIVATE_TOKEN"]; leaked {
+				t.Errorf("lab gets %q from lab-private's parameter", v)
+			}
+			if lab.App.Settings["OPEN"] != "fine" {
+				t.Errorf("an unrelated setting was withheld: %v", lab.App.Settings)
+			}
+			if !problemsMention(problems, `"lab"`, "HTTP_API_SITE_APP_LAB_PRIVATE_TOKEN") {
+				t.Errorf("not reported: %v", problems)
+			}
+		})
+	}
+}
+
+// Nothing names an app LAB_PRIVATE anywhere: the parameter is lab's,
+// and lab gets it. This is the accepted limit of the check.
+func TestASettingWithNoOtherClaimantIsPassed(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "lab", "*", "PRIVATE_TOKEN", "lab-value")
+	lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"lab": "name: Lab\nsettings:\n  - name: PRIVATE_TOKEN\n",
+	})
+	lab, _ := lib.Get("lab")
+	if lab.App.Settings["PRIVATE_TOKEN"] != "lab-value" || len(problems) != 0 {
+		t.Errorf("settings %v, problems %v", lab.App.Settings, problems)
+	}
+}
+
+// The longer id's own parameters are its own: lab-private's TOKEN is
+// not withheld because an app "lab" exists, only when lab reads the
+// same parameter.
+func TestTheLongerIDKeepsItsOwnSettings(t *testing.T) {
+	cfg := newTestParams()
+	setPolicy(cfg, "lab", "*")
+	setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi")
+	lib, problems := settingsLibrary(t, NewConfigPolicy(cfg), map[string]string{
+		"lab":         "name: Lab\nsettings:\n  - name: OTHER\n",
+		"lab-private": "name: Lab Private\nsettings:\n  - name: TOKEN\n",
+	})
+	priv, _ := lib.Get("lab-private")
+	if priv.App.Settings["TOKEN"] != "only-for-pi" || len(problems) != 0 {
+		t.Errorf("settings %v, problems %v", priv.App.Settings, problems)
+	}
+}
+
+// An uploaded app's settings come from its own row, so a collision of
+// parameter names never withholds them; the configured app's reading
+// of the shared name still is.
+func TestAnUploadedAppsSettingsAreNotWithheld(t *testing.T) {
+	on := true
+	t.Run("uploaded app has the longer id", func(t *testing.T) {
+		cfg := newTestParams()
+		setPolicy(cfg, "lab", "*", "PRIVATE_TOKEN", "lab-value")
+		up := fakeUploads{"lab-private": {Groups: []string{"pi_only"}, Enabled: &on,
+			Settings: SettingMap{"TOKEN": "db-value"}}}
+		lib, problems := settingsLibrary(t, Chain{NewConfigPolicy(cfg), up}, map[string]string{
+			"lab":         "name: Lab\nsettings:\n  - name: PRIVATE_TOKEN\n",
+			"lab-private": "name: Lab Private\nsettings:\n  - name: TOKEN\n",
+		})
+		lab, _ := lib.Get("lab")
+		priv, _ := lib.Get("lab-private")
+		if priv.App.Settings["TOKEN"] != "db-value" {
+			t.Errorf("the uploaded app's own setting was withheld: %v", priv.App.Settings)
+		}
+		if _, ok := lab.App.Settings["PRIVATE_TOKEN"]; ok {
+			t.Errorf("the configured app still reads the shared parameter: %v", lab.App.Settings)
+		}
+		if problemsMention(problems, `not passed to "lab-private"`) {
+			t.Errorf("the uploaded app is reported as withheld: %v", problems)
+		}
+	})
+	t.Run("uploaded app has the shorter id", func(t *testing.T) {
+		cfg := newTestParams()
+		setPolicy(cfg, "lab-private", "pi_only", "TOKEN", "only-for-pi")
+		up := fakeUploads{"lab": {Groups: []string{"*"}, Enabled: &on,
+			Settings: SettingMap{"PRIVATE_TOKEN": "db-value"}}}
+		lib, problems := settingsLibrary(t, Chain{NewConfigPolicy(cfg), up}, map[string]string{
+			"lab":         "name: Lab\nsettings:\n  - name: PRIVATE_TOKEN\n",
+			"lab-private": "name: Lab Private\nsettings:\n  - name: TOKEN\n",
+		})
+		lab, _ := lib.Get("lab")
+		priv, _ := lib.Get("lab-private")
+		if lab.App.Settings["PRIVATE_TOKEN"] != "db-value" || priv.App.Settings["TOKEN"] != "only-for-pi" {
+			t.Errorf("lab %v, lab-private %v, problems %v", lab.App.Settings, priv.App.Settings, problems)
+		}
+	})
+}
+
+// KnownIDs sees an id through any built-in parameter, set or empty.
+func TestConfigKnownIDsCoversEveryBuiltin(t *testing.T) {
+	cfg := newTestParams()
+	cfg.m["HTTP_API_SITE_APP_A_GROUPS"] = "x"
+	cfg.m["HTTP_API_SITE_APP_B_X_ENABLED"] = "false"
+	cfg.m["HTTP_API_SITE_APP_C_HOME"] = ""
+	cfg.m["HTTP_API_SITE_APP_D_TOKEN"] = "not a built-in"
+	got := NewConfigPolicy(cfg).KnownIDs()
+	if want := []string{"A", "B_X", "C"}; !slices.Equal(got, want) {
+		t.Errorf("KnownIDs = %v, want %v", got, want)
 	}
 }

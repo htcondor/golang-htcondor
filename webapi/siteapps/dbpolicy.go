@@ -201,6 +201,24 @@ func (p *DBPolicy) DeclaredIDs() []string {
 	return out
 }
 
+// KnownIDs lists every uploaded app, as macro ids, whatever its
+// groups.
+func (p *DBPolicy) KnownIDs() []string {
+	if p == nil {
+		return nil
+	}
+	m := p.snap.Load()
+	if m == nil {
+		return nil
+	}
+	out := make([]string, 0, len(*m))
+	for id := range *m {
+		out = append(out, MacroID(id))
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Chain is several policy sources consulted in order: the first that
 // declares an app decides it, entirely.
 //
@@ -247,6 +265,25 @@ func (c Chain) Refresh(ctx context.Context) error {
 		}
 	}
 	return firstErr
+}
+
+// KnownIDs is the union of what each member knows of.
+func (c Chain) KnownIDs() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range c {
+		if s == nil {
+			continue
+		}
+		for _, id := range knownIDs(s) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // DeclaredIDs implements PolicySource: the union, deduplicated.

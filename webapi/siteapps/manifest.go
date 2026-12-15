@@ -122,8 +122,8 @@ func validateSettings(decls []SettingDecl) error {
 				"and underscores, beginning with a letter", d.Name)
 		}
 		if reservedSettingName(d.Name) {
-			return fmt.Errorf("app.yaml: setting %s is reserved: %s and names ending in _ and "+
-				"one of them are the server's own per-app parameters",
+			return fmt.Errorf("app.yaml: setting %s is refused: a setting may not be named "+
+				"%s, nor end in _ followed by one of them",
 				d.Name, strings.Join(builtinSettings, ", "))
 		}
 		if seen[d.Name] {
@@ -177,6 +177,10 @@ type App struct {
 	// Settings are the declared settings that are set, by name. Only
 	// declared names appear; an unset one is absent.
 	Settings map[string]string
+	// settingsFromConfig is whether Settings were read from the
+	// configuration, where another app's parameters also live, rather
+	// than from an uploaded app's own row.
+	settingsFromConfig bool
 }
 
 // wildcardGroup in a site manifest's Groups means every authenticated
@@ -234,6 +238,7 @@ func Merge(id string, bundle BundleManifest, policy Policy) (App, error) {
 	}
 	app.DeclaredSettings = bundle.Settings
 	app.Settings = AppSettings(bundle.Settings, policy.Settings)
+	_, app.settingsFromConfig = policy.Settings.(configSettings)
 	return app, nil
 }
 

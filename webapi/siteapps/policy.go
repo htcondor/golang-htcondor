@@ -391,6 +391,45 @@ func (c *ConfigPolicy) DeclaredIDs() []string {
 	return out
 }
 
+// KnownIDs lists, as macro ids, every app the configuration gives any
+// built-in parameter to -- GROUPS, but also ENABLED, HOME and the
+// rest, set or empty. It is a wider question than DeclaredIDs: not
+// "which apps are published" but "which ids have parameters here".
+func (c *ConfigPolicy) KnownIDs() []string {
+	if c == nil || c.params == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, k := range c.params.Keys() {
+		up := strings.ToUpper(k)
+		rest, ok := strings.CutPrefix(up, configPrefix)
+		if !ok {
+			continue
+		}
+		for _, b := range builtinSettings {
+			macro, ok := strings.CutSuffix(rest, "_"+b)
+			if ok && macro != "" && plausibleMacroID(macro) {
+				seen[macro] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for m := range seen {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// knownIDs asks a source for every id it has anything for, falling
+// back to DeclaredIDs for a source that cannot say more.
+func knownIDs(src PolicySource) []string {
+	if k, ok := src.(interface{ KnownIDs() []string }); ok {
+		return k.KnownIDs()
+	}
+	return src.DeclaredIDs()
+}
+
 // UnconfiguredMessage is what an operator is told about a bundle with
 // no policy: the exact line to add, rather than a description of it.
 func UnconfiguredMessage(id, bundle string) error {

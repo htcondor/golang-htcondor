@@ -376,3 +376,36 @@ func TestSiteAppConfigMarksAWithheldSetting(t *testing.T) {
 		t.Errorf("lab's page gets %v", e.App.Settings)
 	}
 }
+
+// A stored value the bundle no longer declares is never read, so it
+// does not count against the total.
+func TestSiteAppPutTotalCountsOnlyDeclaredSettings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := uploadingServer(t, dir)
+	n := siteapps.MaxSettingsBytes / siteapps.MaxSettingValueBytes
+	manifest := "name: Big\nsettings:\n"
+	for i := range n {
+		manifest += fmt.Sprintf("  - name: S%d\n", i)
+	}
+	w := httptest.NewRecorder()
+	h.adminUploadSiteApp(w, uploadRequest(t, "big", "lab", manifestBundleZip(t, manifest)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", w.Code, w.Body.String())
+	}
+	gone := strings.Repeat("g", siteapps.MaxSettingValueBytes)
+	if _, err := h.siteAppUploads.Update(t.Context(), "big", siteapps.PolicyChange{
+		Settings: map[string]*string{"GONE": &gone},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := strings.Repeat("y", siteapps.MaxSettingValueBytes)
+	fill := map[string]string{}
+	for i := range n {
+		fill[fmt.Sprintf("HTTP_API_SITE_APP_BIG_S%d", i)] = at
+	}
+	if w := putSiteAppConfig(t, h, "big", fill); w.Code != http.StatusOK {
+		t.Errorf("declared settings at the limit, plus an undeclared stored one: %d %s",
+			w.Code, w.Body.String())
+	}
+}

@@ -318,7 +318,7 @@ func (s *Handler) adminSetSiteAppConfig(w http.ResponseWriter, r *http.Request, 
 		}
 		changed = append(changed, key)
 	}
-	if total := settingsTotal(cur.Settings, change.Settings); total > siteapps.MaxSettingsBytes {
+	if total := settingsTotal(cur.Settings, change.Settings, declared); total > siteapps.MaxSettingsBytes {
 		s.writeError(w, http.StatusBadRequest, fmt.Sprintf(
 			"this app's settings would total %d bytes; they may total at most %d",
 			total, siteapps.MaxSettingsBytes))
@@ -421,17 +421,19 @@ func applySiteAppSetting(id, rawKey, value string, declared map[string]bool, cha
 	return siteapps.ConfigKey(id, setting), nil
 }
 
-// settingsTotal is the size of an app's setting values once patch is
-// applied to stored.
-func settingsTotal(stored map[string]string, patch map[string]*string) int {
+// settingsTotal is the size of an app's declared setting values once
+// patch is applied to stored. A stored value the bundle no longer
+// declares is not counted: it is never read, as the library's own
+// limit does not count it.
+func settingsTotal(stored map[string]string, patch map[string]*string, declared map[string]bool) int {
 	total := 0
 	for name, v := range stored {
-		if _, replaced := patch[name]; !replaced {
+		if _, replaced := patch[name]; !replaced && declared[name] {
 			total += len(v)
 		}
 	}
-	for _, v := range patch {
-		if v != nil {
+	for name, v := range patch {
+		if v != nil && declared[name] {
 			total += len(*v)
 		}
 	}
