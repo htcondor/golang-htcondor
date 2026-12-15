@@ -43,6 +43,9 @@ const (
 	// path, so the two are written as one expression rather than as two
 	// strings that can drift apart.
 	wellKnownProtectedResource = "/.well-known/oauth-protected-resource"
+	// apiNotFoundPattern is the subtree that answers 404 for any /api/
+	// path no route of its own serves.
+	apiNotFoundPattern = "/api/"
 )
 
 // recordingMux registers on the handler's ServeMux and remembers each
@@ -140,6 +143,19 @@ func (h *Handler) setupRoutes() {
 	mux.HandleFunc("/.well-known/", func(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusNotFound, "No metadata document is served at "+r.URL.Path)
 	})
+
+	// /api/ is the REST API, never SPA content, for the same reason. A
+	// client probing for an endpoint this server lacks -- an older build,
+	// or a feature registered only when it is on -- gets a 404 it can act
+	// on rather than index.html and a 200.
+	//
+	// Every route under /api/ is a longer pattern and wins over this one.
+	// No authentication: that nothing is served at a path is not the
+	// caller's to earn. CORS like the routes it stands in for, so a
+	// separately-hosted page reads the 404 instead of a CORS failure.
+	mux.Handle(apiNotFoundPattern, cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.writeError(w, http.StatusNotFound, "No API endpoint is served at "+r.URL.Path)
+	})))
 
 	// Login endpoint
 	mux.HandleFunc("/login", h.handleLogin)

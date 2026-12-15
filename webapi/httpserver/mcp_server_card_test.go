@@ -64,12 +64,12 @@ func decodeCardBody(t *testing.T, rec *httptest.ResponseRecorder) mcpServerCard 
 }
 
 // isRoutedPath reports whether path reaches a handler other than the "/"
-// catch-all.
+// catch-all or the /api/ 404.
 func isRoutedPath(t *testing.T, srv *Server, path string) bool {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	_, pattern := srv.mux.Handler(req)
-	return pattern != "" && pattern != "/"
+	return pattern != "" && pattern != "/" && pattern != apiNotFoundPattern
 }
 
 func TestMCPServerCardSchema(t *testing.T) {

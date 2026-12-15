@@ -89,10 +89,10 @@ func TestEveryDocumentedPathIsRouted(t *testing.T) {
 	for _, p := range openAPIPaths(t) {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, concrete(p), nil)
 		_, pattern := srv.mux.Handler(req)
-		// The SPA (or welcome page) is registered at "/", so it answers
-		// for anything unrouted. Matching it means nothing more
-		// specific exists.
-		if pattern == "" || pattern == "/" {
+		// The SPA (or welcome page) is registered at "/", and the 404
+		// at "/api/", so between them they answer for anything
+		// unrouted. Matching either means nothing more specific exists.
+		if pattern == "" || pattern == "/" || pattern == apiNotFoundPattern {
 			t.Errorf("the OpenAPI document declares %s, which no route serves: "+
 				"a client following the document would reach the catch-all. Remove the "+
 				"path from openapi.json, or register the route.", p)
