@@ -357,6 +357,11 @@ the `/projects` page and `/api/v1/projects` manage them.
 - New project names are letters, digits, `_` and `-`, at most 64, so no
   project can be named like an access group. A record a job created with
   an `access:` name is flagged on the page and grants nothing.
+- The page lists each project's running, idle and held jobs. An open
+  project shows the schedd's usage counters for it (`HourlyJobs*` and
+  `DailyJobs*` on the record: slot hours, jobs started, held, failed to
+  start and requeued) for the last 24 hours and the completed days
+  before them, and links to its jobs.
 
 | Setting | Meaning |
 |---|---|

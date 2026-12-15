@@ -1,8 +1,10 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -228,11 +230,32 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 	if admin != nil {
 		adminName = admin.Username
 	}
+	// An optional body names the reason a suspend records; without one
+	// the record says who suspended it.
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	setBodyLimit(w, r, 1<<14)
+	if r.Body != nil {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if derr := dec.Decode(&body); derr != nil && !errors.Is(derr, io.EOF) {
+			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", derr))
+			return
+		}
+	}
+	reason, err := cleanAccessRequestText("reason", body.Reason)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
+		return
+	}
+	if reason == "" {
+		reason = "suspended by " + adminName + " via web UI"
+	}
 	records := s.placementRecords()
 	ctx := htcondor.WithDaemonCredential(r.Context(), "placement admin: suspend/unsuspend, admin-gated")
 
 	var res *htcondor.UserRecordActionResult
-	var err error
 	state := "unsuspended"
 	switch {
 	case suspend && kind == htcondor.UserRecordOwner:
@@ -241,12 +264,12 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 		state = "suspended"
 		off := false
 		res, err = records.UpdateUserRecordIf(ctx, kind, name, "", &off, htcondor.UserRecordAttrs{
-			"DisableReason":              state + " by " + adminName + " via web UI",
+			"DisableReason":              reason,
 			recattrs.ProvisionalDisabled: nil,
 		})
 	case suspend:
 		state = "suspended"
-		res, err = records.DisableUserRecord(ctx, kind, name, state+" by "+adminName+" via web UI")
+		res, err = records.DisableUserRecord(ctx, kind, name, reason)
 	default:
 		res, err = records.EnableUserRecord(ctx, kind, name)
 	}
@@ -274,6 +297,9 @@ func (s *Handler) handlePlacementRecordSuspend(w http.ResponseWriter, r *http.Re
 	ev.Target = name
 	ev.Subject = name
 	ev.Details = map[string]any{"Kind": string(kind), "State": state}
+	if suspend {
+		ev.Reason = reason
+	}
 	s.recordApp(r.Context(), ev)
 
 	rec, err := s.queryPlacementRecord(r, kind, name)

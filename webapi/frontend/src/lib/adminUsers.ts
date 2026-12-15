@@ -48,8 +48,12 @@ const u = (name: string) => `/api/v1/admin/users/${encodeURIComponent(name)}`;
 
 export const usersApi = {
   list: async (): Promise<UserRow[]> => (await request<{ users: UserRow[] }>("/api/v1/admin/users")).users,
-  setSuspended: (name: string, suspended: boolean): Promise<UserRow> =>
-    request(`${u(name)}/${suspended ? "suspend" : "unsuspend"}`, { method: "POST" }),
+  // reason, on a suspend, is recorded as the disable reason.
+  setSuspended: (name: string, suspended: boolean, reason?: string): Promise<UserRow> =>
+    request(`${u(name)}/${suspended ? "suspend" : "unsuspend"}`, {
+      method: "POST",
+      ...(suspended && reason ? { body: JSON.stringify({ reason }) } : {}),
+    }),
   retire: (name: string): Promise<{ pending: boolean; quarantined: boolean; os_user?: string }> =>
     request(`${u(name)}/retire`, { method: "POST" }),
   genericAccounts: (): Promise<{ pool: GenericPoolState; quarantine: QuarantineRow[] }> =>

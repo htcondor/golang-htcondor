@@ -8985,6 +8985,63 @@
                           "idle": {
                             "type": "integer"
                           },
+                          "held": {
+                            "type": "integer"
+                          },
+                          "usage": {
+                            "type": "object",
+                            "description": "The schedd's usage counters for the project (HourlyJobs* and DailyJobs* on the record); absent when it publishes none.",
+                            "properties": {
+                              "last_day": {
+                                "type": "object",
+                                "description": "The last day, from the 4-hour buckets.",
+                                "properties": {
+                                  "slot_seconds": {
+                                    "type": "integer",
+                                    "description": "Seconds the project's jobs held slots."
+                                  },
+                                  "launched": {
+                                    "type": "integer"
+                                  },
+                                  "failed_to_start": {
+                                    "type": "integer"
+                                  },
+                                  "requeued": {
+                                    "type": "integer"
+                                  },
+                                  "held": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "days": {
+                                "type": "integer",
+                                "description": "How many completed days past_days covers."
+                              },
+                              "past_days": {
+                                "type": "object",
+                                "description": "The completed days before the last day.",
+                                "properties": {
+                                  "slot_seconds": {
+                                    "type": "integer",
+                                    "description": "Seconds the project's jobs held slots."
+                                  },
+                                  "launched": {
+                                    "type": "integer"
+                                  },
+                                  "failed_to_start": {
+                                    "type": "integer"
+                                  },
+                                  "requeued": {
+                                    "type": "integer"
+                                  },
+                                  "held": {
+                                    "type": "integer"
+                                  }
+                                }
+                              }
+                            }
+                          },
                           "expiring": {
                             "type": "integer",
                             "description": "Members whose expiry is within 14 days."
@@ -9154,6 +9211,63 @@
                     },
                     "idle": {
                       "type": "integer"
+                    },
+                    "held": {
+                      "type": "integer"
+                    },
+                    "usage": {
+                      "type": "object",
+                      "description": "The schedd's usage counters for the project (HourlyJobs* and DailyJobs* on the record); absent when it publishes none.",
+                      "properties": {
+                        "last_day": {
+                          "type": "object",
+                          "description": "The last day, from the 4-hour buckets.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "days": {
+                          "type": "integer",
+                          "description": "How many completed days past_days covers."
+                        },
+                        "past_days": {
+                          "type": "object",
+                          "description": "The completed days before the last day.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      }
                     },
                     "expiring": {
                       "type": "integer",
@@ -9329,6 +9443,63 @@
                     },
                     "idle": {
                       "type": "integer"
+                    },
+                    "held": {
+                      "type": "integer"
+                    },
+                    "usage": {
+                      "type": "object",
+                      "description": "The schedd's usage counters for the project (HourlyJobs* and DailyJobs* on the record); absent when it publishes none.",
+                      "properties": {
+                        "last_day": {
+                          "type": "object",
+                          "description": "The last day, from the 4-hour buckets.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "days": {
+                          "type": "integer",
+                          "description": "How many completed days past_days covers."
+                        },
+                        "past_days": {
+                          "type": "object",
+                          "description": "The completed days before the last day.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      }
                     },
                     "expiring": {
                       "type": "integer",
@@ -9513,6 +9684,63 @@
                     },
                     "idle": {
                       "type": "integer"
+                    },
+                    "held": {
+                      "type": "integer"
+                    },
+                    "usage": {
+                      "type": "object",
+                      "description": "The schedd's usage counters for the project (HourlyJobs* and DailyJobs* on the record); absent when it publishes none.",
+                      "properties": {
+                        "last_day": {
+                          "type": "object",
+                          "description": "The last day, from the 4-hour buckets.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "days": {
+                          "type": "integer",
+                          "description": "How many completed days past_days covers."
+                        },
+                        "past_days": {
+                          "type": "object",
+                          "description": "The completed days before the last day.",
+                          "properties": {
+                            "slot_seconds": {
+                              "type": "integer",
+                              "description": "Seconds the project's jobs held slots."
+                            },
+                            "launched": {
+                              "type": "integer"
+                            },
+                            "failed_to_start": {
+                              "type": "integer"
+                            },
+                            "requeued": {
+                              "type": "integer"
+                            },
+                            "held": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      }
                     },
                     "expiring": {
                       "type": "integer",
@@ -11408,7 +11636,23 @@
         "tags": [
           "users"
         ],
-        "description": "suspend disables the user's record (DISABLE_USERREC) with a reason naming the administrator; unsuspend enables it. Reserved accounts are refused. Administrators only.",
+        "description": "suspend disables the user's record (DISABLE_USERREC) with the reason given, or one naming the administrator; unsuspend enables it. Reserved accounts are refused. Administrators only.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "description": "The disable reason a suspend records. Optional."
+                  }
+                }
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "name": "account",

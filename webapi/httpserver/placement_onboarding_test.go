@@ -486,6 +486,34 @@ func TestPlacementRecordsSuspendAccount(t *testing.T) {
 	}
 }
 
+// A suspend's optional body names the disable reason.
+func TestPlacementRecordsSuspendReason(t *testing.T) {
+	srv := newOnboardingServer(t, newOnboardFake())
+	srv.records.owners = []htcondor.UserRecord{{User: aliceAcct, Enabled: boolp(true)}}
+	admin := srv.userCookie(t, "root", "", "condor-admins")
+
+	rec := srv.do(t, admin, http.MethodPost, "/api/v1/placement/records/accounts/"+aliceAcct+"/suspend", `{"reason":"  over quota "}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(srv.records.updates) != 1 || srv.records.updates[0]["DisableReason"] != "over quota" {
+		t.Errorf("the account's reason: %v", srv.records.updates)
+	}
+	rec = srv.do(t, admin, http.MethodPost, "/api/v1/placement/records/projects/ProjB/suspend", `{"reason":"audit"}`)
+	if rec.Code != http.StatusOK || len(srv.records.reasons) != 2 || srv.records.reasons[1] != "audit" {
+		t.Errorf("the project's reason: %d %v %s", rec.Code, srv.records.reasons, rec.Body.String())
+	}
+	for _, body := range []string{`{"why":"x"}`, `{"reason":"a\u202eb"}`, `not json`} {
+		rec = srv.do(t, admin, http.MethodPost, "/api/v1/placement/records/accounts/"+aliceAcct+"/suspend", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	if len(srv.records.updates) != 1 || len(srv.records.reasons) != 2 {
+		t.Errorf("a refused body changed a record: %v %v", srv.records.updates, srv.records.reasons)
+	}
+}
+
 func TestPlacementRecordsOnlyForPlacementNames(t *testing.T) {
 	srv := newOnboardingServer(t, newOnboardFake())
 	admin := srv.userCookie(t, "root", "", "condor-admins")

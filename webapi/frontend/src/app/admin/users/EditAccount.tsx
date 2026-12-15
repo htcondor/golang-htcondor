@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { accountEditApi, type AccountEditChanges, type AccountEditView } from '@/lib/adminAccountEdit';
-import { Modal } from '../placement/directoryShared';
+import { Modal } from '@/components/Modal';
 
 export function EditAccount({ account, onClose, onSaved }: { account: string; onClose: () => void; onSaved: () => void }) {
   const view = useQuery({ queryKey: ['admin', 'account-edit', account], queryFn: () => accountEditApi.get(account), retry: false });

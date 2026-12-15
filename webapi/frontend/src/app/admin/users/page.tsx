@@ -6,11 +6,14 @@
 // access requests, approved on whichever directory the server writes to.
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { usersApi, type UserRow } from '@/lib/adminUsers';
 import { placementAdmin } from '@/lib/placementAdmin';
 import { CountBadge } from '@/components/CountBadge';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { SortableHeader, useSortState, useSortedRows } from '@/components/SortableTable';
 import { Requests } from '../placement/Requests';
 import { EditAccount } from './EditAccount';
 
@@ -59,12 +62,43 @@ export default function UsersPage() {
   );
 }
 
+type UserSortKey = 'name' | 'os_user' | 'identities' | 'state' | 'created';
+
+const USER_COLUMNS: { key: UserSortKey; label: string }[] = [
+  { key: 'name', label: 'Account' },
+  { key: 'os_user', label: 'OS account' },
+  { key: 'identities', label: 'Sign-in identities' },
+  { key: 'state', label: 'State' },
+  { key: 'created', label: 'Created' },
+];
+
+function userSortValue(r: UserRow, key: UserSortKey): string | Date | undefined {
+  switch (key) {
+    case 'name':
+      return r.name;
+    case 'os_user':
+      return r.os_user;
+    case 'identities':
+      return (r.identities ?? []).join(', ');
+    case 'state':
+      return r.enabled ? 'enabled' : 'disabled';
+    case 'created':
+      return r.created_at ? new Date(r.created_at) : undefined;
+  }
+}
+
+// The confirmation open on the Users tab.
+type UserConfirm = { kind: 'suspend' | 'retire'; row: UserRow } | null;
+
 function UsersTab() {
   const qc = useQueryClient();
   const users = useQuery({ queryKey: ['admin', 'users'], queryFn: usersApi.list, retry: false });
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<UserConfirm>(null);
+  const [reason, setReason] = useState('');
+  const [sort, setSort] = useSortState<UserSortKey>('name', 'asc');
   const act = useMutation({
     mutationFn: (f: () => Promise<unknown>) => f(),
     onSuccess: () => {
@@ -83,6 +117,11 @@ function UsersTab() {
         (r.identities ?? []).some((i) => i.toLowerCase().includes(q)),
     );
   }, [users.data, search]);
+  const sorted = useSortedRows(rows, sort, userSortValue);
+  const closeConfirm = () => {
+    setConfirm(null);
+    setReason('');
+  };
   if (users.error) return <p className="text-sm text-red-600">{(users.error as Error).message}</p>;
   return (
     <div className="space-y-2">
@@ -101,30 +140,91 @@ function UsersTab() {
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-left text-xs text-gray-500">
           <tr>
-            <th className="px-3 py-2 font-medium">Account</th>
-            <th className="px-3 py-2 font-medium">OS account</th>
-            <th className="px-3 py-2 font-medium">Sign-in identities</th>
-            <th className="px-3 py-2 font-medium">State</th>
-            <th className="px-3 py-2 font-medium">Created</th>
+            {USER_COLUMNS.map((c) => (
+              <SortableHeader key={c.key} label={c.label} sortKey={c.key} sort={sort} onSort={setSort} className="text-left font-medium" />
+            ))}
             <th className="px-3 py-2">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
-          {rows.map((r) => (
-            <UserLine key={r.name} row={r} act={(f) => act.mutate(f)} onEdit={() => setEditing(r.name)} />
+          {sorted.map((r) => (
+            <UserLine
+              key={r.name}
+              row={r}
+              onSuspend={() => setConfirm({ kind: 'suspend', row: r })}
+              onUnsuspend={() => act.mutate(() => usersApi.setSuspended(r.name, false))}
+              onRetire={() => setConfirm({ kind: 'retire', row: r })}
+              onEdit={() => setEditing(r.name)}
+            />
           ))}
         </tbody>
       </table>
       {editing && (
         <EditAccount account={editing} onClose={() => setEditing(null)} onSaved={() => void qc.invalidateQueries({ queryKey: ['admin'] })} />
       )}
+      {confirm?.kind === 'suspend' && (
+        <ConfirmDialog
+          title={`Suspend ${confirm.row.name}`}
+          confirmLabel="Suspend"
+          pending={act.isPending}
+          onClose={closeConfirm}
+          onConfirm={() => {
+            const name = confirm.row.name;
+            const r = reason.trim();
+            act.mutate(() => usersApi.setSuspended(name, true, r || undefined));
+            closeConfirm();
+          }}
+        >
+          <label className="block text-xs text-gray-600">
+            Reason (optional)
+            <input
+              aria-label="Reason"
+              className="mt-1 w-full rounded-sm border border-gray-300 px-2 py-1 text-sm"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      )}
+      {confirm?.kind === 'retire' && (
+        <ConfirmDialog
+          title={`Retire ${confirm.row.name}`}
+          confirmLabel="Retire"
+          pending={act.isPending}
+          onClose={closeConfirm}
+          onConfirm={() => {
+            const name = confirm.row.name;
+            act.mutate(() => usersApi.retire(name));
+            closeConfirm();
+          }}
+        >
+          <p>The account&apos;s record is deleted.</p>
+          {confirm.row.generic && (
+            <p>
+              Its generic account <span className="font-mono">{confirm.row.os_user}</span> goes into quarantine.
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
 
-function UserLine({ row: r, act, onEdit }: { row: UserRow; act: (f: () => Promise<unknown>) => void; onEdit: () => void }) {
+function UserLine({
+  row: r,
+  onSuspend,
+  onUnsuspend,
+  onRetire,
+  onEdit,
+}: {
+  row: UserRow;
+  onSuspend: () => void;
+  onUnsuspend: () => void;
+  onRetire: () => void;
+  onEdit: () => void;
+}) {
   return (
     <tr data-testid={`user-${r.name}`}>
       <td className="px-3 py-2 font-mono text-xs">{r.name}</td>
@@ -153,25 +253,10 @@ function UserLine({ row: r, act, onEdit }: { row: UserRow; act: (f: () => Promis
         <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={onEdit}>
           Edit
         </button>
-        <button
-          type="button"
-          className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5"
-          onClick={() => act(() => usersApi.setSuspended(r.name, r.enabled))}
-        >
+        <button type="button" className="mr-1 rounded-sm border border-gray-300 px-2 py-0.5" onClick={r.enabled ? onSuspend : onUnsuspend}>
           {r.enabled ? 'Suspend' : 'Unsuspend'}
         </button>
-        <button
-          type="button"
-          className="rounded-sm border border-red-300 px-2 py-0.5 text-red-700"
-          onClick={() => {
-            if (
-              window.confirm(
-                `Retire ${r.name}? Its record is deleted${r.generic ? ' and its generic account goes into quarantine' : ''}.`,
-              )
-            )
-              act(() => usersApi.retire(r.name));
-          }}
-        >
+        <button type="button" className="rounded-sm border border-red-300 px-2 py-0.5 text-red-700" onClick={onRetire}>
           Retire
         </button>
       </td>
@@ -186,6 +271,20 @@ function GenericTab() {
     mutationFn: (osUser: string) => usersApi.markCleaned(osUser),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'generic'] }),
   });
+  if (state.error instanceof ApiError && state.error.status === 503) {
+    return (
+      <div className="space-y-1 text-sm" data-testid="generic-not-set-up">
+        <p className="text-gray-700">Generic accounts are not set up on this access point.</p>
+        <p className="text-gray-500">
+          An administrator sets up the pool in the server&apos;s configuration; see{' '}
+          <Link href="/docs/operator/accounts#generic-accounts" className="text-brand-700 hover:underline">
+            Generic accounts
+          </Link>
+          .
+        </p>
+      </div>
+    );
+  }
   if (state.error) return <p className="text-sm text-red-600">{(state.error as Error).message}</p>;
   if (!state.data) return <p className="text-sm text-gray-400">Loading…</p>;
   const { pool, quarantine } = state.data;

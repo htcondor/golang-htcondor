@@ -17,6 +17,7 @@ import { useRouter } from 'next/navigation';
 import { api, ApiError, type DisplayStatus, type DisplayStatusInfo } from '@/lib/api';
 import { humanDuration, statusPillCls, useNowTick } from '@/app/jobs/[id]/JobDetailClient';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { DisclosureCaret } from '@/components/DisclosureCaret';
 import {
   SortableHeader,
   useSortState,
@@ -1610,18 +1611,6 @@ function LongestRunning({ jobs, now }: { jobs: BatchJob[]; now: number }) {
     >
       longest running {d}
     </div>
-  );
-}
-
-// DisclosureCaret rotates 90° when the row is expanded.
-function DisclosureCaret({ expanded }: { expanded: boolean }) {
-  return (
-    <span
-      className={`inline-block transition-transform ${expanded ? 'rotate-90' : ''}`}
-      aria-hidden
-    >
-      ▶
-    </span>
   );
 }
 
