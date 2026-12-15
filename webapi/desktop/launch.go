@@ -549,5 +549,6 @@ func BuildSubmitFile(a SubmitArgs) (string, error) {
 		BatchName:         BatchName(a.SessionID),
 		AppValue:          AppAttrValue,
 		LogBase:           "desktop",
+		VNCSocket:         SocketName,
 	})
 }
