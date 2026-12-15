@@ -1296,3 +1296,42 @@ func TestDialFailureOnARunningJobKeepsTheError(t *testing.T) {
 		t.Fatalf("the transport error was lost: %v", err)
 	}
 }
+
+// A session's display name goes onto its job and comes back from the
+// queue in List, separate from the name that is its handle.
+func TestSessionDisplayNameRoundTrips(t *testing.T) {
+	schedd := newFakeSchedd()
+	schedd.stampOwner = alice.Owner
+	mgr, _ := testManager(t, schedd, Options{})
+
+	const display = `Mia's "big" run $(Cluster) # 1 — ü`
+	info, err := mgr.Create(context.Background(), alice, CreateSpec{Name: "build", DisplayName: "  " + display + " "})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if info.DisplayName != display {
+		t.Errorf("Create answered display name %q, want %q", info.DisplayName, display)
+	}
+	if _, err := mgr.Create(context.Background(), alice, CreateSpec{Name: "plain"}); err != nil {
+		t.Fatalf("Create without a display name: %v", err)
+	}
+
+	infos, err := mgr.List(context.Background(), alice)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]string{}
+	for _, i := range infos {
+		got[i.Name] = i.DisplayName
+	}
+	if got["build"] != display {
+		t.Errorf("List gives build display name %q, want %q", got["build"], display)
+	}
+	if dn, ok := got["plain"]; !ok || dn != "" {
+		t.Errorf("List gives plain display name %q (listed %v), want none", dn, ok)
+	}
+
+	if _, err := mgr.Create(context.Background(), alice, CreateSpec{Name: "bad", DisplayName: "a\nqueue 50"}); err == nil {
+		t.Error("a display name with a line break was accepted")
+	}
+}

@@ -37,6 +37,7 @@ import (
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/jupytertunnel"
 
@@ -519,6 +520,9 @@ type JupyterInstanceSummary struct {
 	JobCurrentStartExecutingDate int64  `json:"job_current_start_executing_date,omitempty"`
 	HoldReasonCode               int    `json:"hold_reason_code,omitempty"`
 	HoldReason                   string `json:"hold_reason,omitempty"`
+	// DisplayName is the name the caller gave the session, read off
+	// its job ad. Absent when it was given none or the ad was not read.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // handleJupyterListInstances handles GET /api/v1/jupyter/instances and
@@ -702,6 +706,7 @@ func (s *Handler) queryJupyterClusterAds(
 			"ClusterId", "ProcId", "JobStatus",
 			"JobCurrentStartExecutingDate",
 			"HoldReason", "HoldReasonCode",
+			displayname.Attr,
 		},
 		Limit: len(parts) + 4,
 	})
@@ -734,6 +739,7 @@ func enrichJupyterSummaryFromAd(s *JupyterInstanceSummary, ad *classad.ClassAd) 
 	if v, ok := ad.EvaluateAttrString("HoldReason"); ok {
 		s.HoldReason = v
 	}
+	s.DisplayName = displayname.FromAd(ad)
 }
 
 // handleJupyterGetInstance handles GET /api/v1/jupyter/instances/{id}.
@@ -951,6 +957,10 @@ type JupyterCreateRequest struct {
 	// and resources the session gets; the request may not also set
 	// them, or submit_lines.
 	Profile string `json:"profile,omitempty"`
+
+	// DisplayName is a free-text name for the session; see
+	// displayname.Check. It is kept on the job ad and nowhere else.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // JupyterCreateResponse is the JSON returned by POST /jupyter/instances.
@@ -964,6 +974,8 @@ type JupyterCreateResponse struct {
 	// (only useful once the helper has connected back; the SSE stream
 	// from /events tells you when).
 	ProxyPath string `json:"proxy_path"`
+	// DisplayName is the name the session was given, as stored.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // handleJupyterCreateInstance accepts a JupyterCreateRequest, mints an
@@ -1173,6 +1185,7 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 		CallerSubmitLines:     req.SubmitLines,
 		ExtraRequirements:     s.interactiveRequirements,
 		ExtraSubmitLines:      s.launchExtraSubmit(profile),
+		DisplayName:           req.DisplayName,
 	})
 
 	// Remote-submit + spool from an in-memory fs.FS. No on-disk state
@@ -1249,10 +1262,11 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 		"universe", universe, "helper_goos", helperGOOS, "image", req.Image, "access_point", routedSchedd(ctx))
 
 	s.writeJSON(w, http.StatusCreated, JupyterCreateResponse{
-		InstanceID: instID,
-		ClusterID:  clusterIDStr,
-		Schedd:     routedSchedd(ctx),
-		ProxyPath:  proxyPath,
+		InstanceID:  instID,
+		ClusterID:   clusterIDStr,
+		Schedd:      routedSchedd(ctx),
+		ProxyPath:   proxyPath,
+		DisplayName: req.DisplayName,
 	})
 }
 
@@ -1299,6 +1313,11 @@ func (req *JupyterCreateRequest) validate() error {
 	if err := interactive.ValidateCallerSubmitLines(req.SubmitLines); err != nil {
 		return fmt.Errorf("submit_lines: %w", err)
 	}
+	name, err := displayname.Check(req.DisplayName)
+	if err != nil {
+		return err
+	}
+	req.DisplayName = name
 	return nil
 }
 
@@ -1402,6 +1421,10 @@ type jupyterSubmitArgs struct {
 	// StartGraceSec, when > 0, is how long the job may go without starting
 	// before the schedd removes it. See jupyterPeriodicRemove.
 	StartGraceSec int
+
+	// DisplayName is the name the person gave the session, from
+	// displayname.Check. Empty writes nothing.
+	DisplayName string
 }
 
 // buildJupyterSubmitFile produces the HTCondor submit file for a Jupyter
@@ -1466,6 +1489,7 @@ func buildJupyterSubmitFile(a jupyterSubmitArgs) string {
 	// jupyter-launch.sh among the user's real work, which is what made
 	// them look strange.
 	fmt.Fprintf(&sb, "batch_name = %s\n", jupyterBatchName(a.InstanceID))
+	sb.WriteString(displayname.SubmitLine(a.DisplayName))
 
 	// A ceiling the sandbox cannot talk its way out of.
 	//

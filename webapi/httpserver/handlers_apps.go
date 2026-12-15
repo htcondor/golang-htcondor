@@ -46,6 +46,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/appjob"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/desktop"
+	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
@@ -180,6 +181,9 @@ type AppSummary struct {
 	// Submitted is the queue date, so a caller can say how long a
 	// wait has been going on.
 	Submitted int64 `json:"submitted,omitempty"`
+	// DisplayName is the name the caller gave the app, read off its
+	// job ad. Absent when it was given none.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // AppCreateRequest is the body of POST /api/v1/apps.
@@ -195,6 +199,9 @@ type AppCreateRequest struct {
 	// the app gets; the request may not also set them, or submit_lines.
 	// Without a Type, the profile's decides it.
 	Profile string `json:"profile,omitempty"`
+
+	// DisplayName is a free-text name for the app; see displayname.Check.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // AppListResponse is the body of GET /api/v1/apps.
@@ -237,6 +244,11 @@ func (r *AppCreateRequest) validate() error {
 	if err := interactive.ValidateCallerSubmitLines(r.SubmitLines); err != nil {
 		return fmt.Errorf("submit_lines: %w", err)
 	}
+	name, err := displayname.Check(r.DisplayName)
+	if err != nil {
+		return err
+	}
+	r.DisplayName = name
 	return nil
 }
 
@@ -384,6 +396,7 @@ func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest, profile *I
 			ExtraRequirements: s.interactiveRequirements,
 			CallerSubmitLines: req.SubmitLines,
 			ExtraSubmitLines:  s.launchExtraSubmit(profile),
+			DisplayName:       req.DisplayName,
 		})
 		return submitFile, desktop.ExecutableName, desktop.LaunchScript(desktop.ScriptArgs{}), err
 	default:
@@ -398,6 +411,7 @@ func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest, profile *I
 			ExtraRequirements: s.interactiveRequirements,
 			CallerSubmitLines: req.SubmitLines,
 			ExtraSubmitLines:  s.launchExtraSubmit(profile),
+			DisplayName:       req.DisplayName,
 		})
 		return submitFile, vscode.ExecutableName, vscode.LaunchScript(vscode.ScriptArgs{Workdir: req.Workdir}), err
 	}
@@ -489,14 +503,15 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 		"app", id, "type", req.Type, "cluster", clusterID, "owner", owner, "access_point", routedSchedd(ctx))
 
 	s.writeJSON(w, http.StatusCreated, AppSummary{
-		ID:        s.appIDText(id, routedSchedd(ctx)),
-		Type:      req.Type,
-		JobID:     s.jobPathID(ctx, clusterID, 0),
-		Schedd:    routedSchedd(ctx),
-		Owner:     owner,
-		State:     appStateWaiting,
-		Detail:    "submitted; waiting for a slot",
-		Submitted: time.Now().Unix(),
+		ID:          s.appIDText(id, routedSchedd(ctx)),
+		Type:        req.Type,
+		JobID:       s.jobPathID(ctx, clusterID, 0),
+		Schedd:      routedSchedd(ctx),
+		Owner:       owner,
+		State:       appStateWaiting,
+		Detail:      "submitted; waiting for a slot",
+		Submitted:   time.Now().Unix(),
+		DisplayName: req.DisplayName,
 	})
 }
 
@@ -602,6 +617,7 @@ var appConstraint = func() string {
 var appAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName",
 	"HoldReason", "HoldReasonCode", "QDate", "StageInStart", "Owner", appjob.AppAttr,
+	displayname.Attr,
 }
 
 // appBatchConstraint matches the one app whose id is id, of any type.
@@ -860,11 +876,12 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 	qdate, _ := ad.EvaluateAttrInt("QDate")
 
 	sum := AppSummary{
-		ID:        id,
-		Type:      kind.typ,
-		JobID:     fmt.Sprintf("%d.%d", cluster, proc),
-		Owner:     owner,
-		Submitted: qdate,
+		ID:          id,
+		Type:        kind.typ,
+		JobID:       fmt.Sprintf("%d.%d", cluster, proc),
+		Owner:       owner,
+		Submitted:   qdate,
+		DisplayName: displayname.FromAd(ad),
 	}
 
 	switch status {
