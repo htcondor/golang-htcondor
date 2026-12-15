@@ -124,6 +124,11 @@ func (h *Handler) SetInteractiveVSCode(spec string) {
 	h.interactive.set(appVSCode, h.reconfigOffered(knobs.InteractiveVSCode.Name(), spec))
 }
 
+// SetInteractiveDesktop turns the desktop application on or off.
+func (h *Handler) SetInteractiveDesktop(spec string) {
+	h.interactive.set(appDesktop, h.reconfigOffered(knobs.InteractiveDesktop.Name(), spec))
+}
+
 // SetInteractiveTerminal turns the Terminal application on or off,
 // and with it the MCP tool that starts the same kind of session.
 func (h *Handler) SetInteractiveTerminal(spec string) {

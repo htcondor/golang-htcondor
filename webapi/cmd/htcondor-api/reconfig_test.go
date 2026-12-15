@@ -70,6 +70,7 @@ func (f *fakeTarget) SetMCPConfirmRemoveOver(v string)  { f.record("confirm_remo
 
 func (f *fakeTarget) SetInteractiveJupyter(v string)  { f.record("interactive_jupyter", v) }
 func (f *fakeTarget) SetInteractiveVSCode(v string)   { f.record("interactive_vscode", v) }
+func (f *fakeTarget) SetInteractiveDesktop(v string)  { f.record("interactive_desktop", v) }
 func (f *fakeTarget) SetInteractiveTerminal(v string) { f.record("interactive_terminal", v) }
 
 func (f *fakeTarget) SetMCPRedactSecrets(v string)       { f.record("redact_secrets", v) }

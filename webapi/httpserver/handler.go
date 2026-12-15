@@ -227,6 +227,11 @@ type Handler struct {
 	// own toolchain. Any transfer scheme works, so a .sif staged on
 	// OSDF is named here directly.
 	vscodeImage string
+	// desktopImage is the image a desktop app runs when the caller
+	// names none, from HTTP_API_DESKTOP_IMAGE. Unlike vscodeImage the
+	// caller's choice wins: a desktop's applications come from its
+	// image, so picking the image is the point of picking a desktop.
+	desktopImage string
 	// build is the site's container-build configuration; see
 	// HandlerConfig.Build.
 	build mcpserver.BuildConfig
@@ -1025,6 +1030,11 @@ type HandlerConfig struct {
 	// Empty means vscode.RecommendedImage.
 	VSCodeImage string
 
+	// DesktopImage is the container image a desktop app runs when the
+	// caller names none (HTTP_API_DESKTOP_IMAGE). Empty means the
+	// caller must name one.
+	DesktopImage string
+
 	// Build is the site's container-build configuration, handed to the
 	// MCP server's build_container tool. See mcpserver.BuildConfig.
 	Build mcpserver.BuildConfig
@@ -1238,17 +1248,19 @@ type HandlerConfig struct {
 	//
 	// Stated negatively for the reason the three below are.
 	SSHToJobDisabled bool
-	// InteractiveJupyterDisabled, InteractiveVSCodeDisabled and
-	// InteractiveTerminalDisabled withhold one of the three built-in
-	// interactive applications (HTTP_API_INTERACTIVE_JUPYTER,
-	// _VSCODE, _TERMINAL = false).
+	// InteractiveJupyterDisabled, InteractiveVSCodeDisabled,
+	// InteractiveDesktopDisabled and InteractiveTerminalDisabled
+	// withhold one of the built-in interactive applications
+	// (HTTP_API_INTERACTIVE_JUPYTER, _VSCODE, _DESKTOP, _TERMINAL =
+	// false).
 	//
 	// Stated negatively so the zero value is the one every installation
-	// had before these existed: all three offered. A Config built
-	// without thinking about them -- in a test, or by a caller written
-	// earlier -- keeps serving what it served.
+	// had before these existed: all offered. A Config built without
+	// thinking about them -- in a test, or by a caller written earlier
+	// -- keeps serving what it served.
 	InteractiveJupyterDisabled  bool
 	InteractiveVSCodeDisabled   bool
+	InteractiveDesktopDisabled  bool
 	InteractiveTerminalDisabled bool
 
 	// ReservationStampBudget caps how many cluster ads one stamping
@@ -2166,13 +2178,14 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// connect. JupyterLab is not forced: its tunnel is dialled out of
 	// the sandbox, so it works where ssh-to-job does not.
 	h.interactive.set(appVSCode, !cfg.InteractiveVSCodeDisabled && !cfg.SSHToJobDisabled)
+	h.interactive.set(appDesktop, !cfg.InteractiveDesktopDisabled && !cfg.SSHToJobDisabled)
 	h.interactive.set(appTerminal, !cfg.InteractiveTerminalDisabled && !cfg.SSHToJobDisabled)
 	if cfg.SSHToJobDisabled {
 		logger.Info(logging.DestinationHTTP,
 			"This access point allows nothing to reach into a running job (HTTP_API_SSH_TO_JOB = false): "+
-				"no SSH gateway, job terminal, job proxy, VS Code or terminal application, and no MCP tools that run commands in a job")
+				"no SSH gateway, job terminal, job proxy, VS Code, desktop or terminal application, and no MCP tools that run commands in a job")
 	}
-	if offered := h.interactive.offered(); len(offered) < 3 {
+	if offered := h.interactive.offered(); len(offered) < len(allInteractiveApps) {
 		logger.Info(logging.DestinationHTTP,
 			"Interactive applications offered by this access point",
 			"apps", strings.Join(offered, " "))
@@ -2182,6 +2195,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	// terminals land without supplying any verbatim submit directives.
 	h.interactiveRequirements = strings.TrimSpace(cfg.InteractiveRequirements)
 	h.vscodeImage = strings.TrimSpace(cfg.VSCodeImage)
+	h.desktopImage = strings.TrimSpace(cfg.DesktopImage)
 	if h.interactiveRequirements != "" {
 		// Checked here rather than trusted, because the failure is
 		// silent: a discarded requirement yields a job that runs and

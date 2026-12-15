@@ -688,6 +688,20 @@ filesystem with working locking -- a local disk rather than NFS.
 
 See [The database](index.md#the-database).
 
+### `HTTP_API_DESKTOP_IMAGE`
+
+**String.** Unset, a desktop session needs the caller to name an image. Changing it needs a restart.
+
+The container image a desktop session runs when the caller names none.
+Unlike `HTTP_API_VSCODE_IMAGE`, a caller's image is honoured: a
+desktop's applications come from its image, and a caller can already
+submit a job with any image. It needs TurboVNC, a desktop environment,
+and a passwd entry for the job's UID (Apptainer adds one; under Docker
+the image needs nss_wrapper). With neither this nor a caller's image,
+creating a desktop is refused.
+
+See [Desktop sessions](interactive.md#desktop-sessions).
+
 ### `HTTP_API_ENABLE_IDP`
 
 **Boolean.** Default `false`. Changing it needs a restart.
@@ -944,6 +958,13 @@ provider refuses to start: a refresh token that dies first makes every
 refresh fail after the access token expires. Read only when
 `HTTP_API_ENABLE_IDP` is on, and refused the same way as above when it
 is not a positive duration.
+
+### `HTTP_API_INTERACTIVE_DESKTOP`
+
+**Boolean.** Default `true`. A change is installed by `condor_reconfig`.
+
+Offer desktop sessions (a Linux desktop in the browser). On by
+default, and otherwise exactly as above.
 
 ### `HTTP_API_INTERACTIVE_EXTRA_SUBMIT`
 

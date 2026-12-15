@@ -3162,13 +3162,14 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		// unless the operator says otherwise; where it is not, the two
 		// applications built on it are withdrawn with it.
 		SSHToJobDisabled: !featureOffered(cfg, knobs.SSHToJob.Name()),
-		// Which of the three built-in interactive applications this
-		// access point offers. All three unless the operator says
-		// otherwise.
+		// Which of the built-in interactive applications this access
+		// point offers. All of them unless the operator says otherwise.
 		InteractiveJupyterDisabled:  !featureOffered(cfg, knobs.InteractiveJupyter.Name()),
 		InteractiveVSCodeDisabled:   !featureOffered(cfg, knobs.InteractiveVSCode.Name()),
+		InteractiveDesktopDisabled:  !featureOffered(cfg, knobs.InteractiveDesktop.Name()),
 		InteractiveTerminalDisabled: !featureOffered(cfg, knobs.InteractiveTerminal.Name()),
 		VSCodeImage:                 knobs.VSCodeImage.Get(cfg),
+		DesktopImage:                knobs.DesktopImage.Get(cfg),
 		Build:                       loadBuildConfig(cfg, logger),
 		DBMirrorTokenSubject:        firstConfigValue(cfg, knobs.DBMirrorTokenSubject.Name()),
 		ScheddAdminIdentity:         firstConfigValue(cfg, knobs.ScheddAdminIdentity.Name()),

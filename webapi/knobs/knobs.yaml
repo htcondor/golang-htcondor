@@ -1574,6 +1574,14 @@ knobs:
     scope: reconfig
     doc: Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+  - name: HTTP_API_INTERACTIVE_DESKTOP
+    type: bool
+    default: "true"
+    scope: reconfig
+    doc: >
+      Offer desktop sessions (a Linux desktop in the browser). On by
+      default, and otherwise exactly as above.
+
   - name: HTTP_API_INTERACTIVE_TERMINAL
     type: bool
     default: "true"
@@ -1609,6 +1617,23 @@ knobs:
     see:
       - text: VS Code sessions
         url: interactive.md#vs-code-sessions
+
+  - name: HTTP_API_DESKTOP_IMAGE
+    type: string
+    default: ""
+    scope: startup
+    default_doc: Unset, a desktop session needs the caller to name an image.
+    doc: >
+      The container image a desktop session runs when the caller names
+      none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured:
+      a desktop's applications come from its image, and a caller can
+      already submit a job with any image. It needs TurboVNC, a desktop
+      environment, and a passwd entry for the job's UID (Apptainer adds
+      one; under Docker the image needs nss_wrapper). With neither this
+      nor a caller's image, creating a desktop is refused.
+    see:
+      - text: Desktop sessions
+        url: interactive.md#desktop-sessions
 
   - name: HTTP_API_JUPYTER_MAX_LIFETIME_SEC
     type: int

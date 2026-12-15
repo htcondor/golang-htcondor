@@ -10,9 +10,9 @@ import (
 
 // Which built-in interactive applications this access point offers.
 //
-// There are three -- JupyterLab, VS Code and a terminal -- and until now
-// every installation offered all three, because they were written one at
-// a time and each arrived switched on. A site has reasons not to offer
+// There are four -- JupyterLab, VS Code, a desktop and a terminal -- and
+// each arrived switched on, so every installation offered all of them
+// until the settings below existed. A site has reasons not to offer
 // one: a pool that cannot run containers has no use for the VS Code app,
 // a site whose policy forbids interactive shells does not want the
 // terminal, and a site that runs its own notebook service does not want
@@ -36,7 +36,7 @@ import (
 //
 // Each flag is atomic, because a reconfigure writes them while requests
 // read them, and each is stated NEGATIVELY so that the zero value of
-// this struct offers all three. That is not tidiness: a Handler built
+// this struct offers all of them. That is not tidiness: a Handler built
 // as a literal -- which is how most of this package's tests build one --
 // would otherwise offer nothing, and every test that creates a session
 // would be refused by a setting nobody set. The configuration fields
@@ -44,18 +44,24 @@ import (
 type interactiveApps struct {
 	jupyterOff  atomic.Bool
 	vscodeOff   atomic.Bool
+	desktopOff  atomic.Bool
 	terminalOff atomic.Bool
 }
 
-// interactiveApp names one of the three, for the gate below and for the
+// interactiveApp names one of them, for the gate below and for the
 // list /auth/me publishes to the SPA.
 type interactiveApp string
 
 const (
 	appJupyter  interactiveApp = "jupyter"
 	appVSCode   interactiveApp = "vscode"
+	appDesktop  interactiveApp = "desktop"
 	appTerminal interactiveApp = "terminal"
 )
+
+// allInteractiveApps is every app, in the order the Interactive page
+// shows them.
+var allInteractiveApps = []interactiveApp{appJupyter, appVSCode, appDesktop, appTerminal}
 
 // interactiveAppParam is the configuration parameter that turns each one
 // on or off. Named in the refusal, because the person who can change it
@@ -63,6 +69,7 @@ const (
 var interactiveAppParam = map[interactiveApp]string{
 	appJupyter:  knobs.InteractiveJupyter.Name(),
 	appVSCode:   knobs.InteractiveVSCode.Name(),
+	appDesktop:  knobs.InteractiveDesktop.Name(),
 	appTerminal: knobs.InteractiveTerminal.Name(),
 }
 
@@ -72,14 +79,15 @@ var interactiveAppParam = map[interactiveApp]string{
 var interactiveAppTitle = map[interactiveApp]string{
 	appJupyter:  "JupyterLab sessions",
 	appVSCode:   "VS Code sessions",
+	appDesktop:  "Desktop sessions",
 	appTerminal: "Terminal sessions",
 }
 
 // enabled reports whether one app is offered.
 //
 // An unrecognised app reads as offered, which is the direction that
-// cannot break a caller: the three constants below are the only values
-// in the package, so a fourth would be a programming error, and the
+// cannot break a caller: the constants above are the only values
+// in the package, so another would be a programming error, and the
 // gate's job is to refuse what an operator turned off rather than
 // whatever it does not recognise.
 func (a *interactiveApps) enabled(app interactiveApp) bool {
@@ -88,6 +96,8 @@ func (a *interactiveApps) enabled(app interactiveApp) bool {
 		return !a.jupyterOff.Load()
 	case appVSCode:
 		return !a.vscodeOff.Load()
+	case appDesktop:
+		return !a.desktopOff.Load()
 	case appTerminal:
 		return !a.terminalOff.Load()
 	}
@@ -100,6 +110,8 @@ func (a *interactiveApps) set(app interactiveApp, on bool) {
 		a.jupyterOff.Store(!on)
 	case appVSCode:
 		a.vscodeOff.Store(!on)
+	case appDesktop:
+		a.desktopOff.Store(!on)
 	case appTerminal:
 		a.terminalOff.Store(!on)
 	}
@@ -107,15 +119,15 @@ func (a *interactiveApps) set(app interactiveApp, on bool) {
 
 // offered is the apps this access point offers, in the order the
 // Interactive page shows them. Published by /auth/me so the SPA renders
-// what exists rather than probing three endpoints to find out, and so
+// what exists rather than probing an endpoint per app to find out, and so
 // an empty list can take the navigation item away with it.
 //
 // Never nil, so that "offers none" serialises as [] rather than null:
 // the SPA tells an empty list from a missing field, and they mean
 // opposite things. See AuthMeResponse.Interactive.
 func (a *interactiveApps) offered() []string {
-	out := make([]string, 0, 3)
-	for _, app := range []interactiveApp{appJupyter, appVSCode, appTerminal} {
+	out := make([]string, 0, len(allInteractiveApps))
+	for _, app := range allInteractiveApps {
 		if a.enabled(app) {
 			out = append(out, string(app))
 		}
