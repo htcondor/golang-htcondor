@@ -2843,6 +2843,15 @@ func parseSizeWithUnits(s string, base int64) (int64, bool) {
 	return int64((float64(val)+frac)*float64(mult)+float64(base-1)) / base, true
 }
 
+// ParseSizeMiB reads a size the way condor_submit reads request_memory:
+// a bare number is MiB, a K/M/G/T suffix (optionally followed by "B")
+// scales it, a fractional part is allowed, and the result is whole MiB
+// rounded up. The second result is false for anything else, such as an
+// expression or trailing text.
+func ParseSizeMiB(s string) (int64, bool) {
+	return parseSizeWithUnits(s, unitMiB)
+}
+
 // setSizeAttr assigns a size-valued job attribute. A parseable size becomes
 // the integer count of base units; anything else is stored as a ClassAd
 // expression, which is what condor_submit does (AssignJobExpr) for values
