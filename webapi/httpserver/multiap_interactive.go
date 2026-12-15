@@ -38,6 +38,9 @@ func multiAPInteractivePath(method, path string) bool {
 	switch {
 	case path == "/api/v1/interactive/terminal":
 		return read || method == http.MethodPost
+	case path == "/api/v1/interactive/profiles":
+		// This server's own configuration; no schedd is asked.
+		return read
 	case path == "/api/v1/apps" || path == "/api/v1/apps/":
 		return read || method == http.MethodPost
 	case strings.HasPrefix(path, "/api/v1/apps/"):

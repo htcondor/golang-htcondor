@@ -359,6 +359,9 @@ type Handler struct {
 	// interactive is which of the three built-in interactive
 	// applications this access point offers. See interactive_apps.go.
 	interactive interactiveApps
+	// interactiveProfiles is the profiles the configuration defines,
+	// replaced whole by a reconfigure. See interactive_profiles.go.
+	interactiveProfiles atomic.Pointer[interactiveProfileSet]
 	// sshToJobOff is set where this access point allows nothing to reach
 	// into a running job (HTTP_API_SSH_TO_JOB = false). Stated
 	// negatively so the zero value allows it, and atomic because the
@@ -869,6 +872,8 @@ type Handler struct {
 	// batchCache holds recent reads of batches (handlers_batches.go).
 	batchCacheOnce sync.Once
 	batchCacheVal  *sharedCache[*batchSnapshot]
+	// submitHook replaces submitJob. Tests only.
+	submitHook func(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error)
 	// utilizationEditHook replaces the schedd edit apply makes. Tests only.
 	utilizationEditHook func(ctx context.Context, constraint string, attrs map[string]string) (int, error)
 	// poolShapeCache holds the pool's machine shapes for the throughput
@@ -2750,6 +2755,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.siteAppUpload = cfg.SiteAppsUpload
 	h.siteAppGitHub = cfg.SiteAppsGitHub
 	h.newConnectors(cfg.HTCondorConfig)
+	h.SetInteractiveProfiles(cfg.HTCondorConfig)
 	h.siteApps = h.newSiteAppLibrary(cfg.SiteAppsDir, cfg.HTCondorConfig)
 	h.branding = newBrandingState(logger, brandingOptions{
 		SiteName:    cfg.WebUISiteName,

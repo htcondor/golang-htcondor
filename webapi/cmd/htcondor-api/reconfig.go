@@ -103,6 +103,9 @@ type reconfigTarget interface {
 	// reason SetSiteAppPolicy does: a diff cannot see a connector that
 	// was not there before.
 	SetConnectorConfig(*config.Config)
+	// SetInteractiveProfiles takes the configuration itself for the
+	// same reason: a profile is a parameter per setting.
+	SetInteractiveProfiles(*config.Config)
 	SetMCPDisabledTools(string)
 	SetMCPReadOnly(string)
 	SetMCPConfirmSubmitOver(string)
@@ -909,6 +912,10 @@ func (w *reconfigWatcher) reconfigure(cfg *config.Config) {
 	// watching, so the whole lot is re-read on every reconfigure. Same
 	// shape as site app policy directly above, and for the same reason.
 	w.srv.SetConnectorConfig(cfg)
+
+	// Interactive profiles likewise: a parameter per profile per
+	// setting, re-read whole.
+	w.srv.SetInteractiveProfiles(cfg)
 
 	w.srv.SetSiteAppPolicy(cfg)
 

@@ -440,10 +440,11 @@ var DBPath = config.DefineString("HTTP_API_DB_PATH", "", config.Startup,
 // submit a job with any image. It needs TurboVNC, a desktop
 // environment, and a passwd entry for the job's UID (Apptainer adds
 // one; under Docker the image needs nss_wrapper). With neither this
-// nor a caller's image, creating a desktop is refused. See "Desktop
-// sessions" in the operator guide.
+// nor a caller's image, creating a desktop is refused. A profile's
+// IMAGE wins over it for sessions launched with that profile. See
+// "Desktop sessions" in the operator guide.
 var DesktopImage = config.DefineString("HTTP_API_DESKTOP_IMAGE", "", config.Startup,
-	"The container image a desktop session runs when the caller names none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured: a desktop's applications come from its image, and a caller can already submit a job with any image. It needs TurboVNC, a desktop environment, and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With neither this nor a caller's image, creating a desktop is refused. See \"Desktop sessions\" in the operator guide.")
+	"The container image a desktop session runs when the caller names none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured: a desktop's applications come from its image, and a caller can already submit a job with any image. It needs TurboVNC, a desktop environment, and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With neither this nor a caller's image, creating a desktop is refused. A profile's IMAGE wins over it for sessions launched with that profile. See \"Desktop sessions\" in the operator guide.")
 
 // EnableIDP is HTTP_API_ENABLE_IDP.
 //
@@ -2525,9 +2526,12 @@ var UtilizationMaxJobs = config.DefineInt("HTTP_API_UTILIZATION_MAX_JOBS", 0, co
 // outright and a caller cannot override it; unset, a caller may name
 // an image, which grants them nothing new since they can already
 // submit a job with any image. Unset otherwise runs a published
-// code-server image. See "VS Code sessions" in the operator guide.
+// code-server image. A profile's IMAGE
+// (HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE) wins over it for
+// sessions launched with that profile. See "VS Code sessions" in the
+// operator guide.
 var VSCodeImage = config.DefineString("HTTP_API_VSCODE_IMAGE", "", config.Startup,
-	"The container image a VS Code session runs. Any transfer scheme works, so a .sif staged on OSDF can be named directly. Set, it wins outright and a caller cannot override it; unset, a caller may name an image, which grants them nothing new since they can already submit a job with any image. Unset otherwise runs a published code-server image. See \"VS Code sessions\" in the operator guide.")
+	"The container image a VS Code session runs. Any transfer scheme works, so a .sif staged on OSDF can be named directly. Set, it wins outright and a caller cannot override it; unset, a caller may name an image, which grants them nothing new since they can already submit a job with any image. Unset otherwise runs a published code-server image. A profile's IMAGE (HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE) wins over it for sessions launched with that profile. See \"VS Code sessions\" in the operator guide.")
 
 // Webhooks is HTTP_API_WEBHOOKS.
 //
@@ -2967,6 +2971,123 @@ func (s DataSourceSettings) Connector() config.StringKnob {
 		"An oauth2 connector, one of HTTP_API_CONNECTORS such as site:ospool, whose token this source is listed with: each caller's own, so they see what their token allows. A caller who has not connected that account is told to. Unset lists anonymously.")
 }
 
+// InteractiveProfileSettings names the InteractiveProfile settings of one instance.
+//
+// A named launch of one interactive application -- its image and
+// resources, and who may use it -- offered by GET
+// /api/v1/interactive/profiles and started by naming it in the
+// application's launch request. The profile decides the image and
+// resources: a launch request naming it that also sets image, cpus,
+// memory_mb, disk_mb, gpus or a GPU constraint is refused, and what
+// the profile leaves unset gets the server's default. A profile whose
+// settings are not valid is left out, with an error in the log naming
+// the setting; the others still load.
+type InteractiveProfileSettings struct{ id string }
+
+// InteractiveProfile returns the settings of one InteractiveProfile instance. The name is
+// folded into the parameter form here, once, so no caller repeats it.
+func InteractiveProfile(instance string) InteractiveProfileSettings {
+	return InteractiveProfileSettings{config.InstanceID(instance)}
+}
+
+// InteractiveProfileInstances is the parameter naming every InteractiveProfile that exists.
+var InteractiveProfileInstances = config.DefineCommaList("HTTP_API_INTERACTIVE_PROFILES", nil, config.Reconfig,
+	"Names the interactive session profiles this access point offers, in the order they are listed. Each is then configured by the HTTP_API_INTERACTIVE_PROFILE_<instance>_* settings. A profile's id is its name lower-cased: letters, digits, '-' and '_'.")
+
+// Type is HTTP_API_INTERACTIVE_PROFILE_<instance>_TYPE.
+//
+// The interactive application the profile starts: jupyter, vscode,
+// desktop or terminal. Required. A profile is not offered while its
+// application is turned off.
+func (s InteractiveProfileSettings) Type() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_TYPE", "", config.Reconfig,
+		"The interactive application the profile starts: jupyter, vscode, desktop or terminal. Required. A profile is not offered while its application is turned off.")
+}
+
+// Label is HTTP_API_INTERACTIVE_PROFILE_<instance>_LABEL.
+//
+// What the profile is called on the launch page. Required.
+func (s InteractiveProfileSettings) Label() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_LABEL", "", config.Reconfig,
+		"What the profile is called on the launch page. Required.")
+}
+
+// Description is HTTP_API_INTERACTIVE_PROFILE_<instance>_DESCRIPTION.
+//
+// One sentence saying what the profile is for.
+func (s InteractiveProfileSettings) Description() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_DESCRIPTION", "", config.Reconfig,
+		"One sentence saying what the profile is for.")
+}
+
+// Image is HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE.
+//
+// The container image, for an application that takes one (jupyter,
+// vscode, desktop). A bare name is given docker://, as the launch
+// request's image is; whitespace is refused. It takes precedence over
+// HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. Unset runs the
+// application's default image; a desktop profile with neither this nor
+// HTTP_API_DESKTOP_IMAGE is left out.
+func (s InteractiveProfileSettings) Image() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_IMAGE", "", config.Reconfig,
+		"The container image, for an application that takes one (jupyter, vscode, desktop). A bare name is given docker://, as the launch request's image is; whitespace is refused. It takes precedence over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. Unset runs the application's default image; a desktop profile with neither this nor HTTP_API_DESKTOP_IMAGE is left out.")
+}
+
+// CPUs is HTTP_API_INTERACTIVE_PROFILE_<instance>_CPUS.
+//
+// CPU cores requested.
+func (s InteractiveProfileSettings) CPUs() config.IntKnob {
+	return config.DefineInt("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_CPUS", 0, config.Reconfig,
+		"CPU cores requested.")
+}
+
+// Memory is HTTP_API_INTERACTIVE_PROFILE_<instance>_MEMORY.
+//
+// Memory requested, read as request_memory is: a bare number is MB,
+// and K, M, G or T scale it.
+func (s InteractiveProfileSettings) Memory() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_MEMORY", "", config.Reconfig,
+		"Memory requested, read as request_memory is: a bare number is MB, and K, M, G or T scale it.")
+}
+
+// Disk is HTTP_API_INTERACTIVE_PROFILE_<instance>_DISK.
+//
+// Scratch disk requested, in MB, with the same units as MEMORY.
+func (s InteractiveProfileSettings) Disk() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_DISK", "", config.Reconfig,
+		"Scratch disk requested, in MB, with the same units as MEMORY.")
+}
+
+// Gpus is HTTP_API_INTERACTIVE_PROFILE_<instance>_GPUS.
+//
+// GPUs requested, for an application that takes them (jupyter,
+// terminal).
+func (s InteractiveProfileSettings) Gpus() config.IntKnob {
+	return config.DefineInt("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_GPUS", 0, config.Reconfig,
+		"GPUs requested, for an application that takes them (jupyter, terminal).")
+}
+
+// Groups is HTTP_API_INTERACTIVE_PROFILE_<instance>_GROUPS.
+//
+// Group(s) whose members may see and launch the profile, read as
+// HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a JSON
+// array; "*" is every signed-in user. A value naming no group leaves
+// the profile out.
+func (s InteractiveProfileSettings) Groups() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_GROUPS", "", config.Reconfig,
+		"Group(s) whose members may see and launch the profile, read as HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a JSON array; \"*\" is every signed-in user. A value naming no group leaves the profile out.")
+}
+
+// ExtraSubmit is HTTP_API_INTERACTIVE_PROFILE_<instance>_EXTRA_SUBMIT.
+//
+// Submit-file lines added to every session the profile starts, after
+// HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only configuration,
+// spliced in as written. Not shown to users.
+func (s InteractiveProfileSettings) ExtraSubmit() config.StringKnob {
+	return config.DefineString("HTTP_API_INTERACTIVE_PROFILE_"+s.id+"_EXTRA_SUBMIT", "", config.Reconfig,
+		"Submit-file lines added to every session the profile starts, after HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only configuration, spliced in as written. Not shown to users.")
+}
+
 // PickerSettings names the Picker settings of one instance.
 //
 // A file chooser the submit page offers, so a user can pick input
@@ -3387,6 +3508,7 @@ var All = []config.Knob{
 	AnnexCEInstances.Knob,
 	ConnectorInstances.Knob,
 	DataSourceInstances.Knob,
+	InteractiveProfileInstances.Knob,
 	PickerInstances.Knob,
 }
 

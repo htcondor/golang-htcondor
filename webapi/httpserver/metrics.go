@@ -369,6 +369,7 @@ var routePatterns = []routePattern{
 
 	// Interactive terminals
 	{exact: "/api/v1/interactive/terminal", template: "/api/v1/interactive/terminal"},
+	{exact: "/api/v1/interactive/profiles", template: "/api/v1/interactive/profiles"},
 
 	// Collector + ping + share + admin (collapse admin under one
 	// label since the paths under /admin/ are operator-only and

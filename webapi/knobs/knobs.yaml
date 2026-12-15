@@ -1613,7 +1613,9 @@ knobs:
       wins outright and a caller cannot override it; unset, a caller
       may name an image, which grants them nothing new since they can
       already submit a job with any image. Unset otherwise runs a
-      published code-server image.
+      published code-server image. A profile's IMAGE
+      (HTTP_API_INTERACTIVE_PROFILE_<instance>_IMAGE) wins over it for
+      sessions launched with that profile.
     see:
       - text: VS Code sessions
         url: interactive.md#vs-code-sessions
@@ -1630,7 +1632,8 @@ knobs:
       already submit a job with any image. It needs TurboVNC, a desktop
       environment, and a passwd entry for the job's UID (Apptainer adds
       one; under Docker the image needs nss_wrapper). With neither this
-      nor a caller's image, creating a desktop is refused.
+      nor a caller's image, creating a desktop is refused. A profile's
+      IMAGE wins over it for sessions launched with that profile.
     see:
       - text: Desktop sessions
         url: interactive.md#desktop-sessions
@@ -3838,6 +3841,110 @@ families:
           Group(s) whose members may see and launch on the CE, read as
           HTTP_API_JOB_IDTOKEN_GROUPS is: comma-separated, or a JSON
           array; "*" is every signed-in user. Unset offers it to nobody.
+
+  - family: InteractiveProfile
+    prefix: HTTP_API_INTERACTIVE_PROFILE_
+    enumerated_by: HTTP_API_INTERACTIVE_PROFILES
+    # SetInteractiveProfiles re-reads every profile from the freshly
+    # loaded configuration on each reconfigure, so every setting below
+    # is installed by one.
+    enumerated_scope: reconfig
+    enumerated_doc: >
+      Names the interactive session profiles this access point offers,
+      in the order they are listed. Each is then configured by the
+      HTTP_API_INTERACTIVE_PROFILE_<instance>_* settings. A profile's id
+      is its name lower-cased: letters, digits, '-' and '_'.
+    doc: >
+      A named launch of one interactive application -- its image and
+      resources, and who may use it -- offered by GET
+      /api/v1/interactive/profiles and started by naming it in the
+      application's launch request. The profile decides the image and
+      resources: a launch request naming it that also sets image, cpus,
+      memory_mb, disk_mb, gpus or a GPU constraint is refused, and what
+      the profile leaves unset gets the server's default. A profile
+      whose settings are not valid is left out, with an error in the
+      log naming the setting; the others still load.
+    settings:
+      - name: TYPE
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          The interactive application the profile starts: jupyter,
+          vscode, desktop or terminal. Required. A profile is not offered while
+          its application is turned off.
+      - name: LABEL
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          What the profile is called on the launch page. Required.
+      - name: DESCRIPTION
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          One sentence saying what the profile is for.
+      - name: IMAGE
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          The container image, for an application that takes one
+          (jupyter, vscode, desktop). A bare name is given docker://, as
+          the launch request's image is; whitespace is refused. It takes
+          precedence over HTTP_API_VSCODE_IMAGE and
+          HTTP_API_DESKTOP_IMAGE. Unset runs the application's default
+          image; a desktop profile with neither this nor
+          HTTP_API_DESKTOP_IMAGE is left out.
+      - name: CPUS
+        type: int
+        default: "0"
+        default_doc: Unset leaves the application's default.
+        scope: reconfig
+        doc: >
+          CPU cores requested.
+      - name: MEMORY
+        type: string
+        default: ""
+        default_doc: Unset leaves the application's default.
+        scope: reconfig
+        doc: >
+          Memory requested, read as request_memory is: a bare number is
+          MB, and K, M, G or T scale it.
+      - name: DISK
+        type: string
+        default: ""
+        default_doc: Unset leaves the application's default.
+        scope: reconfig
+        doc: >
+          Scratch disk requested, in MB, with the same units as MEMORY.
+      - name: GPUS
+        type: int
+        default: "0"
+        default_doc: Unset leaves the application's default.
+        scope: reconfig
+        doc: >
+          GPUs requested, for an application that takes them (jupyter,
+          terminal).
+      - name: GROUPS
+        type: string
+        default: ""
+        default_doc: Unset offers the profile to everyone who may use its application.
+        scope: reconfig
+        doc: >
+          Group(s) whose members may see and launch the profile, read as
+          HTTP_API_SITE_APP_<instance>_GROUPS is: comma-separated, or a
+          JSON array; "*" is every signed-in user. A value naming no
+          group leaves the profile out.
+      - name: EXTRA_SUBMIT
+        type: string
+        default: ""
+        scope: reconfig
+        doc: >
+          Submit-file lines added to every session the profile starts,
+          after HTTP_API_INTERACTIVE_EXTRA_SUBMIT. Operator-only
+          configuration, spliced in as written. Not shown to users.
 
   - family: Connector
     prefix: HTTP_API_CONNECTOR_

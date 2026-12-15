@@ -806,6 +806,10 @@ type JupyterCreateRequest struct {
 	// universe, container_image, queue, ...). Merged before the operator's
 	// extras so operator policy still wins.
 	SubmitLines string `json:"submit_lines,omitempty"`
+
+	// Profile names an interactive profile of type jupyter, whose image
+	// and resources the session gets; the request may not also set them.
+	Profile string `json:"profile,omitempty"`
 }
 
 // JupyterCreateResponse is the JSON returned by POST /jupyter/instances.
@@ -875,6 +879,10 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON: %v", err))
 			return
 		}
+	}
+	profile, ok := s.launchProfile(ctx, w, r, username, appJupyter, req.Profile, req.profileFields())
+	if !ok {
+		return
 	}
 	req.applyDefaults()
 	if err := req.validate(); err != nil {
@@ -1023,7 +1031,7 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 		RequireGpus:           req.RequireGpus,
 		CallerSubmitLines:     req.SubmitLines,
 		ExtraRequirements:     s.interactiveRequirements,
-		ExtraSubmitLines:      s.interactiveExtraSubmit,
+		ExtraSubmitLines:      s.launchExtraSubmit(profile),
 	})
 
 	// Remote-submit + spool from an in-memory fs.FS. No on-disk state

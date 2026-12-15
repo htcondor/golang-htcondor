@@ -184,6 +184,10 @@ type AppCreateRequest struct {
 	Image       string `json:"image,omitempty"`
 	Workdir     string `json:"workdir,omitempty"`
 	SubmitLines string `json:"submit_lines,omitempty"`
+	// Profile names an interactive profile whose image and resources
+	// the app gets; the request may not also set them. Without a Type,
+	// the profile's decides it.
+	Profile string `json:"profile,omitempty"`
 }
 
 // AppListResponse is the body of GET /api/v1/apps.
@@ -302,6 +306,10 @@ func (s *Handler) appImage(requested string) string {
 
 // decodeAppCreateRequest reads the body of POST /api/v1/apps, with the
 // defaults applied. No body at all is a request for every default.
+//
+// A request that names a profile is left as sent: appProfile applies the
+// profile, refusing the fields it may not set, and the defaults after
+// it. A default filled in here would read as a field the caller set.
 func decodeAppCreateRequest(w http.ResponseWriter, r *http.Request) (AppCreateRequest, error) {
 	var req AppCreateRequest
 	if r.Body != nil {
@@ -310,7 +318,9 @@ func decodeAppCreateRequest(w http.ResponseWriter, r *http.Request) (AppCreateRe
 			return req, err
 		}
 	}
-	req.applyDefaults()
+	if strings.TrimSpace(req.Profile) == "" {
+		req.applyDefaults()
+	}
 	return req, nil
 }
 
@@ -324,6 +334,9 @@ func decodeAppCreateRequest(w http.ResponseWriter, r *http.Request) (AppCreateRe
 // create an app can already submit a job with any image through
 // /api/v1/jobs. With neither there is no sensible default to fall back
 // on, since this project publishes no desktop image.
+//
+// A profile's image is the request's by the time this is asked
+// (applyProfile writes it there), so it wins the same way.
 func (s *Handler) pickDesktopImage(requested string) (string, error) {
 	if img := strings.TrimSpace(requested); img != "" {
 		return img, nil
@@ -335,8 +348,19 @@ func (s *Handler) pickDesktopImage(requested string) (string, error) {
 		knobs.DesktopImage.Name())
 }
 
-// appJob renders the submit file and the launcher for one app.
-func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest) (submitFile, executable, script string, err error) {
+// appImageFor is appImage, except that a profile's image wins over
+// HTTP_API_VSCODE_IMAGE: both are the operator's, and the profile is the
+// narrower decision.
+func (s *Handler) appImageFor(requested string, p *InteractiveProfile) string {
+	if p != nil && p.Image != "" {
+		return p.Image
+	}
+	return s.appImage(requested)
+}
+
+// appJob renders the submit file and the launcher for one app, launched
+// with profile, which may be nil.
+func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest, profile *InteractiveProfile) (submitFile, executable, script string, err error) {
 	switch k {
 	case desktopApp:
 		image, err := s.pickDesktopImage(req.Image)
@@ -352,21 +376,21 @@ func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest) (submitFil
 			MaxLifetime:       s.appMaxLifetime(),
 			ExtraRequirements: s.interactiveRequirements,
 			CallerSubmitLines: req.SubmitLines,
-			ExtraSubmitLines:  s.interactiveExtraSubmit,
+			ExtraSubmitLines:  s.launchExtraSubmit(profile),
 		})
 		return submitFile, desktop.ExecutableName, desktop.LaunchScript(desktop.ScriptArgs{}), err
 	default:
 		submitFile, err = vscode.BuildSubmitFile(vscode.SubmitArgs{
 			SessionID:         id,
 			Universe:          "container",
-			Image:             s.appImage(req.Image),
+			Image:             s.appImageFor(req.Image, profile),
 			Cpus:              req.Cpus,
 			MemoryMB:          req.MemoryMB,
 			DiskMB:            req.DiskMB,
 			MaxLifetime:       s.appMaxLifetime(),
 			ExtraRequirements: s.interactiveRequirements,
 			CallerSubmitLines: req.SubmitLines,
-			ExtraSubmitLines:  s.interactiveExtraSubmit,
+			ExtraSubmitLines:  s.launchExtraSubmit(profile),
 		})
 		return submitFile, vscode.ExecutableName, vscode.LaunchScript(vscode.ScriptArgs{Workdir: req.Workdir}), err
 	}
@@ -392,6 +416,10 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", decodeErr))
 		return
 	}
+	profile, proceed := s.appProfile(ctx, w, r, owner, &req)
+	if !proceed {
+		return
+	}
 	if err := req.validate(); err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -408,7 +436,7 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 	// Rendered before placing the app, so a request that cannot be
 	// submitted (a desktop with no image) is refused before an access
 	// point is chosen for it.
-	submitFile, executable, script, err := s.appJob(kind, id, req)
+	submitFile, executable, script, err := s.appJob(kind, id, req, profile)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return

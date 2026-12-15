@@ -35,7 +35,7 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 
 	paths := []string{
 		"/api/v1/does-not-exist",
-		"/api/v1/interactive/profiles",
+		"/api/v1/interactive/nonesuch",
 		"/api/v1/me/nonesuch",
 		"/api/v2/jobs",
 		"/api/",
