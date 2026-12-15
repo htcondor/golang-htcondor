@@ -431,6 +431,16 @@ generic pool; otherwise an administrator approves. A lead's renewal never
 re-enables a record an administrator suspended. Every lead action is audited with
 the role `lead:<project>`, refused attempts included.
 
+`/projects` opens with the pending requests you may approve, by project:
+an administrator's are those naming any project with a record, a lead's
+those naming a project they lead. The count shows beside **Projects** in
+the menu, and per project in the **Requests** column; **With requests**
+keeps only the projects that have some. Approving adds the person to the
+project the request is listed under. Only an administrator denies, and
+that refuses the request for every project it names. The same list is
+`GET /api/v1/project-requests`, and its size
+`GET /api/v1/project-requests/count`.
+
 ### SCIM Groups
 
 With the records as the directory, SCIM Groups are the project records and

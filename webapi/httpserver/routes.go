@@ -401,6 +401,9 @@ func (h *Handler) setupRoutes() {
 	// Projects on the schedd's project records (projects.go).
 	mux.Handle(projectsPath, cors(http.HandlerFunc(h.handleProjects)))
 	mux.Handle(projectsPath+"/", cors(http.HandlerFunc(h.handleProjects)))
+	// The pending requests across projects (handlers_project_requests.go).
+	mux.Handle(projectRequestsPath, cors(http.HandlerFunc(h.handleProjectRequests)))
+	mux.Handle(projectRequestsPath+"/", cors(http.HandlerFunc(h.handleProjectRequests)))
 	// Retiring accounts and the generic account pool (generic_os_users.go).
 	mux.Handle(strings.TrimSuffix(adminUsersPath, "/"), cors(http.HandlerFunc(h.handleAdminUsersPath)))
 	mux.Handle(adminUsersPath, cors(http.HandlerFunc(h.handleAdminUsersPath)))

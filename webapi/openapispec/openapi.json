@@ -9076,6 +9076,10 @@
                             "type": "integer",
                             "description": "Members whose expiry is within 14 days."
                           },
+                          "pending_requests": {
+                            "type": "integer",
+                            "description": "Pending access requests naming the project. Only on rows whose requests the caller may approve: an administrator's, and a lead's own projects when leads approve here."
+                          },
                           "member_list": {
                             "type": "array",
                             "items": {
@@ -10647,6 +10651,132 @@
               }
             }
           }
+        }
+      }
+    },
+    "/project-requests": {
+      "get": {
+        "summary": "Pending requests the caller may approve, across projects",
+        "operationId": "listApprovableProjectRequests",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. One row per pending request and project with a record it names that the caller may approve it for: an administrator, every project; a lead, the projects they lead, when leads approve here (HTTP_API_GROUP_SOURCE lists db); anyone else, none. Sorted by project, then oldest first. A request naming two such projects appears under each. Approve with POST /projects/{project}/requests/{id}/approve.",
+        "responses": {
+          "200": {
+            "description": "Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {"$ref": "#/components/schemas/PlacementAccessRequest"},
+                          {
+                            "type": "object",
+                            "properties": {
+                              "project": {"type": "string", "description": "The project this row approves the request for."}
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "count": {"type": "integer", "description": "How many requests the rows are."}
+                  }
+                }
+              }
+            }
+          },
+            "401": {
+              "description": "Not authenticated",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            },
+            "502": {
+              "description": "The requests or the project records could not be read",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            },
+            "503": {
+              "description": "Projects are not managed on the records here",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            }
+        }
+      }
+    },
+    "/project-requests/count": {
+      "get": {
+        "summary": "Count the pending requests the caller may approve",
+        "operationId": "countApprovableProjectRequests",
+        "tags": [
+          "projects",
+          "access"
+        ],
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. The count GET /project-requests gives.",
+        "responses": {
+          "200": {
+            "description": "Count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          },
+            "401": {
+              "description": "Not authenticated",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            },
+            "502": {
+              "description": "The requests or the project records could not be read",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            },
+            "503": {
+              "description": "Projects are not managed on the records here",
+              "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+              }
+            }
         }
       }
     },

@@ -42,6 +42,9 @@ export interface Project {
   idle: number;
   held?: number;
   expiring: number;
+  // Pending access requests naming the project, on the rows whose
+  // requests this session may approve.
+  pending_requests?: number;
   // The schedd's usage counters, when it publishes any.
   usage?: ProjectUsage;
   member_list?: ProjectMember[];
@@ -62,7 +65,24 @@ export interface ProjectRequest {
   created_at: string;
   suggested_account?: string;
   sign_in?: Record<string, string>;
+  // "join": an existing account asking to join; account names it.
+  kind?: string;
+  account?: string;
+  // What an approval starts from: an administrator's edit, if any.
+  current?: { account?: string };
 }
+
+// A pending request under one project this session may approve it for.
+export interface QueuedProjectRequest extends ProjectRequest {
+  project: string;
+}
+
+// The queue's query keys: under "projects", so that whatever refreshes
+// the projects refreshes the queue, and never a project's name.
+export const PROJECT_QUEUE_KEY = ["projects", { queue: "rows" }] as const;
+export const PROJECT_QUEUE_COUNT_KEY = ["projects", { queue: "count" }] as const;
+
+const QUEUE = "/api/v1/project-requests";
 
 const BASE = "/api/v1/projects";
 
@@ -112,6 +132,9 @@ export const projectsApi = {
     (await request<{ requests: ProjectRequest[] }>(`${p(name)}/requests`)).requests,
   approve: (name: string, id: number): Promise<void> =>
     request(`${p(name)}/requests/${id}/approve`, { method: "POST", body: "{}" }),
+  // The pending requests this session may approve, across projects.
+  queue: (): Promise<{ requests: QueuedProjectRequest[]; count: number }> => request(QUEUE),
+  queueCount: async (): Promise<number> => (await request<{ count: number }>(`${QUEUE}/count`)).count,
 };
 
 // projectJobsConstraint selects the jobs submitted under project.
