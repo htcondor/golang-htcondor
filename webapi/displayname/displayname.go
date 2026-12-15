@@ -16,11 +16,14 @@ package displayname
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/PelicanPlatform/classad/ast"
+
+	"github.com/htcondor/golang-htcondor/webapi/connectors"
 )
 
 // Attr is the job attribute that holds a session's display name.
@@ -41,17 +44,24 @@ func (e *Error) Error() string { return "display_name " + e.Reason }
 //
 //   - more than MaxRunes characters;
 //   - a control character, including tab, newline and carriage return,
-//     and the Unicode line and paragraph separators. The submit file
-//     is line-based, so a line break in a value would start a new
-//     submit command;
-//   - two dollar signs in a row, or $(DOLLAR) itself. A single dollar
-//     sign is escaped as $(DOLLAR), and that escape fails for these
-//     two: the expander rescans after each substitution, so an escaped
-//     pair becomes $$(DOLLAR), which it leaves for the startd, and an
-//     escaped $(DOLLAR) is expanded a second time;
+//     the Unicode line and paragraph separators, and the invisible
+//     format characters other than the zero-width joiner and non-joiner
+//     (bidirectional controls, zero-width spaces, the byte order mark).
+//     The submit file is line-based, so a line break in a value would
+//     start a new submit command;
+//   - two dollar signs in a row, or a dollar sign followed by a name, or
+//     by nothing, and an opening parenthesis: "$$", "$(", "$INT(". Every
+//     other dollar sign is escaped as $(DOLLAR). The expander replaces
+//     that escape in a last pass that still recognizes macro calls and
+//     steps over each one whole, so an escape inside anything shaped
+//     like a macro call would stay in the value; and an escaped pair
+//     becomes $$(DOLLAR), which it leaves for the startd;
 //   - a backslash at the end or directly before a double quote. An
 //     old-syntax ClassAd string has no spelling for either: \" is an
 //     escaped quote and there is no escape for the backslash;
+//   - text that reads as a connector file reference
+//     (<service>+gdrive://...). Submit text is searched for those, and
+//     each one found is replaced by the name of a fetched file;
 //   - text that is not UTF-8.
 func Check(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
@@ -65,18 +75,34 @@ func Check(raw string) (string, error) {
 		return "", &Error{Reason: fmt.Sprintf("is %d characters; the limit is %d", n, MaxRunes)}
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return "", &Error{Reason: "contains a control character or line break"}
 		}
+		if unicode.Is(unicode.Cf, r) && !joiner(r) {
+			return "", &Error{Reason: fmt.Sprintf("contains the invisible formatting character U+%04X", r)}
+		}
 	}
-	if strings.Contains(name, "$$") || strings.Contains(strings.ToUpper(name), "$(DOLLAR)") {
-		return "", &Error{Reason: `contains "$$" or "$(DOLLAR)", which a submit file cannot carry`}
+	if strings.Contains(name, "$$") || macroCall.MatchString(name) {
+		return "", &Error{Reason: `contains "$$" or a dollar sign before a parenthesis, such as "$(" or "$INT(", which a submit file cannot carry`}
 	}
 	if strings.HasSuffix(name, `\`) || strings.Contains(name, `\"`) {
 		return "", &Error{Reason: "has a backslash at the end or before a double quote, which a job attribute cannot carry"}
 	}
+	// The line, as that is what the rewrite searches.
+	if connectors.MentionsInputReference(SubmitLine(name)) {
+		return "", &Error{Reason: "contains a connector file reference, which a session name cannot carry"}
+	}
 	return name, nil
 }
+
+// joiner reports the zero-width joiner and non-joiner, the two format
+// characters ordinary text needs: emoji sequences and several scripts
+// are spelled with them.
+func joiner(r rune) bool { return r == '\u200c' || r == '\u200d' }
+
+// macroCall is a dollar sign where the submit language's expander sees
+// the start of a macro call: "$(", "$NAME(".
+var macroCall = regexp.MustCompile(`\$[A-Za-z0-9_]*\(`)
 
 // IsError reports whether err is a refusal from Check.
 func IsError(err error) bool {

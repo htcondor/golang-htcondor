@@ -1304,7 +1304,7 @@ func TestSessionDisplayNameRoundTrips(t *testing.T) {
 	schedd.stampOwner = alice.Owner
 	mgr, _ := testManager(t, schedd, Options{})
 
-	const display = `Mia's "big" run $(Cluster) # 1 — ü`
+	const display = `Mia's "big" run $5 (v1) # 1 — ü`
 	info, err := mgr.Create(context.Background(), alice, CreateSpec{Name: "build", DisplayName: "  " + display + " "})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

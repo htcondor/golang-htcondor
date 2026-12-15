@@ -1825,7 +1825,7 @@
       "SessionDisplayName": {
         "type": "string",
         "maxLength": 100,
-        "description": "Optional free-text name for the session, shown in place of its id. Kept on the session's job as the string attribute SessionDisplayName and nowhere else. Surrounding whitespace is trimmed and an empty name means none. Refused: more than 100 characters; control characters, including tab and line breaks; \"$$\" or \"$(DOLLAR)\"; a backslash at the end or directly before a double quote."
+        "description": "Optional free-text name for the session, shown in place of its id. Kept on the session's job as the string attribute SessionDisplayName and nowhere else. Surrounding whitespace is trimmed and an empty name means none. Refused: more than 100 characters; control characters, including tab and line breaks; invisible formatting characters other than the zero-width joiner and non-joiner; \"$$\"; a dollar sign followed by a name, or by nothing, and an opening parenthesis, such as \"$(\" or \"$INT(\"; a backslash at the end or directly before a double quote; a connector file reference such as service+gdrive://id/name."
       },
       "DataSource": {
         "type": "object",

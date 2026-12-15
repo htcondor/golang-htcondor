@@ -209,9 +209,12 @@ apcurl -X POST -H 'Content-Type: application/json' \
   "$AP/api/v1/apps"
 ```
 
-It is at most 100 characters, on one line. A name containing `$$` or
-`$(DOLLAR)`, or with a backslash at its end or before a double quote,
-is refused. It is kept on the job as the attribute
+It is at most 100 characters, on one line, with no invisible
+formatting characters. A name is refused if it contains `$$`, a dollar
+sign followed by a name (or by nothing) and an opening parenthesis,
+such as `$(` or `$INT(`, or a connector file reference such as
+`google+gdrive://...`, or if it has a backslash at its end or before a
+double quote. It is kept on the job as the attribute
 `SessionDisplayName`, so `condor_q -af SessionDisplayName` shows it
 too.
 

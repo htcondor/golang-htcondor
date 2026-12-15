@@ -17,9 +17,16 @@ func TestCheck(t *testing.T) {
 		{`say "hi"`, `say "hi"`},
 		{`C:\data\run`, `C:\data\run`},
 		{`a\\b`, `a\\b`},
-		{"cost $(Cluster)", "cost $(Cluster)"},
-		{"$ENV(HOME)", "$ENV(HOME)"},
 		{"$5 budget", "$5 budget"},
+		{"costs $", "costs $"},
+		{"$HOME and $x", "$HOME and $x"},
+		{"price ($5)", "price ($5)"},
+		{"$ (spaced)", "$ (spaced)"},
+		{"$[1+1]", "$[1+1]"},
+		{"gdrive://abc/def", "gdrive://abc/def"},
+		{"Google Drive notes", "Google Drive notes"},
+		{"family 👨\u200d👩\u200d👧", "family 👨\u200d👩\u200d👧"},
+		{"می\u200cخواهم", "می\u200cخواهم"},
 		{"run # 3", "run # 3"},
 		{"# leading hash", "# leading hash"},
 		{"Ünïcödé 日本語 🙂", "Ünïcödé 日本語 🙂"},
@@ -51,10 +58,24 @@ func TestCheck(t *testing.T) {
 		"c1\u0085x",
 		"sep\u2028arator",
 		"para\u2029graph",
+		"rlo \u202eevil",
+		"lri \u2066x\u2069",
+		"zw\u200bsp",
+		"\ufeffbom",
+		"soft\u00adhyphen",
 		"$$(Memory)",
 		"a$$b",
 		"$(DOLLAR)",
 		"x $(dollar) y",
+		"cost $(Cluster)",
+		"$ENV(HOME)",
+		"$INT(price $5)",
+		"$(x:$y)",
+		"$(:$b)",
+		"$_(x)",
+		"trailing $(",
+		"notes on google+gdrive://1AbCdEf/data.csv",
+		"x+gdrive2://id/file.txt",
 		`ends in \`,
 		`back\"slash`,
 		"bad utf8 \xff",
@@ -87,12 +108,16 @@ func TestSubmitLineRoundTrips(t *testing.T) {
 		`C:\data\run`,
 		`a\\b`,
 		`\leading`,
-		"cost $(Cluster)",
-		"$ENV(PATH)",
-		"$RANDOM_INTEGER(1,10)",
-		"$(DOLLARS)",
-		"$(DOLLAR",
+		"$ENV PATH",
+		"$RANDOM_INTEGER 1,10",
+		"$DOLLAR",
+		"(DOLLAR) $",
 		"$5 budget",
+		"price ($5) $x)",
+		"$ (a $b)",
+		"$é(a $b)",
+		"$[1+1]",
+		"family 👨\u200d👩\u200d👧",
 		"$",
 		"x$",
 		"run # 3",
@@ -146,11 +171,11 @@ func TestSubmitLineRoundTrips(t *testing.T) {
 // TestSubmitLineEscapesMacros pins the escape itself, so the round trip
 // above cannot pass by an engine that simply stopped expanding.
 func TestSubmitLineEscapesMacros(t *testing.T) {
-	line := SubmitLine("$ENV(HOME)")
-	if strings.Contains(line, "$ENV") {
-		t.Fatalf("SubmitLine left a macro reference: %q", line)
+	line := SubmitLine("$HOME and $5")
+	if strings.Contains(line, "$HOME") || strings.Contains(line, "$5") {
+		t.Fatalf("SubmitLine left a bare dollar sign: %q", line)
 	}
-	if want := `MY.SessionDisplayName = "$(DOLLAR)ENV(HOME)"` + "\n"; line != want {
+	if want := `MY.SessionDisplayName = "$(DOLLAR)HOME and $(DOLLAR)5"` + "\n"; line != want {
 		t.Fatalf("SubmitLine = %q, want %q", line, want)
 	}
 	if want := `MY.SessionDisplayName = "say \"hi\""` + "\n"; SubmitLine(`say "hi"`) != want {

@@ -80,6 +80,12 @@ var inputURL = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9.+-]*\+(?:` +
 	`gdrive2|gdrive` +
 	`)://[^\s,;"']+`)
 
+// MentionsInputReference reports whether text holds anything that
+// SplitSpoolInputs would take for a connector reference and rewrite.
+func MentionsInputReference(text string) bool {
+	return inputURL.MatchString(text)
+}
+
 // ParseInputURL reads one reference.
 func ParseInputURL(raw string) (InputRef, error) {
 	u, err := url.Parse(raw)

@@ -19,10 +19,10 @@ import (
 )
 
 // trickyDisplayName exercises every layer a display name passes through:
-// a double quote and a backslash for the ClassAd literal, macro
-// references for the submit language, a hash that would start a comment
-// at the start of a line, and text that is not ASCII.
-const trickyDisplayName = `Thesis "draft" C:\data $ENV(HOME) $(Cluster) # 2 — ünï 日本`
+// a double quote and a backslash for the ClassAd literal, dollar signs
+// for the submit language, a hash that would start a comment at the
+// start of a line, and text that is not ASCII.
+const trickyDisplayName = `Thesis "draft" C:\data $HOME $5 (v2) # 2 — ünï 日本`
 
 // queueingFixture is twoOwnerScheddServer with a schedd that queues what
 // is submitted, so a session created through the API is then listed and
@@ -156,6 +156,7 @@ func TestAppWithoutDisplayName(t *testing.T) {
 }
 
 func TestBadDisplayNameIsRefusedBeforeSubmitting(t *testing.T) {
+	stubJupyterHelper(t)
 	f := queueingFixture(t)
 	alice := f.bearer(t, "alice")
 	for _, tc := range []struct{ path, body string }{
@@ -163,6 +164,12 @@ func TestBadDisplayNameIsRefusedBeforeSubmitting(t *testing.T) {
 		{"/api/v1/apps", `{"type":"desktop","image":"x","display_name":"` + strings.Repeat("x", displayname.MaxRunes+1) + `"}`},
 		{"/api/v1/interactive/terminal", `{"display_name":"tab\there"}`},
 		{"/api/v1/interactive/terminal", `{"display_name":"$$(Memory)"}`},
+		{"/api/v1/interactive/terminal", `{"display_name":"$INT(price $5)"}`},
+		{"/api/v1/interactive/terminal", `{"display_name":"rlo \u202eevil"}`},
+		// The connector rewrite reads the whole submit file, this line too.
+		{"/api/v1/interactive/terminal", `{"display_name":"notes on google+gdrive://1AbCdEf/data.csv"}`},
+		{"/api/v1/apps", `{"display_name":"google+gdrive://i/a?\" + Owner + google+gdrive://j/b+?\""}`},
+		{"/api/v1/jupyter/instances", `{"display_name":"x+gdrive2://id/file.txt"}`},
 	} {
 		w := f.do(t, http.MethodPost, tc.path, tc.body, alice)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "display_name") {
@@ -311,7 +318,7 @@ func TestSubmitFilesCarryTheDisplayName(t *testing.T) {
 				Cpus: 1, MemoryMB: 1024, DiskMB: 1024, DisplayName: name})
 		},
 	}
-	const wantLine = `MY.SessionDisplayName = "Thesis \"draft\" C:\data $(DOLLAR)ENV(HOME) $(DOLLAR)(Cluster) # 2 — ünï 日本"`
+	const wantLine = `MY.SessionDisplayName = "Thesis \"draft\" C:\data $(DOLLAR)HOME $(DOLLAR)5 (v2) # 2 — ünï 日本"`
 	for kind, build := range builders {
 		t.Run(kind, func(t *testing.T) {
 			file := build(trickyDisplayName)
