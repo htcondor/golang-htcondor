@@ -432,6 +432,19 @@ var DBMirrorTokenSubject = config.DefineString("HTTP_API_DBMIRROR_TOKEN_SUBJECT"
 var DBPath = config.DefineString("HTTP_API_DB_PATH", "", config.Startup,
 	"The unified SQLite database holding sessions, OAuth2 and IDP state, templates and API keys. It runs in WAL mode, so expect -wal and -shm files beside it: back up or copy all three together, and put it on a filesystem with working locking -- a local disk rather than NFS. See \"The database\" in the operator guide.")
 
+// DesktopImage is HTTP_API_DESKTOP_IMAGE.
+//
+// The container image a desktop session runs when the caller names
+// none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured: a
+// desktop's applications come from its image, and a caller can already
+// submit a job with any image. It needs TurboVNC, a desktop
+// environment, and a passwd entry for the job's UID (Apptainer adds
+// one; under Docker the image needs nss_wrapper). With neither this
+// nor a caller's image, creating a desktop is refused. See "Desktop
+// sessions" in the operator guide.
+var DesktopImage = config.DefineString("HTTP_API_DESKTOP_IMAGE", "", config.Startup,
+	"The container image a desktop session runs when the caller names none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured: a desktop's applications come from its image, and a caller can already submit a job with any image. It needs TurboVNC, a desktop environment, and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With neither this nor a caller's image, creating a desktop is refused. See \"Desktop sessions\" in the operator guide.")
+
 // EnableIDP is HTTP_API_ENABLE_IDP.
 //
 // Run the built-in identity provider, so this server signs users in
@@ -675,13 +688,21 @@ var IDPIssuer = config.DefineString("HTTP_API_IDP_ISSUER", "", config.Startup,
 var IDPRefreshTokenLifespan = config.DefineDuration("HTTP_API_IDP_REFRESH_TOKEN_LIFESPAN", time.Duration(0) /* 0s */, config.Startup,
 	"How long a refresh token the built-in identity provider issues stays valid. It has to be at least the access token lifespan, or the provider refuses to start: a refresh token that dies first makes every refresh fail after the access token expires. Read only when HTTP_API_ENABLE_IDP is on, and refused the same way as above when it is not a positive duration.")
 
+// InteractiveDesktop is HTTP_API_INTERACTIVE_DESKTOP.
+//
+// Offer desktop sessions (a Linux desktop in the browser). On by
+// default, and otherwise exactly as above.
+var InteractiveDesktop = config.DefineBool("HTTP_API_INTERACTIVE_DESKTOP", true, config.Reconfig,
+	"Offer desktop sessions (a Linux desktop in the browser). On by default, and otherwise exactly as above.")
+
 // InteractiveExtraSubmit is HTTP_API_INTERACTIVE_EXTRA_SUBMIT.
 //
 // Extra submit-file lines added to every interactive session job --
-// terminal, VS Code and JupyterLab. Operator-only configuration,
-// spliced in as written, as with the submit-file settings above.
+// terminal, VS Code, desktop and JupyterLab. Operator-only
+// configuration, spliced in as written, as with the submit-file
+// settings above.
 var InteractiveExtraSubmit = config.DefineString("HTTP_API_INTERACTIVE_EXTRA_SUBMIT", "", config.Startup,
-	"Extra submit-file lines added to every interactive session job -- terminal, VS Code and JupyterLab. Operator-only configuration, spliced in as written, as with the submit-file settings above.")
+	"Extra submit-file lines added to every interactive session job -- terminal, VS Code, desktop and JupyterLab. Operator-only configuration, spliced in as written, as with the submit-file settings above.")
 
 // InteractiveJupyter is HTTP_API_INTERACTIVE_JUPYTER.
 //
@@ -3135,6 +3156,7 @@ var All = []config.Knob{
 	DBMirrorRequired.Knob,
 	DBMirrorTokenSubject.Knob,
 	DBPath.Knob,
+	DesktopImage.Knob,
 	EnableIDP.Knob,
 	EnableMCP.Knob,
 	GenericOsUsers.Knob,
@@ -3159,6 +3181,7 @@ var All = []config.Knob{
 	IDPAccessTokenLifespan.Knob,
 	IDPIssuer.Knob,
 	IDPRefreshTokenLifespan.Knob,
+	InteractiveDesktop.Knob,
 	InteractiveExtraSubmit.Knob,
 	InteractiveJupyter.Knob,
 	InteractiveRequirements.Knob,

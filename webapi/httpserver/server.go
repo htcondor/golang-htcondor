@@ -231,6 +231,10 @@ type Config struct {
 	// HandlerConfig.VSCodeImage.
 	VSCodeImage string
 
+	// DesktopImage is the image a desktop app runs when the caller
+	// names none; see HandlerConfig.DesktopImage.
+	DesktopImage string
+
 	// Build is the site's container-build configuration; see
 	// mcpserver.BuildConfig and HandlerConfig.Build.
 	Build mcpserver.BuildConfig
@@ -275,17 +279,19 @@ type Config struct {
 	// (HTTP_API_SSH_TO_JOB = false). Stated negatively so the zero
 	// value allows it. See ssh_to_job.go.
 	SSHToJobDisabled bool
-	// InteractiveJupyterDisabled, InteractiveVSCodeDisabled and
-	// InteractiveTerminalDisabled withhold one of the three built-in
-	// interactive applications (HTTP_API_INTERACTIVE_JUPYTER,
-	// _VSCODE, _TERMINAL = false).
+	// InteractiveJupyterDisabled, InteractiveVSCodeDisabled,
+	// InteractiveDesktopDisabled and InteractiveTerminalDisabled
+	// withhold one of the built-in interactive applications
+	// (HTTP_API_INTERACTIVE_JUPYTER, _VSCODE, _DESKTOP, _TERMINAL =
+	// false).
 	//
 	// Stated negatively so the zero value is the one every installation
-	// had before these existed: all three offered. A Config built
-	// without thinking about them -- in a test, or by a caller written
-	// earlier -- keeps serving what it served.
+	// had before these existed: all offered. A Config built without
+	// thinking about them -- in a test, or by a caller written earlier
+	// -- keeps serving what it served.
 	InteractiveJupyterDisabled  bool
 	InteractiveVSCodeDisabled   bool
+	InteractiveDesktopDisabled  bool
 	InteractiveTerminalDisabled bool
 	// ReservationEPConstraint limits which execute points a reservation
 	// may draw seats from, as a ClassAd expression over the slot ad.
@@ -715,8 +721,10 @@ func NewServer(cfg Config) (*Server, error) {
 		SSHToJobDisabled:            cfg.SSHToJobDisabled,
 		InteractiveJupyterDisabled:  cfg.InteractiveJupyterDisabled,
 		InteractiveVSCodeDisabled:   cfg.InteractiveVSCodeDisabled,
+		InteractiveDesktopDisabled:  cfg.InteractiveDesktopDisabled,
 		InteractiveTerminalDisabled: cfg.InteractiveTerminalDisabled,
 		VSCodeImage:                 cfg.VSCodeImage,
+		DesktopImage:                cfg.DesktopImage,
 		Build:                       cfg.Build,
 		DBMirrorTokenSubject:        cfg.DBMirrorTokenSubject,
 		ScheddAdminIdentity:         cfg.ScheddAdminIdentity,

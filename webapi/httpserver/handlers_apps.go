@@ -12,11 +12,11 @@ package httpserver
 // that word twice, for browser terminals and for MCP's named sessions,
 // and a third meaning would be unreadable in condor_q output.
 //
-// Only code-server is implemented. The surface is app-shaped rather
-// than code-server-shaped because what differs between a VS Code
-// server, a JupyterLab and an RStudio is only the launch -- which image,
-// which command, and how the app is told the URL prefix it is served
-// under. Everything here (submit, spool, operator policy, discovery,
+// Two types are implemented: code-server (VS Code) and desktop (a
+// TurboVNC desktop shown with noVNC). The surface is app-shaped rather
+// than code-server-shaped because what differs between them is only the
+// launch -- which image, which command, which socket -- and appKind
+// below is where that difference lives. Everything here (submit, spool, operator policy, discovery,
 // state, teardown) is the same for all of them, and is where a third
 // implementation of "run a server in a job" would otherwise appear:
 // jupytertunnel and the interactive terminals are already two.
@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing/fstest"
@@ -42,14 +43,95 @@ import (
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
+	"github.com/htcondor/golang-htcondor/webapi/appjob"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
+	"github.com/htcondor/golang-htcondor/webapi/desktop"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
+	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/vscode"
 )
 
-// AppTypeCodeServer is the only app type implemented.
-const AppTypeCodeServer = "code-server"
+// The app types, as a caller names them and as AppSummary.Type reports
+// them.
+const (
+	AppTypeCodeServer = "code-server"
+	AppTypeDesktop    = "desktop"
+)
+
+// appKind is everything that differs between app types outside their
+// launchers.
+type appKind struct {
+	// typ is the type's name on the API.
+	typ string
+	// gate is the setting that offers it.
+	gate interactiveApp
+	// attrValue is the job's HTCondorAPIApp.
+	attrValue string
+	// batchPrefix starts the job's JobBatchName; the app's id follows.
+	batchPrefix string
+	// socket is the Unix socket in the sandbox the proxy reaches it on.
+	socket string
+	// noun is what is starting up, for a caller told to wait.
+	noun string
+	// removeReason is the RemoveReason when a caller ends it.
+	removeReason string
+}
+
+var (
+	codeServerApp = &appKind{
+		typ: AppTypeCodeServer, gate: appVSCode,
+		attrValue: vscode.AppAttrValue, batchPrefix: vscode.BatchPrefix, socket: vscode.SocketName,
+		noun: "editor", removeReason: "VS Code app removed",
+	}
+	desktopApp = &appKind{
+		typ: AppTypeDesktop, gate: appDesktop,
+		attrValue: desktop.AppAttrValue, batchPrefix: desktop.BatchPrefix, socket: desktop.SocketName,
+		noun: "desktop", removeReason: "Desktop app removed",
+	}
+	appKinds = []*appKind{codeServerApp, desktopApp}
+)
+
+// appKindFor names the type typ, or nil for one not implemented.
+func appKindFor(typ string) *appKind {
+	for _, k := range appKinds {
+		if k.typ == typ {
+			return k
+		}
+	}
+	return nil
+}
+
+func (k *appKind) batchName(id string) string { return k.batchPrefix + id }
+
+// proxyPath is where a browser opens the app, for its job id in text
+// form (the complete id in multi-AP mode). See appProxyPath for why it
+// ends in a slash.
+func (k *appKind) proxyPath(jobID string) string {
+	return fmt.Sprintf("/api/v1/jobs/%s/proxy/unix/%s/", jobID, k.socket)
+}
+
+// appKindOfAd reports which app a job is and its id, or false for a job
+// that is not an app. The batch name decides, and HTCondorAPIApp has to
+// agree with it when present: the two are written together.
+func appKindOfAd(ad *classad.ClassAd) (*appKind, string, bool) {
+	batchName, ok := ad.EvaluateAttrString("JobBatchName")
+	if !ok {
+		return nil, "", false
+	}
+	attr, hasAttr := ad.EvaluateAttrString(appjob.AppAttr)
+	for _, k := range appKinds {
+		id, ok := strings.CutPrefix(batchName, k.batchPrefix)
+		if !ok || id == "" {
+			continue
+		}
+		if hasAttr && attr != k.attrValue {
+			return nil, "", false
+		}
+		return k, id, true
+	}
+	return nil, "", false
+}
 
 // appReadyProbeTimeout bounds the readiness probe. It runs on a cached
 // transport after the first call, so this only really bounds the first
@@ -125,11 +207,18 @@ func (r *AppCreateRequest) applyDefaults() {
 }
 
 func (r *AppCreateRequest) validate() error {
-	if r.Type != AppTypeCodeServer {
-		return fmt.Errorf("unknown app type %q; the only type implemented is %q", r.Type, AppTypeCodeServer)
+	if appKindFor(r.Type) == nil {
+		return fmt.Errorf("unknown app type %q; the types implemented are %q and %q", r.Type, AppTypeCodeServer, AppTypeDesktop)
+	}
+	if r.Type != AppTypeCodeServer && strings.TrimSpace(r.Workdir) != "" {
+		return fmt.Errorf("workdir applies only to %q apps", AppTypeCodeServer)
 	}
 	if r.Cpus > 64 {
 		return fmt.Errorf("cpus %d is more than an interactive app has any use for", r.Cpus)
+	}
+	// The image is pasted into the submit file as one line, as JupyterLab's is.
+	if appjob.HasWhitespace(strings.TrimSpace(r.Image)) {
+		return fmt.Errorf("image contains whitespace")
 	}
 	// The user's own submit lines go into the submit file verbatim, so
 	// they get the same validation the interactive terminals use --
@@ -149,14 +238,20 @@ func (s *Handler) handleAppsPath(w http.ResponseWriter, r *http.Request) {
 	if rest == "" {
 		switch r.Method {
 		case http.MethodPost:
+			// The body says which app, and so which setting gates it.
+			// Read here, before authentication, only so that the gate
+			// can answer first: a type that is not implemented, or a
+			// body that does not decode, is left to handleAppCreate to
+			// refuse after it has authenticated the caller.
+			req, decodeErr := decodeAppCreateRequest(w, r)
 			// As with JupyterLab: creation is refused, and everything
 			// that serves an app already running is not, so a site can
-			// stop offering VS Code without stranding the sessions
+			// stop offering an app without stranding the sessions
 			// somebody is working in.
-			if !s.requireInteractiveApp(w, appVSCode) {
+			if k := appKindFor(req.Type); decodeErr == nil && k != nil && !s.requireInteractiveApp(w, k.gate) {
 				return
 			}
-			s.handleAppCreate(w, r)
+			s.handleAppCreate(w, r, req, decodeErr)
 		case http.MethodGet:
 			s.handleAppList(w, r)
 		default:
@@ -205,7 +300,79 @@ func (s *Handler) appImage(requested string) string {
 	return vscode.RecommendedImage
 }
 
-func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request) {
+// decodeAppCreateRequest reads the body of POST /api/v1/apps, with the
+// defaults applied. No body at all is a request for every default.
+func decodeAppCreateRequest(w http.ResponseWriter, r *http.Request) (AppCreateRequest, error) {
+	var req AppCreateRequest
+	if r.Body != nil {
+		setBodyLimit(w, r, 1<<20)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			return req, err
+		}
+	}
+	req.applyDefaults()
+	return req, nil
+}
+
+// pickDesktopImage picks the image a desktop app runs: the caller's, else
+// HTTP_API_DESKTOP_IMAGE.
+//
+// The caller's wins, unlike for code-server. A desktop is chosen for
+// the applications in its image -- QGIS in one, something else in
+// another -- so an operator default that overrode the caller would make
+// every desktop the same desktop. It grants nothing new: anyone who can
+// create an app can already submit a job with any image through
+// /api/v1/jobs. With neither there is no sensible default to fall back
+// on, since this project publishes no desktop image.
+func (s *Handler) pickDesktopImage(requested string) (string, error) {
+	if img := strings.TrimSpace(requested); img != "" {
+		return img, nil
+	}
+	if img := strings.TrimSpace(s.desktopImage); img != "" {
+		return img, nil
+	}
+	return "", fmt.Errorf("a desktop needs a container image: name one in the request, or set %s for this access point",
+		knobs.DesktopImage.Name())
+}
+
+// appJob renders the submit file and the launcher for one app.
+func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest) (submitFile, executable, script string, err error) {
+	switch k {
+	case desktopApp:
+		image, err := s.pickDesktopImage(req.Image)
+		if err != nil {
+			return "", "", "", err
+		}
+		submitFile, err = desktop.BuildSubmitFile(desktop.SubmitArgs{
+			SessionID:         id,
+			Image:             image,
+			Cpus:              req.Cpus,
+			MemoryMB:          req.MemoryMB,
+			DiskMB:            req.DiskMB,
+			MaxLifetime:       s.appMaxLifetime(),
+			ExtraRequirements: s.interactiveRequirements,
+			CallerSubmitLines: req.SubmitLines,
+			ExtraSubmitLines:  s.interactiveExtraSubmit,
+		})
+		return submitFile, desktop.ExecutableName, desktop.LaunchScript(desktop.ScriptArgs{}), err
+	default:
+		submitFile, err = vscode.BuildSubmitFile(vscode.SubmitArgs{
+			SessionID:         id,
+			Universe:          "container",
+			Image:             s.appImage(req.Image),
+			Cpus:              req.Cpus,
+			MemoryMB:          req.MemoryMB,
+			DiskMB:            req.DiskMB,
+			MaxLifetime:       s.appMaxLifetime(),
+			ExtraRequirements: s.interactiveRequirements,
+			CallerSubmitLines: req.SubmitLines,
+			ExtraSubmitLines:  s.interactiveExtraSubmit,
+		})
+		return submitFile, vscode.ExecutableName, vscode.LaunchScript(vscode.ScriptArgs{Workdir: req.Workdir}), err
+	}
+}
+
+func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req AppCreateRequest, decodeErr error) {
 	ctx, needsRedirect, err := s.requireAuthentication(r)
 	if err != nil {
 		if needsRedirect {
@@ -221,23 +388,29 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req AppCreateRequest
-	if r.Body != nil {
-		setBodyLimit(w, r, 1<<20)
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
-			return
-		}
+	if decodeErr != nil {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", decodeErr))
+		return
 	}
-	req.applyDefaults()
 	if err := req.validate(); err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	kind := appKindFor(req.Type)
+
 	id, err := newAppID()
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "could not generate an app id")
+		return
+	}
+
+	// Rendered before placing the app, so a request that cannot be
+	// submitted (a desktop with no image) is refused before an access
+	// point is chosen for it.
+	submitFile, executable, script, err := s.appJob(kind, id, req)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -252,25 +425,6 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 		defer s.multi.svc.NoteWrite(m.Name)
 	}
 
-	submitFile, err := vscode.BuildSubmitFile(vscode.SubmitArgs{
-		SessionID:         id,
-		Universe:          "container",
-		Image:             s.appImage(req.Image),
-		Cpus:              req.Cpus,
-		MemoryMB:          req.MemoryMB,
-		DiskMB:            req.DiskMB,
-		MaxLifetime:       s.appMaxLifetime(),
-		ExtraRequirements: s.interactiveRequirements,
-		CallerSubmitLines: req.SubmitLines,
-		ExtraSubmitLines:  s.interactiveExtraSubmit,
-	})
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	script := vscode.LaunchScript(vscode.ScriptArgs{Workdir: req.Workdir})
-
 	clusterID, procAds, err := s.submitJob(ctx, submitFile)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "app submit failed",
@@ -282,13 +436,13 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 	// Remote-submit then spool from an in-memory FS: no on-disk state
 	// to clean up if the request fails partway through.
 	stage := fstest.MapFS{
-		vscode.ExecutableName: &fstest.MapFile{Data: []byte(script), Mode: 0o755},
+		executable: &fstest.MapFile{Data: []byte(script), Mode: 0o755},
 	}
 	if err := s.scheddFor(ctx).SpoolJobFilesFromFS(ctx, procAds, stage); err != nil {
 		// The submit succeeded, so the job is sitting held with
 		// SpoolingInput. Remove it rather than leaving a job that can
 		// never run and that the caller has no handle on.
-		s.removeAppJob(ctx, clusterID)
+		s.removeAppJob(ctx, clusterID, kind.removeReason)
 		s.logger.Error(logging.DestinationHTTP, "app spool failed",
 			"app", id, "cluster", clusterID, "owner", owner, "error", err)
 		s.writeError(w, http.StatusBadGateway,
@@ -314,7 +468,7 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request) {
 // appMaxLifetime is the ceiling the sandbox cannot talk its way out of.
 //
 // It reuses the Jupyter setting rather than adding a knob nobody asked
-// for: both are "a browser app in a job", and an operator who has
+// for: all of them are "a browser app in a job", and an operator who has
 // decided how long one may live has decided for the other.
 func (s *Handler) appMaxLifetime() time.Duration {
 	if s.jupyterMaxLifetimeSec <= 0 {
@@ -398,17 +552,30 @@ const appListLimit = 200
 // every schedd understands, and it is evaluated by the SCHEDD, so a
 // caller with hundreds of jobs in the queue still gets their apps back.
 // Filtering here instead would lose them to the query limit.
-var appConstraint = fmt.Sprintf("%s =?= %q", vscode.AppAttr, vscode.AppAttrValue)
+//
+// One clause per app type, ORed and parenthesised so that ANDing more
+// onto it binds as meant.
+var appConstraint = func() string {
+	clauses := make([]string, 0, len(appKinds))
+	for _, k := range appKinds {
+		clauses = append(clauses, fmt.Sprintf("%s =?= %q", appjob.AppAttr, k.attrValue))
+	}
+	return "(" + strings.Join(clauses, " || ") + ")"
+}()
 
 // appAdAttrs is what an app listing reads off a job.
 var appAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName",
-	"HoldReason", "HoldReasonCode", "QDate", "Owner",
+	"HoldReason", "HoldReasonCode", "QDate", "Owner", appjob.AppAttr,
 }
 
-// appBatchConstraint matches the one app whose id is id.
+// appBatchConstraint matches the one app whose id is id, of any type.
 func appBatchConstraint(id string) string {
-	return fmt.Sprintf("%s && JobBatchName =?= %q", appConstraint, vscode.BatchName(id))
+	names := make([]string, 0, len(appKinds))
+	for _, k := range appKinds {
+		names = append(names, fmt.Sprintf("JobBatchName =?= %q", k.batchName(id)))
+	}
+	return fmt.Sprintf("%s && (%s)", appConstraint, strings.Join(names, " || "))
 }
 
 // errNoSuchApp is a lookup that found no app of the caller's by that id.
@@ -482,7 +649,7 @@ func (s *Handler) handleAppGet(w http.ResponseWriter, r *http.Request, id string
 	// it is where the distinction is worth paying for. The list would
 	// pay it once per app.
 	if sum.State == appStateRunning {
-		sum.State, sum.Detail = s.probeApp(ctx, r, sum.JobID)
+		sum.State, sum.Detail = s.probeApp(ctx, r, sum.JobID, appKindFor(sum.Type))
 		if sum.State != appStateRunning {
 			sum.URL = ""
 		}
@@ -496,14 +663,18 @@ func (s *Handler) handleAppGet(w http.ResponseWriter, r *http.Request, id string
 // reported as still starting rather than probed: the transport cache
 // refuses such a key, and the caller has already been refused unless
 // it has an identity.
-func (s *Handler) probeApp(ctx context.Context, r *http.Request, jobID string) (state, detail string) {
+func (s *Handler) probeApp(ctx context.Context, r *http.Request, jobID string, k *appKind) (state, detail string) {
+	if k == nil {
+		k = codeServerApp
+	}
 	cluster, proc, err := s.disconnectJobID(jobID)
 	if err != nil {
 		return appStateRunning, ""
 	}
+	starting := fmt.Sprintf("the job is running; the %s is still starting up", k.noun)
 	key, err := jobTransportKey(ctx, bearerFromRequest(r), nil, cluster, proc)
 	if err != nil {
-		return appStateStarting, "the job is running; the editor is still starting up"
+		return appStateStarting, starting
 	}
 	cache, err := s.getOrCreateJobSSHCache()
 	if err != nil {
@@ -511,9 +682,9 @@ func (s *Handler) probeApp(ctx context.Context, r *http.Request, jobID string) (
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, appReadyProbeTimeout)
 	defer cancel()
-	conn, err := cache.DialJobUnix(probeCtx, key, vscode.SocketName)
+	conn, err := cache.DialJobUnix(probeCtx, key, k.socket)
 	if err != nil {
-		return appStateStarting, "the job is running; the editor is still starting up"
+		return appStateStarting, starting
 	}
 	_ = conn.Close()
 	return appStateRunning, ""
@@ -545,8 +716,12 @@ func (s *Handler) handleAppDelete(w http.ResponseWriter, r *http.Request, id str
 		s.writeError(w, http.StatusInternalServerError, "app has an unparseable job id")
 		return
 	}
-	s.removeAppJob(ctx, cluster)
-	s.logger.Info(logging.DestinationHTTP, "app removed", "app", id, "cluster", cluster, "owner", owner)
+	reason := codeServerApp.removeReason
+	if k := appKindFor(sum.Type); k != nil {
+		reason = k.removeReason
+	}
+	s.removeAppJob(ctx, cluster, reason)
+	s.logger.Info(logging.DestinationHTTP, "app removed", "app", id, "type", sum.Type, "cluster", cluster, "owner", owner)
 	sum.State = appStateEnded
 	sum.Detail = "removed"
 	sum.URL = ""
@@ -555,9 +730,9 @@ func (s *Handler) handleAppDelete(w http.ResponseWriter, r *http.Request, id str
 
 // removeAppJob removes an app's job on the schedd ctx goes to: the one
 // schedd, or the app's AP in multi-AP mode.
-func (s *Handler) removeAppJob(ctx context.Context, cluster int) {
+func (s *Handler) removeAppJob(ctx context.Context, cluster int, reason string) {
 	constraint := fmt.Sprintf("ClusterId == %d", cluster)
-	if _, err := s.scheddFor(ctx).RemoveJobs(ctx, constraint, "VS Code app removed"); err != nil {
+	if _, err := s.scheddFor(ctx).RemoveJobs(ctx, constraint, reason); err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "removing an app job failed",
 			"cluster", cluster, "error", err)
 	}
@@ -606,7 +781,11 @@ func (s *Handler) appSummary(ad *classad.ClassAd, owner, schedd string) (AppSumm
 	sum.JobID = full
 	sum.Schedd = schedd
 	if sum.URL != "" {
-		sum.URL = appProxyPathFor(full)
+		k := appKindFor(sum.Type)
+		if k == nil {
+			k = codeServerApp
+		}
+		sum.URL = k.proxyPath(full)
 	}
 	return sum, true
 }
@@ -617,17 +796,12 @@ func (s *Handler) appSummary(ad *classad.ClassAd, owner, schedd string) (AppSumm
 // belonging to somebody with a busy queue would otherwise fall off the
 // end of the limit and read as "no such app".
 func (s *Handler) findApp(ctx context.Context, owner, id string) (AppSummary, bool) {
-	want := vscode.BatchName(id)
-	constraint := fmt.Sprintf("%s && JobBatchName =?= %q", appConstraint, want)
-	ads, err := s.queryAppAdsWithConstraint(ctx, owner, constraint)
+	ads, err := s.queryAppAdsWithConstraint(ctx, owner, appBatchConstraint(id))
 	if err != nil {
 		return AppSummary{}, false
 	}
 	for _, ad := range ads {
-		if name, ok := ad.EvaluateAttrString("JobBatchName"); !ok || name != want {
-			continue
-		}
-		if sum, ok := appSummaryFromAd(ad, owner); ok {
+		if sum, ok := appSummaryFromAd(ad, owner); ok && sum.ID == id {
 			return sum, true
 		}
 	}
@@ -637,11 +811,7 @@ func (s *Handler) findApp(ctx context.Context, owner, id string) (AppSummary, bo
 // appSummaryFromAd turns a job ad into an AppSummary, reporting false
 // for a job that is not one of ours.
 func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
-	batchName, ok := ad.EvaluateAttrString("JobBatchName")
-	if !ok {
-		return AppSummary{}, false
-	}
-	id, ok := vscode.SessionIDFromBatchName(batchName)
+	kind, id, ok := appKindOfAd(ad)
 	if !ok {
 		return AppSummary{}, false
 	}
@@ -652,7 +822,7 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 
 	sum := AppSummary{
 		ID:        id,
-		Type:      AppTypeCodeServer,
+		Type:      kind.typ,
 		JobID:     fmt.Sprintf("%d.%d", cluster, proc),
 		Owner:     owner,
 		Submitted: qdate,
@@ -664,7 +834,7 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 		sum.Detail = "waiting for a slot"
 	case 2:
 		sum.State = appStateRunning
-		sum.URL = appProxyPath(int(cluster), int(proc))
+		sum.URL = kind.proxyPath(fmt.Sprintf("%d.%d", cluster, proc))
 	case 5:
 		sum.State = appStateHeld
 		if reason, ok := ad.EvaluateAttrString("HoldReason"); ok {
@@ -678,18 +848,13 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 	return sum, true
 }
 
-// appProxyPath is where a browser opens the app.
+// appProxyPath is where a browser opens a code-server app; each type's
+// own is appKind.proxyPath.
 //
 // The trailing slash is not decoration: the app is served by stripping
 // this prefix and emits relative URLs, so without it every asset
 // resolves one path component too high. The proxy redirects to this
 // form; handing it out already correct saves the round trip.
 func appProxyPath(cluster, proc int) string {
-	return appProxyPathFor(fmt.Sprintf("%d.%d", cluster, proc))
-}
-
-// appProxyPathFor is appProxyPath for a job id in its text form: the
-// complete id in multi-AP mode.
-func appProxyPathFor(jobID string) string {
-	return fmt.Sprintf("/api/v1/jobs/%s/proxy/unix/%s/", jobID, vscode.SocketName)
+	return codeServerApp.proxyPath(fmt.Sprintf("%d.%d", cluster, proc))
 }

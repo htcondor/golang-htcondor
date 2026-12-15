@@ -120,15 +120,24 @@ func (h *Handler) SetInteractiveJupyter(spec string) {
 }
 
 // SetInteractiveVSCode turns the VS Code application on or off.
+//
+// This and the desktop and terminal setters cannot turn an application
+// on where HTTP_API_SSH_TO_JOB = false: each reaches into the job, and
+// that setting, read at startup, forced them off (see NewHandler).
 func (h *Handler) SetInteractiveVSCode(spec string) {
-	h.interactive.set(appVSCode, h.reconfigOffered(knobs.InteractiveVSCode.Name(), spec))
+	h.interactive.set(appVSCode, h.reconfigOffered(knobs.InteractiveVSCode.Name(), spec) && h.sshToJobEnabled())
+}
+
+// SetInteractiveDesktop turns the desktop application on or off.
+func (h *Handler) SetInteractiveDesktop(spec string) {
+	h.interactive.set(appDesktop, h.reconfigOffered(knobs.InteractiveDesktop.Name(), spec) && h.sshToJobEnabled())
 }
 
 // SetInteractiveTerminal turns the Terminal application on or off,
 // and with it the MCP tool that starts the same kind of session.
 func (h *Handler) SetInteractiveTerminal(spec string) {
 	on := h.reconfigOffered(knobs.InteractiveTerminal.Name(), spec)
-	h.interactive.set(appTerminal, on)
+	h.interactive.set(appTerminal, on && h.sshToJobEnabled())
 	// The MCP interactive-session tools are the other front door onto
 	// the same thing, so they follow it. See interactive_apps.go.
 	if h.mcpServer != nil {

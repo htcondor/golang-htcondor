@@ -109,6 +109,7 @@ type reconfigTarget interface {
 	SetMCPConfirmRemoveOver(string)
 	SetInteractiveJupyter(string)
 	SetInteractiveVSCode(string)
+	SetInteractiveDesktop(string)
 	SetInteractiveTerminal(string)
 	SetMCPRedactSecrets(string)
 	SetMCPRedactDisabledRules(string)
@@ -216,6 +217,10 @@ var reconfigParams = []reconfigParam{
 	{
 		name:  knobs.InteractiveVSCode.Name(),
 		apply: func(s reconfigTarget, v string) { s.SetInteractiveVSCode(v) },
+	},
+	{
+		name:  knobs.InteractiveDesktop.Name(),
+		apply: func(s reconfigTarget, v string) { s.SetInteractiveDesktop(v) },
 	},
 	{
 		name:  knobs.InteractiveTerminal.Name(),
@@ -691,6 +696,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.BuildRequirements.Knob),
 	fromKnob(knobs.BuildStagingBase.Knob),
 	fromKnob(knobs.VSCodeImage.Knob),
+	fromKnob(knobs.DesktopImage.Knob),
 	fromKnob(knobs.BuildDefaultCPUs.Knob),
 	fromKnob(knobs.BuildDefaultMemoryMB.Knob),
 	fromKnob(knobs.BuildDefaultDiskMB.Knob),

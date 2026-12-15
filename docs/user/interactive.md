@@ -6,8 +6,8 @@ order: 25
 
 # Interactive sessions
 
-A terminal, a JupyterLab notebook or a VS Code window, running on a
-machine in the pool rather than on the access point. You start one from
+A terminal, a JupyterLab notebook, a VS Code window or a Linux desktop,
+running on a machine in the pool rather than on the access point. You start one from
 **Interactive** in the web console, or through the API.
 
 The thing to understand before anything else: **an interactive session
@@ -45,8 +45,8 @@ A session goes through two waits, not one.
 1. **Waiting for a slot.** The job is idle in the queue until the pool
    matches it to a machine. On a busy pool this is the long one.
 2. **Starting.** The job is running, but the thing inside it — the
-   notebook server, the editor server — has not finished starting and
-   bound its socket yet. A few more seconds, sometimes more on a first
+   notebook server, the editor server, the desktop — has not finished
+   starting and bound its socket yet. A few more seconds, sometimes more on a first
    run that has to pull a container image.
 
 The API reflects this honestly, and the distinction costs something, so
@@ -90,9 +90,9 @@ and treat the session as something that will end.**
 If you need hours of compute, that is a batch job, not a session. A
 session is for deciding what the batch job should be.
 
-## Your site may not offer all three
+## Your site may not offer all of them
 
-Terminals, JupyterLab and VS Code are each switchable, and a site may
+Terminals, JupyterLab, VS Code and desktops are each switchable, and a site may
 offer any subset. An application that is not offered simply has no
 section on the **Interactive** page.
 
@@ -170,6 +170,32 @@ A container job running a VS Code server on a socket in its sandbox,
 reached through the same job proxy. `POST` returns before the job has a
 slot, so repeat the second command — the read that probes — until it
 stops saying `starting`.
+
+### Desktop
+
+```bash
+RESPONSE=$(apcurl -X POST -H 'Content-Type: application/json' \
+  -d '{"type": "desktop"}' "$AP/api/v1/apps")
+echo "$RESPONSE"
+APP=$(jq -r .id <<<"$RESPONSE")
+```
+
+A Linux desktop in a container job, for graphical applications such as
+QGIS. Open it from **Interactive** in the web console, which shows the
+desktop in the page; the API starts and ends it but does not display it.
+
+The container image decides which applications the desktop has. Your
+site may set a default; otherwise, or to use your own, name one with
+`"image"` in the body. The image needs TurboVNC and a desktop
+environment such as Xfce.
+
+In the page, **Scale to fit** shrinks the desktop to the window instead
+of resizing it, **Clipboard** sends text to the desktop's clipboard and
+shows what was last copied there, and the page reconnects by itself if
+the connection drops.
+
+Besides the lifetime limit, a desktop ends 15 minutes after you last
+had it open, and when you log out of it.
 
 ## Ending one
 

@@ -835,6 +835,22 @@ test('a ready VS Code session offers the proxy URL', async ({ page }) => {
   await expect(open).toHaveAttribute('href', '/interactive/vscode/abc123');
 });
 
+// Desktops share /api/v1/apps with VS Code; each is listed in its own
+// section and opens its own page.
+test('a ready desktop is listed under Desktop and opens the desktop page', async ({ page }) => {
+  const url = '/api/v1/jobs/4343.0/proxy/unix/desktop.sock/';
+  const desktop = { id: 'def456', type: 'desktop', job_id: '4343.0', state: 'running', url };
+  await page.route('**/api/v1/apps', (route) => route.fulfill({ json: { apps: [desktop] } }));
+  await page.route('**/api/v1/apps/def456', (route) => route.fulfill({ json: desktop }));
+
+  await page.goto('/interactive');
+
+  await expect(page.getByRole('button', { name: 'Launch desktop' })).toBeVisible();
+  const open = page.getByRole('link', { name: 'Open', exact: true });
+  await expect(open).toHaveCount(1);
+  await expect(open).toHaveAttribute('href', '/interactive/desktop/def456');
+});
+
 // The utilization page binds when it names a workflow from the fixture,
 // and its drill-in is a query parameter, which only works in the static
 // export if the page reads it on the client.

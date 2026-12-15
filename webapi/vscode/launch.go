@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/webapi/appjob"
 )
 
 // BatchPrefix marks a job as a VS Code session by JobBatchName.
@@ -38,7 +40,7 @@ const BatchPrefix = "htcondor-api-vscode-"
 // query limit for anyone with a few hundred jobs in the queue, which is
 // an ordinary number.
 const (
-	AppAttr      = "HTCondorAPIApp"
+	AppAttr      = appjob.AppAttr
 	AppAttrValue = "code-server"
 )
 
@@ -48,14 +50,9 @@ const (
 // being told.
 const SocketName = "vscode.sock"
 
-// MaxSocketPath is the practical ceiling on a Unix socket address.
-// sun_path is 108 bytes on Linux and 104 on macOS, and both ends of an
-// SSH forward are bound by it. An HTCondor scratch directory can fill
-// most of that on its own, and the kernel's complaint is an
-// uninformative "open failed" at the far end -- so the launcher checks
-// it in the sandbox, where the real path is known, and refuses to
-// start rather than leaving the proxy to report a mystery.
-const MaxSocketPath = 100
+// MaxSocketPath is the practical ceiling on a Unix socket address; see
+// appjob.MaxSocketPath.
+const MaxSocketPath = appjob.MaxSocketPath
 
 // RecommendedImage is a published code-server image, offered as a
 // default an operator can override. We do not build or maintain an
@@ -176,68 +173,18 @@ set -eu
 SCRATCH="${_CONDOR_SCRATCH_DIR:-$PWD}"
 cd "$SCRATCH"
 
-# Where the socket goes, and why it is not simply in the sandbox.
-#
-# A Unix socket address is capped at ~%[3]d bytes of sun_path, for
-# bind() as much as for connect(), and an HTCondor scratch directory
-# routinely exceeds that. A glidein is the normal case rather than the
-# corner: an EP inside a SLURM job nests its own execute/dir_N under
-# the host batch system's, and the path runs past the limit before
-# anything of ours is added.
+# Where the socket goes. A Unix socket address is capped at ~%[3]d
+# bytes of sun_path, for bind() as much as for connect(), and an
+# HTCondor scratch directory routinely exceeds that, so a sandbox too
+# deep to name gets its socket in a short private directory instead,
+# and the job publishes the address either way.
 #
 # Binding by bare name against the working directory would keep the
 # address short -- but code-server resolves --socket to an absolute
 # path before binding, so the long path comes back and it dies with
 # "listen EINVAL". Measured against code-server 4.139.1; do not
 # "simplify" this back to a relative path without re-checking.
-#
-# So a sandbox too deep to name gets its socket in a short private
-# directory instead, and the job publishes the address either way. The
-# far end has no working directory of its own to resolve against --
-# sshd resolves what it is given against its own -- so it reads the
-# address rather than guessing one.
-ABS="$SCRATCH/%[2]s"
-ABSLEN=$(printf '%%s' "$ABS" | wc -c | tr -d ' ')
-SOCKDIR=""
-if [ "$ABSLEN" -le %[3]d ]; then
-	# Short enough to say plainly, and it stays inside the sandbox,
-	# so HTCondor cleans it up with everything else.
-	SOCK="$ABS"
-else
-	# /tmp rather than $TMPDIR. HTCondor commonly points TMPDIR AT the
-	# job's scratch directory, which is the very path that is too long
-	# -- so honouring it here would pick the one place guaranteed not
-	# to work. TMPDIR is tried second, for a site that has no /tmp.
-	SOCKDIR=""
-	for base in /tmp "${TMPDIR:-}"; do
-		[ -n "$base" ] || continue
-		candidate="$base/.condor-app-$$"
-		# A stale directory from a reused pid would otherwise make the
-		# mkdir fail and take the session with it.
-		rm -rf "$candidate" 2>/dev/null
-		if mkdir "$candidate" 2>/dev/null; then
-			SOCKDIR="$candidate"
-			break
-		fi
-	done
-	if [ -z "$SOCKDIR" ]; then
-		echo "vscode: $ABS is $ABSLEN bytes, over the ~%[3]d a Unix socket address" >&2
-		echo "vscode: allows, and no short directory could be created to hold one" >&2
-		exit 1
-	fi
-	# 0700: the directory is the only thing standing between this
-	# socket and any other user on the execute node.
-	chmod 700 "$SOCKDIR"
-	SOCK="$SOCKDIR/s"
-	SOCKLEN=$(printf '%%s' "$SOCK" | wc -c | tr -d ' ')
-	if [ "$SOCKLEN" -gt %[3]d ]; then
-		echo "vscode: even $SOCK is $SOCKLEN bytes; no short enough directory exists here" >&2
-		exit 1
-	fi
-fi
-rm -f "$SOCK" "%[2]s.path"
-printf '%%s' "$SOCK" > "%[2]s.path"
-
+%[9]s
 if ! command -v %[1]s >/dev/null 2>&1; then
 	echo "vscode: %[1]s is not installed in this job's environment" >&2
 	echo "vscode: use a container image that provides it, or install it in the job" >&2
@@ -398,15 +345,14 @@ while :; do
 		exit 0
 	fi
 done
-`, cmd, SocketName, MaxSocketPath, shellQuote(workdir), extra, idleGrace, pollInterval, tick)
+`, cmd, SocketName, MaxSocketPath, shellQuote(workdir), extra, idleGrace, pollInterval, tick,
+		appjob.SocketPlacement("vscode", SocketName))
 }
 
 // shellQuote wraps s for /bin/sh. The workdir reaches here from a
 // caller, and an unquoted one would be a command injection into the
 // job's own executable.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func shellQuote(s string) string { return appjob.ShellQuote(s) }
 
 // SubmitArgs configures the session job.
 type SubmitArgs struct {
@@ -462,12 +408,7 @@ func SessionIDFromBatchName(batchName string) (string, bool) {
 // so an idle timer measured on the wire reaps a closed tab and never
 // an abandoned one. periodic_remove is evaluated by the schedd and
 // holds whatever the sandbox, the server or the browser are doing.
-func PeriodicRemoveExpr(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("periodic_remove = (time() - JobStartDate) > %d", int(d.Seconds()))
-}
+func PeriodicRemoveExpr(d time.Duration) string { return appjob.PeriodicRemoveExpr(d) }
 
 // ExecutableName is the launcher script's name in the sandbox.
 const ExecutableName = "vscode-launch.sh"
@@ -484,110 +425,43 @@ var ErrNoImage = errors.New("vscode: a container-universe session needs an image
 // transfer_input_files and certainly not from this server's own
 // binary. Vanilla stays for a site that pre-installs it, where the
 // launcher's `command -v` check is the thing that reports its absence.
+//
+// The image's ENTRYPOINT is overridden (appjob.BuildSubmitFile does it
+// for every app). Without that the launcher never runs:
+// codercom/code-server's entrypoint is
+//
+//	["/usr/bin/entrypoint.sh", "--bind-addr", "0.0.0.0:8080", "."]
+//
+// so the container would start code-server with the image's own
+// arguments and our script would arrive as a folder to open: a server
+// on a TCP port with authentication on, none of our flags, and no
+// socket for the proxy to reach.
 func BuildSubmitFile(a SubmitArgs) (string, error) {
-	universe := a.Universe
-	if universe == "" {
-		universe = "container"
-	}
-	if universe == "container" && strings.TrimSpace(a.Image) == "" {
-		// Caught here rather than at the schedd, which would answer a
-		// missing container_image with something far less specific.
+	out, err := appjob.BuildSubmitFile(appjob.Submit{
+		Title:             "VS Code session",
+		SessionID:         a.SessionID,
+		Universe:          a.Universe,
+		Image:             a.Image,
+		Cpus:              a.Cpus,
+		MemoryMB:          a.MemoryMB,
+		DiskMB:            a.DiskMB,
+		MaxLifetime:       a.MaxLifetime,
+		ExtraRequirements: a.ExtraRequirements,
+		CallerSubmitLines: a.CallerSubmitLines,
+		ExtraSubmitLines:  a.ExtraSubmitLines,
+		Executable:        ExecutableName,
+		// Name the batch so the queue says what this job is. Without it
+		// a session shows up as a bare vscode-launch.sh among the user's
+		// real work, which is what made the Jupyter ones look strange.
+		BatchName: BatchName(a.SessionID),
+		AppValue:  AppAttrValue,
+		LogBase:   "vscode",
+	})
+	if errors.Is(err, appjob.ErrNoImage) {
 		return "", ErrNoImage
 	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "# Auto-generated by htcondor-api for VS Code session %s\n", a.SessionID)
-
-	switch universe {
-	case "container":
-		fmt.Fprintf(&sb, "universe = container\n")
-		// An explicit scheme, or HTCondor reads a bare "repo:tag" as a
-		// sandbox directory (image_type_from_string).
-		fmt.Fprintf(&sb, "container_image = %s\n\n", containerImageRef(a.Image))
-	default:
-		// Vanilla: the server has to already be on the execute node,
-		// which is the launcher's `command -v` check.
-		fmt.Fprintf(&sb, "universe = vanilla\n\n")
-	}
-
-	fmt.Fprintf(&sb, "executable = %s\n", ExecutableName)
-	fmt.Fprintf(&sb, "transfer_executable = true\n")
-	// Replace the image's ENTRYPOINT with our launcher rather than
-	// being appended to it.
-	//
-	// Without this the launcher never runs at all. HTCondor follows
-	// docker's own rule: with an entrypoint, the executable is passed
-	// as its FIRST ARGUMENT. codercom/code-server's entrypoint is
-	//
-	//     ["/usr/bin/entrypoint.sh", "--bind-addr", "0.0.0.0:8080", "."]
-	//
-	// so the container starts code-server with the image's own
-	// arguments and our script arrives as a folder to open: a server
-	// on a TCP port with authentication on, none of our flags, and no
-	// socket for the proxy to reach. It looks like the editor simply
-	// never connects.
-	fmt.Fprintf(&sb, "docker_override_entrypoint = true\n\n")
-	fmt.Fprintf(&sb, "should_transfer_files = YES\n")
-	fmt.Fprintf(&sb, "when_to_transfer_output = ON_EXIT\n\n")
-
-	if a.Cpus > 0 {
-		fmt.Fprintf(&sb, "request_cpus = %d\n", a.Cpus)
-	}
-	if a.MemoryMB > 0 {
-		fmt.Fprintf(&sb, "request_memory = %d\n", a.MemoryMB)
-	}
-	if a.DiskMB > 0 {
-		fmt.Fprintf(&sb, "request_disk = %d\n", a.DiskMB)
-	}
-	sb.WriteString("\n")
-
-	if extra := strings.TrimSpace(a.ExtraRequirements); extra != "" {
-		fmt.Fprintf(&sb, "requirements = %s\n\n", extra)
-	}
-
-	// Name the batch so the queue says what this job is. Without it a
-	// session shows up as a bare vscode-launch.sh among the user's real
-	// work, which is what made the Jupyter ones look strange.
-	fmt.Fprintf(&sb, "batch_name = %s\n", BatchName(a.SessionID))
-	// Queried on; see AppAttr. The batch name stays because it is what
-	// a human sees in condor_q.
-	fmt.Fprintf(&sb, "+%s = %q\n", AppAttr, AppAttrValue)
-
-	if expr := PeriodicRemoveExpr(a.MaxLifetime); expr != "" {
-		fmt.Fprintf(&sb, "%s\n", expr)
-	}
-
-	fmt.Fprintf(&sb, "log    = vscode.log\n")
-	fmt.Fprintf(&sb, "output = vscode.out\n")
-	fmt.Fprintf(&sb, "error  = vscode.err\n")
-
-	// The user's lines, then the operator's last so operator policy
-	// overrides both the builder and the user.
-	appendLines(&sb, a.CallerSubmitLines)
-	appendLines(&sb, a.ExtraSubmitLines)
-
-	fmt.Fprintf(&sb, "queue\n")
-	return sb.String(), nil
-}
-
-func appendLines(sb *strings.Builder, lines string) {
-	for _, line := range strings.Split(lines, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		sb.WriteString(line)
-		sb.WriteString("\n")
-	}
+	return out, err
 }
 
 // containerImageRef gives a bare repo:tag an explicit scheme.
-func containerImageRef(image string) string {
-	if image == "" {
-		return image
-	}
-	if strings.Contains(image, "://") || strings.HasSuffix(image, ".sif") ||
-		strings.HasPrefix(image, "/") || strings.HasPrefix(image, "./") {
-		return image
-	}
-	return "docker://" + image
-}
+func containerImageRef(image string) string { return appjob.ContainerImageRef(image) }

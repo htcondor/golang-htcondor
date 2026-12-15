@@ -114,10 +114,10 @@ type AuthMeResponse struct {
 	Reservations bool `json:"reservations,omitempty"`
 	// Interactive names the built-in interactive applications this
 	// access point offers, in the order the Interactive page shows them:
-	// some of "jupyter", "vscode", "terminal". Empty means none, and the
-	// SPA then drops the Interactive item from its navigation -- an
-	// entry leading to three explanations of why nothing can be started
-	// is worse than no entry.
+	// some of "jupyter", "vscode", "desktop", "terminal". Empty means
+	// none, and the SPA then drops the Interactive item from its
+	// navigation -- an entry leading to explanations of why nothing can
+	// be started is worse than no entry.
 	//
 	// NOT omitempty, and never nil: "this access point offers none" and
 	// "a server too old to say" must not be the same answer on the

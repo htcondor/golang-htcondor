@@ -275,6 +275,20 @@ func (s *Handler) handleJobProxy(w http.ResponseWriter, r *http.Request, cluster
 		return
 	}
 
+	// A WebSocket opened by another site's page is refused, by the same
+	// rule the terminal and JupyterLab upgraders apply. The handshake is
+	// a GET, so the CSRF check on state-changing methods never sees it,
+	// and what answers inside the job may not check Origin itself:
+	// TurboVNC's Xvnc, behind the desktop app, accepts any.
+	if isWebSocketUpgrade(r) && !s.checkWebSocketOrigin(r) {
+		s.logger.Warn(logging.DestinationSecurity,
+			"Refusing a WebSocket into a job from another site",
+			"user", username, "cluster", cluster, "proc", proc,
+			"origin", r.Header.Get("Origin"), "host", r.Host)
+		s.writeError(w, http.StatusForbidden, "WebSocket from another origin refused")
+		return
+	}
+
 	// A universe with no starter can never be reached, however long we
 	// retry, so say so as a 409 rather than letting it look like a
 	// broken execute node.
@@ -468,4 +482,9 @@ func jobProxyUpstreamPath(segments []string) string {
 		return "/"
 	}
 	return "/" + strings.Join(segments, "/")
+}
+
+// isWebSocketUpgrade reports whether r asks to become a WebSocket.
+func isWebSocketUpgrade(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
 }

@@ -1,0 +1,267 @@
+'use client';
+
+// The desktop itself: noVNC's RFB client on a WebSocket to the job's
+// Xvnc, through the job proxy, on this page's own origin.
+//
+// noVNC is imported when the viewer mounts, not with the page: it
+// touches the browser at import time, and it is only needed once there
+// is a desktop to show.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type RFB from '@novnc/novnc';
+
+export type ViewerState = 'connecting' | 'connected' | 'disconnected';
+
+// How long to wait before reconnecting, by attempt: quick at first, for
+// a network blip, then backing off for a desktop that is not coming
+// back soon.
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+
+export function reconnectDelay(attempt: number): number {
+  return RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
+}
+
+export function DesktopViewer({
+  wsURL,
+  onStateChange,
+}: {
+  wsURL: string;
+  onStateChange?: (state: ViewerState) => void;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const rfbRef = useRef<RFB | null>(null);
+
+  const [state, setState] = useState<ViewerState>('connecting');
+  const [reason, setReason] = useState<string | null>(null);
+  // Bumped to open a new connection.
+  const [generation, setGeneration] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  // When the connection was lost, and the clock the countdown reads.
+  const [lostAt, setLostAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Remote resize follows the browser window; scaling is the fallback
+  // for a server that will not resize, or for keeping the desktop's
+  // size while somebody else is also looking at it.
+  const [scale, setScale] = useState(false);
+  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [remoteClipboard, setRemoteClipboard] = useState('');
+  const [toSend, setToSend] = useState('');
+
+  useEffect(() => {
+    onStateChange?.(state);
+  }, [state, onStateChange]);
+
+  // One connection per generation.
+  useEffect(() => {
+    const target = screenRef.current;
+    if (!target) return;
+    let cancelled = false;
+    let rfb: RFB | null = null;
+
+    void (async () => {
+      let RFBClass: typeof RFB;
+      try {
+        RFBClass = (await import('@novnc/novnc')).default;
+      } catch (err) {
+        if (!cancelled) {
+          setState('disconnected');
+          setReason(`could not load the viewer: ${String(err)}`);
+        }
+        return;
+      }
+      if (cancelled) return;
+      rfb = new RFBClass(target, wsURL, { wsProtocols: ['binary'] });
+      rfbRef.current = rfb;
+      rfb.scaleViewport = scale;
+      rfb.resizeSession = !scale;
+      rfb.focusOnClick = true;
+      rfb.background = '#1f2937';
+      rfb.addEventListener('connect', () => {
+        if (cancelled) return;
+        setState('connected');
+        setAttempt(0);
+        rfb?.focus();
+      });
+      // noVNC follows a security failure with a disconnect; the failure
+      // is the reason worth showing.
+      let refused: string | null = null;
+      rfb.addEventListener('securityfailure', (e) => {
+        const detail = (e as CustomEvent<{ reason?: string }>).detail;
+        refused = `the desktop refused the connection${detail?.reason ? `: ${detail.reason}` : ''}`;
+      });
+      rfb.addEventListener('disconnect', (e) => {
+        // Closed already: disconnecting it again on the way out only
+        // makes noVNC log an error.
+        rfb = null;
+        if (cancelled) return;
+        const clean = (e as CustomEvent<{ clean: boolean }>).detail?.clean;
+        const t = Date.now();
+        setState('disconnected');
+        setReason(refused ?? (clean ? 'the connection closed' : 'the connection was lost'));
+        setLostAt(t);
+        setNow(t);
+        rfbRef.current = null;
+      });
+      rfb.addEventListener('clipboard', (e) => {
+        const text = (e as CustomEvent<{ text: string }>).detail?.text ?? '';
+        setRemoteClipboard(text);
+        // Best effort: a browser that will not let a page write the
+        // clipboard unprompted still shows it in the panel.
+        void navigator.clipboard?.writeText(text).catch(() => undefined);
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      rfbRef.current = null;
+      rfb?.disconnect();
+    };
+    // scale is applied to the live connection below, not by reconnecting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsURL, generation]);
+
+  useEffect(() => {
+    const rfb = rfbRef.current;
+    if (!rfb) return;
+    rfb.scaleViewport = scale;
+    rfb.resizeSession = !scale;
+  }, [scale, state]);
+
+  const reconnect = useCallback((nextAttempt: (n: number) => number) => {
+    setState('connecting');
+    setReason(null);
+    setLostAt(null);
+    setAttempt(nextAttempt);
+    setGeneration((g) => g + 1);
+  }, []);
+
+  // Reconnect by itself after a disconnect, backing off, with the
+  // countdown shown.
+  const retryAt = lostAt === null ? null : lostAt + reconnectDelay(attempt);
+  useEffect(() => {
+    if (retryAt === null) return;
+    const tick = setInterval(() => setNow(Date.now()), 500);
+    const timer = setTimeout(() => reconnect((n) => n + 1), Math.max(0, retryAt - Date.now()));
+    return () => {
+      clearInterval(tick);
+      clearTimeout(timer);
+    };
+  }, [retryAt, reconnect]);
+  const retryIn = retryAt === null ? null : Math.max(0, Math.ceil((retryAt - now) / 1000));
+
+  const reconnectNow = useCallback(() => reconnect(() => 0), [reconnect]);
+
+  const fullscreen = useCallback(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else {
+      void el.requestFullscreen?.().catch(() => undefined);
+    }
+  }, []);
+
+  const send = useCallback(() => {
+    rfbRef.current?.clipboardPasteFrom(toSend);
+    rfbRef.current?.focus();
+  }, [toSend]);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
+        <StatusLabel state={state} reason={reason} retryIn={retryIn} />
+        {state === 'disconnected' && (
+          <button onClick={reconnectNow} className="text-brand-600 hover:underline">
+            Reconnect now
+          </button>
+        )}
+        <div className="ml-auto flex items-center gap-3">
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={scale} onChange={(e) => setScale(e.target.checked)} />
+            Scale to fit
+          </label>
+          <button
+            onClick={() => setClipboardOpen((o) => !o)}
+            className="hover:text-gray-800"
+            aria-expanded={clipboardOpen}
+          >
+            Clipboard
+          </button>
+          <button onClick={fullscreen} className="hover:text-gray-800">
+            Full screen
+          </button>
+        </div>
+      </div>
+
+      {clipboardOpen && (
+        <div className="grid gap-3 rounded-sm border border-gray-200 bg-white p-3 text-sm md:grid-cols-2">
+          <div>
+            <label htmlFor="desktop-paste" className="block text-xs font-medium text-gray-700">
+              Send text to the desktop&apos;s clipboard
+            </label>
+            <textarea
+              id="desktop-paste"
+              value={toSend}
+              onChange={(e) => setToSend(e.target.value)}
+              rows={3}
+              className="mt-1 w-full rounded-sm border border-gray-300 px-2 py-1 font-mono text-xs"
+            />
+            <button
+              onClick={send}
+              disabled={state !== 'connected' || toSend === ''}
+              className="mt-1 rounded-sm bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-60"
+            >
+              Send
+            </button>
+          </div>
+          <div>
+            <label htmlFor="desktop-copied" className="block text-xs font-medium text-gray-700">
+              Last copied on the desktop
+            </label>
+            <textarea
+              id="desktop-copied"
+              value={remoteClipboard}
+              readOnly
+              rows={3}
+              className="mt-1 w-full rounded-sm border border-gray-300 bg-gray-50 px-2 py-1 font-mono text-xs"
+            />
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={frameRef}
+        className="relative w-full overflow-hidden rounded-sm border border-gray-200 bg-gray-800"
+        style={{ height: 'calc(100vh - 13rem)' }}
+      >
+        <div ref={screenRef} className="h-full w-full" data-testid="desktop-screen" />
+      </div>
+    </div>
+  );
+}
+
+function StatusLabel({
+  state,
+  reason,
+  retryIn,
+}: {
+  state: ViewerState;
+  reason: string | null;
+  retryIn: number | null;
+}) {
+  switch (state) {
+    case 'connecting':
+      return <span>Connecting…</span>;
+    case 'connected':
+      return <span className="text-green-700">Connected</span>;
+    case 'disconnected':
+      return (
+        <span className="text-amber-700">
+          Disconnected{reason ? `: ${reason}` : ''}.
+          {retryIn !== null && ` Reconnecting in ${retryIn}s.`}
+        </span>
+      );
+  }
+}

@@ -6,8 +6,8 @@ order: 60
 
 # Interactive sessions and apps
 
-Browser terminals, JupyterLab and VS Code are ordinary HTCondor jobs
-reached through this server. Part of the
+Browser terminals, JupyterLab, VS Code and Linux desktops are ordinary
+HTCondor jobs reached through this server. Part of the
 [HTTP API + MCP server](index.md) documentation.
 
 ## Sites that forbid condor_ssh_to_job
@@ -29,8 +29,8 @@ It withdraws:
 - `/api/v1/jobs/{id}/ssh`, the **terminal on the job page**, which the
   console then leaves out rather than offering one that cannot connect;
 - `/api/v1/jobs/{id}/proxy/…`, the **job proxy**, which rides the same
-  transport — and with it the **VS Code** application, which is reached
-  through it;
+  transport — and with it the **VS Code** and **Desktop** applications,
+  which are reached through it;
 - the **Terminal** application;
 - `exec_in_job`, `interactive_session_start` and
   `interactive_session_exec` over **MCP**. `interactive_session_list`
@@ -47,16 +47,17 @@ Nothing that only *reads* a job is affected: the queue, the history,
 output files and the live tail all go through the schedd and the
 starter's peek interface, not through a shell.
 
-Setting this leaves `HTTP_API_INTERACTIVE_VSCODE` and
-`HTTP_API_INTERACTIVE_TERMINAL` with nothing to decide; they are forced
-off and need not be set. Unlike those two, this one is **read at
-startup**: the gateway's listener is built then, and a setting that
+Setting this leaves `HTTP_API_INTERACTIVE_VSCODE`,
+`HTTP_API_INTERACTIVE_DESKTOP` and `HTTP_API_INTERACTIVE_TERMINAL` with
+nothing to decide; they are forced off and need not be set, and a
+reconfigure cannot turn them back on. Unlike those three, this one is
+**read at startup**: the gateway's listener is built then, and a setting that
 closed the tool surface while leaving the port open would be the worst
 of both. Changing it needs a restart, and a reconfigure says so.
 
 ## Which applications this access point offers
 
-All three are offered unless the installation says otherwise:
+All four are offered unless the installation says otherwise:
 
 ```
 # Offer notebooks and terminals, but not VS Code.
@@ -67,6 +68,7 @@ HTTP_API_INTERACTIVE_VSCODE = false
 | --- | --- | --- |
 | `HTTP_API_INTERACTIVE_JUPYTER` | `true` | JupyterLab sessions |
 | `HTTP_API_INTERACTIVE_VSCODE` | `true` | VS Code sessions |
+| `HTTP_API_INTERACTIVE_DESKTOP` | `true` | Desktop sessions |
 | `HTTP_API_INTERACTIVE_TERMINAL` | `true` | Terminal sessions, wherever they are started from |
 
 What a disabled application refuses is the **creation** of a session.
@@ -78,7 +80,7 @@ jobs, which was always the tool for that.
 
 In the web console, an application that is not offered has no section on
 the **Interactive** page — unless the user still has a session in it,
-which is listed without the launch form. With none of the three offered
+which is listed without the launch form. With none of them offered
 the page says so and the **Interactive** item leaves the navigation
 altogether; the page itself stays reachable if typed, so a leftover
 session can still be found.
@@ -97,7 +99,7 @@ wants gone for other reasons remain
 [`HTTP_API_MCP_DISABLED_TOOLS`](agents.md#disabling-tools)'
 business.
 
-All three are applied on SIGHUP (or `condor_reconfig`). Restarting the
+All four are applied on SIGHUP (or `condor_reconfig`). Restarting the
 daemon to stop new notebooks being made would drop every notebook
 already running, which is precisely what these settings take care not to
 do.
@@ -168,6 +170,76 @@ left open in a tab talks to its server indefinitely and so never looks idle.
 sessions off machines where attaching to them cannot work.
 
 
+## Desktop sessions
+
+A desktop session is a container job running a Linux desktop under
+TurboVNC. The web console shows it in the page with noVNC, through the
+job proxy; there is no VNC client to install and no port to open. Users
+launch one from **Interactive**, or with `POST /api/v1/apps` and
+`"type": "desktop"`; it is listed with the VS Code sessions under
+`GET /api/v1/apps`, and its `JobBatchName` begins
+`htcondor-api-desktop-`.
+
+| Knob | Default | Purpose |
+| --- | --- | --- |
+| `HTTP_API_INTERACTIVE_DESKTOP` | `true` | Whether desktop sessions are offered. Applied on reconfigure. |
+| `HTTP_API_DESKTOP_IMAGE` | unset | The image for a user who does not name one. A user's own image is used when given. With neither, the request is refused with a message naming this setting. Read at startup. |
+
+### The image
+
+This project ships no desktop image. One needs:
+
+- **TurboVNC**, at `/opt/TurboVNC/bin/vncserver` or as the `vncserver`
+  on `PATH`. Other VNC servers are refused: the session relies on
+  TurboVNC's server accepting the browser's WebSocket on its Unix
+  socket.
+- **A desktop environment.** The first found of `xfce4-session`,
+  `startplasma-x11`, `mate-session`, `openbox-session` and `xterm` is
+  started, under `dbus-launch` when the image has it. A user's own
+  `~/.vnc/xstartup` is used instead when present.
+- **A passwd entry for the job's UID.** Apptainer provides one. Docker
+  does not: the image needs nss_wrapper (`libnss_wrapper.so` under
+  `/usr/lib`), through which the session supplies an entry. An image
+  with neither fails at startup and says so in the job's error output.
+
+An Apptainer image (`.sif`) is the simplest choice. A Docker image's
+entrypoint is not run; the job's executable starts the desktop.
+
+The desktop's home directory is the job's `HOME` when that is a writable
+directory, and the scratch directory otherwise. Where execute nodes
+mount users' real home directories, desktop state (`~/.config`, `~/.vnc`,
+application profiles such as QGIS's) is written there and persists from
+one session to the next. Otherwise it goes with the sandbox.
+
+### How it is reached
+
+As with [VS Code](#how-it-is-reached-and-why-that-matters-on-a-glidein),
+the desktop listens on a Unix socket, `desktop.sock`, in the sandbox or
+in a private directory under `/tmp` when the sandbox path is too long.
+The VNC server asks for no password: the socket's permissions are the
+authorization: only the job's user can connect, which is how this
+server reaches it through the job.
+The job proxy refuses a WebSocket opened by a page from another site.
+
+Several desktops can run on one execute node, including in a shared
+network namespace. A desktop that fails within its first 30 seconds,
+before anyone has connected, is started again, up to three attempts.
+
+### Idle and lifetime
+
+A desktop session ends:
+
+- when the user logs out of the desktop;
+- 15 minutes after its last viewer disconnected, checked every 30
+  seconds. The clock starts only once a viewer has connected, so a
+  session waiting for its user is not ended for that;
+- at `HTTP_API_JUPYTER_MAX_LIFETIME_SEC` from when the job started
+  running, enforced by the schedd;
+- when the user ends it, or the job is removed.
+
+`HTTP_API_INTERACTIVE_REQUIREMENTS` applies, as for every interactive
+job.
+
 ## JupyterLab
 
 A JupyterLab session is a job too, started from **Interactive** in the
@@ -177,7 +249,7 @@ each is in [Configuration](config.md).
 
 | Knob | Default | Purpose |
 | --- | --- | --- |
-| `HTTP_API_JUPYTER_MAX_LIFETIME_SEC` | `28800` (8h) | Wall-clock ceiling from when the job starts running, enforced by the schedd's `periodic_remove`. Applies to VS Code sessions too. `0` disables. |
+| `HTTP_API_JUPYTER_MAX_LIFETIME_SEC` | `28800` (8h) | Wall-clock ceiling from when the job starts running, enforced by the schedd's `periodic_remove`. Applies to VS Code and desktop sessions too. `0` disables. |
 | `HTTP_API_JUPYTER_KERNEL_IDLE_SEC` | `3600` | How long a kernel may sit without executing before it is culled. Measured from kernel execution, not HTTP traffic, so a tab polling in the background does not look busy. `0` disables. |
 | `HTTP_API_JUPYTER_START_GRACE_SEC` | `14400` (4h) | How long the job may wait to start before the schedd removes it. Cannot be turned off; out-of-range values fall back or clamp, each with a warning. |
 | `HTTP_API_JUPYTER_RECONNECT_GRACE_SEC` | `300` | How long a session whose tunnel dropped is kept for its helper to dial back. Cannot be turned off. |
@@ -210,4 +282,4 @@ The starter sets `$HOME` from the execute node's account database, and
 Docker passes it into the container. Under Apptainer, `$HOME` is the
 scratch directory, so use `HTTP_API_INTERACTIVE_REQUIREMENTS` to keep
 sessions on Docker execute nodes that mount the home directory.
-Terminal and VS Code sessions ignore the attribute.
+Terminal, VS Code and desktop sessions ignore the attribute.
