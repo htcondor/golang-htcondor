@@ -391,6 +391,13 @@ var outputSchemas = map[string]map[string]interface{}{
 		"proc_count":   intSchema,
 		"needs_upload": boolSchema,
 		"warnings":     arr(strSchema),
+		// The first proc's files, as get_job_output names them.
+		"output_files": obj(map[string]interface{}{
+			"job_id": strSchema,
+			"output": strSchema,
+			"error":  strSchema,
+			"log":    strSchema,
+		}, "job_id"),
 		// Multi-AP mode only: where the job went, and why.
 		"schedd":     strSchema,
 		"assignment": assignmentSchema,

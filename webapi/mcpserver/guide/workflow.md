@@ -25,7 +25,9 @@ submit and manage their jobs.
 5. get_job_stdout / get_job_stderr -- retrieve output after the job FINISHES.
    These read the transferred files, so they are the right tools once a job is
    done and the wrong ones while it runs; tail_job_output is the reverse.
-6. get_job_output -- retrieve any other output files.
+6. get_job_output -- retrieve any other output files, and the job's event log,
+   which has the times the job started, was evicted or held, and ended.
+   submit_job's answer names the log file.
 
 ## Moving data that is too big for the conversation
 

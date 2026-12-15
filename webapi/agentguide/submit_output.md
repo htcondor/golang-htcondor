@@ -23,3 +23,7 @@ job's event timeline (submitted, executed, evicted, held, terminated), so a job
 submitted without one cannot answer "when did it start", "how many times was it
 evicted" or "why did it stop"; reading it back fails outright with "Job has no
 UserLog configured".
+
+The log is always written to the job's spool directory on the access point,
+under its bare file name, even when `log` is an absolute path. Read it back
+with the job's output files; it will not be at the path given.

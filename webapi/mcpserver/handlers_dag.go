@@ -193,7 +193,7 @@ func (s *Server) toolSubmitDag(ctx context.Context, args map[string]interface{})
 	}
 
 	notes := prep.Notes
-	if note := s.checkOAuthServicesNeeded(ctx, clusterID); note != "" {
+	if note := s.checkOAuthServicesNeeded(ctx, s.committedJob(ctx, clusterID)); note != "" {
 		notes = append(notes, strings.TrimSpace(note))
 	}
 	return dagSubmitResult(clusterID, prep, notes), nil

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/nullfile"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/condordocs"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
@@ -274,7 +276,9 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"Two rules this tool checks: (1) $(...) is HTCondor macro expansion, not shell substitution: $(hostname) becomes \"\" before bash sees it. " +
 				"To run shell commands, upload a script and name it as the executable. $(Cluster)/$(Process)/$(ItemIndex) and submit-file macros are fine. " +
 				"(2) A system-path executable (/bin/bash, /usr/bin/python3, ...) requires transfer_executable = False, or the job holds on file transfer; " +
-				"with it set, no upload_job_input call is needed.",
+				"with it set, no upload_job_input call is needed.\n" +
+				"The event log (log = ...) is always written to the job's spool directory on the access point, even when log is an absolute path; " +
+				"read it with get_job_output or create_output_download_url.",
 			InputSchema: map[string]interface{}{
 				"type":       "object",
 				"properties": s.submitJobProperties(),
@@ -1524,9 +1528,12 @@ Job Status Values:
 First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 	}
 
-	// Check for OAuthServicesNeeded by re-querying the submitted job.
-	// Job transforms may add this attribute after the job is committed.
-	oauthNote := s.checkOAuthServicesNeeded(ctx, clusterID)
+	// Read the job back: the schedd's transforms and its spool rewrite
+	// both change the ad as it is committed, so what this process sent is
+	// not what the job has.
+	committed := s.committedJob(ctx, clusterID)
+	oauthNote := s.checkOAuthServicesNeeded(ctx, committed)
+	files := jobFileNames(committed)
 
 	// Diagnostics for submit-file constructs that parse cleanly but
 	// probably do not mean what the caller intended. These go first in
@@ -1542,13 +1549,22 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 		metadata["warnings"] = insp.Warnings
 	}
 	warningNote := formatSubmitWarnings(insp.Warnings)
+	var filesNote string
+	if len(files) > 0 {
+		filesNote = formatJobFiles(jobIDs[0], files)
+		outputFiles := map[string]interface{}{"job_id": jobIDs[0]}
+		for _, f := range files {
+			outputFiles[f.command] = f.name
+		}
+		metadata["output_files"] = outputFiles
+	}
 
 	return withStructured(map[string]interface{}{
 		"content": []map[string]interface{}{
 			{
 				"type": "text",
-				"text": fmt.Sprintf("%sSuccessfully submitted job cluster %d with %d proc(s): %s%s%s",
-					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, oauthNote),
+				"text": fmt.Sprintf("%sSuccessfully submitted job cluster %d with %d proc(s): %s%s%s%s",
+					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, filesNote, oauthNote),
 			},
 		},
 		"metadata": metadata,
@@ -3219,27 +3235,79 @@ func containsNullBytes(data []byte) bool {
 	return false
 }
 
-// checkOAuthServicesNeeded queries the first proc of a submitted cluster for
-// the OAuthServicesNeeded attribute. If it is there, it returns a message
+// committedJob reads back the first proc of a cluster just submitted, with
+// the attributes the submit answers report. It returns nil when the job
+// cannot be read: the submission has already succeeded, so the answer is
+// given without them.
+func (s *Server) committedJob(ctx context.Context, clusterID int) *classad.ClassAd {
+	constraint := fmt.Sprintf("ClusterId == %d && ProcId == 0", clusterID)
+	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
+		Limit:      1,
+		Projection: []string{"OAuthServicesNeeded", "Out", "Err", "UserLog"},
+		FetchOpts:  htcondor.FetchMyJobs,
+	})
+	if err != nil || len(ads) == 0 {
+		return nil
+	}
+	return ads[0]
+}
+
+// jobFile is one of a job's standard files: the submit command that names
+// it, and the name get_job_output returns it under.
+type jobFile struct {
+	command string
+	name    string
+}
+
+// jobFileNames lists the standard files a committed job keeps.
+//
+// get_job_output names every file by its base name. The schedd has already
+// reduced UserLog to one, pointing the log at the spool directory; Out and
+// Err keep whatever path the submit file gave.
+func jobFileNames(ad *classad.ClassAd) []jobFile {
+	if ad == nil {
+		return nil
+	}
+	var files []jobFile
+	for _, f := range []struct{ command, attr string }{
+		{"output", "Out"}, {"error", "Err"}, {"log", "UserLog"},
+	} {
+		name, ok := ad.EvaluateAttrString(f.attr)
+		if !ok || name == "" || nullfile.Is(name) {
+			continue
+		}
+		files = append(files, jobFile{command: f.command, name: path.Base(name)})
+	}
+	return files
+}
+
+// formatJobFiles renders jobFileNames for the submit answer.
+func formatJobFiles(jobID string, files []jobFile) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n\nFILES of job %s, as get_job_output names them:\n", jobID)
+	for _, f := range files {
+		fmt.Fprintf(&sb, "- %s: %s\n", f.command, f.name)
+		if f.command == "log" {
+			sb.WriteString("  The event log: when the job started, was evicted or held, and ended. It is in the\n" +
+				"  job's spool directory on the access point, even if log was an absolute path.\n")
+		}
+	}
+	return strings.TrimSuffix(sb.String(), "\n")
+}
+
+// checkOAuthServicesNeeded looks at a committed job for the
+// OAuthServicesNeeded attribute. If it is there, it returns a message
 // instructing the user to bootstrap the required credentials.
 //
-// It reads the attribute back from the queue rather than from the submit file
+// It takes the ad read back from the queue rather than the submit file
 // because the two sources are both real: the submission's own
 // use_oauth_services, and a schedd job transform that adds services the
 // submitter never named (ap2001 adds "rdrive scitokens" to every job).
-func (s *Server) checkOAuthServicesNeeded(ctx context.Context, clusterID int) string {
-	constraint := fmt.Sprintf("ClusterId == %d && ProcId == 0", clusterID)
-	projection := []string{"OAuthServicesNeeded"}
-	opts := &htcondor.QueryOptions{
-		Limit:      1,
-		Projection: projection,
-		FetchOpts:  htcondor.FetchMyJobs,
-	}
-	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint, opts)
-	if err != nil || len(ads) == 0 {
+func (s *Server) checkOAuthServicesNeeded(ctx context.Context, ad *classad.ClassAd) string {
+	if ad == nil {
 		return ""
 	}
-	services, ok := ads[0].EvaluateAttrString("OAuthServicesNeeded")
+	services, ok := ad.EvaluateAttrString("OAuthServicesNeeded")
 	if !ok || services == "" {
 		return ""
 	}
