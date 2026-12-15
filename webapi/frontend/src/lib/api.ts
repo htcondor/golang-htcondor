@@ -1018,15 +1018,6 @@ export interface JupyterInstanceSummary {
   hold_reason?: string;
 }
 
-// AppSummary mirrors the Go-side struct in handlers_apps.go. An "app"
-// is a long-lived server running inside a job, reached through the job
-// proxy: code-server (VS Code) or desktop (TurboVNC, shown with noVNC).
-//
-// The states matter to the UI more than they look. Through the proxy a
-// queued app and a dead one are identical -- both 502 -- and queue
-// latency is the likeliest reason somebody gives up, so it must not
-// also look like a failure. `url` is only ever set when there is
-// genuinely something to open.
 // GET /api/v1/jobs/{id}/vnc: whether the VNC desktop a job declares
 // with VNCSocket is serving. A job that declares none is never probed.
 export interface JobVNC {
@@ -1040,6 +1031,15 @@ export interface JobVNC {
   detail?: string;
 }
 
+// AppSummary mirrors the Go-side struct in handlers_apps.go. An "app"
+// is a long-lived server running inside a job, reached through the job
+// proxy: code-server (VS Code) or desktop (TurboVNC, shown with noVNC).
+//
+// The states matter to the UI more than they look. Through the proxy a
+// queued app and a dead one are identical -- both 502 -- and queue
+// latency is the likeliest reason somebody gives up, so it must not
+// also look like a failure. `url` is only ever set when there is
+// genuinely something to open.
 export interface AppSummary {
   // In multi-AP mode "<id>@<access point>".
   id: string;
@@ -2985,8 +2985,8 @@ export const api = {
       }),
 
     // Whether the job's declared VNC desktop answers, and where.
-    vnc: (id: string): Promise<JobVNC> =>
-      fetchJSON(`${BASE}/jobs/${encodeURIComponent(id)}/vnc`),
+    vnc: (id: string, signal?: AbortSignal): Promise<JobVNC> =>
+      fetchJSON(`${BASE}/jobs/${encodeURIComponent(id)}/vnc`, { signal }),
 
     // Mint a short-lived public URL to share with someone else.
     shareOutput: (

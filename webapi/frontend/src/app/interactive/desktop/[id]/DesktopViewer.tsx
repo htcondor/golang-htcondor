@@ -25,12 +25,23 @@ export function DesktopViewer({
   wsURL,
   onStateChange,
   autoReconnect = true,
+  focusOnConnect = true,
+  acceptClipboard = true,
+  scaleOnly = false,
 }: {
   wsURL: string;
   onStateChange?: (state: ViewerState) => void;
   // Off where the page decides what follows a disconnect, as the job
   // page does by probing again.
   autoReconnect?: boolean;
+  // Take the keyboard when the connection opens. A click on the
+  // desktop takes it either way.
+  focusOnConnect?: boolean;
+  // Take clipboard text the desktop sends, into the page and the
+  // browser's clipboard. Text can still be sent to the desktop.
+  acceptClipboard?: boolean;
+  // Scale the desktop to the window and never resize it.
+  scaleOnly?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -48,7 +59,7 @@ export function DesktopViewer({
   // Remote resize follows the browser window; scaling is the fallback
   // for a server that will not resize, or for keeping the desktop's
   // size while somebody else is also looking at it.
-  const [scale, setScale] = useState(false);
+  const [scale, setScale] = useState(scaleOnly);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [remoteClipboard, setRemoteClipboard] = useState('');
   const [toSend, setToSend] = useState('');
@@ -86,7 +97,7 @@ export function DesktopViewer({
         if (cancelled) return;
         setState('connected');
         setAttempt(0);
-        rfb?.focus();
+        if (focusOnConnect) rfb?.focus();
       });
       // noVNC follows a security failure with a disconnect; the failure
       // is the reason worth showing.
@@ -109,6 +120,7 @@ export function DesktopViewer({
         rfbRef.current = null;
       });
       rfb.addEventListener('clipboard', (e) => {
+        if (!acceptClipboard) return;
         const text = (e as CustomEvent<{ text: string }>).detail?.text ?? '';
         setRemoteClipboard(text);
         // Best effort: a browser that will not let a page write the
@@ -122,7 +134,8 @@ export function DesktopViewer({
       rfbRef.current = null;
       rfb?.disconnect();
     };
-    // scale is applied to the live connection below, not by reconnecting.
+    // scale is applied to the live connection below, not by reconnecting;
+    // the options are fixed for the viewer's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsURL, generation]);
 
@@ -182,10 +195,12 @@ export function DesktopViewer({
           </button>
         )}
         <div className="ml-auto flex items-center gap-3">
-          <label className="flex items-center gap-1">
-            <input type="checkbox" checked={scale} onChange={(e) => setScale(e.target.checked)} />
-            Scale to fit
-          </label>
+          {!scaleOnly && (
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={scale} onChange={(e) => setScale(e.target.checked)} />
+              Scale to fit
+            </label>
+          )}
           <button
             onClick={() => setClipboardOpen((o) => !o)}
             className="hover:text-gray-800"
@@ -220,18 +235,20 @@ export function DesktopViewer({
               Send
             </button>
           </div>
-          <div>
-            <label htmlFor="desktop-copied" className="block text-xs font-medium text-gray-700">
-              Last copied on the desktop
-            </label>
-            <textarea
-              id="desktop-copied"
-              value={remoteClipboard}
-              readOnly
-              rows={3}
-              className="mt-1 w-full rounded-sm border border-gray-300 bg-gray-50 px-2 py-1 font-mono text-xs"
-            />
-          </div>
+          {acceptClipboard && (
+            <div>
+              <label htmlFor="desktop-copied" className="block text-xs font-medium text-gray-700">
+                Last copied on the desktop
+              </label>
+              <textarea
+                id="desktop-copied"
+                value={remoteClipboard}
+                readOnly
+                rows={3}
+                className="mt-1 w-full rounded-sm border border-gray-300 bg-gray-50 px-2 py-1 font-mono text-xs"
+              />
+            </div>
+          )}
         </div>
       )}
 

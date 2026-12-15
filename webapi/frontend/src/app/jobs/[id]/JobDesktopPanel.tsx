@@ -1,23 +1,34 @@
 'use client';
 
 // The desktop a job serves over VNC, for a job that declares its socket
-// with VNCSocket. A job that declares none gets nothing here and costs
-// no request: finding out means opening a connection into the job.
+// with VNCSocket. A job that declares none gets nothing here.
 //
-// While the job runs, the page asks /vnc whether the desktop answers,
-// backing off, and shows it once it does. When the viewer loses the
-// connection the page asks again rather than reconnecting blind, so a
-// desktop that has gone reads as waiting, not as a viewer retrying.
+// Nothing connects until the reader asks: before "Show desktop" is
+// clicked the panel makes no request. Then the page asks /vnc whether
+// the desktop answers, backing off, and shows it once it does. When the
+// viewer loses the connection the page asks again rather than
+// reconnecting blind. Asking pauses while the tab is hidden and gives
+// up after MAX_PROBES unanswered asks, offering to try again.
+//
+// The viewer here scales the desktop to the panel and never resizes
+// it, does not take the keyboard until the desktop is clicked, and
+// takes no clipboard text from it.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
 import { api, ApiError, type ClassAd, type JobVNC } from '@/lib/api';
 import { webSocketURL } from '@/lib/apps';
 import { useSSHToJob } from '@/lib/sshToJob';
+import { sameUser } from '@/lib/users';
 import { DesktopViewer, type ViewerState } from '@/app/interactive/desktop/[id]/DesktopViewer';
 
 // The job attribute a job declares its socket with.
 export const VNC_SOCKET_ATTR = 'VNCSocket';
+
+// Unanswered asks before the page stops and offers to try again: a
+// little under nine minutes once the backoff reaches 30 s.
+export const MAX_PROBES = 20;
 
 export function declaresVNC(job: ClassAd): boolean {
   const v = job[VNC_SOCKET_ATTR];
@@ -44,8 +55,11 @@ export function JobDesktopPanel({
   remote: boolean;
 }) {
   const sshToJob = useSSHToJob();
+  const { data: session } = useQuery({ queryKey: ['session'], queryFn: api.auth.me });
   if (!declaresVNC(job) || !remote || !sshToJob) return null;
   const running = status === 2;
+  const owner = typeof job.Owner === 'string' ? job.Owner : '';
+  const someoneElses = owner !== '' && !!session?.username && !sameUser(owner, session.username);
   return (
     <div
       className="rounded-sm border border-gray-200 bg-white p-4 space-y-3"
@@ -57,25 +71,45 @@ export function JobDesktopPanel({
           <span className="text-xs text-gray-400">Available while the job is running.</span>
         )}
       </div>
-      {running && <RunningDesktop jobID={jobID} />}
+      {someoneElses && <p className="text-xs text-amber-700">This is {owner}&apos;s session.</p>}
+      {/* Keyed by job, so moving to another job starts over. */}
+      {running && <DesktopSession key={jobID} jobID={jobID} />}
     </div>
   );
 }
 
-function RunningDesktop({ jobID }: { jobID: string }) {
+// useDocumentVisible is whether the page's tab is showing.
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  return visible;
+}
+
+function DesktopSession({ jobID }: { jobID: string }) {
+  // Whether the reader has asked for the desktop.
+  const [open, setOpen] = useState(false);
   // Probes, and views, that have come to nothing in a row: the backoff.
   const [attempt, setAttempt] = useState(0);
   const [viewURL, setViewURL] = useState<string | null>(null);
   const [last, setLast] = useState<JobVNC | null>(null);
-  // An answer that polling will not change.
+  // Why the page stopped asking.
   const [stopped, setStopped] = useState<string | null>(null);
   const connected = useRef(false);
+  const visible = useDocumentVisible();
+  const gaveUp = attempt >= MAX_PROBES;
 
   useEffect(() => {
-    if (viewURL !== null || stopped !== null) return;
+    if (!open || viewURL !== null || stopped !== null || gaveUp || !visible) return;
     let cancelled = false;
+    const ctl = new AbortController();
     const timer = setTimeout(() => {
-      api.jobs.vnc(jobID).then(
+      api.jobs.vnc(jobID, ctl.signal).then(
         (r) => {
           if (cancelled) return;
           setLast(r);
@@ -102,8 +136,9 @@ function RunningDesktop({ jobID }: { jobID: string }) {
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      ctl.abort();
     };
-  }, [jobID, attempt, viewURL, stopped]);
+  }, [jobID, open, attempt, viewURL, stopped, gaveUp, visible]);
 
   const onViewerState = useCallback((s: ViewerState) => {
     if (s === 'connected') {
@@ -120,16 +155,61 @@ function RunningDesktop({ jobID }: { jobID: string }) {
     }
   }, []);
 
-  if (stopped !== null) {
-    return <p className="text-sm text-red-600">{stopped}</p>;
+  const start = useCallback(() => {
+    connected.current = false;
+    setStopped(null);
+    setLast(null);
+    setViewURL(null);
+    setAttempt(0);
+    setOpen(true);
+  }, []);
+
+  const close = useCallback(() => {
+    connected.current = false;
+    setOpen(false);
+    setViewURL(null);
+    setLast(null);
+    setAttempt(0);
+  }, []);
+
+  const button = 'rounded-sm border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50';
+  if (!open) {
+    return (
+      <button type="button" onClick={start} className={button}>
+        Show desktop
+      </button>
+    );
   }
-  if (viewURL !== null) {
-    return <DesktopViewer wsURL={viewURL} autoReconnect={false} onStateChange={onViewerState} />;
+  if (stopped !== null || gaveUp) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-red-600">{stopped ?? 'The desktop has not answered.'}</p>
+        <button type="button" onClick={start} className={button}>
+          Try again
+        </button>
+      </div>
+    );
   }
   return (
-    <div>
-      <p className="text-sm text-gray-800">Waiting for the desktop…</p>
-      {last?.detail && <p className="mt-1 text-xs text-gray-500">{last.detail}</p>}
+    <div className="space-y-2">
+      {viewURL !== null ? (
+        <DesktopViewer
+          wsURL={viewURL}
+          autoReconnect={false}
+          focusOnConnect={false}
+          acceptClipboard={false}
+          scaleOnly
+          onStateChange={onViewerState}
+        />
+      ) : (
+        <div>
+          <p className="text-sm text-gray-800">Waiting for the desktop…</p>
+          {last?.detail && <p className="mt-1 text-xs text-gray-500">{last.detail}</p>}
+        </div>
+      )}
+      <button type="button" onClick={close} className="text-xs text-gray-500 hover:text-gray-700">
+        Hide desktop
+      </button>
     </div>
   );
 }

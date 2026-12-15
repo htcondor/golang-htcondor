@@ -228,8 +228,10 @@ x11vnc -display :1 -unixsock vnc.sock -rfbport 0 -rfbportv6 -1 -forever -shared 
   (over about 100 bytes), bind the socket somewhere shorter and write
   its absolute path to `vnc.sock.path` in the scratch directory.
 
-While the job runs, its page has a **Desktop** section that waits for
-the server to answer and then shows the desktop. A server that speaks
+While the job runs, its page has a **Desktop** section. **Show desktop**
+waits for the server to answer and then shows the desktop, scaled to the
+page; nothing connects until you click it. The page stops waiting after
+about nine minutes, and **Try again** starts over. A server that speaks
 plain RFB works, and so does one that accepts WebSocket. Desktop
 sessions started from **Interactive** declare their socket the same
 way, so they show on their job's page too.

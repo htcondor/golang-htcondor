@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A stand-in for noVNC's RFB: records what the viewer set on it, and
@@ -22,7 +22,10 @@ class FakeRFB extends EventTarget {
   disconnect() {
     this.disconnected = true;
   }
-  focus() {}
+  focused = 0;
+  focus() {
+    this.focused++;
+  }
   clipboardPasteFrom(text: string) {
     this.pasted.push(text);
   }
@@ -137,6 +140,56 @@ describe('DesktopViewer', () => {
     });
     fireEvent.click(screen.getByText('Send'));
     expect(rfb.pasted).toEqual(['to the desktop']);
+  });
+
+  it('takes the keyboard on connect, unless told not to', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const own = await connection(1);
+    own.fire('connect');
+    expect(own.focused).toBe(1);
+
+    render(<DesktopViewer wsURL={URL} focusOnConnect={false} />);
+    const job = await connection(2);
+    job.fire('connect');
+    expect(job.focused).toBe(0);
+  });
+
+  it('takes no clipboard text from the desktop when told not to, and still sends', async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (t: string) => (written.push(t), Promise.resolve()) },
+    });
+    render(<DesktopViewer wsURL={URL} />);
+    const own = await connection(1);
+    own.fire('connect');
+    own.fire('clipboard', { text: 'from my desktop' });
+    expect(written).toEqual(['from my desktop']);
+    cleanup();
+
+    render(<DesktopViewer wsURL={URL} acceptClipboard={false} />);
+    const rfb = await connection(2);
+    rfb.fire('connect');
+    fireEvent.click(screen.getByText('Clipboard'));
+    rfb.fire('clipboard', { text: 'from the desktop' });
+    expect(written).toEqual(['from my desktop']);
+    expect(screen.queryByLabelText('Last copied on the desktop')).toBeNull();
+    expect(screen.queryByText('from the desktop')).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Send text to the desktop/), {
+      target: { value: 'to the desktop' },
+    });
+    fireEvent.click(screen.getByText('Send'));
+    expect(rfb.pasted).toEqual(['to the desktop']);
+  });
+
+  it('only scales, and never resizes the desktop, when told to', async () => {
+    render(<DesktopViewer wsURL={URL} scaleOnly />);
+    const rfb = await connection(1);
+    expect(rfb.scaleViewport).toBe(true);
+    expect(rfb.resizeSession).toBe(false);
+    rfb.fire('connect');
+    expect(rfb.resizeSession).toBe(false);
+    expect(screen.queryByLabelText('Scale to fit')).toBeNull();
   });
 
   it('closes the connection when it goes away', async () => {
