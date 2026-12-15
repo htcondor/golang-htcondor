@@ -23,6 +23,7 @@ import { jobsDrilldown } from '@/lib/drilldown';
 import { SortableHeader, useSortState, useSortedRows } from '@/components/SortableTable';
 import { DisclosureCaret } from '@/components/DisclosureCaret';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ProjectRequestQueue } from '@/components/ProjectRequestQueue';
 import { SignInDetails, SignInSummary } from '@/components/SignInDetails';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,12 +32,13 @@ function when(iso?: string): string {
   return iso ? new Date(iso).toLocaleDateString() : '—';
 }
 
-type ProjectSortKey = 'name' | 'description' | 'members' | 'leads' | 'state' | 'running' | 'idle' | 'held';
+type ProjectSortKey = 'name' | 'description' | 'members' | 'requests' | 'leads' | 'state' | 'running' | 'idle' | 'held';
 
 const COLUMNS: { key: ProjectSortKey; label: string; numeric?: boolean }[] = [
   { key: 'name', label: 'Name' },
   { key: 'description', label: 'Description' },
   { key: 'members', label: 'Members', numeric: true },
+  { key: 'requests', label: 'Requests', numeric: true },
   { key: 'leads', label: 'Leads' },
   { key: 'state', label: 'State' },
   { key: 'running', label: 'Running', numeric: true },
@@ -52,6 +54,8 @@ function sortValue(p: Project, key: ProjectSortKey): string | number | undefined
       return p.description;
     case 'members':
       return p.members;
+    case 'requests':
+      return p.pending_requests ?? 0;
     case 'leads':
       return p.leads.join(', ');
     case 'state':
@@ -69,7 +73,7 @@ export default function ProjectsPage() {
   const list = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, retry: false });
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled' | 'expiring'>('all');
+  const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled' | 'expiring' | 'requests'>('all');
   const [sort, setSort] = useSortState<ProjectSortKey>('name', 'asc');
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -77,6 +81,7 @@ export default function ProjectsPage() {
       if (filter === 'enabled' && !p.enabled) return false;
       if (filter === 'disabled' && p.enabled) return false;
       if (filter === 'expiring' && p.expiring === 0) return false;
+      if (filter === 'requests' && !p.pending_requests) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -86,11 +91,15 @@ export default function ProjectsPage() {
     });
   }, [list.data, search, filter]);
   const sorted = useSortedRows(rows, sort, sortValue);
+  // Requests are for whoever approves them: an administrator or a lead.
+  const approver = !!list.data?.projects.some((p) => p.role !== 'member');
+  const columns = approver ? COLUMNS : COLUMNS.filter((c) => c.key !== 'requests');
 
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Projects</h1>
       {list.error && <p className="text-sm text-red-600">{(list.error as Error).message}</p>}
+      {list.data && <ProjectRequestQueue admin={list.data.admin} />}
       {list.data?.admin && <CreateProject />}
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -110,6 +119,7 @@ export default function ProjectsPage() {
           <option value="enabled">Enabled</option>
           <option value="disabled">Disabled</option>
           <option value="expiring">Members expiring</option>
+          {approver && <option value="requests">With requests</option>}
         </select>
       </div>
       {list.data && rows.length === 0 && <p className="text-sm text-gray-500">No projects.</p>}
@@ -120,7 +130,7 @@ export default function ProjectsPage() {
               <th className="w-6 px-3 py-2">
                 <span className="sr-only">Open</span>
               </th>
-              {COLUMNS.map((c) => (
+              {columns.map((c) => (
                 <SortableHeader
                   key={c.key}
                   label={c.label}
@@ -155,6 +165,11 @@ export default function ProjectsPage() {
                       {p.members}
                       {p.expiring > 0 && <span className="ml-1 text-amber-700">({p.expiring} expiring)</span>}
                     </td>
+                    {approver && (
+                      <td className="px-3 py-2 text-right text-xs tabular-nums" data-testid={`requests-${p.name}`}>
+                        {p.pending_requests ? <span className="font-semibold text-amber-700">{p.pending_requests}</span> : 0}
+                      </td>
+                    )}
                     <td className="px-3 py-2 text-xs">{p.leads.join(', ') || '—'}</td>
                     <td className="px-3 py-2 text-xs">
                       {p.enabled ? 'enabled' : `disabled${p.disable_reason ? `: ${p.disable_reason}` : ''}`}
@@ -166,7 +181,7 @@ export default function ProjectsPage() {
                   {expanded && (
                     <tr>
                       <td className="bg-gray-50 px-3 py-2" />
-                      <td colSpan={COLUMNS.length} className="bg-gray-50 p-0">
+                      <td colSpan={columns.length} className="bg-gray-50 p-0">
                         <ProjectCard name={p.name} onClose={() => setOpen(null)} />
                       </td>
                     </tr>

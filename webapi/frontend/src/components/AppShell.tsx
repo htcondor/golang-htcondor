@@ -141,6 +141,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         annexes={!!session?.annexes || !!session?.site_agent_install_url}
         placement={!!session?.placement}
         recordsDirectory={session?.account_directory === 'records'}
+        projectLead={!!session?.project_lead_of?.length}
         placementProjects={session?.placement?.projects}
         placementProject={session?.placement?.project}
         open={sidebarOpen}

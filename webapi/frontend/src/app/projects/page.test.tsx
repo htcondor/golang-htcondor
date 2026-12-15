@@ -21,6 +21,7 @@ vi.mock('@/lib/projects', async () => {
       list: () => list(),
       get: (n: string) => get(n),
       requests: (n: string) => requests(n),
+      queue: () => Promise.resolve({ requests: [], count: 0 }),
       approve: (n: string, id: number) => approve(n, id),
       addMember: (...a: unknown[]) => addMember(...a),
       update: (...a: unknown[]) => update(...a),
