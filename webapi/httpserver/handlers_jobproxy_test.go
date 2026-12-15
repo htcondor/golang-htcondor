@@ -729,3 +729,60 @@ func TestProxyTargetRejectsBadSocketNamesAtParse(t *testing.T) {
 		t.Errorf("parseProxyTarget rejected a good socket name: %v", err)
 	}
 }
+
+// A WebSocket into a job from another site's page is refused before it
+// reaches the job; one from this site, or from a client that sends no
+// Origin, is carried. The desktop's Xvnc does not check Origin itself.
+func TestJobProxyRefusesACrossSiteWebSocket(t *testing.T) {
+	reached := make(chan struct{}, 4)
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = c.Close()
+	}))
+	defer backend.Close()
+
+	h := newProxyTestHandler(t, strings.TrimPrefix(backend.URL, "http://"))
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		h.handleJobProxy(w, r, 12, 0, jobProxyTarget{Socket: "desktop.sock"}, "/websockify")
+	}))
+	defer front.Close()
+	url := "ws" + strings.TrimPrefix(front.URL, "http") + "/websockify"
+
+	for _, tc := range []struct {
+		name   string
+		origin string
+		want   int
+	}{
+		{"another site", "https://evil.example", http.StatusForbidden},
+		{"this site", front.URL, http.StatusSwitchingProtocols},
+		{"no origin", "", http.StatusSwitchingProtocols},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hdr := http.Header{}
+			if tc.origin != "" {
+				hdr.Set("Origin", tc.origin)
+			}
+			dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+			ws, resp, err := dialer.Dial(url, hdr)
+			if ws != nil {
+				_ = ws.Close()
+			}
+			if resp == nil {
+				t.Fatalf("no response: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+	if len(reached) != 2 {
+		t.Errorf("the job saw %d handshakes, want 2: the cross-site one must not reach it", len(reached))
+	}
+}
