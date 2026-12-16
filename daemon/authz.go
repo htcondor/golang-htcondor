@@ -291,6 +291,19 @@ func (a *Authz) logDenied(log *slog.Logger, e cedaraudit.Event) {
 			"authorization_limits", strings.Join(e.Limits, ","),
 			"destination", "security")
 	case cedaraudit.ReasonLevelNotGranted:
+		var ae *audit.AccessError
+		if errors.As(e.Err, &ae) && ae.AllowKnob != "" {
+			log.Warn("PERMISSION DENIED",
+				"command", a.CommandName(e.Command),
+				"command_id", e.Command,
+				"level", strings.Join(e.Levels, ","),
+				"peer", e.Peer,
+				"user", e.User,
+				"allow_knob", ae.AllowKnob,
+				"deny_knob", ae.DenyKnob,
+				"destination", "security")
+			return
+		}
 		a.logPolicyDenial(log, e.Command, e.Levels, e.Peer, e.User)
 	case cedaraudit.ReasonSecurityLevel:
 		log.Warn("PERMISSION DENIED",
@@ -301,6 +314,7 @@ func (a *Authz) logDenied(log *slog.Logger, e cedaraudit.Event) {
 			"user", e.User,
 			"authenticated", e.Authenticated,
 			"encrypted", e.Encrypted,
+			"auth_method", e.AuthMethod,
 			"reason", "the session lacks authentication or encryption the command requires",
 			"destination", "security")
 	}
@@ -329,8 +343,10 @@ func (a *Authz) auditHook(log *slog.Logger, next cedaraudit.Hook) cedaraudit.Hoo
 // it, so this is the operator's record of a denial -- and records every event
 // in the daemon's audit journal, if it keeps one. A hook srv already had
 // still receives every event. A daemon that keeps a journal also serves it:
-// Serve registers AUDIT_READ on srv at DAEMON level (see audit.ReadServer),
-// which reads the journal and never changes it.
+// Serve registers AUDIT_READ on srv, for the identities ALLOW_AUDIT names or,
+// while it is unset, those holding DAEMON (see audit.ReadServer.Register). It
+// reads the journal and never changes it. Call Serve after setting
+// srv.Authorizer and srv.SecurityConfigForCommand.
 func (a *Authz) Serve(srv *cedarserver.Server, log *slog.Logger) func(context.Context, net.Listener) error {
 	next := srv.Audit
 	if next == nil && srv.SecurityConfig != nil {
@@ -338,7 +354,7 @@ func (a *Authz) Serve(srv *cedarserver.Server, log *slog.Logger) func(context.Co
 	}
 	srv.Audit = a.auditHook(log, next)
 	if a.auditRead != nil {
-		srv.Handle(commands.AUDIT_READ, a.auditRead.Handle, "DAEMON")
+		a.auditRead.Register(srv, a.Policy)
 	}
 	return func(ctx context.Context, ln net.Listener) error {
 		go func() {

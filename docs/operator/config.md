@@ -384,7 +384,8 @@ its audit journal. Unset, the default, binds nothing. It is a TCP port
 of its own, never the HTTP listener or a shared-port endpoint.
 ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their
 _HTTP_API variants, decide who may send each command; AUDIT_READ needs
-DAEMON. While it is set, the collector ad's MyAddress is this address.
+READ and ALLOW_AUDIT, or DAEMON while ALLOW_AUDIT is unset. While it
+is set, the collector ad's MyAddress is this address.
 
 See [The audit journal](auth.md#the-audit-journal).
 

@@ -13,8 +13,9 @@
 // cat prints the journal's records in order, from the rotated files through
 // the active file, plain or compressed, starting at Seq SEQ. With -remote it reads the journal of
 // the daemon at addr over AUDIT_READ, authenticating as HTCondor's
-// configuration says (the daemon allows DAEMON-level identities); -follow
-// then keeps printing new records until interrupted.
+// configuration says (the daemon admits the identities in its ALLOW_AUDIT, or
+// those holding DAEMON while that is unset); -follow then keeps printing new
+// records until interrupted.
 package main
 
 import (
