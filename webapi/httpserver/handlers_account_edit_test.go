@@ -284,31 +284,71 @@ func TestAccountEditRemovesAnIdentity(t *testing.T) {
 	}
 }
 
-// Ending provisional access leaves the account enabled, now and past the
-// expiry it had.
-func TestAccountEditEndsProvisionalAccess(t *testing.T) {
+// An expiration set on a standing account disables it when it comes; one
+// cleared, before or after that, leaves the account enabled.
+func TestAccountEditExpiration(t *testing.T) {
 	t.Parallel()
 	e := editEnv(t)
-	if rec := e.do(t, http.MethodPost, deeEdit, `{"end_provisional":true}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("ending what it has not = %d %s", rec.Code, rec.Body.String())
+	view := func() accountEditView {
+		t.Helper()
+		e.s.sweepAccess(context.Background())
+		return editView(t, e.do(t, http.MethodGet, deeEdit, "").Body)
 	}
-	until := e.clock.Now().Add(24 * time.Hour)
-	if _, err := e.s.grantAccess(context.Background(), accessActor{Name: "root", Role: "admin"}, DefaultProvisionalGroup, "dee@ap.example", until, ""); err != nil {
-		t.Fatal(err)
+	post := func(expires string, want int) {
+		t.Helper()
+		if rec := e.do(t, http.MethodPost, deeEdit, `{"expires_at":"`+expires+`"}`); rec.Code != want {
+			t.Fatalf("expires_at %q = %d %s, want %d", expires, rec.Code, rec.Body.String(), want)
+		}
 	}
-	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); v.ProvisionalExpires == nil || !v.ProvisionalExpires.Equal(until) {
-		t.Errorf("expiry shown = %v, want %v", v.ProvisionalExpires, until)
+	in := func(d time.Duration) time.Time { return e.clock.Now().Add(d).UTC().Truncate(time.Second) }
+	day := 24 * time.Hour
+
+	if v := view(); v.ExpiresAt != nil || v.Expired || v.MaxExpiresAt == nil || !v.MaxExpiresAt.Equal(in(DefaultProvisionalMaxDuration)) {
+		t.Errorf("a standing account: %+v", v)
 	}
-	rec := e.do(t, http.MethodPost, deeEdit, `{"end_provisional":true}`)
-	if v := editView(t, rec.Body); rec.Code != http.StatusOK || v.ProvisionalExpires != nil || !v.Enabled {
-		t.Errorf("after ending it: %d %+v", rec.Code, v)
+	post("", http.StatusOK) // nothing to clear
+	for _, bad := range []string{"tomorrow", in(-day).Format(time.RFC3339), in(DefaultProvisionalMaxDuration + day).Format(time.RFC3339)} {
+		post(bad, http.StatusBadRequest)
 	}
-	e.clock.advance(25 * time.Hour)
-	e.s.sweepAccess(context.Background())
-	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); !v.Enabled {
-		t.Error("the sweeper disabled the account at the old expiry")
+	if evs := e.audit.of(audit.AppAccessGrant); len(evs) != 0 {
+		t.Errorf("refused changes were written: %+v", evs)
 	}
-	if _, ended := e.s.provisionalStanding(context.Background(), "dee@ap.example"); ended {
-		t.Error("the account is refused as if its provisional access had run out")
+
+	// Set, then moved.
+	post(in(day).Format(time.RFC3339), http.StatusOK)
+	until := in(2 * day)
+	post(until.Format(time.RFC3339), http.StatusOK)
+	if v := view(); v.ExpiresAt == nil || !v.ExpiresAt.Equal(until) || !v.Enabled {
+		t.Errorf("after setting it: %+v", v)
+	}
+	// The same again writes nothing.
+	extends := len(e.audit.of(audit.AppAccessExtend))
+	post(until.Format(time.RFC3339), http.StatusOK)
+	if got := len(e.audit.of(audit.AppAccessExtend)); extends != 1 || got != extends {
+		t.Errorf("extends: %d, then %d after an unchanged expiration", extends, got)
+	}
+
+	// Cleared before it comes.
+	post("", http.StatusOK)
+	e.clock.advance(3 * day)
+	if v := view(); !v.Enabled || v.Expired || v.ExpiresAt != nil {
+		t.Errorf("past a cleared expiration: %+v", v)
+	}
+
+	// It comes: disabled. Cleared afterwards, the account is back; so it is
+	// when a new one is set.
+	for _, again := range []func() string{
+		func() string { return "" },
+		func() string { return in(day).Format(time.RFC3339) },
+	} {
+		post(in(day).Format(time.RFC3339), http.StatusOK)
+		e.clock.advance(2 * day)
+		if v := view(); v.Enabled || !v.Expired {
+			t.Errorf("past the expiration: %+v", v)
+		}
+		post(again(), http.StatusOK)
+		if v := view(); !v.Enabled || v.Expired {
+			t.Errorf("after expires_at %q: %+v", again(), v)
+		}
 	}
 }

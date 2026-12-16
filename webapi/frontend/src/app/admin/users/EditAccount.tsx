@@ -1,7 +1,7 @@
 'use client';
 
 // The Users tab's Edit panel: an account's projects, default project,
-// sign-in identities and provisional access. The Unix account is shown and
+// sign-in identities and expiration. The Unix account is shown and
 // not changed.
 
 import { useState } from 'react';
@@ -26,15 +26,43 @@ export function EditAccount({ account, onClose, onSaved }: { account: string; on
   );
 }
 
+// localDay is d's date here, as a date input has it.
+function localDay(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+// startingDay is the day the account expires: '' for never, null for one
+// whose access has ended already.
+function startingDay(view: AccountEditView): string | null {
+  if (view.expired) return null;
+  return view.expires_at ? localDay(new Date(view.expires_at)) : '';
+}
+
+// endOfDay is the last second of day here, or latest when that is sooner.
+export function endOfDay(day: string, latest?: string): string {
+  const end = new Date(`${day}T23:59:59`);
+  const max = latest ? new Date(latest) : end;
+  return (end > max ? max : end).toISOString();
+}
+
+// defaultDay is the day offered first: 30 days ahead, or the latest.
+function defaultDay(view: AccountEditView): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 30);
+  const latest = view.max_expires_at ? new Date(view.max_expires_at) : d;
+  return localDay(d > latest ? latest : d);
+}
+
 // changesFrom is what to send: the projects joined and left, the default
-// project when it changed, the identities removed, and whether provisional
-// access ends.
+// project when it changed, the identities removed, and the expiration when
+// its day changed ('' is never).
 export function changesFrom(
   view: AccountEditView,
   projects: string[],
   defaultProject: string,
   identities: string[] = view.identities,
-  endProvisional = false,
+  expires: string | null = startingDay(view),
 ): AccountEditChanges {
   const was = new Set(view.projects);
   const now = new Set(projects);
@@ -46,7 +74,7 @@ export function changesFrom(
   if (defaultProject !== (view.default_project ?? '')) out.default_project = defaultProject;
   const unlink = view.identities.filter((i) => !identities.includes(i));
   if (unlink.length) out.remove_identities = unlink;
-  if (endProvisional) out.end_provisional = true;
+  if (expires !== null && expires !== startingDay(view)) out.expires_at = expires === '' ? '' : endOfDay(expires, view.max_expires_at);
   return out;
 }
 
@@ -54,9 +82,11 @@ function EditForm({ view, onClose, onSaved }: { view: AccountEditView; onClose: 
   const [projects, setProjects] = useState<string[]>(view.projects);
   const [defaultProject, setDefaultProject] = useState(view.default_project ?? '');
   const [identities, setIdentities] = useState<string[]>(view.identities);
-  const [endProvisional, setEndProvisional] = useState(false);
+  const startDay = startingDay(view);
+  const [expires, setExpires] = useState(startDay);
+  const lastDay = view.max_expires_at ? localDay(new Date(view.max_expires_at)) : '';
   const [adding, setAdding] = useState('');
-  const changes = changesFrom(view, projects, defaultProject, identities, endProvisional);
+  const changes = changesFrom(view, projects, defaultProject, identities, expires);
   const changed = Object.keys(changes).length > 0;
   const save = useMutation({
     mutationFn: () => accountEditApi.save(view.account, changes),
@@ -185,20 +215,44 @@ function EditForm({ view, onClose, onSaved }: { view: AccountEditView; onClose: 
           <p className="text-xs text-gray-500">A removed identity is signed out, and can request access again.</p>
         )}
       </section>
-      {view.provisional_expires && (
+      {view.max_expires_at && (
         <section>
-          <h3 className="text-xs font-medium text-gray-500">Provisional access</h3>
-          <p className="text-xs">
-            Until {new Date(view.provisional_expires).toLocaleDateString()}, when the account is disabled.
-          </p>
-          {editable && (
-            <label className="mt-1 flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={endProvisional} onChange={(e) => setEndProvisional(e.target.checked)} />
-              End it now and leave the account enabled
+          <h3 className="text-xs font-medium text-gray-500">Expiration</h3>
+          {view.expired && <p className="text-xs text-amber-700">This account&apos;s access has ended.</p>}
+          <div className="mt-1 flex items-center gap-3 text-xs">
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={expires === ''}
+                disabled={!editable}
+                onChange={(e) => setExpires(e.target.checked ? '' : startDay || defaultDay(view))}
+              />
+              Never
             </label>
-          )}
-          {endProvisional && (
-            <p className="text-xs text-gray-500">The person can then use the web console only if another group admits them.</p>
+            {expires !== '' && (
+              <input
+                type="date"
+                aria-label="Expiration date"
+                className="rounded-sm border border-gray-300 px-2 py-1 text-xs"
+                value={expires ?? ''}
+                min={localDay(new Date())}
+                max={lastDay}
+                disabled={!editable}
+                onChange={(e) => setExpires(e.target.value || startDay)}
+              />
+            )}
+          </div>
+          {expires ? (
+            <p className="text-xs text-gray-500">
+              At the end of that day the account is disabled and signed out, whichever identity signed in. Running jobs keep running.
+            </p>
+          ) : (
+            expires === '' &&
+            startDay !== '' && (
+              <p className="text-xs text-gray-500">
+                The account stays enabled. If no other group admits the person, they can no longer use the web console.
+              </p>
+            )
           )}
         </section>
       )}

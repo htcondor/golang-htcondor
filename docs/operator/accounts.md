@@ -373,7 +373,7 @@ be selected; approve it on its own.
 
 `GET` and `POST /api/v1/admin/users/{account}/edit` (the **Edit** button on
 the Users tab) change an existing account's projects, default project,
-sign-in identities and provisional access:
+sign-in identities and expiration:
 `add_projects` and `remove_projects` edit each project's `_htc_Members` by
 compare-and-set, and `default_project` sets or (as `""`) clears
 `_htc_DefaultProject`, which must be one of the account's projects after
@@ -388,8 +388,12 @@ end, its OAuth2 grants end at their next refresh, and the person may
 request access again. The account, its jobs and its other identities are
 untouched.
 
-`end_provisional: true` ends provisional access as a promotion to no group
-does: the expiry is dropped and the account stays enabled.
+`expires_at` sets when the account expires, at most
+`HTTP_API_PROVISIONAL_MAX_DURATION` ahead, and `""` clears it. It is the
+account's [provisional access](#provisional-access), so any account may be
+given one, and at that time it is disabled whichever identity or strategy
+signs in to it. Clearing it leaves the account enabled, and enables one
+that expired. It needs `db` in `HTTP_API_GROUP_SOURCE`.
 
 The Unix account is shown, not changed.
 

@@ -19,14 +19,16 @@ import (
 
 // Editing an existing account on the records, admin-gated:
 //
-//	GET  /api/v1/admin/users/{account}/edit   its Unix account, projects, sign-in identities and provisional access
+//	GET  /api/v1/admin/users/{account}/edit   its Unix account, projects, sign-in identities and expiration
 //	POST /api/v1/admin/users/{account}/edit   add or remove project memberships, set the default project,
-//	                                          remove sign-in identities, end provisional access
+//	                                          remove sign-in identities, set or clear the expiration
 //
 // Memberships are the projects' _htc_Members, changed by compare-and-set
 // (editProjectMembers); the default project is the owner record's
 // _htc_DefaultProject, and the sign-in identities its
-// _htc_SignInIdentities. Each change is audited.
+// _htc_SignInIdentities. The expiration is the account's provisional
+// access (access_groups.go): setting one grants or moves it, clearing it
+// leaves the account enabled. Each change is audited.
 //
 // The Unix account (OsUser) is shown, not changed.
 
@@ -45,9 +47,14 @@ type accountEditView struct {
 	AvailableProjects []string `json:"available_projects"`
 	// Identities are the sign-in identities the record lists.
 	Identities []string `json:"identities"`
-	// ProvisionalExpires is when the account's provisional access ends,
-	// and with it the account is disabled; absent when it has none.
-	ProvisionalExpires *time.Time `json:"provisional_expires,omitempty"`
+	// ExpiresAt is when the account expires and is disabled; absent when
+	// it does not, or Expired is set: it has, or its provisional access was
+	// revoked.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Expired   bool       `json:"expired,omitempty"`
+	// MaxExpiresAt is the latest expiration that may be set now; absent
+	// when this server sets none (HTTP_API_GROUP_SOURCE does not list db).
+	MaxExpiresAt *time.Time `json:"max_expires_at,omitempty"`
 	// Protected says why the account may not be edited, when it may not.
 	Protected string `json:"protected,omitempty"`
 }
@@ -61,9 +68,9 @@ type accountEditBody struct {
 	// RemoveIdentities are sign-in identities to take off the record.
 	// One it does not list is no change.
 	RemoveIdentities []string `json:"remove_identities,omitempty"`
-	// EndProvisional ends the account's provisional access and leaves the
-	// account enabled (promoteAccess to no group).
-	EndProvisional bool `json:"end_provisional,omitempty"`
+	// ExpiresAt sets when the account expires, RFC 3339. Absent leaves it,
+	// "" clears it and leaves the account enabled.
+	ExpiresAt *string `json:"expires_at,omitempty"`
 }
 
 func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, account string) {
@@ -115,12 +122,9 @@ func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, acco
 		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if body.EndProvisional {
-		if until, _ := s.provisionalStanding(ctx, account); until.IsZero() {
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("%s has no provisional access.", account))
-			return
-		}
-		plan.endProvisional = true
+	if msg := s.planAccountExpiry(ctx, account, body.ExpiresAt, &plan); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
+		return
 	}
 	admin := s.sessionAdmin(r)
 	if err := s.applyAccountEdit(r, admin, account, plan); err != nil {
@@ -131,7 +135,8 @@ func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, acco
 		s.logger.Info(logging.DestinationSecurity, "Account edited",
 			"admin", admin, "account", account, "added", plan.add, "removed", plan.remove,
 			"default_project", plan.defaultProject, "default_changed", plan.setDefault,
-			"identities_removed", plan.removeIdentities, "provisional_ended", plan.endProvisional)
+			"identities_removed", plan.removeIdentities,
+			"expires", epochOrZero(plan.expires), "expiration_cleared", plan.clearExpiry)
 	}
 	// The view after the change, read again.
 	if rec, err = s.ownerRecord(ctx, account); err != nil || rec == nil {
@@ -187,8 +192,14 @@ func (s *Handler) accountEditViewOf(ctx context.Context, account string, rec *ht
 		AvailableProjects: []string{},
 		Identities:        append([]string{}, recattrs.Identities(rec.Ad)...),
 	}
-	if until, _ := s.provisionalStanding(ctx, account); !until.IsZero() {
-		v.ProvisionalExpires = &until
+	until, expired := s.provisionalStanding(ctx, account)
+	v.Expired = expired
+	if !until.IsZero() {
+		v.ExpiresAt = &until
+	}
+	if s.access.enabled {
+		latest := s.access.clock().Add(s.access.maxDuration).UTC().Truncate(time.Second)
+		v.MaxExpiresAt = &latest
 	}
 	if v.OsUser != "" && s.genericOS.configured() {
 		v.Generic, _ = s.genericPoolHolds(ctx, v.OsUser)
@@ -209,19 +220,21 @@ func (s *Handler) accountEditViewOf(ctx context.Context, account string, rec *ht
 
 // accountEditPlan is a checked edit: the projects to join and leave, by
 // their record names, the default project to set when setDefault, the
-// sign-in identities to remove as the record spells them, and whether to
-// end provisional access.
+// sign-in identities to remove as the record spells them, and the
+// expiration to set (unless zero) or clear.
 type accountEditPlan struct {
 	add, remove      []string
 	setDefault       bool
 	defaultProject   string
 	oldDefault       string
 	removeIdentities []string
-	endProvisional   bool
+	expires          time.Time
+	clearExpiry      bool
 }
 
 func (p accountEditPlan) changed() bool {
-	return len(p.add) > 0 || len(p.remove) > 0 || p.setDefault || len(p.removeIdentities) > 0 || p.endProvisional
+	return len(p.add) > 0 || len(p.remove) > 0 || p.setDefault || len(p.removeIdentities) > 0 ||
+		!p.expires.IsZero() || p.clearExpiry
 }
 
 // planAccountEdit checks body against the account's record and the
@@ -305,7 +318,7 @@ func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[stri
 
 // applyAccountEdit writes plan: the projects joined, then the default
 // project, then the projects left, so a new default is always one of the
-// account's projects; then the sign-in identities, then provisional access.
+// account's projects; then the sign-in identities, then the expiration.
 // Each step is audited; a failure is audited with the
 // step, and its error says what was done before it.
 func (s *Handler) applyAccountEdit(r *http.Request, admin, account string, plan accountEditPlan) error {
@@ -384,13 +397,47 @@ func (s *Handler) applyAccountEdit(r *http.Request, admin, account string, plan 
 		s.recordApp(ctx, ev)
 		done = append(done, "sign-in identity "+id+" removed")
 	}
-	if plan.endProvisional {
-		// Audited by promoteAccess.
+	// Both are audited as the access group changes they are.
+	if plan.clearExpiry {
 		if err := s.promoteAccess(ctx, actor, account, ""); err != nil {
-			return fail("end provisional access", err)
+			return fail("clear the expiration", err)
+		}
+	}
+	if !plan.expires.IsZero() {
+		if _, err := s.grantAccess(ctx, actor, s.access.provisionalGroup, account, plan.expires, ""); err != nil {
+			return fail("set the expiration", err)
 		}
 	}
 	return nil
+}
+
+// planAccountExpiry checks an edit's expires_at and adds it to plan,
+// returning a message for a refusal. Clearing what is not set, or setting
+// what is, is no change.
+func (s *Handler) planAccountExpiry(ctx context.Context, account string, expiresAt *string, plan *accountEditPlan) string {
+	if expiresAt == nil {
+		return ""
+	}
+	if !s.access.enabled {
+		return "This access point sets no expiration on accounts (HTTP_API_GROUP_SOURCE does not list db)."
+	}
+	until, expired := s.provisionalStanding(ctx, account)
+	text := strings.TrimSpace(*expiresAt)
+	if text == "" {
+		plan.clearExpiry = expired || !until.IsZero()
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return fmt.Sprintf("expires_at %q is not an RFC 3339 time.", text)
+	}
+	if t, err = s.checkProvisionalExpiry(t); err != nil {
+		return capitalize(err.Error()) + "."
+	}
+	if expired || !t.Equal(until) {
+		plan.expires = t
+	}
+	return ""
 }
 
 // identityEditRetries bounds removeSignInIdentity's compare-and-set.
