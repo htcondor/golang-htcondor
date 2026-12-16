@@ -56,6 +56,20 @@ collection, so you need no job to fetch it. Fetch it with a shell command
 (`curl -fsSL '<url>' -o file`, or `curl -fsSL '<url>' | tar xz -C ./dir`)
 rather than reading it in. The URL needs no credentials and reads as the user.
 
+If using OSDF/Pelican, objects are never overwritten: writing an output to a
+name that already exists holds the job ("remote object already exists"). Give
+every output a name that is new each time, with the cluster, process or a
+version in it, and when an input there changes, upload it under a new name and
+point the jobs at that.
+
+## One job before many
+
+Before a campaign of many jobs, run one. Submit a single proc with the same
+submit description, wait for it, and read its MemoryUsage and DiskUsage with
+get_job to size request_memory and request_disk for the rest. A mistake found
+on one job costs one job; found on a thousand, it costs a thousand holds. For
+workflows, the "dag" topic shows the same idea as a node.
+
 ## Waiting outside this conversation
 
 create_watch_url -- to have something OUTSIDE this conversation do the

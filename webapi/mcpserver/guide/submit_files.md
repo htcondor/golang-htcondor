@@ -63,6 +63,35 @@ getenv is silently ignored here: it would capture the environment of this
 server, not yours. Set what the job needs with `environment = "NAME=value OTHER=value"`
 (the quoted form, space separated).
 
+## The job has only what its image has
+
+A job runs inside its container_image (or the site's default image), not on
+the machine you wrote the script on. Minimal images such as ubuntu or the
+CUDA -devel images have no curl, wget, git or python3, and the job does not
+run as root, so it cannot install them. A missing command does not hold the
+job: the script exits 127 with "command not found" in stderr and the job
+completes, which is easy to miss.
+
+If you have podman, docker or apptainer where you are running, trying the
+script in the image first is a quick way to find a missing command.
+
+Bring a missing tool in as a URL in transfer_input_files (a static binary or
+a tarball), or install it in user space inside the job (pip --user, pixi,
+micromamba). Build systems also call tools the script never names (a Makefile
+that calls rsync, for example).
+
+## Threads
+
+HTCondor sets OMP_NUM_THREADS, MKL_NUM_THREADS, OPENBLAS_NUM_THREADS and
+similar variables to the number of CPUs in the job's slot, so you do not need
+to. A value the job sets itself is kept.
+
+A program that takes its thread count as an option (`make -j`), or from a
+variable HTCondor does not set (NUMBA_NUM_THREADS), has to be told: pass it
+$OMP_NUM_THREADS in the job's script. Some access points hold a job that uses
+far more CPU than it requested; get_access_point_policy says whether this one
+does.
+
 ## Looking things up
 
 doc_submit_syntax finds any submit command in the HTCondor manual;

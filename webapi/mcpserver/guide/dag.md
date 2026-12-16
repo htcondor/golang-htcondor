@@ -37,6 +37,28 @@ yourself. DAGMan runs on the access point and keeps going while you are not.
    query_jobs(constraint="DAGManJobId == N") and the finished ones with
    query_job_archive on the same constraint.
 
+A campaign of many similar jobs goes in as a BUILD node (when the code has to
+be compiled or packed), a SMOKE node that runs one task, and then one node per
+remaining task, each a child of SMOKE. Every task node, SMOKE included, uses
+one SUBMIT-DESCRIPTION ending in a plain `queue`, and VARS gives each its own
+seed or input row:
+
+    JOB SMOKE task
+    VARS SMOKE seed="0"
+    JOB T1 task
+    VARS T1 seed="1"
+    JOB T2 task
+    VARS T2 seed="2"
+    PARENT BUILD CHILD SMOKE
+    PARENT SMOKE CHILD T1 T2
+
+Keep one job per node. When a node queues many procs, one failed proc fails
+the node, DAGMan removes the rest, and RETRY or the rescue DAG runs them all
+again. With one job per node, RETRY and the rescue DAG redo only the tasks
+that failed. Name each task's output after its seed or row, so a retry never
+overwrites another task's result. For thousands of tasks, have a node write
+the JOB, VARS and PARENT lines to a .dag file and run it as a SUBDAG.
+
 Removing the DAGMan job removes the workflow, including node jobs already
 running. A SUBDAG whose .dag file an earlier node generates is supported and
 normal: name it in the DAG and let the run produce it. When nodes fail,

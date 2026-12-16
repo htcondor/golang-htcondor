@@ -20,12 +20,21 @@ can block for you with wait_seconds. cancel_watch drops a watch you no longer
 need. For waiting outside this conversation, see create_watch_url in the
 "workflow" topic.
 
+A job whose program exits with a nonzero code is not held: it completes, and
+event="done" fires as if it had worked. event="succeeded" waits for a zero
+exit. To hear about failures, register two watches right after submitting,
+event="held" and event="failed", on the same constraint.
+
 ## Reading output
 
 - While the job RUNS: tail_job_output reads the end of stdout/stderr from the
   execute node; exec_in_job runs one command inside the job (ls the sandbox,
   check a process, read a file mid-run).
 - After it FINISHES: get_job_stdout, get_job_stderr, get_job_output.
+
+These return at most 100 KB of each file and say when they truncated. An
+error is often at the end of a long log, so when the answer is truncated,
+fetch the whole sandbox with create_output_download_url and search it there.
 
 tail_job_output does not work on a scheduler-universe job (a DAGMan manager):
 it runs on the access point with no starter to tail, so read its spool with
