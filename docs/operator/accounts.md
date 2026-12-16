@@ -606,10 +606,9 @@ project in the REST API and MCP:
 - `mcp:admin`, `anyuser:*` scopes and administrator groups do not widen
   it.
 - DAGs, stored credentials, connected data, annexes and clusters, job
-  apps, templates, the assistant, webhooks, the live job streams
-  (`/api/v1/jobs/watch` and `/api/v1/dashboard/activity/stream`), SSH
-  certificates, project and account pages and administration answer `403`.
-  Their MCP tools are not offered.
+  apps, templates, the assistant, webhooks, the live streams of every
+  job, SSH certificates, project and account pages and administration
+  answer `403`. Their MCP tools are not offered.
 - Watches, share URLs and interactive sessions it creates keep the limit
   for as long as they last.
 
