@@ -276,7 +276,10 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"Two rules this tool checks: (1) $(...) is HTCondor macro expansion, not shell substitution: $(hostname) becomes \"\" before bash sees it. " +
 				"To run shell commands, upload a script and name it as the executable. $(Cluster)/$(Process)/$(ItemIndex) and submit-file macros are fine. " +
 				"(2) A system-path executable (/bin/bash, /usr/bin/python3, ...) requires transfer_executable = False, or the job holds on file transfer; " +
-				"with it set, no upload_job_input call is needed.\n" +
+				"with it set, no upload_job_input call is needed. Set it too for a script on a shared filesystem that finds files relative to itself ($0): " +
+				"otherwise a copy of the script runs from the job's scratch directory.\n" +
+				"The submit file cannot read other files: list the rows inline, one per line, as queue x, y from ( ... ) -- hundreds are fine. " +
+				"queue ... from <file>, queue ... matching and include are refused.\n" +
 				"The event log (log = ...) is always written to the job's spool directory on the access point, even when log is an absolute path; " +
 				"read it with get_job_output or create_output_download_url.",
 			InputSchema: map[string]interface{}{

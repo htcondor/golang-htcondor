@@ -20,6 +20,24 @@ To size request_cpus, request_memory and request_disk for work you have run
 before, ask analyze_utilization: it compares what past jobs of the same
 workflow requested with what they used and gives the lines to change.
 
+## One job per row of a list
+
+Write the rows in the submit file itself, one per line:
+
+    arguments = $(seed) $(name)
+    output    = run-$(ProcId).out
+    queue seed, name from (
+        1 alpha
+        2 beta
+    )
+
+Hundreds of rows are fine. The limit is the access point's
+MAX_JOBS_PER_SUBMISSION, which get_access_point_policy reports.
+
+The submit file is read without access to any filesystem or environment.
+`queue ... from <file>`, `queue ... matching <pattern>` and `include` are
+refused, and $ENV(NAME) is not expanded: the job gets that text as written.
+
 ## transfer_executable
 
 By default, HTCondor transfers the executable to the remote machine. If the
@@ -38,8 +56,15 @@ already installed on the execute node and you do not need to upload it:
 When transfer_executable = false AND no transfer_input_files are specified,
 the job does not need input spooling and goes directly to Idle.
 
-Leaving it at the default with a system-path executable does not fail at
-submit time in HTCondor itself: the executable is spool-copied, the copy does
+Any other executable is copied to the job's scratch directory and runs from
+there, including a script on a shared filesystem such as /home. A script that
+finds its repository or its data relative to itself ($0, BASH_SOURCE,
+__file__) will not find them. If the execute nodes mount that filesystem, set
+transfer_executable = false and give the script's absolute path, so that it
+runs in place; otherwise send the files it needs with transfer_input_files.
+
+Leaving transfer_executable at the default with a system-path executable does
+not fail at submit time in HTCondor itself: the executable is spool-copied, the copy does
 not exist, and the job holds on file transfer (HoldReasonCode 13,
 HoldReasonSubCode 2). submit_job rejects that combination up front.
 
