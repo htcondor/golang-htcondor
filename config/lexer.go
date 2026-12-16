@@ -178,53 +178,38 @@ func (l *Lexer) peekChar() rune {
 	return l.nextCh
 }
 
-// peekNextNonWhitespace looks ahead through any run of space/tab/CR
-// to find the next significant character. Used by NextToken to
-// distinguish `error = value` (assignment) from `error message`
-// (directive). Newline ends the lookahead — there is no
-// continuation past the line.
+// keywordIsName reports whether keyword kw, just read at the start of a
+// statement, is the name in an assignment: HTCondor takes the first word of
+// a line as a name whatever it is when an assignment operator follows, so
+// `version = 2` and `error=job.err` are ordinary assignments.
 //
-// Implementation: bufio.Reader.Peek is non-consuming, so we ask for
-// a generous window (capped at the buffer size) and walk it. The
-// previous implementation peeked only 10 bytes, which silently
-// misclassified column-aligned submit descriptions like
-// `error               = file` as ERROR directives.
-func (l *Lexer) peekNextNonWhitespace() rune {
-	switch l.nextCh {
-	case '=', ':':
-		return l.nextCh
-	case ' ', '\t', '\r':
-		// fall through to the lookahead below
-	default:
-		return l.nextCh
+// The conditional keywords are the exception. HTCondor looks for them before
+// it looks for an operator and takes one followed by whitespace as a
+// conditional, so `if=x` is an assignment and `if = x` is a bad condition.
+// QUEUE always opens a queue statement.
+func (l *Lexer) keywordIsName(kw int) bool {
+	switch kw {
+	case QUEUE:
+		return false
+	case IF, ELIF, ELSE, ENDIF:
+		return l.assignFollows(false)
 	}
+	return l.assignFollows(true)
+}
 
-	// bufio.Reader.Peek tops out at the reader's buffer size. The
-	// default size for NewLexer's bufio.NewReader is 4096 bytes,
-	// which is plenty for whitespace runs in any realistic config
-	// or submit file. If a caller wires a smaller buffer, Peek
-	// returns ErrBufferFull along with whatever it could fit —
-	// still useful, so we don't check err.
+// assignFollows reports whether the next thing on the line is `=` or the
+// heredoc operator `@=`, without consuming anything. skipSpace allows
+// whitespace before it.
+func (l *Lexer) assignFollows(skipSpace bool) bool {
+	// Peek returns what it has when the input or the buffer is shorter than
+	// asked for, so its error says nothing the bytes do not.
 	const maxPeek = 4096
-	peekBytes, _ := l.input.Peek(maxPeek)
-	for _, b := range peekBytes {
-		switch b {
-		case ' ', '\t', '\r':
-			continue
-		case '\n':
-			// End of line before any non-whitespace. Return the
-			// newline so the caller treats the keyword as a
-			// directive with empty payload, matching legacy
-			// behavior for a bare `error\n` line.
-			return '\n'
-		default:
-			return rune(b)
-		}
+	rest, _ := l.input.Peek(maxPeek)
+	line := string(l.ch) + string(l.nextCh) + string(rest)
+	if skipSpace {
+		line = strings.TrimLeft(line, " \t\r")
 	}
-	// Whitespace all the way to EOF (or to the end of what we
-	// could see). Report the immediate whitespace; caller treats
-	// the keyword as a directive, which is the safe default.
-	return l.nextCh
+	return strings.HasPrefix(line, "=") || strings.HasPrefix(line, "@=")
 }
 
 // skipWhitespace skips whitespace characters
@@ -1098,7 +1083,8 @@ func (l *Lexer) NextToken() *TokenInfo {
 				return tok
 			}
 			// Check if it's a keyword
-			if kw, ok := keywords[strings.ToLower(tok.Lit)]; ok && !l.queueVarName(kw) {
+			kw, ok := keywords[strings.ToLower(tok.Lit)]
+			if ok && !l.queueVarName(kw) && (!atStmtStart || !l.keywordIsName(kw)) {
 				tok.Token = kw
 				// Set flags for special keyword handling
 				switch kw {
@@ -1125,14 +1111,7 @@ func (l *Lexer) NextToken() *TokenInfo {
 						l.queueItems = queueItemsFrom
 					}
 				case ERROR, WARNING:
-					// Only treat as directive if followed by ':' or whitespace then message
-					// If followed by '=', treat as regular identifier for assignment
-					if l.peekNextNonWhitespace() != '=' {
-						l.afterErrorOrWarning = true
-					} else {
-						// Treat as identifier, not directive
-						tok.Token = IDENT
-					}
+					l.afterErrorOrWarning = true
 				}
 			} else {
 				tok.Token = IDENT
