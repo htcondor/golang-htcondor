@@ -264,6 +264,7 @@ list of strategies; the first to answer wins.
 | `HTTP_API_IDENTITY_MAP_PASSWD_FILE` | system default | Read accounts from this file instead of `/etc/passwd`. Both the index and the re-check use it, so it is self-consistent. |
 | `HTTP_API_IDENTITY_MAP_TTL` | `5m` | How long the account index and group answers are reused. The index is rebuilt lazily on the first login after it expires. |
 | `HTTP_API_IDENTITY_MAP_STRIP_DOMAIN` | `false` | Also try the local part of a scoped subject: `bockelman@wisc.edu` matches a GECOS of `bockelman`. The full subject is tried first, so this only ever adds a fallback. |
+| `HTTP_API_IDENTITY_MAP_REQUIREMENTS` | unset (every sign-in) | A ClassAd expression over the token's claims. `gecos` and `username` are tried only for a sign-in it is true for; see [below](#who-may-sign-in-and-who-is-mapped). |
 
 Once mapping is on, the session's subject becomes the **local account
 name** -- the name HTCondor knows -- so owner-scoping matches actual job
@@ -302,10 +303,45 @@ usually is not, so the two cannot match without
 
 It strips **whatever** domain the token carried, so
 `bockelman@wisc.edu` and `bockelman@elsewhere.example` reach the same
-account. Which providers may issue such a token is decided by
-[`HTTP_API_OAUTH2_REQUIREMENTS`](#local-identity-mapping), not here --
-enable this only alongside one. The server logs a warning at startup if
-stripping is on with no requirements expression configured.
+account. Enable it only with one of the two expressions below naming the
+provider. The server logs a warning at startup if stripping is on with
+neither configured.
+
+### Who may sign in, and who is mapped
+
+Two ClassAd expressions over the token's claims, each true or the sign-in
+does not qualify:
+
+| Knob | Decides |
+| --- | --- |
+| `HTTP_API_OAUTH2_REQUIREMENTS` | who may sign in at all |
+| `HTTP_API_IDENTITY_MAP_REQUIREMENTS` | whose sign-ins `gecos` and `username` match to a local account |
+
+To accept every identity provider and match names for one:
+
+```
+HTTP_API_IDENTITY_MAP = gecos, userrec
+HTTP_API_IDENTITY_MAP_STRIP_DOMAIN = true
+HTTP_API_IDENTITY_MAP_REQUIREMENTS = idp == "https://login.wisc.edu/idp/shibboleth"
+```
+
+A sign-in from any other provider goes on to the rest of the list. With
+`userrec` it signs in as the account whose record lists its identity, and
+with none it gets an [onboarding session](placement.md), to request
+access. It needs no `HTTP_API_OAUTH2_USERNAME_CLAIM` claim: `userrec` goes
+by the sign-in identity. The local account proposed for an access request follows the same
+expression.
+
+`HTTP_API_IDENTITY_MAP_REQUIREMENTS` may name the claims `eppn`, `eptid`,
+`email`, `email_verified`, `given_name`, `family_name`, `name`, `idp`,
+`idp_name`, `affiliation`, `ou`, `sub` and `iss`. A list arrives as one
+string, its values joined with `; `. The server refuses to start on an
+expression that names another claim or does not parse. It applies to
+sign-ins at the identity provider, not to an identity a trusted proxy or a
+token exchange issuer asserts.
+
+The Info page shows each person the identity they signed in with beside
+their username.
 
 The index is built from the passwd file **and** from SSSD, when an SSSD
 socket is reachable. A directory-backed deployment therefore needs no

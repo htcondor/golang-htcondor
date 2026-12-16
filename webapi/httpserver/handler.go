@@ -426,6 +426,9 @@ type Handler struct {
 	// which accepts any login the IDP authenticated.
 	oauth2Requirements     *classad.Expr
 	oauth2RequirementsText string
+	// identityMapRequirements is HTTP_API_IDENTITY_MAP_REQUIREMENTS,
+	// parsed. Nil offers the local strategies to every sign-in.
+	identityMapRequirements *classad.Expr
 
 	// localIdentity maps an asserted OIDC subject to the local account
 	// that owns this user's jobs, and reads that account's groups from
@@ -1444,6 +1447,11 @@ type HandlerConfig struct {
 	// something else constrains which identity providers may log in,
 	// since the local part is not unique across domains.
 	IdentityMapStripDomain bool
+	// IdentityMapRequirements is a ClassAd expression over the sign-in's
+	// claims (signInClaimNames): only a sign-in it is true for is matched to
+	// a local account by the gecos and username strategies. Empty offers
+	// them to every sign-in.
+	IdentityMapRequirements string
 	// OAuth2AccessTokenLifespan is how long an access token issued by the embedded
 	// MCP issuer is valid. Defaults to 1 hour if zero.
 	OAuth2AccessTokenLifespan time.Duration
@@ -2684,11 +2692,13 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		// fine when only one provider can issue a token at all, and a
 		// privilege hole when any can, so say so rather than leaving it to
 		// the documentation.
-		if cfg.IdentityMapStripDomain && strings.TrimSpace(cfg.OAuth2Requirements) == "" {
+		if cfg.IdentityMapStripDomain && strings.TrimSpace(cfg.OAuth2Requirements) == "" &&
+			strings.TrimSpace(cfg.IdentityMapRequirements) == "" {
 			logger.Warn(logging.DestinationHTTP,
 				"Identity mapping strips the subject's domain but no login requirements are configured; "+
 					"any identity provider that can authenticate a matching local part reaches that account. "+
-					"Set HTTP_API_OAUTH2_REQUIREMENTS to constrain which providers may log in")
+					"Set HTTP_API_IDENTITY_MAP_REQUIREMENTS to constrain which providers' sign-ins are mapped, "+
+					"or HTTP_API_OAUTH2_REQUIREMENTS to constrain which may log in")
 		}
 	}
 
@@ -2783,6 +2793,9 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		h.oauth2Requirements = expr
 		h.oauth2RequirementsText = req
 		logger.Info(logging.DestinationHTTP, "OAuth2 login requirements in effect", "requirements", req)
+	}
+	if err := h.configureIdentityMapRequirements(cfg.IdentityMapRequirements); err != nil {
+		return nil, err
 	}
 
 	// The OAuth2 authorization server. Created whenever the web UI or MCP

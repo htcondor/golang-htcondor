@@ -2290,6 +2290,19 @@
             "type": "string",
             "description": "The signed-in user (absent when not authenticated)"
           },
+          "sign_in": {
+            "type": "object",
+            "description": "The identity the person signed in with, which the username need not resemble: several identities may map to one account. Absent when the session keeps none.",
+            "required": ["identity"],
+            "properties": {
+              "identity": {"type": "string", "description": "The sign-in identity, as an account's record lists it"},
+              "claims": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "description": "What the identity provider said about the person: eppn, email, name, idp, idp_name, affiliation and the like"
+              }
+            }
+          },
           "groups": {
             "type": "array",
             "items": {"type": "string"},

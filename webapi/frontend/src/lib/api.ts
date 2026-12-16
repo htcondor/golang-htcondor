@@ -212,6 +212,9 @@ export function provisionalAccess(s?: Session): SessionAccess | undefined {
 export interface Session {
   authenticated: boolean;
   username?: string;
+  // The identity the person signed in with; several may map to one
+  // username.
+  sign_in?: { identity: string; claims?: Record<string, string> };
   groups?: string[];
   is_admin: boolean;
   // Operator-deployed web apps this session may see, already filtered by

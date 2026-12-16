@@ -505,7 +505,12 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if userInfo.Subject == "" {
+	// The identity this person presents to condor_placementd, taken from
+	// the provider's own claims before any local mapping: it is the
+	// left-hand column of the placementd's map file, not a local name.
+	placementID := placementIdentityFromClaims(userInfo.Claims, s.placementOnboard.identityClaims)
+
+	if userInfo.Subject == "" && !s.mapsWithoutUsername(placementID) {
 		// Name the claim that was looked for and what the IDP actually
 		// sent. Without this the message is the same whether the claim is
 		// misconfigured, misspelled, or genuinely absent -- and the
@@ -532,20 +537,16 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// the browser session, the OAuth2 session, and through the state
 	// store, the consent and device-approval flows.
 	subject := userInfo.Subject
-	// The identity this person presents to condor_placementd, taken from
-	// the provider's own claims before any local mapping: it is the
-	// left-hand column of the placementd's map file, not a local name.
-	placementID := placementIdentityFromClaims(userInfo.Claims, s.placementOnboard.identityClaims)
 	placementName := placementDisplayName(userInfo.Claims, s.placementOnboard.displayNameClaims)
 	li := loginIdentity{
 		subject: subject, groups: userGroups, placementID: placementID, placementName: placementName,
 		browser: isBrowserFlow, originalURL: originalURL,
-		issuer: si.issuer, clientID: si.clientID,
+		issuer: si.issuer, clientID: si.clientID, mapClaims: signInClaims(userInfo.Claims),
 	}
 	// Kept only with a placement identity: it goes on an access request.
 	if placementID != "" {
 		li.email = placementEmail(userInfo.Claims)
-		li.signInClaims = signInClaims(userInfo.Claims)
+		li.signInClaims = li.mapClaims
 	}
 	mapped, handled := s.resolveLoginIdentity(w, r, li)
 	if handled {
@@ -884,12 +885,19 @@ type loginIdentity struct {
 	// signInClaims likewise (signInClaimNames).
 	email        string
 	signInClaims map[string]string
+	// mapClaims are the claims HTTP_API_IDENTITY_MAP_REQUIREMENTS is
+	// evaluated over: signInClaims, with or without a placement identity.
+	mapClaims map[string]string
 	// issuer names the provider and clientID the OAuth2 client a
 	// non-browser sign-in authorizes, for the audit event.
 	issuer, clientID string
 	groups           []string
 	browser          bool
 }
+
+// errNoUsernameClaim is a sign-in without the claim the local strategies
+// match (HTTP_API_OAUTH2_USERNAME_CLAIM).
+var errNoUsernameClaim = errors.New("the identity provider sent no username claim to match to a local account")
 
 // loginMapping is HTTP_API_IDENTITY_MAP's answer for a sign-in.
 type loginMapping struct {
@@ -962,8 +970,9 @@ func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint s
 		return m
 	}
 	// localErr outranks a directory's "maps nobody": it says which of the
-	// local problems the operator has.
-	var localErr, directoryErr error
+	// local problems the operator has. skipped, the local strategies not
+	// being offered to this sign-in, is the least of them.
+	var localErr, directoryErr, skipped error
 	for _, st := range steps {
 		switch st {
 		case stepPlacementd:
@@ -983,6 +992,14 @@ func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint s
 				directoryErr = err
 			}
 		case stepLocal:
+			if li.subject == "" {
+				skipped = errNoUsernameClaim
+				continue
+			}
+			if !s.localMappingAllowed(li.mapClaims) {
+				skipped = errLocalMappingNotAllowed
+				continue
+			}
 			// A previously confirmed mapping, if this browser has one.
 			// It is re-confirmed against the live account database,
 			// never trusted; what it avoids is the enumeration needed
@@ -1018,7 +1035,10 @@ func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint s
 	if localErr != nil {
 		return unmapped(localErr)
 	}
-	return unmapped(directoryErr)
+	if directoryErr != nil {
+		return unmapped(directoryErr)
+	}
+	return unmapped(skipped)
 }
 
 // placementAccountGroups is a placementd account's groups where groups come

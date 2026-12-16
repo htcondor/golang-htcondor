@@ -643,6 +643,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.OAuth2GroupsClaim.Knob),
 	fromKnob(knobs.OAuth2Requirements.Knob),
 	fromKnob(knobs.IdentityMapStripDomain.Knob),
+	fromKnob(knobs.IdentityMapRequirements.Knob),
 
 	// The rest of the identity-mapping cluster. Restart-required: the
 	// strategies, the account index and the group lookup are all built

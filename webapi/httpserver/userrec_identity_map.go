@@ -306,6 +306,18 @@ func (h *Handler) identityOrder() []identityStep {
 	return out
 }
 
+// mapsWithoutUsername reports whether a sign-in with identity can be mapped
+// with no username claim: a stage of the identity map -- the placementd or
+// the owner records -- goes by the identity. Only the local strategies need
+// the claim.
+func (h *Handler) mapsWithoutUsername(identity string) bool {
+	if identity == "" {
+		return false
+	}
+	steps := h.identityOrder()
+	return slices.Contains(steps, stepPlacementd) || slices.Contains(steps, stepUserrec)
+}
+
 // userrecMapping reports whether HTTP_API_IDENTITY_MAP lists userrec.
 func (h *Handler) userrecMapping() bool {
 	return slices.Contains(h.identityStepsCfg, stepUserrec)
