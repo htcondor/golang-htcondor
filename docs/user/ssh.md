@@ -142,6 +142,10 @@ While a newly created session waits in the queue, the terminal shows what it is
 waiting for and how long it has been waiting. Ctrl-C stops waiting; it does
 **not** remove the job, so reconnecting picks the session up once it starts.
 
+Where your site has turned it on, `condor_submit` and `condor_q` work in
+a session's shell as they do on the access point: see
+[Submitting jobs from a session](interactive.md#submitting-jobs-from-a-session).
+
 ## Certificates, for scripts and for not approving every connection
 
 `BatchMode=yes` refuses keyboard-interactive outright, so a script cannot use

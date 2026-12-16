@@ -602,7 +602,9 @@ project in the REST API and MCP:
   API.
 - Jobs it submits get the project. A submit file or an edit naming
   another project is refused, and so are scheduler and local universe
-  jobs.
+  jobs, jobs that ask for
+  [a credential for the access point](interactive.md#submitting-from-inside-a-job),
+  and edits of a job's OAuth services.
 - `mcp:admin`, `anyuser:*` scopes and administrator groups do not widen
   it.
 - DAGs, stored credentials, connected data, annexes and clusters, job

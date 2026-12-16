@@ -1387,6 +1387,9 @@ only when it is in `UID_DOMAIN`, and with its sign-in's project as the
 there; the `ADVERTISE_*` levels are decided by the settings above, whichever
 identity signed in. No token outlives an account's provisional access.
 
+A credential for a running job, kept current in the credd, is
+[Submitting from inside a job](interactive.md#submitting-from-inside-a-job).
+
 ## Requests from other sites
 
 Every state-changing request -- anything that is not GET, HEAD, OPTIONS or

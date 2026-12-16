@@ -33,6 +33,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -291,7 +292,13 @@ func (s *Handler) handleJobSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := session.Shell(); err != nil {
+	startShell := session.Shell
+	if s.jobHasAPShell(openCtx, cluster, proc) {
+		if probe, err := sshClient.NewSession(); err == nil && apaccess.HasTerminal(openCtx, probe) {
+			startShell = func() error { return session.Start(apaccess.LoginCommand) }
+		}
+	}
+	if err := startShell(); err != nil {
 		_ = session.Close()
 		_ = sshClient.Close()
 		s.failSSHSetup(wsConn, "shell failed", fmt.Sprintf("The execute node accepted the session but could not start a shell: %v", err))

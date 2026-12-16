@@ -35,6 +35,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
@@ -1188,6 +1189,11 @@ func (s *Handler) handleJupyterCreateInstance(w http.ResponseWriter, r *http.Req
 		DisplayName:           req.DisplayName,
 	})
 
+	if settings, ok := s.jobAPSession(ctx); ok {
+		submitFile = apaccess.AddToSubmit(submitFile)
+		script = apaccess.AddToScript(script, settings, true)
+	}
+
 	// Remote-submit + spool from an in-memory fs.FS. No on-disk state
 	// to clean up if the request fails partway through.
 	clusterID, procAds, err := s.submitJupyterJob(ctx, submitFile)
@@ -1965,6 +1971,14 @@ else
     exit 127
 fi
 %s
+# JupyterLab's terminals are login shells, and /etc/profile sets PATH
+# afresh on some systems. In a session set up to use its access point they
+# run the shell that puts it back.
+AP_LOGIN="`+apaccess.LoginScript+`"
+if [ -x "$AP_LOGIN" ]; then
+    set -- "$@" "--ServerApp.terminado_settings={'shell_command': ['$AP_LOGIN']}"
+fi
+
 # Run jupyter-lab against the same UDS. Jupyter creates the UDS at
 # startup; the helper dials it on demand for each yamux stream the
 # API server opens. Auth is disabled here because the websocket

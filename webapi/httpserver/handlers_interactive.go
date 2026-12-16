@@ -38,6 +38,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
@@ -358,6 +359,12 @@ func (s *Handler) handleInteractiveCreateTerminal(w http.ResponseWriter, r *http
 		DisplayName:           req.DisplayName,
 	})
 
+	script := interactive.BuildWatchdogScript(interactive.DefaultTerminalWatchdog)
+	if settings, ok := s.jobAPSession(ctx); ok {
+		submitFile = apaccess.AddToSubmit(submitFile)
+		script = apaccess.AddToScript(script, settings, false)
+	}
+
 	clusterID, procAds, err := s.submitJob(ctx, submitFile)
 	if err != nil {
 		s.logger.Error(logging.DestinationHTTP, "interactive submit failed",
@@ -368,7 +375,7 @@ func (s *Handler) handleInteractiveCreateTerminal(w http.ResponseWriter, r *http
 
 	stage := fstest.MapFS{
 		"interactive-watchdog.sh": &fstest.MapFile{
-			Data: []byte(interactive.BuildWatchdogScript(interactive.DefaultTerminalWatchdog)),
+			Data: []byte(script),
 			Mode: 0o755,
 		},
 	}

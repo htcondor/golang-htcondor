@@ -33,6 +33,7 @@ import (
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
@@ -347,6 +348,18 @@ func (h *Handler) startSSHGateway(ctx context.Context, issuer string) error {
 			Resolve:    h.sshGatewayResolve,
 			Credential: h.sshGatewayCredential,
 			Diagnose:   h.sshGatewayDiagnose,
+			Environment: func(ctx context.Context, key jobssh.Key) *sshgateway.JobEnvironment {
+				if !h.jobHasAPShell(ctx, key.Cluster, key.Proc) {
+					return nil
+				}
+				return &sshgateway.JobEnvironment{
+					Login:   apaccess.LoginCommand,
+					Command: apaccess.Command,
+					HasTerminal: func(ctx context.Context, sess jobssh.JobSession) bool {
+						return apaccess.HasTerminal(ctx, sess)
+					},
+				}
+			},
 			JobIDCodec: h.gatewayJobIDCodec(),
 			Logger:     h.logger,
 		},

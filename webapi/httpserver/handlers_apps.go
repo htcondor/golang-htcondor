@@ -42,6 +42,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
 	"github.com/htcondor/golang-htcondor/webapi/appjob"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
@@ -472,6 +473,11 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 			return
 		}
 		defer s.multi.svc.NoteWrite(m.Name)
+	}
+
+	if settings, ok := s.jobAPSession(ctx); ok {
+		submitFile = apaccess.AddToSubmit(submitFile)
+		script = apaccess.AddToScript(script, settings, true)
 	}
 
 	clusterID, procAds, err := s.submitJob(ctx, submitFile)

@@ -26,6 +26,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/internal/nullfile"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/condordocs"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/idempotency"
@@ -3481,6 +3482,9 @@ func (s *Server) toolStoreServiceCredential(ctx context.Context, args map[string
 		return nil, fmt.Errorf("credential is required")
 	}
 	handle, _ := args["handle"].(string)
+	if s.prepareJobCredential != nil && apaccess.IsCredential(service, handle) {
+		return nil, fmt.Errorf("%s is issued to jobs by this server; it cannot be stored", apaccess.Service)
+	}
 
 	// Try base64 decode; fall back to raw bytes
 	credBytes, err := base64.StdEncoding.DecodeString(credential)

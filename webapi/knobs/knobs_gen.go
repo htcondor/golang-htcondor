@@ -758,6 +758,29 @@ var InteractiveTerminal = config.DefineBool("HTTP_API_INTERACTIVE_TERMINAL", tru
 var InteractiveVSCode = config.DefineBool("HTTP_API_INTERACTIVE_VSCODE", true, config.Reconfig,
 	"Offer VS Code sessions. On by default, and otherwise exactly as above.")
 
+// JobAPToken is HTTP_API_JOB_AP_TOKEN.
+//
+// Give a job that names htcondor_ap in use_oauth_services an IDTOKEN
+// for its owner, and replace it while the job is in the queue. The
+// terminals, interactive sessions, notebooks and applications this
+// server starts ask for one and are set up to use it, so condor_submit
+// and condor_q in them reach this access point. The token carries READ
+// and WRITE, and is on the execute node while the job runs. Needs a
+// condor_credd with SEC_CREDENTIAL_DIRECTORY_OAUTH, and does nothing
+// in multi-AP mode. See "Submitting from inside a job" in the operator
+// guide.
+var JobAPToken = config.DefineBool("HTTP_API_JOB_AP_TOKEN", false, config.Startup,
+	"Give a job that names htcondor_ap in use_oauth_services an IDTOKEN for its owner, and replace it while the job is in the queue. The terminals, interactive sessions, notebooks and applications this server starts ask for one and are set up to use it, so condor_submit and condor_q in them reach this access point. The token carries READ and WRITE, and is on the execute node while the job runs. Needs a condor_credd with SEC_CREDENTIAL_DIRECTORY_OAUTH, and does nothing in multi-AP mode. See \"Submitting from inside a job\" in the operator guide.")
+
+// JobAPTokenLifetime is HTTP_API_JOB_AP_TOKEN_LIFETIME.
+//
+// How long such a token is valid, as a Go duration. It is replaced at
+// half of that, so a job always holds one with time left. Less than
+// 30m is raised to 30m. See "Submitting from inside a job" in the
+// operator guide.
+var JobAPTokenLifetime = config.DefineDuration("HTTP_API_JOB_AP_TOKEN_LIFETIME", time.Duration(7200000000000) /* 2h */, config.Startup,
+	"How long such a token is valid, as a Go duration. It is replaced at half of that, so a job always holds one with time left. Less than 30m is raised to 30m. See \"Submitting from inside a job\" in the operator guide.")
+
 // JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS.
 //
 // Group(s) whose members may have an IDTOKEN minted into their job's
@@ -3332,6 +3355,8 @@ var All = []config.Knob{
 	InteractiveRequirements.Knob,
 	InteractiveTerminal.Knob,
 	InteractiveVSCode.Knob,
+	JobAPToken.Knob,
+	JobAPTokenLifetime.Knob,
 	JobIDTokenGroups.Knob,
 	JobIDTokenMaxLifetime.Knob,
 	JobIDTokenScopes.Knob,

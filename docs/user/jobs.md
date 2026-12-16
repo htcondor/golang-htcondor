@@ -130,6 +130,28 @@ at all are the access point's to set; a token or API key with narrower scopes th
 cannot ask for more than it holds. See
 [An IDTOKEN in a job's sandbox](../operator/auth.md#an-idtoken-in-a-jobs-sandbox).
 
+### A job that uses the access point
+
+Where your site has turned it on, this line in the submit file:
+
+```
+use_oauth_services = htcondor_ap
+```
+
+gives the job a token for this access point, as you, that can submit and
+manage your jobs. It is in `$_CONDOR_CREDS/htcondor_ap.use`, and is
+replaced there before it expires for as long as the job runs. Point
+HTCondor's tools at it with:
+
+```bash
+export _CONDOR_SEC_TOKEN_DIRECTORY=$_CONDOR_CREDS
+condor_q -name ap.example.edu -pool cm.example.edu
+```
+
+Submit the job through this server: `condor_submit` on the access point
+refuses the line unless you already have such a token stored. Use it in
+jobs you submit directly, not in the nodes of a workflow.
+
 ### Many jobs from a table
 
 Send the rows as rows rather than writing them into the submit file:

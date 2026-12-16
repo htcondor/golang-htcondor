@@ -79,6 +79,15 @@ func (m *memCredd) DeleteServiceCred(ctx context.Context, _ htcondor.CredType, s
 	return nil
 }
 
+func (m *memCredd) GetServiceCredStatus(ctx context.Context, _ htcondor.CredType, service, _, _ string) (htcondor.CredentialStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.creds[m.key(ctx, service)]; !ok {
+		return htcondor.CredentialStatus{}, htcondor.ErrCredentialNotFound
+	}
+	return htcondor.CredentialStatus{Exists: true}, nil
+}
+
 func (m *memCredd) stored(user string) (creddToken, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

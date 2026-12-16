@@ -104,6 +104,73 @@ daemon to stop new notebooks being made would drop every notebook
 already running, which is precisely what these settings take care not to
 do.
 
+## Submitting from inside a job
+
+```
+HTTP_API_JOB_AP_TOKEN = true
+```
+
+lets a session use the access point it came from. `condor_submit`,
+`condor_q` and the other HTCondor tools, run in a terminal, a notebook,
+VS Code, a desktop or a shell over the [SSH gateway](ssh-gateway.md),
+reach this schedd as the session's owner, with nothing to configure and
+no login. It is off by default and read at startup.
+
+The credential is an IDTOKEN for the job's owner with `READ` and `WRITE`.
+This server stores it in the credd as the OAuth service `htcondor_ap`,
+and HTCondor delivers it to `$_CONDOR_CREDS/htcondor_ap.use` as it does
+any other OAuth credential. While its owner has a job in the queue that
+asks for it, the server replaces it at half its life, and the starter
+fetches the replacement within `SEC_CREDENTIAL_REFRESH` seconds. A job
+held for more than a day does not count until it is released.
+
+| Knob | Default | What it governs |
+| --- | --- | --- |
+| `HTTP_API_JOB_AP_TOKEN` | `false` | Whether jobs may have the credential |
+| `HTTP_API_JOB_AP_TOKEN_LIFETIME` | `2h` | How long one is valid; at least `30m` |
+
+It needs:
+
+- a `condor_credd` with `SEC_CREDENTIAL_DIRECTORY_OAUTH`, which is the
+  directory the schedd on this access point uses;
+- `HTTP_API_SIGNING_KEY`, `TRUST_DOMAIN` and `UID_DOMAIN`;
+- execute nodes that can reach the schedd, and the collectors in the
+  schedd ad's `CollectorHost`;
+- HTCondor's command-line tools where the session runs. A container image
+  has to include them, and its shells need
+  [one more command](../user/interactive.md#submitting-jobs-from-a-session).
+
+**What it grants.** Anyone who can read the file on the execute node, its
+administrator included, can act as that user on this access point until
+the token expires. A user may name `htcondor_ap` in any job, not only in
+a session.
+
+A token is renewed only for a user whose session or job asked for it
+through this server, and then for as long as that user has such a job in
+the queue, whatever the lifetime of the credential the job was submitted
+with. Remove the jobs, or disable the user with `condor_qusers -disable`,
+to stop it; a token already issued is valid until it expires.
+
+No token is issued for:
+
+- `root` or `condor`;
+- a user disabled on the schedd;
+- an account outside `UID_DOMAIN`, or one a placementd or account records
+  assigned;
+- an account whose name is also in use in another domain on this access
+  point;
+- a sign-in [limited to a project](accounts.md#sign-ins-limited-to-a-project).
+
+The setting is for an access point whose users are all in `UID_DOMAIN`,
+and does nothing in multi-AP mode. Where a session cannot be given the
+credential it starts without it, and the log says why. Any other job that
+asks is refused at submission. The nodes of a workflow are submitted by
+DAGMan and not by this server: one that asks relies on a token its owner
+already has, and is held without one.
+
+Each token issued is in the [audit journal](auth.md#the-audit-journal) as
+`app.token.issued` with `Kind` `job_ap_token`.
+
 ## Profiles
 
 A profile is a named launch of one application: its image, its

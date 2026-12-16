@@ -106,6 +106,13 @@ type Server struct {
 	// Optional.
 	Diagnose func(ctx context.Context, key jobssh.Key, err error) error
 
+	// Environment says how a job's shell and commands are run. Nil is for
+	// a job that gets the shell its own sshd opens and commands as they
+	// are, which is most of them. Called once per session.
+	//
+	// Optional.
+	Environment func(ctx context.Context, key jobssh.Key) *JobEnvironment
+
 	// Subsystem serves a subsystem request on a service target's
 	// channel -- "+jobs" and sftp, for instance. A service is served by
 	// this process: nothing is dialed into the pool, so Transport,
@@ -325,6 +332,18 @@ func (s *Server) handleSession(ctx context.Context, account, user string, nch ss
 		s.logf("Could not open a job session", "account", account, "job", key.String(), "error", err)
 		return
 	}
+	if s.Environment != nil {
+		if env := s.Environment(ctx, key); env != nil {
+			sess = &environmentSession{JobSession: sess, env: env, hasTerminal: func() bool {
+				probe, release, err := s.Transport.Session(ctx, key)
+				if err != nil {
+					return false
+				}
+				defer release()
+				return env.HasTerminal(ctx, probe)
+			}}
+		}
+	}
 	prog.stop(connectedTo(target, key, account))
 	defer release()
 	defer func() { _ = sess.Close() }()
@@ -388,6 +407,45 @@ func (s *Server) handleSession(ctx context.Context, account, user string, nch ss
 	waitErr := sess.Wait()
 	ioWG.Wait()
 	sendExitStatus(ch, waitErr)
+}
+
+// JobEnvironment is how a job's shell and commands are run, for a job
+// that is set up for it.
+type JobEnvironment struct {
+	// Login is the command that opens an interactive shell.
+	Login string
+	// Command is how a command the client asked for is run.
+	Command func(cmd string) string
+	// HasTerminal reports whether Login can be given a terminal in this
+	// job, by asking it over a session of its own, which it closes.
+	HasTerminal func(ctx context.Context, sess jobssh.JobSession) bool
+}
+
+// environmentSession is a job session whose shell and commands run as env
+// says. Subsystems are left alone.
+type environmentSession struct {
+	jobssh.JobSession
+	env         *JobEnvironment
+	hasTerminal func() bool
+	pty         bool
+}
+
+func (e *environmentSession) RequestPty(term string, h, w int, modes ssh.TerminalModes) error {
+	e.pty = true
+	return e.JobSession.RequestPty(term, h, w, modes)
+}
+
+// Shell opens the job's own shell where Login would leave a client that
+// asked for a terminal without one.
+func (e *environmentSession) Shell() error {
+	if e.pty && !e.hasTerminal() {
+		return e.JobSession.Shell()
+	}
+	return e.JobSession.Start(e.env.Login)
+}
+
+func (e *environmentSession) Start(cmd string) error {
+	return e.JobSession.Start(e.env.Command(cmd))
 }
 
 // connectedTo says what the caller reached, and as whom.

@@ -11,6 +11,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
@@ -172,6 +173,12 @@ type Options struct {
 	// otherwise. A convenience that can refuse a submit is a new way for
 	// submission to break.
 	BeforeSubmit func(ctx context.Context)
+
+	// AccessPoint, when set, readies a session to submit to and query the
+	// access point it came from: it stores the credential the session's
+	// job will be given, under the caller's context, and says how the
+	// job's tools find the schedd. False starts an ordinary session.
+	AccessPoint func(ctx context.Context) (apaccess.Settings, bool)
 
 	// SubmitContext, when set, derives the context a session's job is
 	// submitted under. The host attaches the access point's
@@ -664,6 +671,8 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		DisplayName:           spec.DisplayName,
 	})
 
+	submitFile, script := m.withAccessPoint(submitCtx, submitFile, BuildWatchdogScript(watchdog))
+
 	applied, err := m.opts.SubmitPolicy.Apply(submitFile)
 	if err != nil {
 		return nil, err
@@ -699,7 +708,7 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 
 	stage := fstest.MapFS{
 		"interactive-watchdog.sh": &fstest.MapFile{
-			Data: []byte(BuildWatchdogScript(watchdog)),
+			Data: []byte(script),
 			Mode: 0o755,
 		},
 	}
@@ -764,6 +773,19 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		DisplayName:  spec.DisplayName,
 	}
 	return info, nil
+}
+
+// withAccessPoint sets a session's submit file and script up to use the
+// access point it is submitted to, where Options.AccessPoint allows it.
+func (m *Manager) withAccessPoint(ctx context.Context, submitFile, script string) (string, string) {
+	if m.opts.AccessPoint == nil {
+		return submitFile, script
+	}
+	settings, ok := m.opts.AccessPoint(ctx)
+	if !ok {
+		return submitFile, script
+	}
+	return apaccess.AddToSubmit(submitFile), apaccess.AddToScript(script, settings, false)
 }
 
 // List returns the caller's sessions, from the queue: for a caller limited
@@ -845,10 +867,16 @@ func (m *Manager) Exec(ctx context.Context, caller Caller, name string, req Exec
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// Harmless in a session that was not set up for it.
+	command := req.Command
+	if m.opts.AccessPoint != nil {
+		command = apaccess.Command(command)
+	}
+
 	stdout := newCappedBuffer(m.opts.MaxOutputBytes)
 	stderr := newCappedBuffer(m.opts.MaxOutputBytes)
 	started := m.opts.Now()
-	code, runErr := shell.Run(runCtx, req.Command, stdout, stderr)
+	code, runErr := shell.Run(runCtx, command, stdout, stderr)
 	elapsed := m.opts.Now().Sub(started)
 
 	if runErr != nil && errors.Is(runErr, errNotDispatched) && runCtx.Err() == nil && ctx.Err() == nil {
@@ -870,7 +898,7 @@ func (m *Manager) Exec(ctx context.Context, caller Caller, name string, req Exec
 		stdout.reset()
 		stderr.reset()
 		started = m.opts.Now()
-		code, runErr = shell.Run(runCtx, req.Command, stdout, stderr)
+		code, runErr = shell.Run(runCtx, command, stdout, stderr)
 		elapsed = m.opts.Now().Sub(started)
 	}
 

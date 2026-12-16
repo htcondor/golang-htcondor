@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 )
 
 var alice = Caller{Actor: "alice@uid.example.com", Owner: "alice"}
@@ -1333,5 +1334,36 @@ func TestSessionDisplayNameRoundTrips(t *testing.T) {
 
 	if _, err := mgr.Create(context.Background(), alice, CreateSpec{Name: "bad", DisplayName: "a\nqueue 50"}); err == nil {
 		t.Error("a display name with a line break was accepted")
+	}
+}
+
+// A session readied to use its access point asks for the credential, sets
+// itself up before its watchdog runs, and runs commands in that
+// environment. One that could not be readied is the ordinary session.
+func TestSessionAccessPoint(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		schedd := newFakeSchedd()
+		mgr, shell := testManager(t, schedd, Options{
+			AccessPoint: func(context.Context) (apaccess.Settings, bool) {
+				return apaccess.Settings{Schedd: "ap@example.edu", Collector: "cm.example.edu"}, ready
+			},
+		})
+		job := mustCreate(t, mgr, schedd, alice, "build")
+		schedd.setStatus(job, jobStatusRunning)
+		if got := apaccess.Requested(schedd.submitted[0]); got != ready {
+			t.Errorf("ready=%v: asks for the credential = %v", ready, got)
+		}
+		if got := strings.Contains(schedd.lastScript, "ap@example.edu"); got != ready {
+			t.Errorf("ready=%v: the script sets the session up = %v", ready, got)
+		}
+		if !strings.HasPrefix(schedd.lastScript, "#!") {
+			t.Errorf("ready=%v: the script lost its #! line", ready)
+		}
+		if _, err := mgr.Exec(context.Background(), alice, "build", ExecRequest{Command: "condor_q"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := shell.ran(); got[len(got)-1] != apaccess.Command("condor_q") {
+			t.Errorf("ran %q", got[len(got)-1])
+		}
 	}
 }
