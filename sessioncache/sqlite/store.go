@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,8 +37,12 @@ type store struct {
 	db  *sql.DB
 	log *slog.Logger
 
-	mu  sync.Mutex
+	// env is set by Open and not changed after. It is not under mu: Save holds
+	// mu while it waits for the connection, and a user of the shared database
+	// seals records while holding the connection.
 	env *envelope
+
+	mu sync.Mutex // guards fingerprints, and serializes Load and Save
 	// fingerprints tracks the last-persisted content hash per session id so Save
 	// can write only changed/removed rows (O(churn) instead of O(N)).
 	fingerprints map[string]uint64
@@ -239,73 +244,94 @@ func (s *store) Load(ctx context.Context) ([]sessioncache.SessionRecord, error) 
 	return out, rs.Err()
 }
 
+// saveBatch is the most rows Save writes in one transaction.
+const saveBatch = 1000
+
+// rowChange is a session row to write, or to delete if plain is nil.
+type rowChange struct {
+	id    string
+	exp   int64
+	plain []byte
+	fp    uint64
+}
+
 // Save persists recs incrementally: it encodes each record, writes only those
 // whose content changed since the last Save, deletes records no longer present,
 // and skips the transaction entirely when nothing changed. This makes
 // steady-state cost proportional to churn rather than total cache size.
+//
+// It writes saveBatch rows to a transaction, and others sharing the database
+// get their turn between transactions. If it fails or ctx ends, the batches
+// already committed stay, and the next Save writes the rest.
 func (s *store) Save(ctx context.Context, recs []sessioncache.SessionRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	type upsert struct {
-		id    string
-		exp   int64
-		plain []byte
-	}
-	var changed []upsert
-	newFP := make(map[string]uint64, len(recs))
+	var changes []rowChange
+	present := make(map[string]struct{}, len(recs))
 	for _, rec := range recs {
 		var buf bytes.Buffer
 		if err := gob.NewEncoder(&buf).Encode(rec); err != nil {
 			return fmt.Errorf("encoding session %s: %w", rec.ID, err)
 		}
-		plain := buf.Bytes()
-		fp := fingerprint(plain)
-		newFP[rec.ID] = fp
-		if old, ok := s.fingerprints[rec.ID]; !ok || old != fp {
-			var exp int64
-			if !rec.Expiration.IsZero() {
-				exp = rec.Expiration.Unix()
-			}
-			changed = append(changed, upsert{id: rec.ID, exp: exp, plain: plain})
+		present[rec.ID] = struct{}{}
+		c := rowChange{id: rec.ID, plain: buf.Bytes(), fp: fingerprint(buf.Bytes())}
+		if old, ok := s.fingerprints[rec.ID]; ok && old == c.fp {
+			continue
 		}
+		if !rec.Expiration.IsZero() {
+			c.exp = rec.Expiration.Unix()
+		}
+		changes = append(changes, c)
 	}
-	var removed []string
 	for id := range s.fingerprints {
-		if _, ok := newFP[id]; !ok {
-			removed = append(removed, id)
+		if _, ok := present[id]; !ok {
+			changes = append(changes, rowChange{id: id})
 		}
 	}
-	if len(changed) == 0 && len(removed) == 0 {
-		return nil // nothing to do
+	for batch := range slices.Chunk(changes, saveBatch) {
+		if err := s.commit(ctx, batch); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
+// commit writes batch in one transaction and records what is now stored.
+func (s *store) commit(ctx context.Context, batch []rowChange) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	for _, u := range changed {
-		nonce, ct, err := s.env.seal(u.plain)
+	for _, c := range batch {
+		if c.plain == nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM session WHERE id = ?`, c.id); err != nil {
+				return fmt.Errorf("deleting session %s: %w", c.id, err)
+			}
+			continue
+		}
+		nonce, ct, err := s.env.seal(c.plain)
 		if err != nil {
-			return fmt.Errorf("encrypting session %s: %w", u.id, err)
+			return fmt.Errorf("encrypting session %s: %w", c.id, err)
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO session (id, expiration, nonce, ciphertext) VALUES (?, ?, ?, ?)`,
-			u.id, u.exp, nonce, ct); err != nil {
-			return fmt.Errorf("writing session %s: %w", u.id, err)
-		}
-	}
-	for _, id := range removed {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session WHERE id = ?`, id); err != nil {
-			return fmt.Errorf("deleting session %s: %w", id, err)
+			c.id, c.exp, nonce, ct); err != nil {
+			return fmt.Errorf("writing session %s: %w", c.id, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.fingerprints = newFP
+	for _, c := range batch {
+		if c.plain == nil {
+			delete(s.fingerprints, c.id)
+		} else {
+			s.fingerprints[c.id] = c.fp
+		}
+	}
 	return nil
 }
 

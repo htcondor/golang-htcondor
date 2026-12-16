@@ -37,13 +37,10 @@ func (s *store) SharedDB() *sql.DB { return s.db }
 
 // Seal encrypts plaintext under the session DEK, returning nonce||ciphertext.
 func (s *store) Seal(plaintext []byte) ([]byte, error) {
-	s.mu.Lock()
-	env := s.env
-	s.mu.Unlock()
-	if env == nil {
+	if s.env == nil {
 		return nil, fmt.Errorf("sessioncache: store not initialized")
 	}
-	nonce, ciphertext, err := env.seal(plaintext)
+	nonce, ciphertext, err := s.env.seal(plaintext)
 	if err != nil {
 		return nil, err
 	}
@@ -53,14 +50,11 @@ func (s *store) Seal(plaintext []byte) ([]byte, error) {
 
 // Unseal reverses Seal, decrypting a nonce||ciphertext blob under the DEK.
 func (s *store) Unseal(blob []byte) ([]byte, error) {
-	s.mu.Lock()
-	env := s.env
-	s.mu.Unlock()
-	if env == nil {
+	if s.env == nil {
 		return nil, fmt.Errorf("sessioncache: store not initialized")
 	}
 	if len(blob) < nonceSize {
 		return nil, fmt.Errorf("sessioncache: sealed blob too short (%d bytes)", len(blob))
 	}
-	return env.open(blob[:nonceSize], blob[nonceSize:])
+	return s.env.open(blob[:nonceSize], blob[nonceSize:])
 }
