@@ -471,43 +471,43 @@ var liveJobSubpaths = map[string]bool{"peek": true, "ssh": true, "warm": true, "
 // It guards liveJobSubpaths, which nothing else applies the limit to. A yes
 // is remembered for projectLimitRecheck: a page served through the job proxy
 // is many requests.
-func (s *Handler) projectJobLive(w http.ResponseWriter, r *http.Request, jobID string) bool {
+func (h *Handler) projectJobLive(w http.ResponseWriter, r *http.Request, jobID string) bool {
 	project := ownerscope.Project(r.Context())
 	if project == "" {
 		return true
 	}
 	cluster, proc, err := parseJobID(jobID)
 	if err != nil {
-		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid job ID: %v", err))
+		h.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid job ID: %v", err))
 		return false
 	}
-	ctx, _, err := s.requireAuthentication(r)
+	ctx, _, err := h.requireAuthentication(r)
 	if err != nil {
-		s.writeError(w, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err))
+		h.writeError(w, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err))
 		return false
 	}
 	key := liveJobKey{
 		actor: htcondor.GetAuthenticatedUserFromContext(ctx), project: strings.ToLower(project),
 		cluster: cluster, proc: proc,
 	}
-	if s.projectLiveJobs.known(key) {
+	if h.projectLiveJobs.known(key) {
 		return true
 	}
-	constraint, err := s.jobOwnerScope(ctx, r, cluster, proc, jobScopeMutate)
+	constraint, err := h.jobOwnerScope(ctx, r, cluster, proc, jobScopeMutate)
 	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+		h.writeError(w, http.StatusBadRequest, err.Error())
 		return false
 	}
-	ad, err := s.scheddJobQuery(ctx, constraint)
+	ad, err := h.scheddJobQuery(ctx, constraint)
 	if err != nil {
-		s.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the job: %v", err))
+		h.writeError(w, http.StatusBadGateway, fmt.Sprintf("Could not read the job: %v", err))
 		return false
 	}
 	if ad == nil {
-		s.writeError(w, http.StatusNotFound, "Job not found")
+		h.writeError(w, http.StatusNotFound, "Job not found")
 		return false
 	}
-	s.projectLiveJobs.remember(key)
+	h.projectLiveJobs.remember(key)
 	return true
 }
 
