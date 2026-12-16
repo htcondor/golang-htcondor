@@ -132,7 +132,7 @@ func (s *Handler) checkOAuth2GrantIdentity(ctx context.Context, bearer string, s
 	if err != nil {
 		return "", fmt.Errorf("the OAuth2 grant behind this credential is no longer active: %w", err)
 	}
-	if !sameScopes(ar.GetGrantedScopes(), scopes) {
+	if !sameScopes(grantScopes(ar), scopes) {
 		return "", errGrantChanged
 	}
 	if s.grantReauth.due(ar.GetID(), time.Now()) {
@@ -140,7 +140,7 @@ func (s *Handler) checkOAuth2GrantIdentity(ctx context.Context, bearer string, s
 		if err != nil {
 			return "", fmt.Errorf("the OAuth2 grant behind this credential was refused on reauthorization: %w", err)
 		}
-		if !sameScopes(granted, scopes) {
+		if !sameScopes(withProjectScope(granted, grantProjectLimit(ar)), scopes) {
 			return "", errGrantChanged
 		}
 	}

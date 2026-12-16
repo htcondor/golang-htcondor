@@ -174,7 +174,7 @@ func (h *Handler) mintAccessIDTokenFor(r fosite.Requester) (string, string, time
 	token, jti, err := h.mintGrantIDToken(grantIDTokenRequest{
 		username:    username,
 		identity:    grantIdentity(r),
-		scopes:      r.GetGrantedScopes(),
+		scopes:      grantScopes(r),
 		issuedAt:    time.Now(),
 		expiresAt:   exp,
 		extraScopes: extra,

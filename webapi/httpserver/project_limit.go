@@ -5,17 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
-// A grant holding a project scope (htcondor:project.<name>) is limited to
-// that project: through the REST API and MCP its bearer reads and acts on
+// A grant holding a project scope (htcondor:project.<name>), or whose
+// approver chose a project on the consent page, is limited to that project:
+// through the REST API and MCP its bearer reads and acts on
 // only the project's jobs, whoever the account is and whatever other scopes
 // the grant holds, and submits jobs only to the project.
 //
@@ -294,8 +298,29 @@ func projectRouteOf(pattern, method, path string) projectRoute {
 	return class
 }
 
-// grantProjectLimit is the project a grant limits its bearer to, or "".
-func grantProjectLimit(scopes []string) string { return scopeProject(scopes) }
+// grantProjectLimit is the project a grant limits its bearer to, or "": the
+// one chosen at consent, else the one its project scope names.
+func grantProjectLimit(ar fosite.Requester) string {
+	if s, ok := sessionFrom(ar); ok && s.ProjectLimit != "" {
+		return s.ProjectLimit
+	}
+	return scopeProject(ar.GetGrantedScopes())
+}
+
+// grantScopes is what a token is minted from for ar: its granted scopes, and
+// the project scope of its limit.
+func grantScopes(ar fosite.Requester) []string {
+	return withProjectScope(ar.GetGrantedScopes(), grantProjectLimit(ar))
+}
+
+// withProjectScope is scopes, with project's scope added unless project is
+// "" or scopes already name one.
+func withProjectScope(scopes []string, project string) []string {
+	if project == "" || scopeProject(scopes) != "" {
+		return scopes
+	}
+	return append(slices.Clone(scopes), projectScope(project))
+}
 
 // projectLimit is the limit a bearer's grant carries: the project, and the
 // account and sign-in identity the grant is for.
@@ -572,14 +597,4 @@ func (h *Handler) writeOutsideProject(w http.ResponseWriter, err error) bool {
 	}
 	h.writeError(w, http.StatusForbidden, capitalize(err.Error()))
 	return true
-}
-
-// keepProjectScope is granted, with the project scope of from added when
-// granted names no project. A token derived from a limited one is limited
-// to the same project, whatever scopes it was asked for.
-func keepProjectScope(from, granted []string) []string {
-	if p := scopeProject(from); p != "" && scopeProject(granted) == "" {
-		return append(granted, projectScope(p))
-	}
-	return granted
 }

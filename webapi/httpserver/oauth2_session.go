@@ -89,6 +89,11 @@ type Session struct {
 	// every token minted for the grant stays within. It is never taken
 	// from a request.
 	PlacementIdentity string `json:"placementIdentity,omitempty"`
+
+	// ProjectLimit is the project the approver chose on the consent page to
+	// limit the grant to, or "". It is read through grantProjectLimit, which
+	// also knows the limit a project scope makes.
+	ProjectLimit string `json:"projectLimit,omitempty"`
 }
 
 // Clone deep-copies the session, including the fields declared above.
@@ -109,7 +114,7 @@ func (s *Session) Clone() fosite.Session {
 		return nil
 	}
 	clone := &Session{AuthTime: s.AuthTime, LastUsed: s.LastUsed, Actor: s.Actor,
-		ParentGrant: s.ParentGrant, PlacementIdentity: s.PlacementIdentity}
+		ParentGrant: s.ParentGrant, PlacementIdentity: s.PlacementIdentity, ProjectLimit: s.ProjectLimit}
 	if s.DefaultSession != nil {
 		// DefaultSession.Clone returns a fosite.Session whose concrete
 		// type is *openid.DefaultSession.

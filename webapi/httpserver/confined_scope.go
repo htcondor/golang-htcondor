@@ -185,7 +185,7 @@ func (c *confinedBearerCache) entry(ctx context.Context, h *Handler, bearer stri
 	switch {
 	case err == nil:
 		e.set = confinedSetOf(ar.GetGrantedScopes())
-		if project := grantProjectLimit(ar.GetGrantedScopes()); project != "" && !isSiteAgentGrant(ar) {
+		if project := grantProjectLimit(ar); project != "" && !isSiteAgentGrant(ar) {
 			e.limit = projectLimit{project: project, username: ar.GetSession().GetSubject(), identity: grantIdentity(ar)}
 		}
 		if exp := ar.GetSession().GetExpiresAt(fosite.AccessToken); !exp.IsZero() && exp.Before(e.until) {

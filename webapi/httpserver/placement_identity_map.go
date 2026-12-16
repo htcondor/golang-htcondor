@@ -610,7 +610,7 @@ func grantIdentityFromContext(ctx context.Context) string {
 // mintGrantProbeToken mints the schedd-acl oracle's probe token for the
 // grant whose identity ctx carries.
 func (h *Handler) mintGrantProbeToken(ctx context.Context, username string, scopes []string) (string, error) {
-	return h.generateGrantHTCondorToken(username, grantIdentityFromContext(ctx), scopes)
+	return h.generateGrantHTCondorToken(username, grantIdentityFromContext(ctx), withProjectScope(scopes, grantProjectFromContext(ctx)))
 }
 
 // boundPlacementAuthz applies a placementd bound to the levels a grant's

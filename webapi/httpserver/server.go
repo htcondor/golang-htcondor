@@ -1795,8 +1795,8 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 						// Mint the IDTOKEN the schedd can verify, the
 						// same way the MCP data path does, bounded by
 						// the scopes this grant actually carries.
-						remint = s.grantReminter(token, username, ar.GetGrantedScopes(), expiration)
-						condorCredential, err = s.generateGrantHTCondorToken(username, grantIdentity(ar), ar.GetGrantedScopes())
+						remint = s.grantReminter(token, username, grantScopes(ar), expiration)
+						condorCredential, err = s.generateGrantHTCondorToken(username, grantIdentity(ar), grantScopes(ar))
 						if err != nil {
 							// Drop the entry AddValidated just made.
 							// Left in place, the next request with this
@@ -1819,7 +1819,7 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 						s.tokenCache.SetClientLabel(token, oauthClientLabel(ar))
 						// Remember both, so the next request for this
 						// bearer resolves the same way this one did.
-						s.tokenCache.SetCondorCredential(token, condorCredential, ar.GetGrantedScopes())
+						s.tokenCache.SetCondorCredential(token, condorCredential, grantScopes(ar))
 						s.logger.Debug(logging.DestinationSecurity, "Validated opaque token via OAuth2 storage", "username", username)
 					} else {
 						// Both JWT parsing and opaque token introspection failed

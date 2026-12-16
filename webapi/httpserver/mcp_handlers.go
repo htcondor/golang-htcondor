@@ -262,7 +262,7 @@ func (h *Handler) mcpAuthContext(w http.ResponseWriter, r *http.Request) (contex
 	// not grow its own copy -- see withCondorCredential for what a
 	// second copy would be free to forget.
 	// Renewable while the access token behind this call is still active.
-	bearer, granted := bearerFromRequest(r), token.GetGrantedScopes()
+	bearer, granted := bearerFromRequest(r), grantScopes(token)
 	ctx, err = h.withGrantCondorCredential(ctx, username, grantIdentity(token), granted, func(rctx context.Context) error {
 		return h.checkOAuth2Grant(rctx, bearer, granted)
 	})
@@ -1080,6 +1080,13 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 			// programmatically without rendering HTML).
 			requestedScopes := ar.GetRequestedScopes()
 			acceptedScopes := narrowConsentScopes(requestedScopes, r.Form)
+			project, err := h.consentProject(ctx, r.Form, username, ar.GetClient().GetID(), acceptedScopes)
+			if err != nil {
+				h.refuseConsentProject(w, username, err)
+				return
+			}
+			session.ProjectLimit = project
+			ctx = withGrantProjectContext(ctx, project)
 
 			// Grant scopes based on group membership intersected
 			// with what the user accepted on the form.
@@ -1102,7 +1109,8 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 				"username", username, "client_id", ar.GetClient().GetID(),
 				"requested_scopes", requestedScopes,
 				"accepted_scopes", acceptedScopes,
-				"granted_scopes", grantedScopes)
+				"granted_scopes", grantedScopes,
+				"project_limit", project)
 
 			// Generate OAuth2 response
 			response, err := h.oauth2Provider.GetProvider().NewAuthorizeResponse(ctx, ar, session)
@@ -1118,7 +1126,7 @@ func (h *Handler) handleOAuth2Consent(w http.ResponseWriter, r *http.Request) {
 			}
 
 			h.logger.Info(logging.DestinationHTTP, "Successfully created authorize response after consent", "username", username)
-			h.auditConsent(r, username, consentAuthorize, audit.OutcomeSuccess, "", ar.GetClient().GetID(), grantedScopes)
+			h.auditConsentGranted(r, username, consentAuthorize, ar.GetClient().GetID(), grantedScopes, project)
 
 			// Remove the state entry
 			h.oauth2StateStore.Remove(state)
@@ -2641,6 +2649,13 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 		// intersection was always empty and every device login came back
 		// with "openid" alone.
 		acceptedScopes := narrowConsentScopes(request.GetRequestedScopes(), r.Form)
+		project, err := h.consentProject(ctx, r.Form, username, request.GetClient().GetID(), acceptedScopes)
+		if err != nil {
+			h.refuseConsentProject(w, username, err)
+			return
+		}
+		session.ProjectLimit = project
+		ctx = withGrantProjectContext(ctx, project)
 		acceptedScopes = h.getScopesForGroups(username, userGroups, acceptedScopes)
 		acceptedScopes = h.scopesAllowedByScheddACL(ctx, username, acceptedScopes)
 		// The set an operator may later restore this grant to. Same
@@ -2659,8 +2674,9 @@ func (h *Handler) deviceVerifyPost(w http.ResponseWriter, r *http.Request) {
 			"user_code", userCode, "username", username,
 			"client_id", request.GetClient().GetID(),
 			"requested_scopes", request.GetRequestedScopes(),
-			"accepted_scopes", acceptedScopes)
-		h.auditConsent(r, username, consentDevice, audit.OutcomeSuccess, "", request.GetClient().GetID(), acceptedScopes)
+			"accepted_scopes", acceptedScopes,
+			"project_limit", project)
+		h.auditConsentGranted(r, username, consentDevice, request.GetClient().GetID(), acceptedScopes, project)
 
 		// Return success page
 		h.renderResultPage(w, http.StatusOK, "Authorization Complete", "#4CAF50",
@@ -2839,6 +2855,8 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
 				"                </li>\n", escScope, escLabel, desc)
 	}
 	scopesHTML.WriteString("            </ul>")
+
+	projectHTML := h.consentProjectHTML(ctx, p.Username, p.ClientID, p.RequestedScopes)
 
 	// The banner appears only when there is something to warn about, so it
 	// keeps its meaning. A warning on every consent page is furniture.
@@ -3131,6 +3149,29 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }
+        .project-limit {
+            margin-bottom: 30px;
+        }
+        .project-limit h2 {
+            font-size: 18px;
+            color: #333;
+            margin-bottom: 10px;
+        }
+        .project-limit select {
+            width: 100%%;
+            padding: 10px 12px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            background: white;
+            color: #333;
+            font-size: 15px;
+        }
+        .project-limit p {
+            margin-top: 8px;
+            color: #666;
+            font-size: 13px;
+            line-height: 1.5;
+        }
         .actions {
             display: flex;
             gap: 15px;
@@ -3208,7 +3249,7 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
             %s
             %s
         </div>
-
+%s
 %s            <input type="hidden" name="action" value="" id="actionInput">
             <div class="actions">
                 <button type="submit" value="approve" class="approve" id="approveBtn">Authorize</button>
@@ -3244,6 +3285,7 @@ func (h *Handler) renderConsentPage(ctx context.Context, w http.ResponseWriter, 
 		html.EscapeString(p.FormAction),
 		privilegedWarning,
 		scopesHTML.String(),
+		projectHTML,
 		hiddenFieldsHTML.String(),
 		securityNotice,
 	)
