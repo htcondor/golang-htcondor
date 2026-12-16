@@ -235,3 +235,80 @@ func TestAccountEditKeepsALeadsRow(t *testing.T) {
 		t.Error("not added to third")
 	}
 }
+
+// Removing a sign-in identity: the record keeps the others, the identity's
+// sessions end and the account's other sessions do not.
+func TestAccountEditRemovesAnIdentity(t *testing.T) {
+	t.Parallel()
+	e := editEnv(t)
+	e.recs.set("dee@ap.example", recattrs.SignInIdentities, `{"Dee@IdP.example", "dee2@idp.example"}`)
+	viaRecord := func(identity string) string {
+		return e.session(t, SessionData{Username: "dee@ap.example", PlacementIdentity: identity, IdentitySource: identitySourceUserrec,
+			Placement: &PlacementAccountInfo{Account: "dee@ap.example", Directory: directoryRecords}})
+	}
+	gone, other := viaRecord("Dee@idp.example"), viaRecord("dee2@idp.example")
+	local := e.session(t, SessionData{Username: "dee@ap.example", PlacementIdentity: "Dee@idp.example"})
+
+	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); !slices.Equal(v.Identities, []string{"Dee@IdP.example", "dee2@idp.example"}) {
+		t.Errorf("identities shown = %q", v.Identities)
+	}
+	// An approval adds one between the read and the write: it is kept.
+	e.recs.beforeUpdateIf = func() {
+		e.recs.set("dee@ap.example", recattrs.SignInIdentities, `{"Dee@IdP.example", "dee2@idp.example", "new@idp.example"}`)
+	}
+	rec := e.do(t, http.MethodPost, deeEdit, `{"remove_identities":["Dee@idp.example"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body.String())
+	}
+	if v := editView(t, rec.Body); !slices.Equal(v.Identities, []string{"dee2@idp.example", "new@idp.example"}) || !v.Enabled ||
+		!slices.Equal(v.Projects, []string{"lab"}) {
+		t.Errorf("after the edit: %+v", v)
+	}
+	for name, tc := range map[string]struct {
+		sid  string
+		live bool
+	}{"the identity's": {gone, false}, "another identity's": {other, true}, "a local strategy's": {local, true}} {
+		if _, ok := e.lookup(tc.sid); ok != tc.live {
+			t.Errorf("%s session live = %v, want %v", name, ok, tc.live)
+		}
+	}
+	evs := e.audit.of(audit.AppPlacementRecord)
+	if len(evs) != 1 || evs[0].Details["State"] != "identity_removed" || evs[0].Details["Identity"] != "Dee@IdP.example" || evs[0].Details["SessionsEnded"] != 1 {
+		t.Errorf("audit = %+v", evs)
+	}
+
+	// The last ones, and one that is not there.
+	rec = e.do(t, http.MethodPost, deeEdit, `{"remove_identities":["dee2@idp.example","new@idp.example","nobody@idp.example"]}`)
+	if v := editView(t, rec.Body); rec.Code != http.StatusOK || len(v.Identities) != 0 {
+		t.Errorf("removing the last: %d %+v", rec.Code, v)
+	}
+}
+
+// Ending provisional access leaves the account enabled, now and past the
+// expiry it had.
+func TestAccountEditEndsProvisionalAccess(t *testing.T) {
+	t.Parallel()
+	e := editEnv(t)
+	if rec := e.do(t, http.MethodPost, deeEdit, `{"end_provisional":true}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("ending what it has not = %d %s", rec.Code, rec.Body.String())
+	}
+	until := e.clock.Now().Add(24 * time.Hour)
+	if _, err := e.s.grantAccess(context.Background(), accessActor{Name: "root", Role: "admin"}, DefaultProvisionalGroup, "dee@ap.example", until, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); v.ProvisionalExpires == nil || !v.ProvisionalExpires.Equal(until) {
+		t.Errorf("expiry shown = %v, want %v", v.ProvisionalExpires, until)
+	}
+	rec := e.do(t, http.MethodPost, deeEdit, `{"end_provisional":true}`)
+	if v := editView(t, rec.Body); rec.Code != http.StatusOK || v.ProvisionalExpires != nil || !v.Enabled {
+		t.Errorf("after ending it: %d %+v", rec.Code, v)
+	}
+	e.clock.advance(25 * time.Hour)
+	e.s.sweepAccess(context.Background())
+	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); !v.Enabled {
+		t.Error("the sweeper disabled the account at the old expiry")
+	}
+	if _, ended := e.s.provisionalStanding(context.Background(), "dee@ap.example"); ended {
+		t.Error("the account is refused as if its provisional access had run out")
+	}
+}

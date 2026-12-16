@@ -19,6 +19,7 @@ const dee: AccountEditView = {
   default_project: 'lab',
   projects: ['lab'],
   available_projects: ['lab', 'Other', 'third'],
+  identities: ['a@idp.example', 'b@idp.example'],
 };
 
 function renderPanel(onClose = vi.fn(), onSaved = vi.fn()) {
@@ -92,5 +93,32 @@ describe('the Edit account panel', () => {
     expect((await screen.findByRole('note')).textContent).toContain('is reserved');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Remove from/ })).toBeNull();
+  });
+
+  it('removes a sign-in identity, after a change of mind', async () => {
+    get.mockResolvedValue(dee);
+    save.mockResolvedValue({ ...dee, identities: ['b@idp.example'] });
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove identity a@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove identity b@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep identity b@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { remove_identities: ['a@idp.example'] }));
+  });
+
+  it('ends provisional access, offered only when there is some', async () => {
+    get.mockResolvedValue({ ...dee, provisional_expires: '2027-01-14T12:00:00Z' });
+    save.mockResolvedValue(dee);
+    renderPanel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /leave the account enabled/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { end_provisional: true }));
+  });
+
+  it('has no provisional section for a standing account', async () => {
+    get.mockResolvedValue(dee);
+    renderPanel();
+    await screen.findByTestId('edit-os-user');
+    expect(screen.queryByText('Provisional access')).toBeNull();
   });
 });

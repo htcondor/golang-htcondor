@@ -66,6 +66,27 @@ func TestUserrecLookupRealSchedd(t *testing.T) {
 	if _, err := h.lookupUserrecAccount(ctx, "CAROL@idp.example"); !errors.Is(err, errNoUserrecAccount) {
 		t.Errorf("a differently-cased identity: %v", err)
 	}
+	// One identity removed, by the conditional edit libclassad evaluates;
+	// then the last, which takes the attribute away.
+	if err := h.removeSignInIdentity(ctx, "carol@test.example", `odd"one@idp.example`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.lookupUserrecAccount(ctx, `odd"one@idp.example`); !errors.Is(err, errNoUserrecAccount) {
+		t.Errorf("the removed identity: %v", err)
+	}
+	if _, err := h.lookupUserrecAccount(ctx, "carol@idp.example"); err != nil {
+		t.Errorf("the identity kept: %v", err)
+	}
+	if err := h.removeSignInIdentity(ctx, "carol@test.example", "carol@idp.example"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := h.ownerRecord(ctx, "carol@test.example"); err != nil || rec == nil || len(recattrs.Identities(rec.Ad)) != 0 {
+		t.Errorf("after the last identity: %v %v", rec, err)
+	}
+	if _, err := schedd.EditUserRecord(ctx, htcondor.UserRecordOwner, "carol@test.example",
+		htcondor.UserRecordAttrs{recattrs.SignInIdentities: []string{"carol@idp.example"}}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := schedd.DisableUserRecord(ctx, htcondor.UserRecordOwner, "carol@test.example", "review"); err != nil {
 		t.Fatal(err)
 	}

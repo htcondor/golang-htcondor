@@ -11,6 +11,9 @@ export interface AccountEditView {
   default_project?: string;
   projects: string[];
   available_projects: string[];
+  identities: string[];
+  // When the account's provisional access ends and it is disabled.
+  provisional_expires?: string;
   // Why the account may not be edited, when it may not.
   protected?: string;
 }
@@ -20,6 +23,9 @@ export interface AccountEditChanges {
   remove_projects?: string[];
   // Absent: unchanged; "": cleared.
   default_project?: string;
+  remove_identities?: string[];
+  // End provisional access and leave the account enabled.
+  end_provisional?: boolean;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {

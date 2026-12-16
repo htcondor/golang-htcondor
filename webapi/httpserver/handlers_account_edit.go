@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
@@ -18,12 +19,14 @@ import (
 
 // Editing an existing account on the records, admin-gated:
 //
-//	GET  /api/v1/admin/users/{account}/edit   its Unix account, projects and default project
-//	POST /api/v1/admin/users/{account}/edit   add or remove project memberships, set the default project
+//	GET  /api/v1/admin/users/{account}/edit   its Unix account, projects, sign-in identities and provisional access
+//	POST /api/v1/admin/users/{account}/edit   add or remove project memberships, set the default project,
+//	                                          remove sign-in identities, end provisional access
 //
 // Memberships are the projects' _htc_Members, changed by compare-and-set
 // (editProjectMembers); the default project is the owner record's
-// _htc_DefaultProject. Each change is audited.
+// _htc_DefaultProject, and the sign-in identities its
+// _htc_SignInIdentities. Each change is audited.
 //
 // The Unix account (OsUser) is shown, not changed.
 
@@ -40,6 +43,11 @@ type accountEditView struct {
 	Projects []string `json:"projects"`
 	// AvailableProjects are all the projects on the records.
 	AvailableProjects []string `json:"available_projects"`
+	// Identities are the sign-in identities the record lists.
+	Identities []string `json:"identities"`
+	// ProvisionalExpires is when the account's provisional access ends,
+	// and with it the account is disabled; absent when it has none.
+	ProvisionalExpires *time.Time `json:"provisional_expires,omitempty"`
 	// Protected says why the account may not be edited, when it may not.
 	Protected string `json:"protected,omitempty"`
 }
@@ -50,6 +58,12 @@ type accountEditBody struct {
 	AddProjects    []string `json:"add_projects,omitempty"`
 	RemoveProjects []string `json:"remove_projects,omitempty"`
 	DefaultProject *string  `json:"default_project,omitempty"`
+	// RemoveIdentities are sign-in identities to take off the record.
+	// One it does not list is no change.
+	RemoveIdentities []string `json:"remove_identities,omitempty"`
+	// EndProvisional ends the account's provisional access and leaves the
+	// account enabled (promoteAccess to no group).
+	EndProvisional bool `json:"end_provisional,omitempty"`
 }
 
 func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, account string) {
@@ -101,6 +115,13 @@ func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, acco
 		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if body.EndProvisional {
+		if until, _ := s.provisionalStanding(ctx, account); until.IsZero() {
+			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("%s has no provisional access.", account))
+			return
+		}
+		plan.endProvisional = true
+	}
 	admin := s.sessionAdmin(r)
 	if err := s.applyAccountEdit(r, admin, account, plan); err != nil {
 		s.writeError(w, http.StatusBadGateway, err.Error())
@@ -109,7 +130,8 @@ func (s *Handler) handleAccountEdit(w http.ResponseWriter, r *http.Request, acco
 	if plan.changed() {
 		s.logger.Info(logging.DestinationSecurity, "Account edited",
 			"admin", admin, "account", account, "added", plan.add, "removed", plan.remove,
-			"default_project", plan.defaultProject, "default_changed", plan.setDefault)
+			"default_project", plan.defaultProject, "default_changed", plan.setDefault,
+			"identities_removed", plan.removeIdentities, "provisional_ended", plan.endProvisional)
 	}
 	// The view after the change, read again.
 	if rec, err = s.ownerRecord(ctx, account); err != nil || rec == nil {
@@ -163,6 +185,10 @@ func (s *Handler) accountEditViewOf(ctx context.Context, account string, rec *ht
 		DefaultProject:    recordString(*rec, recattrs.DefaultProject),
 		Projects:          []string{},
 		AvailableProjects: []string{},
+		Identities:        append([]string{}, recattrs.Identities(rec.Ad)...),
+	}
+	if until, _ := s.provisionalStanding(ctx, account); !until.IsZero() {
+		v.ProvisionalExpires = &until
 	}
 	if v.OsUser != "" && s.genericOS.configured() {
 		v.Generic, _ = s.genericPoolHolds(ctx, v.OsUser)
@@ -182,16 +208,20 @@ func (s *Handler) accountEditViewOf(ctx context.Context, account string, rec *ht
 }
 
 // accountEditPlan is a checked edit: the projects to join and leave, by
-// their record names, and the default project to set when setDefault.
+// their record names, the default project to set when setDefault, the
+// sign-in identities to remove as the record spells them, and whether to
+// end provisional access.
 type accountEditPlan struct {
-	add, remove    []string
-	setDefault     bool
-	defaultProject string
-	oldDefault     string
+	add, remove      []string
+	setDefault       bool
+	defaultProject   string
+	oldDefault       string
+	removeIdentities []string
+	endProvisional   bool
 }
 
 func (p accountEditPlan) changed() bool {
-	return len(p.add) > 0 || len(p.remove) > 0 || p.setDefault
+	return len(p.add) > 0 || len(p.remove) > 0 || p.setDefault || len(p.removeIdentities) > 0 || p.endProvisional
 }
 
 // planAccountEdit checks body against the account's record and the
@@ -199,6 +229,13 @@ func (p accountEditPlan) changed() bool {
 // the account is in, or leaving one it is not in, is no change.
 func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[string]projectEntry, body accountEditBody) (accountEditPlan, string) {
 	plan := accountEditPlan{oldDefault: recordString(*rec, recattrs.DefaultProject)}
+	for _, id := range recattrs.Identities(rec.Ad) {
+		if slices.ContainsFunc(body.RemoveIdentities, func(r string) bool {
+			return recattrs.NormalizeIdentity(r) == recattrs.NormalizeIdentity(id)
+		}) {
+			plan.removeIdentities = append(plan.removeIdentities, id)
+		}
+	}
 	lookup := func(name string) (projectEntry, string) {
 		name = strings.TrimSpace(name)
 		if !validNewProjectName(name) {
@@ -268,7 +305,8 @@ func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[stri
 
 // applyAccountEdit writes plan: the projects joined, then the default
 // project, then the projects left, so a new default is always one of the
-// account's projects. Each step is audited; a failure is audited with the
+// account's projects; then the sign-in identities, then provisional access.
+// Each step is audited; a failure is audited with the
 // step, and its error says what was done before it.
 func (s *Handler) applyAccountEdit(r *http.Request, admin, account string, plan accountEditPlan) error {
 	ctx := r.Context()
@@ -334,5 +372,81 @@ func (s *Handler) applyAccountEdit(r *http.Request, admin, account string, plan 
 		s.auditProject(ctx, actor, audit.AppProjectMember, p, account, "member_remove", map[string]any{"Via": "account_edit"}, audit.OutcomeSuccess, "")
 		done = append(done, "removed from "+p)
 	}
+	for _, id := range plan.removeIdentities {
+		if err := s.removeSignInIdentity(ctx, account, id); err != nil {
+			return fail("remove the sign-in identity "+id, err)
+		}
+		sessions := s.endIdentitySessions(ctx, account, id)
+		ev := s.appEvent(r, audit.AppPlacementRecord, admin, audit.OutcomeSuccess)
+		ev.Target = account
+		ev.Subject = account
+		ev.Details = map[string]any{"Kind": "Owner", "State": "identity_removed", "Identity": id, "SessionsEnded": sessions}
+		s.recordApp(ctx, ev)
+		done = append(done, "sign-in identity "+id+" removed")
+	}
+	if plan.endProvisional {
+		// Audited by promoteAccess.
+		if err := s.promoteAccess(ctx, actor, account, ""); err != nil {
+			return fail("end provisional access", err)
+		}
+	}
 	return nil
+}
+
+// identityEditRetries bounds removeSignInIdentity's compare-and-set.
+const identityEditRetries = 5
+
+// removeSignInIdentity takes identity off account's record, by
+// compare-and-set: an approval adding another identity meanwhile is kept.
+func (s *Handler) removeSignInIdentity(ctx context.Context, account, identity string) error {
+	want := recattrs.NormalizeIdentity(identity)
+	rctx := htcondor.WithDaemonCredential(ctx, "admin: edit account, sign-in identities")
+	for range identityEditRetries {
+		rec, err := s.ownerRecord(ctx, account)
+		if err != nil {
+			return err
+		}
+		if rec == nil {
+			return fmt.Errorf("no record for %s", account)
+		}
+		ids := recattrs.Identities(rec.Ad)
+		keep := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return recattrs.NormalizeIdentity(id) == want })
+		if len(keep) == len(ids) {
+			return nil
+		}
+		cond := fmt.Sprintf("size(TARGET.%s) =?= %d", recattrs.SignInIdentities, len(ids))
+		for _, id := range ids {
+			cond += fmt.Sprintf(" && member(%s, TARGET.%s)", htcondor.QuoteClassAdString(id), recattrs.SignInIdentities)
+		}
+		var v any // nil removes the attribute
+		if len(keep) > 0 {
+			v = keep
+		}
+		res, err := s.placementRecords().EditUserRecordIf(rctx, htcondor.UserRecordOwner, account, cond,
+			htcondor.UserRecordAttrs{recattrs.SignInIdentities: v})
+		if err != nil {
+			return err
+		}
+		if res.NumAds > 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("the record of %s kept changing; gave up after %d attempts", account, identityEditRetries)
+}
+
+// endIdentitySessions ends the sessions that signed in as account through
+// its record listing identity, and reports how many. Sessions of the same
+// account through another identity or a local strategy are kept. An OAuth2
+// grant of the identity ends at its next refresh
+// (reauthorizeUserrecIdentity).
+func (s *Handler) endIdentitySessions(ctx context.Context, account, identity string) int {
+	if s.sessionStore == nil {
+		return 0
+	}
+	n, err := s.sessionStore.DeleteUserrecSessions(ctx, account, identity)
+	if err != nil {
+		s.logger.Warn(logging.DestinationHTTP, "Could not end the sessions of a removed sign-in identity",
+			"account", account, "identity", identity, "error", err)
+	}
+	return n
 }
