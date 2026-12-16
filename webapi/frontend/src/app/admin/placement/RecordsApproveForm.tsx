@@ -115,6 +115,9 @@ function ApproveFields({
   const missing = missingProjects(projects, known);
   // Attaching keeps the existing account's Unix account.
   const noUnixAccount = !attach && osUser === '';
+  // It also keeps the access the account has, unless that has ended.
+  const ended = err?.accountExists ? err.accountEnded : proposal.existing_ended === true;
+  const expires = !attach || ended;
 
   return (
     <form
@@ -171,17 +174,21 @@ function ApproveFields({
           {missing.length === 1 ? 'it' : 'them'}; remove any you do not want.
         </p>
       )}
-      <Field label={`Provisional access, days (at most ${maxDays})`}>
-        <input
-          className={inputClass}
-          type="number"
-          min={1}
-          max={maxDays}
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
-          required
-        />
-      </Field>
+      {expires ? (
+        <Field label={`Provisional access, days (at most ${maxDays})`}>
+          <input
+            className={inputClass}
+            type="number"
+            min={1}
+            max={maxDays}
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            required
+          />
+        </Field>
+      ) : (
+        <p className="text-xs text-gray-600">The existing account keeps its access as it is. No expiration is added.</p>
+      )}
       <Field label="Comment (optional)">
         <input className={inputClass} value={comment} onChange={(e) => setComment(e.target.value)} />
       </Field>
@@ -211,7 +218,7 @@ function ApproveFields({
         </button>
         <button
           type="submit"
-          disabled={approve.isPending || account.trim() === '' || noUnixAccount || days < 1 || days > maxDays}
+          disabled={approve.isPending || account.trim() === '' || noUnixAccount || (expires && (days < 1 || days > maxDays))}
           title={noUnixAccount ? 'Choose the Unix account jobs run as' : undefined}
           className="rounded-sm bg-brand-600 px-3 py-1 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
         >

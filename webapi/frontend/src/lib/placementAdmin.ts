@@ -261,6 +261,8 @@ export interface RecordsProposal {
   // schedd's default.
   os_user: string;
   existing_account: boolean;
+  // That account's access has ended; attaching to it renews it.
+  existing_ended?: boolean;
   pool?: GenericPoolState;
   pool_error?: string;
   provisional_expires_at: string;
@@ -319,6 +321,8 @@ export class PlacementAdminError extends ApiError {
   identityExists: boolean;
   // An approval on the records found the account's record already there.
   accountExists: boolean;
+  // That account's access has ended; attaching to it renews it.
+  accountEnded: boolean;
   constructor(
     status: number,
     message: string,
@@ -329,6 +333,7 @@ export class PlacementAdminError extends ApiError {
       results?: EditResult[];
       identity_exists?: boolean;
       account_exists?: boolean;
+      account?: { ended?: boolean };
     },
   ) {
     super(status, message);
@@ -338,6 +343,7 @@ export class PlacementAdminError extends ApiError {
     this.results = body.results ?? [];
     this.identityExists = body.identity_exists === true;
     this.accountExists = body.account_exists === true;
+    this.accountEnded = body.account?.ended === true;
   }
 
   // A version mismatch: someone else changed the row first.

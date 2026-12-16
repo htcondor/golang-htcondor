@@ -834,3 +834,62 @@ func TestRecordViewShowsCreationMetadata(t *testing.T) {
 		t.Errorf("view = %+v", v)
 	}
 }
+
+// Attaching an identity to an account leaves the access the account has as
+// it is: none added to a standing one, none moved on a provisional one. Only
+// access that has ended is renewed.
+func TestAttachKeepsTheAccountsExpiration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const account = "taken@ap.example"
+	day := 24 * time.Hour
+	for name, tc := range map[string]struct {
+		// granted is the provisional access the account starts with, age how
+		// long ago; want is its expiry from now after the attach, 0 for none.
+		granted, age, want time.Duration
+		ended              bool
+	}{
+		"standing":    {},
+		"provisional": {granted: 10 * day, want: 10 * day},
+		"expired":     {granted: day, age: 2 * day, want: 5 * day, ended: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newRecordsEnv(t, "")
+			e.recs.add(t, `[User = "taken@ap.example"; OsUser = "taken"; Enabled = 1]`)
+			if tc.granted > 0 {
+				if _, err := e.s.grantAccess(ctx, accessActor{Name: "root", Role: "admin"}, DefaultProvisionalGroup, account,
+					e.clock.Now().Add(tc.granted), ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.clock.advance(tc.age)
+			e.s.sweepAccess(ctx)
+
+			id := e.request(t, "new@uni.example")
+			rec := e.approve(t, id, `{"account":"`+account+`"}`)
+			var refusal struct {
+				Account struct {
+					Ended bool `json:"ended"`
+				} `json:"account"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != http.StatusConflict || refusal.Account.Ended != tc.ended {
+				t.Fatalf("without confirmation = %d %s", rec.Code, rec.Body.String())
+			}
+			// The form sends an expiry whatever the account.
+			if rec := e.approve(t, id, fmt.Sprintf(`{"account":%q,"attach_to_existing":true,"expires_at":%q}`, account,
+				e.clock.Now().Add(5*day).UTC().Format(time.RFC3339))); rec.Code != http.StatusOK {
+				t.Fatalf("attach = %d %s", rec.Code, rec.Body.String())
+			}
+			until, ended := e.s.provisionalStanding(ctx, account)
+			if want := e.clock.Now().Add(tc.want); ended || until.IsZero() != (tc.want == 0) || (tc.want != 0 && !until.Equal(want)) {
+				t.Errorf("after the attach: until %v ended %v, want %v from now", until, ended, tc.want)
+			}
+			e.s.sweepAccess(ctx)
+			own, err := e.s.ownerRecord(ctx, account)
+			if err != nil || own == nil || own.IsDisabled() || !recattrs.HasIdentity(own.Ad, "new@uni.example") {
+				t.Errorf("record after the attach: %+v %v", own, err)
+			}
+		})
+	}
+}

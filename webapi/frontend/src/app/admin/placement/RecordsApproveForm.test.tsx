@@ -137,6 +137,24 @@ describe('approving on the records', () => {
     expect(approveRecordsRequest.mock.calls[1][1].attach_to_existing).toBe(true);
   });
 
+  it('asks for no expiration when attaching to an account that keeps its access', async () => {
+    requestProposal.mockResolvedValue(proposal({ existing_account: true }));
+    renderRequests();
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByLabelText(/Provisional access, days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByLabelText(/Provisional access, days/)).toBeNull();
+    expect(screen.getByText(/No expiration is added/)).toBeTruthy();
+  });
+
+  it('asks for one when the account it attaches to has expired', async () => {
+    requestProposal.mockResolvedValue(proposal({ existing_account: true, existing_ended: true }));
+    renderRequests();
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    fireEvent.click(await screen.findByRole('checkbox'));
+    expect(screen.getByLabelText(/Provisional access, days/)).toBeTruthy();
+  });
+
   it('says when the pool is exhausted', async () => {
     requestProposal.mockResolvedValue(proposal({ pool: { size: 3, free: 0, free_names: [], quarantined: 1 } }));
     renderRequests();

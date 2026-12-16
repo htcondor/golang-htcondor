@@ -64,6 +64,10 @@ type recordsProposal struct {
 	OsUser string `json:"os_user"`
 	// ExistingAccount is set when a record for Account exists already.
 	ExistingAccount bool `json:"existing_account"`
+	// ExistingEnded is set when that account's access has ended, so that
+	// an approval attaching to it renews it. Any other existing account
+	// keeps the access it has.
+	ExistingEnded bool `json:"existing_ended,omitempty"`
 	// Pool is the generic account pool, when one is configured.
 	Pool *genericPoolState `json:"pool,omitempty"`
 	// PoolError says why the pool could not be read.
@@ -154,6 +158,9 @@ func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRe
 		ProvisionalGroup:        h.access.provisionalGroup,
 		ProvisionalExpiresAt:    now.Add(h.access.defaultDuration).UTC().Truncate(time.Second),
 		ProvisionalMaxExpiresAt: now.Add(h.access.maxDuration).UTC().Truncate(time.Second),
+	}
+	if a.ExistingAccount {
+		_, p.ExistingEnded = h.provisionalStanding(ctx, a.Account)
 	}
 	if h.genericOS.configured() {
 		free, state, err := h.genericFreeList(ctx)
@@ -275,13 +282,14 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if existing != nil && !a.attach {
+		_, ended := h.provisionalStanding(ctx, a.account)
 		refused("the account exists and attaching was not confirmed")
 		h.writeJSON(w, http.StatusConflict, map[string]any{
 			"error":          http.StatusText(http.StatusConflict),
 			"message":        fmt.Sprintf("The account %s already exists. Confirm attaching this identity to it.", a.account),
 			"code":           http.StatusConflict,
 			"account_exists": true,
-			"account":        map[string]any{"name": a.account, "identities": recattrs.Identities(existing.Ad), "enabled": !existing.IsDisabled()},
+			"account":        map[string]any{"name": a.account, "identities": recattrs.Identities(existing.Ad), "enabled": !existing.IsDisabled(), "ended": ended},
 		})
 		return
 	}
@@ -327,7 +335,14 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	h.auditApprovalStep(r, admin, id, req.Identity, a.account, "record",
 		map[string]any{"OsUser": osUser, "Attached": existing != nil, "Role": by.Role})
 
-	if h.access.enabled {
+	// An account that was there already keeps the access it has, with or
+	// without an expiration. One whose access has ended is renewed: the
+	// identity could not sign in to it otherwise.
+	grant := h.access.enabled
+	if existing != nil {
+		_, grant = h.provisionalStanding(ctx, a.account)
+	}
+	if grant {
 		if _, err := h.grantAccessForProjects(ctx, by, h.access.provisionalGroup, a.account, a.expires,
 			fmt.Sprint(id), a.projects); err != nil {
 			fail(http.StatusBadGateway, fmt.Sprintf("Could not grant provisional access: %v", err), created)

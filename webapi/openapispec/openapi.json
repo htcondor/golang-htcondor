@@ -8401,6 +8401,10 @@
                     "existing_account": {
                       "type": "boolean"
                     },
+                    "existing_ended": {
+                      "type": "boolean",
+                      "description": "That account's access has ended, so an approval attaching to it renews it"
+                    },
                     "pool": {
                       "type": "object",
                       "properties": {
@@ -11659,7 +11663,7 @@
                   },
                   "os_user": {
                     "type": "string",
-                    "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members."
+                    "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members. An account attached to keeps the access it has and expires_at is not used, unless that access has ended: it is then renewed until expires_at."
                   },
                   "authorizations": {
                     "type": "array",
@@ -12046,6 +12050,10 @@
                     },
                     "existing_account": {
                       "type": "boolean"
+                    },
+                    "existing_ended": {
+                      "type": "boolean",
+                      "description": "That account's access has ended, so an approval attaching to it renews it"
                     },
                     "pool": {
                       "type": "object",
@@ -12720,7 +12728,7 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["account"], "properties": {
           "account": {"type": "string", "description": "user@domain. The user part may not be root, condor, condor_pool or a QUEUE_SUPER_USERS name."},
           "attach_to_existing": {"type": "boolean", "description": "Confirms mapping the identity to an account that already exists. The account is never changed: authorizations, projects and default_project are then not used."},
-          "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members."},
+          "os_user": {"type": "string", "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the OS account the new record runs jobs as -- a name, \"pool\" for a generic account from HTTP_API_GENERIC_OS_USERS, or empty for the person's own account when the local identity strategies find one, else the pool. On the records, expires_at is the provisional access expiry and projects are added to each project record's _htc_Members. An account attached to keeps the access it has and expires_at is not used, unless that access has ended: it is then renewed until expires_at."},
           "os_user_verified": {"type": "boolean", "deprecated": true, "description": "Accepted and ignored. With no os_user, no site account and no pool, the approval is refused."},
           "authorizations": {"type": "array", "items": {"type": "string"}},
           "projects": {"type": "array", "items": {"type": "string"}},
