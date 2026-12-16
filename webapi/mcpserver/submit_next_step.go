@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"slices"
@@ -13,6 +14,43 @@ import (
 // mintsInputUploadURLs reports whether create_input_upload_url can answer.
 func (s *Server) mintsInputUploadURLs() bool {
 	return s.shareSigner != nil && strings.TrimSpace(s.httpBaseURL) != ""
+}
+
+// submittedInput is what submit_job says about a submission's input.
+type submittedInput struct {
+	expected []string // the names the first job's upload has to use
+	nextStep string   // for the structured answer
+	note     string   // for the text answer, empty if there is nothing to add
+}
+
+// describeInput works out what a submission's jobs are waiting for.
+// committed is the first job read back from the schedd, whose names are the
+// ones an upload is matched against; nil if it could not be read.
+func (s *Server) describeInput(ctx context.Context, procAds []*classad.ClassAd, committed *classad.ClassAd, firstJob string, needsUpload, onHold bool) submittedInput {
+	var in submittedInput
+	if needsUpload && committed != nil {
+		in.expected = htcondor.SpoolInputAllowSet(committed)
+	}
+	perJob := inputDiffers(procAds)
+	uploadTo := fmt.Sprintf("job_id=%q", firstJob)
+	if len(procAds) > 1 && !perJob {
+		cluster, _ := procAds[0].EvaluateAttrInt("ClusterId")
+		uploadTo = s.clusterArgsText(ctx, cluster)
+	}
+	absolute := absoluteInputNote(absoluteInputs(procAds))
+	in.nextStep = s.submitNextStep(needsUpload, onHold, uploadTo, in.expected, perJob) + absolute
+
+	if len(in.expected) > 0 {
+		in.note = fmt.Sprintf("\n\nINPUT job %s is waiting for, under exactly these names: %s.",
+			firstJob, strings.Join(in.expected, ", "))
+	}
+	if needsUpload && s.mintsInputUploadURLs() {
+		in.note += "\nFor large files, or files already on your machine, use create_input_upload_url instead of upload_job_input."
+	}
+	if absolute != "" {
+		in.note += "\n" + strings.TrimSpace(absolute)
+	}
+	return in
 }
 
 // submitNextStep is what a submitted job needs from the caller, in a

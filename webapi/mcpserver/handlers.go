@@ -1544,17 +1544,7 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 	committed := s.committedJob(ctx, clusterID)
 	oauthNote := s.checkOAuthServicesNeeded(ctx, committed)
 	files := jobFileNames(committed)
-	var expected []string
-	if needsUpload && committed != nil {
-		expected = htcondor.SpoolInputAllowSet(committed)
-	}
-	perJob := inputDiffers(procAds)
-	uploadTo := fmt.Sprintf("job_id=%q", jobIDs[0])
-	if len(procAds) > 1 && !perJob {
-		cluster, _ := procAds[0].EvaluateAttrInt("ClusterId")
-		uploadTo = s.clusterArgsText(ctx, cluster)
-	}
-	absoluteNote := absoluteInputNote(absoluteInputs(procAds))
+	input := s.describeInput(ctx, procAds, committed, jobIDs[0], needsUpload, submittedOnHold)
 
 	// Diagnostics for submit-file constructs that parse cleanly but
 	// probably do not mean what the caller intended. These go first in
@@ -1570,26 +1560,15 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 		"held": needsUpload || submittedOnHold,
 		// In the structured content as well as the text: some clients show
 		// the model only one of the two.
-		"next_step": s.submitNextStep(needsUpload, submittedOnHold, uploadTo, expected, perJob) + absoluteNote,
+		"next_step": input.nextStep,
 	}
-	if len(expected) > 0 {
-		metadata["expected_input"] = map[string]interface{}{"job_id": jobIDs[0], "files": expected}
+	if len(input.expected) > 0 {
+		metadata["expected_input"] = map[string]interface{}{"job_id": jobIDs[0], "files": input.expected}
 	}
 	if len(insp.Warnings) > 0 {
 		metadata["warnings"] = insp.Warnings
 	}
 	warningNote := formatSubmitWarnings(insp.Warnings)
-	var uploadNote string
-	if len(expected) > 0 {
-		uploadNote = fmt.Sprintf("\n\nINPUT job %s is waiting for, under exactly these names: %s.",
-			jobIDs[0], strings.Join(expected, ", "))
-	}
-	if s.mintsInputUploadURLs() && needsUpload {
-		uploadNote += "\nFor large files, or files already on your machine, use create_input_upload_url instead of upload_job_input."
-	}
-	if absoluteNote != "" {
-		uploadNote += "\n" + strings.TrimSpace(absoluteNote)
-	}
 	var filesNote string
 	if len(files) > 0 {
 		filesNote = formatJobFiles(jobIDs[0], files)
@@ -1605,7 +1584,7 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 			{
 				"type": "text",
 				"text": fmt.Sprintf("%sSuccessfully submitted job cluster %d with %d proc(s): %s%s%s%s%s",
-					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, uploadNote, filesNote, oauthNote),
+					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, input.note, filesNote, oauthNote),
 			},
 		},
 		"metadata": metadata,
