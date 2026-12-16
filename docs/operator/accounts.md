@@ -372,7 +372,8 @@ be selected; approve it on its own.
 ### Editing an account
 
 `GET` and `POST /api/v1/admin/users/{account}/edit` (the **Edit** button on
-the Users tab) change an existing account's projects and default project:
+the Users tab) change an existing account's projects, default project,
+sign-in identities and expiration:
 `add_projects` and `remove_projects` edit each project's `_htc_Members` by
 compare-and-set, and `default_project` sets or (as `""`) clears
 `_htc_DefaultProject`, which must be one of the account's projects after
@@ -380,6 +381,19 @@ the edit. Joins go first, then the default, then leaves; each step is
 audited, and a failure names the step and what was done before it.
 Reserved accounts are refused. With `HTTP_API_ACCOUNT_DIRECTORY =
 placementd` the endpoint answers `501`.
+
+`remove_identities` takes sign-in identities off `_htc_SignInIdentities`,
+by compare-and-set. The sessions that signed in through a removed identity
+end, its OAuth2 grants end at their next refresh, and the person may
+request access again. The account, its jobs and its other identities are
+untouched.
+
+`expires_at` sets when the account expires, at most
+`HTTP_API_PROVISIONAL_MAX_DURATION` ahead, and `""` clears it. It is the
+account's [provisional access](#provisional-access), so any account may be
+given one, and at that time it is disabled whichever identity or strategy
+signs in to it. Clearing it leaves the account enabled, and enables one
+that expired. It needs `db` in `HTTP_API_GROUP_SOURCE`.
 
 The Unix account is shown, not changed.
 

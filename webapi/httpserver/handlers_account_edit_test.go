@@ -235,3 +235,120 @@ func TestAccountEditKeepsALeadsRow(t *testing.T) {
 		t.Error("not added to third")
 	}
 }
+
+// Removing a sign-in identity: the record keeps the others, the identity's
+// sessions end and the account's other sessions do not.
+func TestAccountEditRemovesAnIdentity(t *testing.T) {
+	t.Parallel()
+	e := editEnv(t)
+	e.recs.set("dee@ap.example", recattrs.SignInIdentities, `{"Dee@IdP.example", "dee2@idp.example"}`)
+	viaRecord := func(identity string) string {
+		return e.session(t, SessionData{Username: "dee@ap.example", PlacementIdentity: identity, IdentitySource: identitySourceUserrec,
+			Placement: &PlacementAccountInfo{Account: "dee@ap.example", Directory: directoryRecords}})
+	}
+	gone, other := viaRecord("Dee@idp.example"), viaRecord("dee2@idp.example")
+	local := e.session(t, SessionData{Username: "dee@ap.example", PlacementIdentity: "Dee@idp.example"})
+
+	if v := editView(t, e.do(t, http.MethodGet, deeEdit, "").Body); !slices.Equal(v.Identities, []string{"Dee@IdP.example", "dee2@idp.example"}) {
+		t.Errorf("identities shown = %q", v.Identities)
+	}
+	// An approval adds one between the read and the write: it is kept.
+	e.recs.beforeUpdateIf = func() {
+		e.recs.set("dee@ap.example", recattrs.SignInIdentities, `{"Dee@IdP.example", "dee2@idp.example", "new@idp.example"}`)
+	}
+	rec := e.do(t, http.MethodPost, deeEdit, `{"remove_identities":["Dee@idp.example"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body.String())
+	}
+	if v := editView(t, rec.Body); !slices.Equal(v.Identities, []string{"dee2@idp.example", "new@idp.example"}) || !v.Enabled ||
+		!slices.Equal(v.Projects, []string{"lab"}) {
+		t.Errorf("after the edit: %+v", v)
+	}
+	for name, tc := range map[string]struct {
+		sid  string
+		live bool
+	}{"the identity's": {gone, false}, "another identity's": {other, true}, "a local strategy's": {local, true}} {
+		if _, ok := e.lookup(tc.sid); ok != tc.live {
+			t.Errorf("%s session live = %v, want %v", name, ok, tc.live)
+		}
+	}
+	evs := e.audit.of(audit.AppPlacementRecord)
+	if len(evs) != 1 || evs[0].Details["State"] != "identity_removed" || evs[0].Details["Identity"] != "Dee@IdP.example" || evs[0].Details["SessionsEnded"] != 1 {
+		t.Errorf("audit = %+v", evs)
+	}
+
+	// The last ones, and one that is not there.
+	rec = e.do(t, http.MethodPost, deeEdit, `{"remove_identities":["dee2@idp.example","new@idp.example","nobody@idp.example"]}`)
+	if v := editView(t, rec.Body); rec.Code != http.StatusOK || len(v.Identities) != 0 {
+		t.Errorf("removing the last: %d %+v", rec.Code, v)
+	}
+}
+
+// An expiration set on a standing account disables it when it comes; one
+// cleared, before or after that, leaves the account enabled.
+func TestAccountEditExpiration(t *testing.T) {
+	t.Parallel()
+	e := editEnv(t)
+	view := func() accountEditView {
+		t.Helper()
+		e.s.sweepAccess(context.Background())
+		return editView(t, e.do(t, http.MethodGet, deeEdit, "").Body)
+	}
+	post := func(expires string, want int) {
+		t.Helper()
+		if rec := e.do(t, http.MethodPost, deeEdit, `{"expires_at":"`+expires+`"}`); rec.Code != want {
+			t.Fatalf("expires_at %q = %d %s, want %d", expires, rec.Code, rec.Body.String(), want)
+		}
+	}
+	in := func(d time.Duration) time.Time { return e.clock.Now().Add(d).UTC().Truncate(time.Second) }
+	day := 24 * time.Hour
+
+	if v := view(); v.ExpiresAt != nil || v.Expired || v.MaxExpiresAt == nil || !v.MaxExpiresAt.Equal(in(DefaultProvisionalMaxDuration)) {
+		t.Errorf("a standing account: %+v", v)
+	}
+	post("", http.StatusOK) // nothing to clear
+	for _, bad := range []string{"tomorrow", in(-day).Format(time.RFC3339), in(DefaultProvisionalMaxDuration + day).Format(time.RFC3339)} {
+		post(bad, http.StatusBadRequest)
+	}
+	if evs := e.audit.of(audit.AppAccessGrant); len(evs) != 0 {
+		t.Errorf("refused changes were written: %+v", evs)
+	}
+
+	// Set, then moved.
+	post(in(day).Format(time.RFC3339), http.StatusOK)
+	until := in(2 * day)
+	post(until.Format(time.RFC3339), http.StatusOK)
+	if v := view(); v.ExpiresAt == nil || !v.ExpiresAt.Equal(until) || !v.Enabled {
+		t.Errorf("after setting it: %+v", v)
+	}
+	// The same again writes nothing.
+	extends := len(e.audit.of(audit.AppAccessExtend))
+	post(until.Format(time.RFC3339), http.StatusOK)
+	if got := len(e.audit.of(audit.AppAccessExtend)); extends != 1 || got != extends {
+		t.Errorf("extends: %d, then %d after an unchanged expiration", extends, got)
+	}
+
+	// Cleared before it comes.
+	post("", http.StatusOK)
+	e.clock.advance(3 * day)
+	if v := view(); !v.Enabled || v.Expired || v.ExpiresAt != nil {
+		t.Errorf("past a cleared expiration: %+v", v)
+	}
+
+	// It comes: disabled. Cleared afterwards, the account is back; so it is
+	// when a new one is set.
+	for _, again := range []func() string{
+		func() string { return "" },
+		func() string { return in(day).Format(time.RFC3339) },
+	} {
+		post(in(day).Format(time.RFC3339), http.StatusOK)
+		e.clock.advance(2 * day)
+		if v := view(); v.Enabled || !v.Expired {
+			t.Errorf("past the expiration: %+v", v)
+		}
+		post(again(), http.StatusOK)
+		if v := view(); !v.Enabled || v.Expired {
+			t.Errorf("after expires_at %q: %+v", again(), v)
+		}
+	}
+}

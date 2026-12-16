@@ -8585,7 +8585,7 @@
         "tags": [
           "users"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the account's Unix account, its projects (the project records whose _htc_Members list it), its default project, and every project. Administrators only.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: the account's Unix account, its projects (the project records whose _htc_Members list it), its default project, its sign-in identities, when it expires, and every project. Administrators only.",
         "parameters": [
           {
             "name": "account",
@@ -8635,6 +8635,27 @@
                         "type": "string"
                       },
                       "description": "Every project on the records"
+                    },
+                    "identities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The sign-in identities the account's record lists"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the account expires and is disabled; absent when it does not"
+                    },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "The account has expired, or its provisional access was revoked"
+                    },
+                    "max_expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "The latest expiration that may be set now; absent when this server sets none"
                     },
                     "protected": {
                       "type": "string",
@@ -8688,12 +8709,12 @@
         }
       },
       "post": {
-        "summary": "Edit an account's projects and default project",
+        "summary": "Edit an account's projects, sign-in identities and expiration",
         "operationId": "editAccount",
         "tags": [
           "users"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: adds the account to projects and removes it from others (each project's _htc_Members, by compare-and-set), and sets or clears its default project (_htc_DefaultProject on the owner record). Projects are joined, then the default is set, then projects are left; each step is audited, and a failure names the step and what was done before it. The default project must be one of the account's projects after the edit. Reserved accounts are refused. Administrators only.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records: adds the account to projects and removes it from others (each project's _htc_Members, by compare-and-set), and sets or clears its default project (_htc_DefaultProject on the owner record). Projects are joined, then the default is set, then projects are left; each step is audited, and a failure names the step and what was done before it. The default project must be one of the account's projects after the edit. Sign-in identities are removed after that (_htc_SignInIdentities, by compare-and-set), and the expiration set or cleared last. Reserved accounts are refused. Administrators only.",
         "parameters": [
           {
             "name": "account",
@@ -8728,6 +8749,17 @@
                   "default_project": {
                     "type": "string",
                     "description": "Absent: unchanged; empty: cleared"
+                  },
+                  "remove_identities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Sign-in identities to take off the account's record. Their sessions end. One the record does not list is no change."
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "description": "When the account expires and is disabled, RFC 3339. Absent: unchanged; empty: cleared, with the account left enabled"
                   }
                 }
               }
@@ -8772,6 +8804,27 @@
                         "type": "string"
                       },
                       "description": "Every project on the records"
+                    },
+                    "identities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The sign-in identities the account's record lists"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the account expires and is disabled; absent when it does not"
+                    },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "The account has expired, or its provisional access was revoked"
+                    },
+                    "max_expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "The latest expiration that may be set now; absent when this server sets none"
                     },
                     "protected": {
                       "type": "string",

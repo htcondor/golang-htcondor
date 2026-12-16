@@ -9,7 +9,7 @@ vi.mock('@/lib/adminAccountEdit', () => ({
   accountEditApi: { get: (...a: unknown[]) => get(...a), save: (...a: unknown[]) => save(...a) },
 }));
 
-const { EditAccount, changesFrom } = await import('./EditAccount');
+const { EditAccount, changesFrom, endOfDay } = await import('./EditAccount');
 
 const dee: AccountEditView = {
   account: 'dee@ap.example',
@@ -19,6 +19,7 @@ const dee: AccountEditView = {
   default_project: 'lab',
   projects: ['lab'],
   available_projects: ['lab', 'Other', 'third'],
+  identities: ['a@idp.example', 'b@idp.example'],
 };
 
 function renderPanel(onClose = vi.fn(), onSaved = vi.fn()) {
@@ -92,5 +93,71 @@ describe('the Edit account panel', () => {
     expect((await screen.findByRole('note')).textContent).toContain('is reserved');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Remove from/ })).toBeNull();
+  });
+
+  it('removes a sign-in identity, after a change of mind', async () => {
+    get.mockResolvedValue(dee);
+    save.mockResolvedValue({ ...dee, identities: ['b@idp.example'] });
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove identity a@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove identity b@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep identity b@idp.example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { remove_identities: ['a@idp.example'] }));
+  });
+
+  const max = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const soon = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  const never = () => screen.findByRole('checkbox', { name: 'Never' }) as Promise<HTMLInputElement>;
+  const lastSave = () => save.mock.calls[save.mock.calls.length - 1][1] as { expires_at?: string };
+
+  it('sets an expiration on an account with none', async () => {
+    get.mockResolvedValue({ ...dee, max_expires_at: max });
+    save.mockResolvedValue(dee);
+    renderPanel();
+    expect((await never()).checked).toBe(true);
+    fireEvent.click(await never());
+    const input = screen.getByLabelText('Expiration date') as HTMLInputElement;
+    const day = input.value;
+    expect(screen.getByText(/the account is disabled and signed out/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(Object.keys(lastSave())).toEqual(['expires_at']);
+    expect(lastSave().expires_at).toBe(new Date(`${day}T23:59:59`).toISOString());
+  });
+
+  it('clears an expiration', async () => {
+    get.mockResolvedValue({ ...dee, expires_at: soon, max_expires_at: max });
+    save.mockResolvedValue(dee);
+    renderPanel();
+    expect((await never()).checked).toBe(false);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await never());
+    expect(screen.getByText(/The account stays enabled/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { expires_at: '' }));
+  });
+
+  it('brings back an account that has expired', async () => {
+    get.mockResolvedValue({ ...dee, enabled: false, expired: true, max_expires_at: max });
+    save.mockResolvedValue(dee);
+    renderPanel();
+    expect((await never()).checked).toBe(false);
+    expect(screen.getByText(/access has ended/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await never());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('dee@ap.example', { expires_at: '' }));
+  });
+
+  it('has no expiration where the server sets none', async () => {
+    get.mockResolvedValue(dee);
+    renderPanel();
+    await screen.findByTestId('edit-os-user');
+    expect(screen.queryByText('Expiration')).toBeNull();
+  });
+
+  it('never asks for a time past the latest allowed', () => {
+    expect(endOfDay('2027-03-01', '2027-03-01T12:00:00Z')).toBe('2027-03-01T12:00:00.000Z');
   });
 });

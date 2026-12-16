@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/htcondor/golang-htcondor/webapi/proxyscrub"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // SessionData represents the data stored in a session.
@@ -588,6 +589,39 @@ func (s *SessionStore) DeleteAccessSessions(ctx context.Context, account string)
 	for _, k := range keys {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ?`, k); err != nil {
 			return 0, err
+		}
+		s.cache.invalidate(k)
+	}
+	return len(keys), nil
+}
+
+// DeleteUserrecSessions ends every session that signed in as account
+// through its owner record listing identity, and reports how many.
+func (s *SessionStore) DeleteUserrecSessions(ctx context.Context, account, identity string) (int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT session_id, placement_identity FROM http_sessions WHERE username = ? AND identity_source = ?`,
+		account, identitySourceUserrec)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var k, id string
+		if err := rows.Scan(&k, &id); err != nil {
+			return 0, err
+		}
+		if recattrs.NormalizeIdentity(id) == recattrs.NormalizeIdentity(identity) {
+			keys = append(keys, k)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	_ = rows.Close()
+	for i, k := range keys {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM http_sessions WHERE session_id = ?`, k); err != nil {
+			return i, err
 		}
 		s.cache.invalidate(k)
 	}

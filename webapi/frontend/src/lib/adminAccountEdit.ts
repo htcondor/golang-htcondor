@@ -11,6 +11,13 @@ export interface AccountEditView {
   default_project?: string;
   projects: string[];
   available_projects: string[];
+  identities: string[];
+  // When the account expires and is disabled.
+  expires_at?: string;
+  // It has expired, or its provisional access was revoked.
+  expired?: boolean;
+  // The latest expiration that may be set; absent when none can be.
+  max_expires_at?: string;
   // Why the account may not be edited, when it may not.
   protected?: string;
 }
@@ -20,6 +27,9 @@ export interface AccountEditChanges {
   remove_projects?: string[];
   // Absent: unchanged; "": cleared.
   default_project?: string;
+  remove_identities?: string[];
+  // Absent: unchanged; "": cleared, with the account left enabled.
+  expires_at?: string;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
