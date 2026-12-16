@@ -327,9 +327,10 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 	// A subject a placementd-mapped session authorized is re-read from
 	// the placementd for the identity that approved this grant, never for
 	// whichever identity of the account signed in last: unmapped or
-	// re-pointed ends the grant. A grant that names no identity, or one that
-	// never signed in as the account, has nothing to be re-read for and ends
-	// too.
+	// re-pointed ends the grant. A grant a local sign-in approved names no
+	// identity and is held to the account's record instead. One that names
+	// an identity that never signed in as the account has nothing to be
+	// re-read for and ends too.
 	identity := sess.PlacementIdentity
 	bound, err := h.placementSubjectBound(ctx, username, identity)
 	if errors.Is(err, errPlacementGrantIdentity) {
@@ -340,7 +341,12 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 	if err != nil {
 		return nil, fosite.ErrServerError.WithWrap(err)
 	}
-	if bound != nil {
+	if bound != nil && identity == "" && len(bound.Levels) == 0 {
+		reason := "the account is disabled or holds no permission on this access point's jobs"
+		h.revokeGrant(ctx, ar.GetID(), username, reason)
+		return nil, grantRevokedError(reason)
+	}
+	if bound != nil && identity != "" {
 		ctx = withGrantIdentityContext(ctx, identity)
 		reauthorize := h.reauthorizePlacementIdentity
 		if bound.Directory == directoryRecords {
@@ -356,7 +362,7 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 		}
 	}
 
-	granted, reason := h.reevaluateSubjectWith(ctx, username, sess.Groups, granted, ar.GetID(), bound != nil)
+	granted, reason := h.reevaluateSubjectWith(ctx, username, sess.Groups, granted, ar.GetID(), bound != nil && identity != "")
 	if reason != "" {
 		h.revokeGrant(ctx, ar.GetID(), username, reason)
 		return nil, grantRevokedError(reason)
