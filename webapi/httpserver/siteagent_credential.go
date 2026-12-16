@@ -68,8 +68,10 @@ var siteJobCredentialStates = []string{siteagent.JobSubmitting, siteagent.JobQue
 
 // siteJobGrant is a job's granted credential.
 type siteJobGrant struct {
-	Subject   string
-	Levels    []string
+	Subject string
+	Levels  []string
+	// Project is the project claim its tokens carry, or "".
+	Project   string
 	GrantedAt time.Time
 	// GAHPSeenAt is when the access point last asked after the job
 	// (site_jobs.gahp_seen_at, or the job's creation).
@@ -99,7 +101,7 @@ func (h *Handler) siteJobCredentialGrant(ctx context.Context, r *http.Request, c
 	if refusal != nil {
 		return nil, refusal
 	}
-	return &siteJobGrant{Subject: plan.Subject, Levels: plan.Scopes}, nil
+	return &siteJobGrant{Subject: plan.Subject, Levels: plan.Scopes, Project: plan.Project}, nil
 }
 
 // siteJobGrantReadable reports whether owner's job can be granted a
@@ -123,8 +125,8 @@ func (h *Handler) siteJobCredentialLifetime() time.Duration {
 // the GAHP asking after the job.
 func insertJobGrantTx(ctx context.Context, tx *sql.Tx, id int64, g *siteJobGrant, now time.Time) error {
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO site_job_credentials (site_job_id, subject, levels, granted_at) VALUES (?, ?, ?, ?)`,
-		id, g.Subject, strings.Join(g.Levels, " "), dbTime(now)); err != nil {
+		`INSERT INTO site_job_credentials (site_job_id, subject, levels, project, granted_at) VALUES (?, ?, ?, ?, ?)`,
+		id, g.Subject, strings.Join(g.Levels, " "), g.Project, dbTime(now)); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE site_jobs SET gahp_seen_at = ? WHERE id = ?`, dbTime(now), id)
@@ -141,8 +143,8 @@ func (s *siteAgentStore) jobGrant(ctx context.Context, id int64) (*siteJobGrant,
 		levels string
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, levels, granted_at FROM site_job_credentials WHERE site_job_id = ?`, id).
-		Scan(&g.Subject, &levels, &g.GrantedAt)
+		`SELECT subject, levels, project, granted_at FROM site_job_credentials WHERE site_job_id = ?`, id).
+		Scan(&g.Subject, &levels, &g.Project, &g.GrantedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -280,6 +282,14 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		refuse(why)
 		return
 	}
+	if err := h.siteJobGrantProject(ctx, g); errors.Is(err, errProjectRefused) {
+		refuse(err.Error())
+		return
+	} else if err != nil {
+		h.logger.Error(logging.DestinationHTTP, "Checking a remote job's project failed", "cluster", c.Name, "job", key, "error", err)
+		h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not check the job's project")
+		return
+	}
 	levels, bad := narrowLevels(levels, form.Get("scope"))
 	if bad != "" {
 		h.writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "scope "+bad+" is not within the job's credential")
@@ -295,8 +305,12 @@ func (h *Handler) handleSiteJobTokenExchange(w http.ResponseWriter, r *http.Requ
 		cred = *d.Credential
 	}
 	lifetime := h.siteJobCredentialLifetime()
-	tok, err := h.mintJobIDToken(&jobIDTokenPlan{Name: cred.Name, Scopes: levels, Lifetime: lifetime, Subject: g.Subject},
-		siteagent.JobID(c.Name, j.Key))
+	tok, err := h.mintJobIDToken(&jobIDTokenPlan{Name: cred.Name, Scopes: levels, Lifetime: lifetime, Subject: g.Subject,
+		Project: g.Project}, siteagent.JobID(c.Name, j.Key))
+	if errors.Is(err, errProvisionalEnded) {
+		refuse("the access of the job's owner has ended")
+		return
+	}
 	if err != nil {
 		h.logger.Error(logging.DestinationSecurity, "Minting a remote job's credential failed", "cluster", c.Name, "job", key, "error", err)
 		h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not issue the token")
@@ -415,4 +429,16 @@ func (h *Handler) siteJobGrantNow(ctx context.Context, g *siteJobGrant) ([]strin
 		return nil, "this access point no longer grants any of the job credential's levels"
 	}
 	return levels, ""
+}
+
+// siteJobGrantProject checks that g's subject may still carry its project
+// where the schedd's records say who may: errProjectRefused when not, and
+// any other error when they could not be read. Elsewhere the project
+// stands as granted.
+func (h *Handler) siteJobGrantProject(ctx context.Context, g *siteJobGrant) error {
+	if g.Project == "" || h.accountDirectory != AccountDirectoryRecords {
+		return nil
+	}
+	_, err := h.checkTokenProject(ctx, g.Subject, g.Project)
+	return err
 }

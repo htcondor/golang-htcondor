@@ -372,3 +372,49 @@ func TestSiteJobGoneWhileCreatedAgain(t *testing.T) {
 		t.Errorf("created: %+v", j)
 	}
 }
+
+// A job credential's tokens carry the project it was granted with, for as
+// long as the records let its subject carry it, and end with the
+// subject's provisional access.
+func TestSiteJobCredentialFollowsTheAccount(t *testing.T) {
+	f := credentialFixture(t, "*", "READ")
+	a := queuedCredentialJob(t, f, "READ")
+	s := f.server
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE site_job_credentials SET project = 'lab'`); err != nil {
+		t.Fatal(err)
+	}
+	const alice = "alice@d"
+	recs := newRecordsFake()
+	recs.add(t, `[User = "alice@d"]`)
+	recs.add(t, `[Name = "lab"; _htc_Members = {"alice@d"}; _htc_MembersVersion = 1]`)
+	s.placementOnboard.records = recs
+	s.accountDirectory = AccountDirectoryRecords
+	s.access.enabled = true
+	s.access.provisionalGroup = DefaultProvisionalGroup
+	s.access.defaultDuration = DefaultProvisionalDuration
+	s.access.maxDuration = DefaultProvisionalMaxDuration
+	clock := &accessClock{now: time.Now()}
+	s.access.now = clock.Now
+	if _, err := s.grantAccess(t.Context(), accessActor{Role: "admin"}, DefaultProvisionalGroup, alice, clock.now.Add(time.Hour), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := a.exchange(t, "job-key-001", 1, nil)
+	if status != http.StatusOK || exchangedClaims(t, body["access_token"])["project"] != "lab" {
+		t.Fatalf("a member: %d %v", status, body)
+	}
+	if in, _ := body["expires_in"].(float64); in <= 0 || in > time.Hour.Seconds() {
+		t.Errorf("expires_in %v, want within the hour of access left", body["expires_in"])
+	}
+	recs.set("lab", "Enabled", "0")
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest ||
+		!strings.Contains(answerText(body), "project lab is disabled") {
+		t.Errorf("a disabled project: %d %v", status, body)
+	}
+	recs.set("lab", "Enabled", "1")
+	clock.advance(2 * time.Hour)
+	if status, body := a.exchange(t, "job-key-001", 1, nil); status != http.StatusBadRequest ||
+		!strings.Contains(answerText(body), "access of the job's owner has ended") {
+		t.Errorf("after access ended: %d %v", status, body)
+	}
+}

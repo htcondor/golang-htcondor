@@ -54,7 +54,6 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/annex"
 	"github.com/htcondor/golang-htcondor/webapi/connectors"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
-	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // Paths.
@@ -380,10 +379,9 @@ func (h *Handler) annexUser(w http.ResponseWriter, r *http.Request) (*annexCalle
 		h.writeError(w, http.StatusUnauthorized, "Authentication required")
 		return nil, false
 	}
-	// A condor_placementd account's Owner can be a local user's, and its
-	// glideins could have no token minted for them in any case.
-	if ownerscope.UserScoped(ctx) {
-		h.writeError(w, http.StatusForbidden, "Annexes are not available to an account assigned by condor_placementd")
+	// The clusters and customizations are filed under Owner, which an
+	// account of another domain can share with a local user.
+	if h.refuseOutsideUIDDomain(ctx, w, "Annexes") {
 		return nil, false
 	}
 	c := &annexCaller{ctx: ctx, actor: actor, owner: ownerFromActor(actor)}

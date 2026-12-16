@@ -19,6 +19,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
@@ -238,12 +239,64 @@ func TestJobIDTokenRefusedInMultiAPMode(t *testing.T) {
 	wantRefusal(t, refusal, http.StatusNotImplemented, "multi-AP")
 }
 
-func TestJobIDTokenRefusedForPlacementdAccount(t *testing.T) {
+// An account a directory assigned gets an IDTOKEN within the credential
+// its request presents to the schedd, naming that credential's project;
+// one outside UID_DOMAIN gets none.
+func TestJobIDTokenForAnAssignedAccount(t *testing.T) {
 	h, _ := idTokenTestHandler(t)
+	_, r := sessionCaller(t)
+	caller := func(account string, levels []string, project string) context.Context {
+		ctx := ownerscope.WithUserScope(htcondor.WithAuthenticatedUser(r.Context(), account))
+		if levels == nil {
+			return ctx
+		}
+		tok, err := generateMCPAccessJWTWithClaims(filepath.Dir(h.signingKeyPath), filepath.Base(h.signingKeyPath),
+			account, h.trustDomain, time.Now().Unix(), time.Now().Add(time.Hour).Unix(), levels, placementProjectClaim(project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return htcondor.WithSecurityConfig(ctx, &security.SecurityConfig{Token: tok})
+	}
+	local, remote := "alice@"+pilotTestUIDDomain, "alice@remote.example"
+	plan := func(ctx context.Context, level string) (*jobIDTokenPlan, *jobIDTokenError) {
+		return h.planJobIDToken(ctx, r, idTokenForm(t, idTokenSpec("idtoken", []string{level}, 3600), nil))
+	}
+
+	p, refusal := plan(caller(local, []string{"READ"}, "lab"), "READ")
+	if refusal != nil {
+		t.Fatalf("within its levels: %s", refusal.msg)
+	}
+	minted, err := h.mintJobIDToken(p, "7.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(minted.token, claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["sub"] != local || claims["scope"] != "condor:/READ" || claims["project"] != "lab" {
+		t.Errorf("claims %v", claims)
+	}
+
+	_, refusal = plan(caller(local, []string{"READ"}, ""), "WRITE")
+	wantRefusal(t, refusal, http.StatusForbidden, "WRITE exceeds what your account holds here, which is READ")
+	// The other levels are the operator's settings to grant.
+	if _, refusal = plan(caller(local, []string{"READ"}, ""), "ADVERTISE_STARTD"); refusal != nil {
+		t.Errorf("ADVERTISE_STARTD, which the settings allow: %s", refusal.msg)
+	}
+	_, refusal = plan(caller(local, nil, ""), "ADVERTISE_STARTD")
+	wantRefusal(t, refusal, http.StatusForbidden, "no HTCondor authorization")
+	_, refusal = plan(caller(local, nil, ""), "READ")
+	wantRefusal(t, refusal, http.StatusForbidden, "no HTCondor authorization")
+	_, refusal = plan(caller(remote, []string{"READ"}, ""), "READ")
+	wantRefusal(t, refusal, http.StatusForbidden, "not in this access point's domain ("+pilotTestUIDDomain+")")
+
+	// No project claim for anyone a directory did not assign.
 	ctx, r := sessionCaller(t)
-	ctx = ownerscope.WithUserScope(ctx)
-	_, refusal := h.planJobIDToken(ctx, r, idTokenForm(t, idTokenSpec("idtoken", []string{"READ"}, 3600), nil))
-	wantRefusal(t, refusal, http.StatusForbidden, "placementd")
+	p, refusal = h.planJobIDToken(ctx, r, idTokenForm(t, idTokenSpec("idtoken", []string{"READ"}, 3600), nil))
+	if refusal != nil || p.Project != "" {
+		t.Errorf("a local session: %+v %v", p, refusal)
+	}
 }
 
 func TestJobIDTokenMalformedRequests(t *testing.T) {

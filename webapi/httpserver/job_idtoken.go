@@ -90,6 +90,8 @@ type jobIDTokenPlan struct {
 	Scopes   []string
 	Lifetime time.Duration
 	Subject  string
+	// Project is carried in the token's project claim, when set.
+	Project string
 }
 
 // jobIDToken is a minted token and what may be said about it.
@@ -218,16 +220,13 @@ func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, re
 			jobIDTokenField, req.Lifetime, int64(maxLifetime/time.Second)).bySetting(knobs.JobIDTokenMaxLifetime.Name())
 	}
 
-	// A placementd account's tokens are held to what the identity that
-	// approved it holds, and carry its project. This mint knows neither.
-	if ownerscope.UserScoped(ctx) {
-		return nil, idTokenRefusal(http.StatusForbidden,
-			"an account assigned by condor_placementd cannot have an IDTOKEN minted into a job")
-	}
-
 	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
 	if actor == "" {
 		return nil, idTokenRefusal(http.StatusUnauthorized, "cannot determine the authenticated user")
+	}
+	if s.placementOutsideUIDDomain(ctx, actor) {
+		return nil, idTokenRefusal(http.StatusForbidden,
+			"an IDTOKEN cannot be minted into a job of %s, which is not in this access point's domain (%s)", actor, s.uidDomain)
 	}
 	subject := actor
 	if !strings.Contains(subject, "@") {
@@ -243,7 +242,40 @@ func (s *Handler) planJobIDTokenRequest(ctx context.Context, r *http.Request, re
 		Scopes:   scopes,
 		Lifetime: time.Duration(req.Lifetime) * time.Second,
 		Subject:  subject,
+		Project:  directoryCredential(ctx).project,
 	}, nil
+}
+
+// directoryLimits is what a directory-assigned account's request
+// credential confines it to.
+type directoryLimits struct {
+	// levels are the levels it holds, when limited.
+	levels  []string
+	limited bool
+	project string
+}
+
+// directoryCredential reads the limits of the HTCondor credential this
+// request presents to the schedd, for an account a directory assigned
+// (withPlacementOwnerScope); for anyone else there are none. The
+// credential was minted within what the directory says the account holds,
+// and names its project, or is a token of the caller's own that the
+// schedd has accepted. No credential holds nothing.
+func directoryCredential(ctx context.Context) directoryLimits {
+	if !ownerscope.UserScoped(ctx) {
+		return directoryLimits{}
+	}
+	sc, ok := htcondor.GetSecurityConfigFromContext(ctx)
+	if !ok || sc.Token == "" {
+		return directoryLimits{limited: true}
+	}
+	var l directoryLimits
+	l.levels, l.limited = idTokenScopeLimits(sc.Token)
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(sc.Token, claims); err == nil {
+		l.project, _ = claims["project"].(string)
+	}
+	return l
 }
 
 // jobIDTokenPolicy refuses a caller this server will not mint a job's
@@ -366,6 +398,21 @@ func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requ
 				return nil, idTokenRefusal(http.StatusForbidden,
 					"%s scope %s exceeds the credential this request was made with, which holds %s",
 					jobIDTokenField, level, describeLevels(held))
+			}
+		}
+	}
+	// A directory says which of READ and WRITE an account holds, and
+	// nothing of the other levels: those are the operator's to grant, by
+	// HTTP_API_JOB_IDTOKEN_SCOPES and _GROUPS, however the user signed in.
+	if dir := directoryCredential(ctx); dir.limited {
+		for _, level := range levels {
+			if len(dir.levels) > 0 && !slices.Contains(placementJobLevels, level) {
+				continue
+			}
+			if !slices.Contains(dir.levels, level) {
+				return nil, idTokenRefusal(http.StatusForbidden,
+					"%s scope %s exceeds what your account holds here, which is %s",
+					jobIDTokenField, level, describeLevels(dir.levels))
 			}
 		}
 	}
@@ -506,11 +553,16 @@ func checkJobIDTokenAllowSet(name string, ads []*classad.ClassAd) *jobIDTokenErr
 
 // mintJobIDToken signs the token a plan describes, and records that it
 // did: who, which job, which file, which levels, for how long, and the
-// token's jti. Never the token.
+// token's jti. Never the token. The token ends no later than the
+// account's provisional access, and an account whose access has ended
+// gets none (errProvisionalEnded).
 func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToken, error) {
 	now := time.Now()
-	exp := now.Add(plan.Lifetime)
-	token, err := generateMCPAccessJWT(
+	exp, err := s.provisionalCap(context.Background(), plan.Subject, now.Add(plan.Lifetime))
+	if err != nil {
+		return nil, err
+	}
+	token, err := generateMCPAccessJWTWithClaims(
 		filepath.Dir(s.signingKeyPath),
 		filepath.Base(s.signingKeyPath),
 		plan.Subject,
@@ -518,6 +570,7 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 		now.Unix(),
 		exp.Unix(),
 		plan.Scopes,
+		placementProjectClaim(plan.Project),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to mint an IDTOKEN for %s", plan.Subject)
@@ -532,7 +585,8 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 		"job_id", jobID,
 		"file", plan.Name,
 		"scopes", plan.Scopes,
-		"lifetime_seconds", int64(plan.Lifetime/time.Second),
+		"project", plan.Project,
+		"lifetime_seconds", int64(exp.Sub(now)/time.Second),
 		"expires_at", exp.UTC().Format(time.RFC3339),
 		"jti", jti,
 	)

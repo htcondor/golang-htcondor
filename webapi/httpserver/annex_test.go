@@ -1112,9 +1112,9 @@ func TestAnnexLaunchIdempotencyKey(t *testing.T) {
 	}
 }
 
-// A placementd account named like a local user shares that user's Owner;
-// it is refused rather than shown alice's clusters or glideins.
-func TestAnnexRefusesPlacementdAccounts(t *testing.T) {
+// An account of another domain named like a local user shares that user's
+// Owner; it is refused rather than shown alice's clusters or glideins.
+func TestAnnexRefusesAccountsOfAnotherDomain(t *testing.T) {
 	t.Parallel()
 	f := newAnnexFixture(t, nil)
 	sid := placementdSession(t, f.s, "alice@remote.example")
@@ -1130,12 +1130,56 @@ func TestAnnexRefusesPlacementdAccounts(t *testing.T) {
 		{http.MethodPost, annexPath + "/test", map[string]any{"cluster": "agent:anvil"}},
 	} {
 		status, raw := f.do(t, placed, c.method, c.path, c.body)
-		if status != http.StatusForbidden || !strings.Contains(string(raw), "placementd") {
-			t.Errorf("%s %s as a placementd account: %d %s", c.method, c.path, status, raw)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), "not in this access point's domain (test.domain)") {
+			t.Errorf("%s %s as alice@remote.example: %d %s", c.method, c.path, status, raw)
 		}
 	}
 	if n := len(f.schedd.SubmittedJobs()); n != 0 {
-		t.Errorf("%d jobs submitted for a placementd account", n)
+		t.Errorf("%d jobs submitted for alice@remote.example", n)
+	}
+}
+
+// An account of this domain that a directory has also assigned keeps its
+// clusters and annexes: from a browser, and from the access point with
+// its own token, whichever identity signed in. Launching is the job
+// IDTOKEN settings' to allow.
+func TestAnnexForAnAssignedAccountOfThisDomain(t *testing.T) {
+	t.Parallel()
+	f := newAnnexFixture(t, nil)
+	const account = "alice@test.domain"
+	sid := placementdSession(t, f.s, account)
+	if err := f.s.recordPlacementSubject(t.Context(), f.s.sessionStore.Get(sid)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.s.isPlacementAccount(t.Context(), account) {
+		t.Fatal("the account is not recorded as assigned")
+	}
+	mapped := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
+	}
+	local := f.session(t, "alice", "users")
+	for name, auth := range map[string]func(*http.Request){
+		"a local session": local, "a mapped session": mapped, "a token": f.bearer(t, "alice"),
+	} {
+		for _, path := range []string{annexPath, siteagent.PathClusters, siteagent.PathClusters + "/anvil"} {
+			if status, raw := f.do(t, auth, http.MethodGet, path, nil); status != http.StatusOK {
+				t.Errorf("%s: GET %s: %d %s", name, path, status, raw)
+			}
+		}
+	}
+
+	launch := AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "shared", Hours: 2}
+	for name, auth := range map[string]func(*http.Request){"a local session": local, "a mapped session": mapped} {
+		if status, raw := f.do(t, auth, http.MethodPost, annexPath, launch); status/100 != 2 {
+			t.Errorf("a launch from %s: %d %s", name, status, raw)
+		}
+	}
+	f.s.jobIDTokenGroups = []string{"annex-users"}
+	for name, auth := range map[string]func(*http.Request){"a local session": local, "a mapped session": mapped} {
+		status, raw := f.do(t, auth, http.MethodPost, annexPath, launch)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), "HTTP_API_JOB_IDTOKEN_GROUPS") {
+			t.Errorf("a launch from %s outside the groups: %d %s", name, status, raw)
+		}
 	}
 }
 
