@@ -223,15 +223,15 @@ assignment:
 		}
 	}
 
-// identifier lets most keywords double as macro names, since HTCondor
-// configurations do define knobs spelled like them. The conditional
-// keywords ELIF, ELSE and ENDIF are deliberately absent: allowing them
-// here made each of them ambiguous with the start of an assignment
-// inside a conditional block, yacc resolved every such conflict by
-// shifting, and the result was that elif_clause could never be reduced
-// — an `elif` branch did not parse at all. A configuration that wants a
-// macro literally named "elif", "else" or "endif" is not a trade worth
-// making.
+// identifier is a macro name. A keyword used as one at the start of a
+// statement (`version = 2`) arrives here as an IDENT already: the lexer
+// can see the operator that follows it, and this rule cannot. The
+// conditional keywords ELIF, ELSE and ENDIF are deliberately absent:
+// allowing them here made each of them ambiguous with the start of an
+// assignment inside a conditional block, yacc resolved every such
+// conflict by shifting, and the result was that elif_clause could never
+// be reduced -- an `elif` branch did not parse at all. `else=x` is still
+// an assignment, because the lexer settles it.
 identifier:
 	IDENT
 	{
