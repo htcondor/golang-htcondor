@@ -38,8 +38,10 @@ import (
 // third a job that appears to have printed nothing. See
 // https://github.com/htcondor/golang-htcondor/issues/183.
 type Inspection struct {
-	// NeedsSpooling reports whether the caller must call
-	// upload_job_input before the job can run.
+	// NeedsSpooling reports whether the caller must upload input before
+	// the job can run. It is judged before the submit and with the queue
+	// variables empty, so it misses an input only a queue variable names;
+	// for a submitted job, ask htcondor.NeedsInputSpool of its ad.
 	NeedsSpooling bool
 	// Fatal is a submit-file mistake that cannot produce a working
 	// job, so submit_job rejects the request instead of submitting.
@@ -126,10 +128,7 @@ func Inspect(raw string) Inspection {
 	if val, ok := ad.EvaluateAttrBool("TransferExecutable"); ok {
 		transferExec = val
 	}
-	transferInput, _ := ad.EvaluateAttrString("TransferInput")
-	// Input is stdin redirection; the file has to be spooled too.
-	stdinFile, _ := ad.EvaluateAttrString("Input")
-	insp.NeedsSpooling = transferExec || transferInput != "" || stdinFile != ""
+	insp.NeedsSpooling = htcondor.NeedsInputSpool(ad)
 
 	// The executable AS WRITTEN, not the ad's Cmd. The submit parser
 	// resolves a relative executable against the submitting directory,

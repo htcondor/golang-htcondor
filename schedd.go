@@ -911,47 +911,6 @@ func configureRemoteJobAd(procAd *classad.ClassAd, submitterSetLeaveInQueue bool
 		_ = procAd.Set("WhenToTransferOutput", "ON_EXIT")
 	}
 
-	// Check if we need to spool input files
-	needsSpooling := false
-
-	// Check TransferExecutable (default is true)
-	transferExe := true
-	if val, ok := procAd.EvaluateAttrBool("TransferExecutable"); ok {
-		transferExe = val
-	}
-	if transferExe {
-		needsSpooling = true
-	}
-
-	// Check the job's stdin file, through the same predicate the spool
-	// allow-set is built from so the two cannot disagree: a job held for
-	// an upload the allow-set would refuse is held forever.
-	//
-	// This read used to ask for "Input", an attribute the submit parser
-	// never writes -- it is "In" (ATTR_JOB_INPUT) -- so the branch never
-	// fired and a job whose only uploadable file was its stdin was
-	// released with an empty spool.
-	if !needsSpooling {
-		if _, ok := stdinSpoolName(procAd); ok {
-			needsSpooling = true
-		}
-	}
-
-	// Check TransferInput -- for the files in it, not for the URLs.
-	//
-	// A URL in transfer_input_files is fetched by the execute node's
-	// transfer plugin, which is why inputFilesAndURLs leaves it out of
-	// the spool's allow-set. Counting one as input to be spooled left
-	// the job in the spooling hold waiting for an upload nothing could
-	// ever send: there was no file to send, the allow-set was empty, and
-	// a caller that tried anyway was told "every entry in TransferInput
-	// is a URL". A job whose inputs are all URLs needs exactly what a
-	// job with no inputs needs -- the empty spool below, which is also
-	// what gets its Iwd pointed at the spool directory.
-	if !needsSpooling && transferInputHasFile(procAd) {
-		needsSpooling = true
-	}
-
 	// A submitter who asked for `hold = true` has to still have a held
 	// job at the end of this, and the next three lines are about to
 	// overwrite the hold that says so.
@@ -1000,7 +959,35 @@ func configureRemoteJobAd(procAd *classad.ClassAd, submitterSetLeaveInQueue bool
 		_ = procAd.Set("LeaveJobInQueue", leaveInQueueExpr)
 	}
 
-	return needsSpooling
+	return NeedsInputSpool(procAd)
+}
+
+// NeedsInputSpool reports whether a job submitted with SubmitRemote stays
+// held until its input is spooled. The ad is one SubmitRemote returned, or
+// any other that has the job's own TransferExecutable, In and TransferInput.
+func NeedsInputSpool(ad *classad.ClassAd) bool {
+	// TransferExecutable defaults to true.
+	if val, ok := ad.EvaluateAttrBool("TransferExecutable"); !ok || val {
+		return true
+	}
+
+	// The job's stdin file, through the same predicate the spool
+	// allow-set is built from so the two cannot disagree: a job held for
+	// an upload the allow-set would refuse is held forever.
+	if _, ok := stdinSpoolName(ad); ok {
+		return true
+	}
+
+	// TransferInput -- for the files in it, not for the URLs.
+	//
+	// A URL in transfer_input_files is fetched by the execute node's
+	// transfer plugin, which is why inputFilesAndURLs leaves it out of
+	// the spool's allow-set. Counting one as input to be spooled would
+	// leave the job in the spooling hold waiting for an upload nothing
+	// could ever send. A job whose inputs are all URLs needs exactly what
+	// a job with no inputs needs -- an empty spool, which is also what
+	// gets its Iwd pointed at the spool directory.
+	return transferInputHasFile(ad)
 }
 
 // Submitting a job that is meant to stay held.

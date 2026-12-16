@@ -54,7 +54,8 @@ already installed on the execute node and you do not need to upload it:
     queue 1
 
 When transfer_executable = false AND no transfer_input_files are specified,
-the job does not need input spooling and goes directly to Idle.
+the job does not need input spooling and goes directly to Idle. The same is
+true when every transfer_input_files entry is a URL.
 
 Any other executable is copied to the job's scratch directory and runs from
 there, including a script on a shared filesystem such as /home. A script that
@@ -67,6 +68,19 @@ Leaving transfer_executable at the default with a system-path executable does
 not fail at submit time in HTCondor itself: the executable is spool-copied, the copy does
 not exist, and the job holds on file transfer (HoldReasonCode 13,
 HoldReasonSubCode 2). submit_job rejects that combination up front.
+
+## Input files have to be uploaded
+
+The access point does not read the files transfer_input_files names, not even
+by an absolute path on a filesystem it shares, such as /home. The job is held
+(HoldReasonCode 16, "Spooling input data files") until they are uploaded.
+submit_job's answer has next_step, which says what to do, and expected_input,
+the names to upload under: an absolute path is uploaded by its base name.
+
+- Small files: upload_job_input.
+- Large files, or files already on your machine: create_input_upload_url.
+- Files on a filesystem the execute nodes also mount: leave them out of
+  transfer_input_files and have the job open the absolute path.
 
 ## $(...) is macro expansion, not shell substitution
 

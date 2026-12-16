@@ -337,3 +337,21 @@ func TestInspectReportsTheJobCount(t *testing.T) {
 		})
 	}
 }
+
+// TestNeedsSpoolingMatchesTheSubmit checks the answer is the one
+// SubmitRemote acts on: URLs are not uploaded, and a stdin file is.
+func TestNeedsSpoolingMatchesTheSubmit(t *testing.T) {
+	for command, want := range map[string]bool{
+		"": false,
+		"transfer_input_files = https://example.org/a.dat":        false,
+		"transfer_input_files = https://example.org/a.dat, b.dat": true,
+		"transfer_input_files = /home/u/env.tar.gz":               true,
+		"input = in.txt":    true,
+		"input = /dev/null": false,
+	} {
+		insp := Inspect("executable = /bin/cat\ntransfer_executable = false\n" + command + "\nqueue\n")
+		if insp.NeedsSpooling != want {
+			t.Errorf("%q: NeedsSpooling = %v, want %v", command, insp.NeedsSpooling, want)
+		}
+	}
+}
