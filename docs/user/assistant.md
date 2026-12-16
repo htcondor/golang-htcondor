@@ -57,6 +57,13 @@ rather than refused. A site can also switch individual tools off. If
 something described here is missing, that is a site decision and your
 administrator can tell you about it.
 
+If you belong to more than one project, the page where you approve the
+sign-in has a **Project** menu. Choose one and the assistant sees,
+changes and submits only your jobs in that project, and cannot use DAGs,
+stored credentials, connected data or annexes. To switch projects,
+disconnect it and sign in again. The Connectors page shows which project
+it is limited to.
+
 ## What to watch for
 
 **The assistant acts quickly and at volume.** That is the point of it,

@@ -253,6 +253,7 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 			"username", username, "request_id", ar.GetID())
 		return granted, nil
 	}
+	ctx = withGrantProjectContext(ctx, sess.ProjectLimit)
 
 	// --- idle cap --------------------------------------------------------
 	//

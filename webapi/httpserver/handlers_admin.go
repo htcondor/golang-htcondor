@@ -480,10 +480,12 @@ type AdminToken struct {
 	// AuthorizedScopes is everything this authorization ended with. Scopes
 	// is the subset in force now, so the difference is what an operator
 	// switched off and may switch back on.
-	AuthorizedScopes []string  `json:"authorized_scopes,omitempty"`
-	Active           bool      `json:"active"`
-	RequestedAt      time.Time `json:"requested_at"`
-	ExpiresAt        time.Time `json:"expires_at,omitempty"`
+	AuthorizedScopes []string `json:"authorized_scopes,omitempty"`
+	// Project is the project this grant is limited to.
+	Project     string    `json:"project,omitempty"`
+	Active      bool      `json:"active"`
+	RequestedAt time.Time `json:"requested_at"`
+	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 }
 
 // authorizedFromSession reads what a grant was authorized with.
@@ -499,6 +501,17 @@ func authorizedFromSession(sessionData, grantedScopes string) []string {
 		}
 	}
 	return decodeStringList(grantedScopes)
+}
+
+// projectFromSession is grantProjectLimit for a stored token row.
+func projectFromSession(sessionData, grantedScopes string) string {
+	var sess Session
+	if sessionData != "" {
+		if err := json.Unmarshal([]byte(sessionData), &sess); err == nil && sess.ProjectLimit != "" {
+			return sess.ProjectLimit
+		}
+	}
+	return scopeProject(decodeStringList(grantedScopes))
 }
 
 // handleAdminListClients handles GET /api/v1/admin/oauth2/clients.
@@ -923,6 +936,7 @@ func queryTokenTable(
 			Subject:          subject,
 			Scopes:           decodeStringList(scopes),
 			AuthorizedScopes: authorizedFromSession(sessionData, scopes),
+			Project:          projectFromSession(sessionData, scopes),
 			Active:           active != 0,
 			RequestedAt:      requestedAt,
 		}

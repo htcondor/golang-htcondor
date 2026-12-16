@@ -593,8 +593,16 @@ points should set.
 
 ### Sign-ins limited to a project
 
-A grant holding an `htcondor:project.<name>` scope is limited to that
-project in the REST API and MCP:
+A sign-in is limited to a project in either of two ways:
+
+- The person approving it chooses a project on the consent page. The page
+  offers the choice to an account that is a member or lead of two or more
+  enabled projects, in the browser and device flows. The default is no
+  limit. The client needs no project scope.
+- The client asks for an `htcondor:project.<name>` scope, as
+  `token fetch --project` does.
+
+In the REST API and MCP, such a sign-in is held to the project:
 
 - It sees and changes only the account's jobs whose `ProjectName` is the
   project. Jobs with no project are hidden from it. A project lead's
@@ -615,8 +623,12 @@ project in the REST API and MCP:
 Membership is read again every minute. When the account leaves the
 project, requests answer `403` and open streams end. Refreshing or
 exchanging the token keeps the limit, and an administrator can revoke the
-grant but not remove the scope. `GET /api/v1/whoami` and the MCP `whoami`
-tool name the project.
+grant but not remove the limit. `GET /api/v1/whoami` and the MCP `whoami`
+tool name the project, as do the Connectors page and the administrator's
+token list.
+
+The choice is not offered for an SSH login, for a sign-in that only
+identifies the account, or where the placement service maps the account.
 
 An HTCondor token from such a grant, used directly with the schedd,
 submits only to the project. The schedd does not limit which of the

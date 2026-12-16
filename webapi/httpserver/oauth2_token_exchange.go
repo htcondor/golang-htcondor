@@ -115,7 +115,9 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	granted = keepProjectScope(subj.scopes, granted)
+	// Limited to the same project as the subject token, whatever scopes it
+	// was asked for.
+	granted = withProjectScope(granted, scopeProject(subj.scopes))
 
 	// The result acts AS the subject and records the actor client (delegation).
 	session := DefaultOpenIDConnectSession(subject)
@@ -127,6 +129,7 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 		// grant's auth time carries over so the lifetime cap measures from
 		// the original authorization, not from this exchange.
 		session.ParentGrant = subj.grant.GetID()
+		session.ProjectLimit = grantProjectLimit(subj.grant)
 		if ps, ok := sessionFrom(subj.grant); ok && !ps.AuthTime.IsZero() {
 			session.AuthTime = ps.AuthTime
 		}

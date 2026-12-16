@@ -43,6 +43,10 @@ type Grant struct {
 	// Scopes is the union of what is granted across this client's
 	// grants, in the order the authorizations had them.
 	Scopes []string `json:"scopes,omitempty"`
+	// Projects are the projects this client's grants are limited to, and
+	// Unlimited reports that at least one grant has no such limit.
+	Projects  []string `json:"projects,omitempty"`
+	Unlimited bool     `json:"unlimited"`
 	// Grants is how many authorizations are behind this row. More than
 	// one is normal -- re-authorizing mints another -- and is worth
 	// showing, because it is also what a client stuck in a sign-in loop
@@ -67,6 +71,7 @@ type grantRow struct {
 	kind       string
 	requestID  string
 	scopes     string
+	session    string
 	requested  time.Time
 	expires    sql.NullTime
 }
@@ -108,7 +113,7 @@ func (h *Handler) readGrantRows(r *http.Request, subject string) ([]grantRow, er
 	} {
 		// gosec G202: table comes from the fixed pair above.
 		q := "SELECT t.client_id, COALESCE(c.client_name, ''), COALESCE(c.owner, ''), " + //nolint:gosec
-			"t.request_id, t.granted_scopes, t.requested_at, t.expires_at " +
+			"t.request_id, t.granted_scopes, COALESCE(t.session_data, ''), t.requested_at, t.expires_at " +
 			"FROM " + t.table + " t LEFT JOIN oauth2_clients c ON c.id = t.client_id " +
 			"WHERE t.subject = ? AND t.active != 0 " +
 			"AND (t.expires_at IS NULL OR t.expires_at > ?)"
@@ -119,7 +124,7 @@ func (h *Handler) readGrantRows(r *http.Request, subject string) ([]grantRow, er
 		for rows.Next() {
 			g := grantRow{kind: t.kind}
 			if err := rows.Scan(&g.clientID, &g.clientName, &g.owner,
-				&g.requestID, &g.scopes, &g.requested, &g.expires); err != nil {
+				&g.requestID, &g.scopes, &g.session, &g.requested, &g.expires); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
@@ -173,6 +178,11 @@ func groupGrants(rows []grantRow, caller string) []Grant {
 		if row.expires.Valid && (g.ExpiresAt == nil || row.expires.Time.After(*g.ExpiresAt)) {
 			when := row.expires.Time
 			g.ExpiresAt = &when
+		}
+		if project := projectFromSession(row.session, row.scopes); project == "" {
+			g.Unlimited = true
+		} else if !containsFold(g.Projects, project) {
+			g.Projects = append(g.Projects, project)
 		}
 		// decodeStringList, not a whitespace split.
 		//

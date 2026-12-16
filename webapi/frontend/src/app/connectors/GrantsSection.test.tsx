@@ -55,6 +55,24 @@ describe('the grants section', () => {
     revoke.mockReset().mockResolvedValue({ client_id: 'client_abc', revoked: 2 });
   });
 
+  it('names the projects an app is limited to', async () => {
+    list.mockResolvedValue({
+      grants: [
+        grant({ client_id: 'one', projects: ['lab'], unlimited: false }),
+        grant({ client_id: 'some', projects: ['lab', 'second'], unlimited: true }),
+        grant({ client_id: 'none', unlimited: true }),
+      ],
+    });
+    await renderSection();
+
+    await waitFor(() => expect(screen.getByTestId('grant-one')).toBeTruthy());
+    expect(screen.getByTestId('grant-one').textContent).toContain('Limited to project lab');
+    expect(screen.getByTestId('grant-some').textContent).toContain(
+      'Some sign-ins limited to projects lab, second',
+    );
+    expect(screen.getByTestId('grant-none').textContent).not.toContain('imited to');
+  });
+
   // The whole reason this exists: an app that set itself up through
   // dynamic registration is in no other list the user can reach.
   it('lists an app the user never registered, and says so', async () => {

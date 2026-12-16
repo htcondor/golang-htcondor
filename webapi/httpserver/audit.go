@@ -199,6 +199,19 @@ func (h *Handler) auditConsent(r *http.Request, actor, flow, outcome, reason, cl
 	h.recordApp(r.Context(), e)
 }
 
+// auditConsentGranted records an approval, and the project its approver
+// limited it to, if any.
+func (h *Handler) auditConsentGranted(r *http.Request, actor, flow, clientID string, scopes []string, project string) {
+	e := h.appEvent(r, audit.AppConsent, actor, audit.OutcomeSuccess)
+	e.Target = actor
+	e.Subject = clientID
+	e.Details = map[string]any{"Flow": flow, "Scopes": append([]string(nil), scopes...)}
+	if project != "" {
+		e.Details["ProjectLimit"] = project
+	}
+	h.recordApp(r.Context(), e)
+}
+
 // auditRefusal records a request refused before anybody was identified:
 // once a minute per reason and client address, since the client can
 // repeat it at will. The claimed user is never recorded; an unverified

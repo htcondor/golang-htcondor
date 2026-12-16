@@ -220,6 +220,9 @@ function TokenRow({
           onToggle={token.active ? onToggleScope : undefined}
           busy={busy}
         />
+        {token.project && (
+          <div className="mt-1 text-gray-500">Limited to project {token.project}</div>
+        )}
       </td>
       <td className="px-3 py-2 text-xs">
         {new Date(token.requested_at).toLocaleString()}

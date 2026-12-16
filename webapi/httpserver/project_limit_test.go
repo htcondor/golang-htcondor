@@ -407,7 +407,7 @@ func TestTokenExchangeKeepsTheProjectLimit(t *testing.T) {
 			t.Fatalf("exchange for %q: %d %s", scope, rec.Code, rec.Body.String())
 		}
 		ar, err := server.oauth2Provider.IntrospectAccessToken(context.Background(), resp.AccessToken)
-		if err != nil || grantProjectLimit(ar.GetGrantedScopes()) != "lab" {
+		if err != nil || grantProjectLimit(ar) != "lab" {
 			t.Errorf("exchange for %q: grant %v, %v", scope, ar, err)
 		}
 	}

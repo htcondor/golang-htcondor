@@ -1832,6 +1832,8 @@ export interface AdminToken {
   scopes?: string[];
   /** Everything this authorization ended with; the difference is switched off. */
   authorized_scopes?: string[];
+  /** The project this grant is limited to. */
+  project?: string;
   active: boolean;
   requested_at: string;
   expires_at?: string;
@@ -2069,6 +2071,10 @@ export interface Grant {
    *  itself appears nowhere else the user can see. */
   owned_by_caller: boolean;
   scopes?: string[];
+  /** The projects this app's sign-ins are limited to. */
+  projects?: string[];
+  /** At least one sign-in has no project limit. */
+  unlimited?: boolean;
   grants: number;
   tokens: number;
   /** At least one grant can mint new access tokens with nobody present. */

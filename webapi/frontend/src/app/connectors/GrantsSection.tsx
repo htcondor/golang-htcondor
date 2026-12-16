@@ -132,6 +132,13 @@ function GrantRow({
             asked for: the server narrows a request to what the account
             could consent to. The table below shows the asking. */}
         <ScopeChips scopes={grant.scopes} />
+        {grant.projects && grant.projects.length > 0 && (
+          <div className="mt-1 text-xs text-gray-500" data-testid="grant-projects">
+            {grant.unlimited ? "Some sign-ins limited to " : "Limited to "}
+            {grant.projects.length > 1 ? "projects " : "project "}
+            {grant.projects.join(", ")}
+          </div>
+        )}
       </td>
       <td className="px-3 py-2">
         <span className="inline-flex rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
