@@ -390,7 +390,15 @@ var outputSchemas = map[string]map[string]interface{}{
 		"job_ids":      arr(strSchema),
 		"proc_count":   intSchema,
 		"needs_upload": boolSchema,
-		"warnings":     arr(strSchema),
+		// Held until the caller does what next_step says.
+		"held":      boolSchema,
+		"next_step": strSchema,
+		// The names the first proc's upload has to use.
+		"expected_input": obj(map[string]interface{}{
+			"job_id": strSchema,
+			"files":  arr(strSchema),
+		}, "job_id", "files"),
+		"warnings": arr(strSchema),
 		// The first proc's files, as get_job_output names them.
 		"output_files": obj(map[string]interface{}{
 			"job_id": strSchema,

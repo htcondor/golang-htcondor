@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -280,7 +281,7 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 		{
 			Name: "submit_job",
 			Description: "Submit an HTCondor job using a submit file. After submission, use upload_job_input to upload the executable and any input files (<100KB total recommended). " +
-				"For large input files (>100KB), use HTTP/HTTPS URLs in transfer_input_files instead of uploading via upload_job_input.\n" +
+				"For large input files (>100KB), use create_input_upload_url, or HTTP/HTTPS URLs in transfer_input_files, instead of upload_job_input.\n" +
 				"Two rules this tool checks: (1) $(...) is HTCondor macro expansion, not shell substitution: $(hostname) becomes \"\" before bash sees it. " +
 				"To run shell commands, upload a script and name it as the executable. $(Cluster)/$(Process)/$(ItemIndex) and submit-file macros are fine. " +
 				"(2) A system-path executable (/bin/bash, /usr/bin/python3, ...) requires transfer_executable = False, or the job holds on file transfer; " +
@@ -288,6 +289,8 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"otherwise a copy of the script runs from the job's scratch directory.\n" +
 				"The submit file cannot read other files: list the rows inline, one per line, as queue x, y from ( ... ) -- hundreds are fine. " +
 				"queue ... from <file>, queue ... matching and include are refused.\n" +
+				"The access point does not read the files transfer_input_files names, even by an absolute path on a filesystem it shares: " +
+				"the job is held until they are uploaded. The answer's next_step says what to do; expected_input lists the names to upload under.\n" +
 				"The event log (log = ...) is always written to the job's spool directory on the access point, even when log is an absolute path; " +
 				"read it with get_job_output or create_output_download_url.",
 			InputSchema: map[string]interface{}{
@@ -628,7 +631,7 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 		{
 			Name: "upload_job_input",
 			Description: "Upload input files to a job's sandbox. Use this for small files (<100KB total). " +
-				"For larger files, use HTTP/HTTPS URLs in transfer_input_files instead.\n\n" +
+				"For larger files, use create_input_upload_url, or HTTP/HTTPS URLs in transfer_input_files, instead.\n\n" +
 				"HTCondor spools input PER PROC. A submission with `queue N` leaves N procs held, " +
 				"and each needs its own input before it will run. Pass a bare cluster id " +
 				"(job_id=\"2954964\") to spool every proc of the cluster that is still waiting, " +
@@ -1461,12 +1464,16 @@ func (s *Server) toolSubmitJob(ctx context.Context, args map[string]interface{})
 		jobIDs[i] = s.jobIDText(ctx, cluster, proc)
 	}
 
+	// Asked of the submitted jobs rather than the submit file: a queue
+	// variable or site policy can name the file that has to be uploaded.
+	needsUpload := slices.ContainsFunc(procAds, htcondor.NeedsInputSpool)
+
 	// Spooling is per proc, not per submission: `queue N` leaves N procs
 	// held, and each needs its own input before it will run. Saying so
 	// here is the whole of the surprise reported in af-mcp-platform#268 --
 	// one upload released proc 0 and procs 1-4 stayed held.
 	var fanOut string
-	if insp.NeedsSpooling && len(procAds) > 1 {
+	if needsUpload && len(procAds) > 1 {
 		cluster, _ := procAds[0].EvaluateAttrInt("ClusterId")
 		fanOut = fmt.Sprintf(`
    NOTE: this submission has %d procs, and HTCondor spools input PER PROC.
@@ -1486,7 +1493,7 @@ func (s *Server) toolSubmitJob(ctx context.Context, args map[string]interface{})
 
 	var nextSteps string
 	switch {
-	case submittedOnHold && insp.NeedsSpooling:
+	case submittedOnHold && needsUpload:
 		nextSteps = fmt.Sprintf(`
 
 NEXT STEPS:
@@ -1512,7 +1519,7 @@ NEXT STEPS:
    there. Until then analyze_job_match and get_job work on it safely.
 
 First job ID for status checks: %s`, jobIDs[0])
-	case insp.NeedsSpooling:
+	case needsUpload:
 		nextSteps = fmt.Sprintf(`
 
 NEXT STEPS:
@@ -1538,7 +1545,7 @@ First job ID for status checks: %s`, fanOut, s.waitStepText(), jobIDs[0])
 
 NEXT STEPS:
 1. The job has been submitted and should transition to IDLE (JobStatus=1) shortly.
-   (No input file upload needed since the executable is a system command.)
+   (Nothing to upload.)
 2. %s
 3. When JobStatus=4 (Completed), retrieve output using get_job_stdout and get_job_stderr.
 
@@ -1558,6 +1565,7 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 	committed := s.committedJob(ctx, clusterID)
 	oauthNote := s.checkOAuthServicesNeeded(ctx, committed)
 	files := jobFileNames(committed)
+	input := s.describeInput(ctx, procAds, committed, jobIDs[0], needsUpload, submittedOnHold)
 
 	// Diagnostics for submit-file constructs that parse cleanly but
 	// probably do not mean what the caller intended. These go first in
@@ -1567,7 +1575,16 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 		"cluster_id":   clusterID,
 		"job_ids":      jobIDs,
 		"proc_count":   len(jobIDs),
-		"needs_upload": insp.NeedsSpooling,
+		"needs_upload": needsUpload,
+		// Until the caller acts. Not the JobStatus read back: the schedd
+		// takes a moment to release a job that has nothing to upload.
+		"held": needsUpload || submittedOnHold,
+		// In the structured content as well as the text: some clients show
+		// the model only one of the two.
+		"next_step": input.nextStep,
+	}
+	if len(input.expected) > 0 {
+		metadata["expected_input"] = map[string]interface{}{"job_id": jobIDs[0], "files": input.expected}
 	}
 	if len(insp.Warnings) > 0 {
 		metadata["warnings"] = insp.Warnings
@@ -1587,8 +1604,8 @@ First job ID for status checks: %s`, s.waitStepText(), jobIDs[0])
 		"content": []map[string]interface{}{
 			{
 				"type": "text",
-				"text": fmt.Sprintf("%sSuccessfully submitted job cluster %d with %d proc(s): %s%s%s%s",
-					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, filesNote, oauthNote),
+				"text": fmt.Sprintf("%sSuccessfully submitted job cluster %d with %d proc(s): %s%s%s%s%s",
+					warningNote, clusterID, len(jobIDs), strings.Join(jobIDs, ", "), nextSteps, input.note, filesNote, oauthNote),
 			},
 		},
 		"metadata": metadata,
@@ -2952,7 +2969,7 @@ func (s *Server) toolUploadJobInput(ctx context.Context, args map[string]interfa
 			return nil, err
 		}
 		opts, ok := s.selfScopedQueryOptions(ctx, &htcondor.QueryOptions{
-			Projection: []string{"ClusterId", "ProcId", "TransferInput", "Cmd", "TransferExecutable"},
+			Projection: spool.InputSpoolProjection,
 		})
 		if !ok {
 			return nil, fmt.Errorf("authentication required")
@@ -3267,7 +3284,7 @@ func (s *Server) committedJob(ctx context.Context, clusterID int) *classad.Class
 	constraint := fmt.Sprintf("ClusterId == %d && ProcId == 0", clusterID)
 	ads, _, err := s.scheddFor(ctx).QueryWithOptions(ctx, constraint, &htcondor.QueryOptions{
 		Limit:      1,
-		Projection: []string{"OAuthServicesNeeded", "Out", "Err", "UserLog"},
+		Projection: append([]string{"OAuthServicesNeeded", "Out", "Err", "UserLog"}, spool.InputSpoolProjection...),
 		FetchOpts:  htcondor.FetchMyJobs,
 	})
 	if err != nil || len(ads) == 0 {

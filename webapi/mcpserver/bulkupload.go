@@ -52,7 +52,7 @@ func (s *Server) procsAwaitingInput(ctx context.Context, cluster int) ([]*classa
 	// One past the limit, so the caller can say how many remain rather
 	// than reporting a truncated list as the whole of it.
 	opts, ok := s.selfScopedQueryOptions(ctx, &htcondor.QueryOptions{
-		Projection: []string{"ClusterId", "ProcId", "TransferInput", "Cmd", "TransferExecutable"},
+		Projection: spool.InputSpoolProjection,
 		Limit:      lim.MaxProcs + 1,
 	})
 	if !ok {
