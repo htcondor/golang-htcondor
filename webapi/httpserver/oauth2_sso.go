@@ -510,9 +510,7 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// left-hand column of the placementd's map file, not a local name.
 	placementID := placementIdentityFromClaims(userInfo.Claims, s.placementOnboard.identityClaims)
 
-	// The username claim is only for the local strategies: an account
-	// directory goes by the identity, so it can do without.
-	if userInfo.Subject == "" && (placementID == "" || !s.directoryMapping()) {
+	if userInfo.Subject == "" && !s.mapsWithoutUsername(placementID) {
 		// Name the claim that was looked for and what the IDP actually
 		// sent. Without this the message is the same whether the claim is
 		// misconfigured, misspelled, or genuinely absent -- and the

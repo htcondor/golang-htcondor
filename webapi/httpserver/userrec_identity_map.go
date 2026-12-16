@@ -306,9 +306,14 @@ func (h *Handler) identityOrder() []identityStep {
 	return out
 }
 
-// directoryMapping reports whether a stage of the identity map goes by the
-// sign-in identity: the placementd or the owner records.
-func (h *Handler) directoryMapping() bool {
+// mapsWithoutUsername reports whether a sign-in with identity can be mapped
+// with no username claim: a stage of the identity map -- the placementd or
+// the owner records -- goes by the identity. Only the local strategies need
+// the claim.
+func (h *Handler) mapsWithoutUsername(identity string) bool {
+	if identity == "" {
+		return false
+	}
 	steps := h.identityOrder()
 	return slices.Contains(steps, stepPlacementd) || slices.Contains(steps, stepUserrec)
 }
