@@ -92,6 +92,10 @@ func startAuditAccessServer(t *testing.T) *auditAccessServer {
 	t.Cleanup(func() {
 		cancel()
 		<-served
+		// Its writer would otherwise race the removal of LOG.
+		if err := s.d.Audit().Close(); err != nil {
+			t.Errorf("closing the journal: %v", err)
+		}
 	})
 	return s
 }
