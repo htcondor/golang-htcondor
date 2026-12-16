@@ -128,6 +128,23 @@ func (s *sandbox) write(name, content string, mode os.FileMode) {
 	}
 }
 
+// utilities makes a directory holding only the named system commands: the
+// host running the test may have HTCondor's own tools in /usr/bin.
+func (s *sandbox) utilities(names ...string) string {
+	s.t.Helper()
+	dir := s.t.TempDir()
+	for _, name := range names {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // run runs a script and returns its output and whether it succeeded.
 func (s *sandbox) run(shell, script string, extraEnv ...string) (string, bool) {
 	s.t.Helper()
@@ -226,11 +243,12 @@ func TestToolsFromTheStarter(t *testing.T) {
 	s := newSandbox(t)
 	s.setup()
 	tools := filepath.Join(s.dir, "tools")
-	out, ok := s.overSSH(Command("condor_submit a.sub; condor_submit_dag -help"), "PATH=/usr/bin:/bin", "_CONDOR_BIN="+tools)
+	path := "PATH=" + s.utilities("dirname")
+	out, ok := s.overSSH(Command("condor_submit a.sub; condor_submit_dag -help"), path, "_CONDOR_BIN="+tools)
 	if !ok || out != "real condor_submit <-spool> <a.sub>\nreal condor_submit_dag <-help>\n" {
 		t.Errorf("got ok=%v %q", ok, out)
 	}
-	out, _ = s.overSSH(Command(`echo "$PATH"`), "PATH=/usr/bin:/bin", "_CONDOR_BIN="+tools)
+	out, _ = s.overSSH(Command(`echo "$PATH"`), path, "_CONDOR_BIN="+tools)
 	if !strings.HasSuffix(out, ":"+tools+"\n") {
 		t.Errorf("PATH does not end in the starter's tools: %q", out)
 	}

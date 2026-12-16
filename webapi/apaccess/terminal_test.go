@@ -30,10 +30,7 @@ func (f *fakeTerminal) RequestPty(string, int, int, ssh.TerminalModes) error {
 	return f.ptyErr
 }
 
-func (f *fakeTerminal) StdoutPipe() (io.Reader, error) {
-	f.r, f.w = io.Pipe()
-	return f.r, nil
-}
+func (f *fakeTerminal) StdoutPipe() (io.Reader, error) { return f.r, nil }
 
 func (f *fakeTerminal) Start(cmd string) error {
 	f.started = cmd
@@ -59,6 +56,8 @@ func TestHasTerminal(t *testing.T) {
 		"silent":     {fakeTerminal{hang: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// Made here, because Close may come from another goroutine.
+			tt.sess.r, tt.sess.w = io.Pipe()
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			if got := HasTerminal(ctx, &tt.sess); got != tt.want {
