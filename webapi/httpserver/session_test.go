@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	_ "github.com/glebarez/sqlite"
@@ -28,6 +29,8 @@ func createTestSessionStore(t *testing.T, ttl time.Duration) *SessionStore {
 	// while a request holds the first connection -- would find no tables
 	// and no sessions. One connection keeps it one database.
 	db.SetMaxOpenConns(1)
+	// Also ends database/sql's goroutine, which a synctest bubble waits for.
+	t.Cleanup(func() { _ = db.Close() })
 
 	store, err := NewSessionStore(db, ttl)
 	if err != nil {
@@ -80,52 +83,71 @@ func TestSessionStore(t *testing.T) {
 	}
 }
 
+// The expiration tests run in a synctest bubble, where time passes only in
+// Sleep: on a slow machine, sessions do not expire before they are read.
+
 func TestSessionStoreExpiration(t *testing.T) {
-	store := createTestSessionStore(t, 100*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		store := createTestSessionStore(t, 100*time.Millisecond)
 
-	sessionID, _, err := store.Create("testuser")
-	if err != nil {
-		t.Fatalf("Failed to create session: %v", err)
-	}
-
-	// Session should be retrievable immediately
-	if session := store.Get(sessionID); session == nil {
-		t.Fatal("Session should be retrievable immediately after creation")
-	}
-
-	// Wait for expiration
-	time.Sleep(150 * time.Millisecond)
-
-	// Session should be expired
-	if session := store.Get(sessionID); session != nil {
-		t.Error("Session should be expired")
-	}
-}
-
-func TestSessionStoreCleanup(t *testing.T) {
-	store := createTestSessionStore(t, 100*time.Millisecond)
-
-	// Create multiple sessions
-	for i := 0; i < 5; i++ {
-		_, _, err := store.Create("user")
+		sessionID, _, err := store.Create("testuser")
 		if err != nil {
 			t.Fatalf("Failed to create session: %v", err)
 		}
-	}
 
-	if store.Size() != 5 {
-		t.Errorf("Expected 5 sessions, got %d", store.Size())
-	}
+		// Session should be retrievable immediately
+		if session := store.Get(sessionID); session == nil {
+			t.Fatal("Session should be retrievable immediately after creation")
+		}
 
-	// Wait for expiration
-	time.Sleep(150 * time.Millisecond)
+		// Wait for expiration
+		time.Sleep(150 * time.Millisecond)
 
-	// Cleanup
-	store.Cleanup()
+		// Session should be expired
+		if session := store.Get(sessionID); session != nil {
+			t.Error("Session should be expired")
+		}
+	})
+}
 
-	if store.Size() != 0 {
-		t.Errorf("Expected 0 sessions after cleanup, got %d", store.Size())
-	}
+func TestSessionStoreCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := createTestSessionStore(t, 100*time.Millisecond)
+
+		// Create multiple sessions
+		for i := 0; i < 5; i++ {
+			_, _, err := store.Create("user")
+			if err != nil {
+				t.Fatalf("Failed to create session: %v", err)
+			}
+		}
+
+		if store.Size() != 5 {
+			t.Errorf("Expected 5 sessions, got %d", store.Size())
+		}
+
+		// Wait for expiration
+		time.Sleep(150 * time.Millisecond)
+
+		// Size leaves out expired sessions, so count the rows.
+		rows := func() int {
+			t.Helper()
+			var n int
+			if err := store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM http_sessions`).Scan(&n); err != nil {
+				t.Fatalf("Failed to count sessions: %v", err)
+			}
+			return n
+		}
+		if n := rows(); n != 5 {
+			t.Errorf("Expected 5 expired sessions before cleanup, got %d", n)
+		}
+
+		store.Cleanup()
+
+		if n := rows(); n != 0 {
+			t.Errorf("Expected 0 sessions after cleanup, got %d", n)
+		}
+	})
 }
 
 func TestGenerateSessionID(t *testing.T) {
