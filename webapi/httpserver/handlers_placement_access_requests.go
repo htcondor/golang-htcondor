@@ -289,7 +289,10 @@ func capitalize(s string) string {
 
 // placementAccessRequestJSON is a request as administrators see it.
 type placementAccessRequestJSON struct {
-	ID           int64      `json:"id"`
+	ID int64 `json:"id"`
+	// Kind is "access", or "join" for a request by Account to join a
+	// project; see project_join_requests.go.
+	Kind         string     `json:"kind"`
 	Identity     string     `json:"identity"`
 	IDPSubject   string     `json:"idp_subject,omitempty"`
 	DisplayName  string     `json:"display_name,omitempty"`
@@ -508,6 +511,7 @@ func (s *Handler) accessRequestJSON(req *placementAccessRequest) *placementAcces
 	}
 	return &placementAccessRequestJSON{
 		ID:                req.ID,
+		Kind:              req.Kind,
 		Identity:          req.Identity,
 		IDPSubject:        req.IDPSubject,
 		DisplayName:       req.DisplayName,
@@ -566,6 +570,9 @@ func (s *Handler) handlePlacementAccessRequestsAdmin(w http.ResponseWriter, r *h
 	id, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil || id <= 0 || len(parts) > 2 {
 		s.writeError(w, http.StatusNotFound, "Placement admin endpoint not found")
+		return
+	}
+	if s.joinRequestAdmin(w, r, id, parts) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "proposal" {
@@ -653,7 +660,8 @@ func (s *Handler) listPlacementAccessRequests(w http.ResponseWriter, r *http.Req
 	proposals := 0
 	for i := range reqs {
 		j := s.accessRequestJSON(&reqs[i])
-		if reqs[i].Status == accessRequestPending && s.recordsOnboardingEnabled() && proposals < accessRequestProposalLimit {
+		if reqs[i].Status == accessRequestPending && reqs[i].Kind != accessRequestKindJoin &&
+			s.recordsOnboardingEnabled() && proposals < accessRequestProposalLimit {
 			proposals++
 			p := s.recordsAccountFor(r.Context(), &reqs[i])
 			j.Proposed = &p

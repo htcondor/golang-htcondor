@@ -68,7 +68,7 @@ func projectScopeError(scopes []string) error {
 			return fmt.Errorf("%s names no project; ask for %s<name>", projectScopeRoot, projectScopePrefix)
 		}
 		if p, ok := strings.CutPrefix(s, projectScopePrefix); ok {
-			if p == "" || sanitizePlacementProject(p) != p {
+			if !validNewProjectName(p) {
 				return fmt.Errorf("%q does not name a project", s)
 			}
 			named = append(named, p)

@@ -66,12 +66,28 @@ export interface ProjectRequest {
   suggested_account?: string;
   sign_in?: Record<string, string>;
   // "join": an existing account asking to join; account names it.
-  kind?: string;
+  // "access": somebody without an account.
+  kind?: "access" | "join";
   account?: string;
   // How many times an administrator edited it.
   revision?: number;
   // What an approval starts from: an administrator's edit, if any.
   current?: { account?: string };
+}
+
+// The caller and a project: whether they are in it, and their latest
+// request to join it.
+export interface ProjectJoinState {
+  project: string;
+  member: boolean;
+  request: {
+    id: number;
+    status: "pending" | "approved" | "denied" | "withdrawn";
+    note?: string;
+    created_at: string;
+    decided_at?: string;
+    reason?: string;
+  } | null;
 }
 
 // A pending request under one project this session may approve it for.
@@ -139,6 +155,14 @@ export const projectsApi = {
   // The pending requests this session may approve, across projects.
   queue: (): Promise<{ requests: QueuedProjectRequest[]; count: number }> => request(QUEUE),
   queueCount: async (): Promise<number> => (await request<{ count: number }>(`${QUEUE}/count`)).count,
+  // deny denies a join request; the requester sees the reason.
+  deny: (name: string, id: number, reason: string): Promise<void> =>
+    request(`${p(name)}/requests/${id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }),
+  // The caller's own request to join the project.
+  joinState: (name: string): Promise<ProjectJoinState> => request(`${p(name)}/join`),
+  join: (name: string, note: string): Promise<ProjectJoinState> =>
+    request(`${p(name)}/join`, { method: "POST", body: JSON.stringify({ note }) }),
+  withdrawJoin: (name: string): Promise<ProjectJoinState> => request(`${p(name)}/join`, { method: "DELETE" }),
 };
 
 // projectJobsConstraint selects the jobs submitted under project.

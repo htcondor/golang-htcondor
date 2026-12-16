@@ -3,14 +3,19 @@
 // Access: where an onboarding session lands -- somebody whose sign-in maps
 // to no account on this access point files an access request here and
 // sees what became of it -- and where a signed-in person with provisional
-// access sees when it ends.
+// access sees when it ends. An invite link, /access?project=NAME, starts
+// the request with the project named, or, for somebody with an account,
+// asks to join it.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { provisionalAccess } from '@/lib/api';
 import { AccessCheckStatus, useOnboardingSession } from '@/components/AccessCheck';
 import { PlacementAccessRequest } from '@/components/PlacementAccessRequest';
+import { ProjectJoin } from '@/components/ProjectJoin';
+import { invitedProjects } from '@/lib/projectInvite';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -18,6 +23,8 @@ export default function AccessPage() {
   const queryClient = useQueryClient();
   const [approved, setApproved] = useState(false);
   const session = useOnboardingSession(approved);
+  const searchParams = useSearchParams();
+  const invited = useMemo(() => invitedProjects(searchParams), [searchParams]);
   const onboarding = !!session.data?.placement_only;
   const onApproved = useCallback(() => {
     setApproved(true);
@@ -45,10 +52,11 @@ export default function AccessPage() {
               : 'Your sign-in is not linked to an account on this access point yet. Fill in the form below to request access.'}
           </p>
           <AccessCheckStatus session={session} />
-          <PlacementAccessRequest onApproved={onApproved} />
+          <PlacementAccessRequest onApproved={onApproved} initialProjects={invited} />
         </>
       ) : (
         <>
+          {session.data?.authenticated && invited.map((name) => <ProjectJoin key={name} project={name} />)}
           <AccessSummary provisionalUntil={provisional?.expires_at} groups={(session.data?.access ?? []).map((a) => a.group)} />
           {session.data?.authenticated && (
             <Link

@@ -20,7 +20,14 @@ function formatDate(iso?: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-export function PlacementAccessRequest({ onApproved }: { onApproved?: () => void }) {
+export function PlacementAccessRequest({
+  onApproved,
+  initialProjects,
+}: {
+  onApproved?: () => void;
+  // Projects the form starts with, from an invite link.
+  initialProjects?: string[];
+}) {
   const qc = useQueryClient();
   const state = useQuery({
     queryKey: QUERY_KEY,
@@ -60,7 +67,14 @@ export function PlacementAccessRequest({ onApproved }: { onApproved?: () => void
   if (req && req.status === 'denied' && !again) {
     return <DeniedRequest req={req} onAgain={() => setAgain(true)} />;
   }
-  return <RequestAccessForm state={state.data} withdrawn={req?.status === 'withdrawn'} onFiled={set} />;
+  return (
+    <RequestAccessForm
+      state={state.data}
+      withdrawn={req?.status === 'withdrawn'}
+      onFiled={set}
+      initialProjects={initialProjects}
+    />
+  );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -170,12 +184,14 @@ function RequestAccessForm({
   state,
   withdrawn,
   onFiled,
+  initialProjects,
 }: {
   state: PlacementMyRequestState;
   withdrawn: boolean;
   onFiled: (s: PlacementMyRequestState) => void;
+  initialProjects?: string[];
 }) {
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projects, setProjects] = useState<string[]>(initialProjects ?? []);
   const [draft, setDraft] = useState('');
   const [note, setNote] = useState('');
   const file = useMutation({

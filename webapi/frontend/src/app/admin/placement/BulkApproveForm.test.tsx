@@ -264,6 +264,8 @@ describe('bulkBlocker', () => {
     expect(bulkBlocker({ ...ann, status: 'approved' })).not.toBeNull();
     expect(bulkBlocker(noUnix)).not.toBeNull();
     expect(bulkBlocker(exists)).not.toBeNull();
+    // Whatever else it carries, a join request creates no account.
+    expect(bulkBlocker({ ...ann, kind: 'join' })).toMatch(/join a project/);
     expect(bulkBlocker(unproposed)).not.toBeNull();
     expect(bulkBlocker({ ...ann, proposed: { os_user: 'pool', existing_account: false } })).not.toBeNull();
   });

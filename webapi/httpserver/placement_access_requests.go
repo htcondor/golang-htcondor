@@ -96,6 +96,9 @@ type placementAccessRequest struct {
 	Revision int64
 	// Edited is the latest edit's values, nil when there was none.
 	Edited *accessRequestValues
+	// Kind is accessRequestKindAccess, or accessRequestKindJoin for a
+	// request to join a project (project_join_requests.go).
+	Kind string
 }
 
 // accessRequestValues are what an administrator may edit on a pending
@@ -178,7 +181,7 @@ type placementAccessRequestStore struct {
 // accessRequestSelect reads requests with their latest edit's values.
 const accessRequestSelect = `SELECT r.id, r.identity, r.idp_subject, r.display_name, r.email, r.requested_projects,
 	r.note, r.status, r.created_at, r.updated_at, r.decided_by, r.decided_at, r.decision_note, r.account,
-	r.changeset_id, r.sign_in_claims, r.revision, COALESCE(e.after_values, '')
+	r.changeset_id, r.sign_in_claims, r.revision, COALESCE(e.after_values, ''), r.kind
 	FROM placement_access_requests r
 	LEFT JOIN placement_access_request_edits e ON e.request_id = r.id AND e.revision = r.revision`
 
@@ -190,7 +193,7 @@ func scanAccessRequest(row interface{ Scan(...any) error }) (*placementAccessReq
 	)
 	if err := row.Scan(&req.ID, &req.Identity, &req.IDPSubject, &req.DisplayName, &req.Email, &projects,
 		&req.Note, &req.Status, &created, &updated, &req.DecidedBy, &decidedAt, &req.DecisionNote,
-		&req.Account, &req.ChangesetID, &claims, &req.Revision, &edited); err != nil {
+		&req.Account, &req.ChangesetID, &claims, &req.Revision, &edited, &req.Kind); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(projects), &req.RequestedProjects); err != nil {
@@ -261,10 +264,10 @@ func (st *placementAccessRequestStore) get(ctx context.Context, id int64) (*plac
 	return req, err
 }
 
-// latest returns identity's most recent request, or nil.
+// latest returns identity's most recent access request, or nil.
 func (st *placementAccessRequestStore) latest(ctx context.Context, identity string) (*placementAccessRequest, error) {
 	req, err := scanAccessRequest(st.db.QueryRowContext(ctx,
-		accessRequestSelect+` WHERE r.identity = ? ORDER BY r.id DESC LIMIT 1`, identity))
+		accessRequestSelect+` WHERE r.identity = ? AND r.kind = ? ORDER BY r.id DESC LIMIT 1`, identity, accessRequestKindAccess))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -306,13 +309,13 @@ func (st *placementAccessRequestStore) countPending(ctx context.Context) (int, e
 	return n, err
 }
 
-// withdraw marks identity's pending request withdrawn and returns it, or
+// withdraw marks identity's pending access request withdrawn and returns it, or
 // nil when it has none.
 func (st *placementAccessRequestStore) withdraw(ctx context.Context, identity string) (*placementAccessRequest, error) {
 	var id int64
 	err := st.db.QueryRowContext(ctx,
-		`SELECT id FROM placement_access_requests WHERE identity = ? AND status = ?`,
-		identity, accessRequestPending).Scan(&id)
+		`SELECT id FROM placement_access_requests WHERE identity = ? AND status = ? AND kind = ?`,
+		identity, accessRequestPending, accessRequestKindAccess).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -419,7 +422,8 @@ func (st *placementAccessRequestStore) deleteClosedBefore(ctx context.Context, t
 }
 
 // transition moves request id from status from, at revision (or any
-// revision), to d.Status, recording d.
+// revision), to d.Status, recording d. A join request's account is the
+// requester's and stays.
 func (st *placementAccessRequestStore) transition(ctx context.Context, id int64, from string, revision int64, d placementAccessDecision) (*placementAccessRequest, error) {
 	now := st.now().Unix()
 	decidedAt := now
@@ -429,7 +433,7 @@ func (st *placementAccessRequestStore) transition(ctx context.Context, id int64,
 	res, err := st.db.ExecContext(ctx,
 		`UPDATE placement_access_requests
 		 SET status = ?, updated_at = ?, decided_by = ?, decided_at = ?, decision_note = ?,
-		     account = ?, changeset_id = ?
+		     account = CASE kind WHEN 'join' THEN account ELSE ? END, changeset_id = ?
 		 WHERE id = ? AND status = ? AND (? < 0 OR revision = ?)`,
 		d.Status, now, d.By, decidedAt, d.Note, d.Account, d.ChangesetID, id, from, revision, revision)
 	if err != nil {

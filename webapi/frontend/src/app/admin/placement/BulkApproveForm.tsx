@@ -24,6 +24,7 @@ function daysUntil(iso: string, now: number): number {
 // or null when it can.
 export function bulkBlocker(req: AccessRequest): string | null {
   if (req.status !== 'pending') return 'Not pending';
+  if (req.kind === 'join') return 'Asks to join a project; approve it on its own';
   const p = req.proposed;
   if (!p?.account) return 'No account suggested; approve it on its own';
   if (p.existing_account) return 'The account exists already; approve it on its own';

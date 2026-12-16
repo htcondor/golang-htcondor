@@ -201,8 +201,8 @@ func planAccountEdit(account string, rec *htcondor.UserRecord, projects map[stri
 	plan := accountEditPlan{oldDefault: recordString(*rec, recattrs.DefaultProject)}
 	lookup := func(name string) (projectEntry, string) {
 		name = strings.TrimSpace(name)
-		if name == "" || sanitizePlacementProject(name) != name {
-			return projectEntry{}, fmt.Sprintf("%q is not a project name (letters, digits, _ and -, at most 64).", name)
+		if !validNewProjectName(name) {
+			return projectEntry{}, fmt.Sprintf("%q is not a project name (%s).", name, projectNameRule)
 		}
 		p, ok := projects[strings.ToLower(name)]
 		if !ok {
