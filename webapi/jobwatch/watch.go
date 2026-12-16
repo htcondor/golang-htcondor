@@ -27,6 +27,8 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/PelicanPlatform/classad/collections/vm"
+
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // Mode says how a watch over several jobs resolves to one answer.
@@ -68,6 +70,9 @@ type Watch struct {
 	// otherwise.
 	Condition string
 	Mode      Mode
+	// Project limits the watch to one project's jobs, whatever Constraint
+	// selects; "" is no limit.
+	Project string
 
 	CreatedAt time.Time
 
@@ -211,7 +216,15 @@ func New(owner, label, constraint string, event Event, condition string, mode Mo
 // matching everything.
 func (w *Watch) Compile() error {
 	if w.matchConstraint == nil {
-		sel, err := vm.Parse(w.Constraint)
+		constraint := w.Constraint
+		if w.Project != "" {
+			safe, err := ownerscope.Balanced(constraint)
+			if err != nil {
+				return fmt.Errorf("constraint %q: %w", w.Constraint, err)
+			}
+			constraint = fmt.Sprintf("%s && (%s)", ownerscope.ProjectClause(w.Project), safe)
+		}
+		sel, err := vm.Parse(constraint)
 		if err != nil {
 			return fmt.Errorf("constraint %q: %w", w.Constraint, err)
 		}
@@ -225,6 +238,15 @@ func (w *Watch) Compile() error {
 		w.matchCondition = cond
 	}
 	return nil
+}
+
+// limitTo limits the watch to project's jobs and compiles it. "" limits
+// nothing.
+func (w *Watch) limitTo(project string) error {
+	if project != w.Project {
+		w.Project, w.matchConstraint = project, nil
+	}
+	return w.Compile()
 }
 
 // Snapshot is what the evaluator hands a watch: the jobs currently in

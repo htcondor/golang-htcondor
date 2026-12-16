@@ -316,7 +316,7 @@ func (s *Handler) submitJob(ctx context.Context, submitFile string) (int, []*cla
 func (s *Handler) submitApplied(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error) {
 	// Each step is a span under the caller's (submit_spans.go).
 	_, span := startSpan(ctx, "submit.connector_inputs")
-	submitFile, err := s.prepareConnectorInputs(submitFile)
+	submitFile, err := s.prepareConnectorInputs(ctx, submitFile)
 	endStep(span, err)
 	if err != nil {
 		return 0, nil, err

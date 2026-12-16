@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 )
@@ -145,7 +147,8 @@ func (s *Handler) handleJobOutputShare(w http.ResponseWriter, r *http.Request, j
 	// download, but on a permissively-configured READ ACL it could
 	// succeed (and the audit log would show the requester as the
 	// downloader, hiding the actual data subject).
-	jobConstraint := fmt.Sprintf("ClusterId == %d && ProcId == %d && %s", cluster, proc, s.ownerClause(owner))
+	jobConstraint := fmt.Sprintf("ClusterId == %d && ProcId == %d && %s", cluster, proc,
+		ownerscope.InProject(ctx, s.ownerClause(owner)))
 	// scheddFor, not the s.schedd snapshot: this server replaces its
 	// schedd handle when the collector reports a new address, and a
 	// captured pointer keeps dialling a socket that no longer exists.
@@ -450,7 +453,7 @@ func (s *Handler) handleJobInputShare(w http.ResponseWriter, r *http.Request, jo
 	// this a permissive schedd READ ACL would let someone mint a URL
 	// that writes into a job they do not own.
 	ownerScope := func(c string) (string, error) {
-		return fmt.Sprintf("(%s) && %s", c, s.ownerClause(owner)), nil
+		return fmt.Sprintf("(%s) && %s", c, ownerscope.InProject(ctx, s.ownerClause(owner))), nil
 	}
 
 	authz, err := shareurl.GrantAuthz(shareurl.KindInput, callerToken(ctx))

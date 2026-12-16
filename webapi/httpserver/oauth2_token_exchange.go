@@ -115,6 +115,7 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	granted = keepProjectScope(subj.scopes, granted)
 
 	// The result acts AS the subject and records the actor client (delegation).
 	session := DefaultOpenIDConnectSession(subject)

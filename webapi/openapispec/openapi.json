@@ -2258,6 +2258,11 @@
             "type": "string",
             "description": "The authenticated username (only present if authenticated is true)"
           },
+          "project": {
+            "type": "string",
+            "description": "The project this sign-in is limited to. Absent when it is not limited to one",
+            "example": "chemistry"
+          },
           "schedd": {
             "type": "string",
             "description": "The access point (schedd Name, as the collector advertises it) this server submits the caller's new jobs to: the server's schedd, or in multi-AP mode the caller's home AP. Absent when not authenticated, when a multi-AP caller has no assignment, and when the server cannot tell its schedd's Name.",

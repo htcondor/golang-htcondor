@@ -29,8 +29,10 @@ func UserScoped(ctx context.Context) bool {
 	return v
 }
 
-// CopyUserScope carries src's mark, if any, onto dst.
+// CopyUserScope carries src's marks, if any, onto dst: WithUserScope's and
+// WithProject's.
 func CopyUserScope(dst, src context.Context) context.Context {
+	dst = WithProject(dst, Project(src))
 	if UserScoped(src) {
 		return WithUserScope(dst)
 	}
@@ -56,8 +58,17 @@ func Owner(actor string) string {
 // OwnerClause is the ClassAd clause naming actor's own jobs: for a
 // context marked by WithUserScope, User == actor, the full user name;
 // otherwise Owner == the part of actor before its last "@" ("@" is legal
-// in a user name). It errors for an actor that names no one.
+// in a user name). It errors for an actor that names no one. Under
+// WithProject it names only those of them in the project.
 func OwnerClause(ctx context.Context, actor string) (string, error) {
+	clause, err := ownClause(ctx, actor)
+	if err != nil {
+		return "", err
+	}
+	return InProject(ctx, clause), nil
+}
+
+func ownClause(ctx context.Context, actor string) (string, error) {
 	if UserScoped(ctx) {
 		i := strings.LastIndex(actor, "@")
 		if i <= 0 || i == len(actor)-1 {

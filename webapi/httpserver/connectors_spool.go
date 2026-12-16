@@ -227,13 +227,19 @@ func (s *Handler) mintConnectorToken(
 // job would sit idle for ever with no error to explain it. So each is
 // rewritten to the name its spooled copy will have, and the originals
 // ride on the job ad for the upload to find.
-func (s *Handler) prepareConnectorInputs(submitFile string) (string, error) {
+//
+// A caller limited to a project cannot reference a connector: what it
+// reaches is the user's, in no project.
+func (s *Handler) prepareConnectorInputs(ctx context.Context, submitFile string) (string, error) {
 	rewritten, refs, err := connectors.SplitSpoolInputs(submitFile)
 	if err != nil {
 		return "", err
 	}
 	if len(refs) == 0 {
 		return submitFile, nil
+	}
+	if err := refuseConnectedData(ctx); err != nil {
+		return "", err
 	}
 
 	// An output destination would need a transfer plugin on the

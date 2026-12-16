@@ -28,8 +28,10 @@ type OwnerScope struct {
 	Owner string
 	// AllUsers is true when the call covers every user's jobs.
 	AllUsers bool
-	// clause is the ClassAd clause confining a query to Owner's jobs;
-	// empty with AllUsers.
+	// Project is the project the caller is limited to, or empty.
+	Project string
+	// clause is the ClassAd clause confining a query to Owner's jobs, in
+	// Project when there is one; empty with AllUsers.
 	clause string
 }
 
@@ -38,6 +40,9 @@ type OwnerScope struct {
 func (o OwnerScope) Note() string {
 	if o.AllUsers {
 		return "[scope: ALL users' jobs -- you are an MCP admin, so this is not limited to your own]"
+	}
+	if o.Project != "" {
+		return fmt.Sprintf("[scope: only jobs owned by %q in project %q -- this sign-in is limited to that project]", o.Owner, o.Project)
 	}
 	return fmt.Sprintf("[scope: only jobs owned by %q]", o.Owner)
 }
@@ -61,19 +66,20 @@ func (s *Server) ownerScope(ctx context.Context, tier privTier) (OwnerScope, boo
 	if s.multi == nil && ownerscope.UserScoped(ctx) {
 		owner = actor
 	}
-	return OwnerScope{Owner: owner, clause: clause}, true
+	return OwnerScope{Owner: owner, Project: ownerscope.Project(ctx), clause: clause}, true
 }
 
 // callerClause is the ClassAd clause confining a query to the caller's
 // own jobs: ownerClause(owner), or with one schedd, for a placementd
 // account (ownerscope.WithUserScope), User == actor. Such an account's
 // domain need not be UID_DOMAIN, and Owner, the part before the "@", is
-// shared with the local user of the same name.
+// shared with the local user of the same name. A caller limited to a
+// project (ownerscope.WithProject) is confined to its jobs in that project.
 func (s *Server) callerClause(ctx context.Context, actor, owner string) string {
 	if s.multi == nil && ownerscope.UserScoped(ctx) {
-		return fmt.Sprintf("User == %s", classadStringLit(actor))
+		return ownerscope.InProject(ctx, fmt.Sprintf("User == %s", classadStringLit(actor)))
 	}
-	return s.ownerClause(owner)
+	return ownerscope.InProject(ctx, s.ownerClause(owner))
 }
 
 // errOutsideUIDDomain refuses what is filed under a bare user name in
@@ -296,8 +302,10 @@ const (
 // old behaviour -- which is why the server logs a warning at startup
 // when the list is configured and no superuser group is, rather than
 // letting a removal simply start being refused one day.
+//
+// A caller limited to a project never may, whatever its scopes.
 func (s *Server) allowsAllUsers(ctx context.Context, authenticatedUser string, tier privTier) bool {
-	if s == nil || authenticatedUser == "" {
+	if s == nil || authenticatedUser == "" || ownerscope.Project(ctx) != "" {
 		return false
 	}
 	if !s.allowsAllUsersByPolicy(ctx, authenticatedUser, tier) {

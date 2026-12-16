@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // DefaultTTL is how long a watch lives if the caller names no deadline.
@@ -39,11 +41,14 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
 // deadline filled in. ttl <= 0 uses DefaultTTL; anything above MaxTTL is
 // clamped rather than refused, since a caller asking for "forever" wants
 // the longest available, not an error.
+//
+// A watch registered by a caller limited to a project (ownerscope.WithProject)
+// follows only that project's jobs, for as long as it lives.
 func (s *Store) Register(ctx context.Context, w *Watch, ttl time.Duration) (*Watch, error) {
 	if w == nil {
 		return nil, fmt.Errorf("no watch to register")
 	}
-	if err := w.Compile(); err != nil {
+	if err := w.limitTo(ownerscope.Project(ctx)); err != nil {
 		return nil, err
 	}
 	switch {
@@ -81,10 +86,10 @@ func (s *Store) Register(ctx context.Context, w *Watch, ttl time.Duration) (*Wat
 	w.trackedBlob = tracked
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO job_watches (id, owner, label, constraint_expr, event, condition_expr, mode,
-		                         created_at, tracked_json, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                         created_at, tracked_json, expires_at, project)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		w.ID, w.Owner, w.Label, w.Constraint, string(w.Event), w.Condition, string(w.Mode),
-		w.CreatedAt, tracked, expires)
+		w.CreatedAt, tracked, expires, w.Project)
 	if err != nil {
 		return nil, fmt.Errorf("registering the watch: %w", err)
 	}
@@ -97,14 +102,14 @@ func (s *Store) Register(ctx context.Context, w *Watch, ttl time.Duration) (*Wat
 func (s *Store) findLiveDuplicate(ctx context.Context, w *Watch) (*Watch, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, owner, label, constraint_expr, event, condition_expr, mode, created_at, tracked_json,
-		       all_ended_at, incomplete
+		       all_ended_at, incomplete, project
 		  FROM job_watches
 		 WHERE fired_at IS NULL AND expires_at > ?
 		   AND owner = ? AND label = ? AND constraint_expr = ?
-		   AND event = ? AND condition_expr = ? AND mode = ?
+		   AND event = ? AND condition_expr = ? AND mode = ? AND project = ?
 		 ORDER BY created_at
 		 LIMIT 1`,
-		s.now().UTC(), w.Owner, w.Label, w.Constraint, string(w.Event), w.Condition, string(w.Mode))
+		s.now().UTC(), w.Owner, w.Label, w.Constraint, string(w.Event), w.Condition, string(w.Mode), w.Project)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +129,7 @@ func (s *Store) findLiveDuplicate(ctx context.Context, w *Watch) (*Watch, error)
 func (s *Store) Live(ctx context.Context) ([]*Watch, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, owner, label, constraint_expr, event, condition_expr, mode, created_at, tracked_json,
-		       all_ended_at, incomplete
+		       all_ended_at, incomplete, project
 		  FROM job_watches
 		 WHERE fired_at IS NULL AND expires_at > ?
 		 ORDER BY created_at`, s.now().UTC())
@@ -136,7 +141,9 @@ func (s *Store) Live(ctx context.Context) ([]*Watch, error) {
 
 // ForOwner returns an owner's watches, most recently registered first.
 // fired selects which half: true for outcomes to read, false for still
-// waiting, nil for both.
+// waiting, nil for both. A caller limited to a project
+// (ownerscope.WithProject) sees only the watches registered under that
+// limit.
 func (s *Store) ForOwner(ctx context.Context, owner string, fired *bool) ([]*Watch, error) {
 	if owner == "" {
 		// Refuse rather than return everything. An empty owner here is a
@@ -146,9 +153,13 @@ func (s *Store) ForOwner(ctx context.Context, owner string, fired *bool) ([]*Wat
 		return nil, ErrNoOwner
 	}
 	q := `SELECT id, owner, label, constraint_expr, event, condition_expr, mode, created_at, tracked_json,
-	             fired_at, matched_json, matched_total, delivered_at, undetermined, unsatisfiable, incomplete
+	             fired_at, matched_json, matched_total, delivered_at, undetermined, unsatisfiable, incomplete, project
 	        FROM job_watches WHERE owner = ? AND expires_at > ?`
 	args := []any{owner, s.now().UTC()}
+	if p := ownerscope.Project(ctx); p != "" {
+		q += ` AND project = ? COLLATE NOCASE`
+		args = append(args, p)
+	}
 	if fired != nil {
 		if *fired {
 			q += ` AND fired_at IS NOT NULL`
@@ -239,12 +250,18 @@ func (s *Store) MarkDelivered(ctx context.Context, owner string, ids []string) e
 	return nil
 }
 
-// Cancel removes one of an owner's watches.
+// Cancel removes one of an owner's watches, of those ForOwner shows ctx's
+// caller.
 func (s *Store) Cancel(ctx context.Context, owner, id string) (bool, error) {
 	if owner == "" {
 		return false, ErrNoOwner
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM job_watches WHERE id = ? AND owner = ?`, id, owner)
+	q, args := `DELETE FROM job_watches WHERE id = ? AND owner = ?`, []any{id, owner}
+	if p := ownerscope.Project(ctx); p != "" {
+		q += ` AND project = ? COLLATE NOCASE`
+		args = append(args, p)
+	}
+	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -278,7 +295,7 @@ func scanWatches(rows *sql.Rows) ([]*Watch, error) {
 		var event, mode, tracked string
 		var allEnded sql.NullTime
 		if err := rows.Scan(&w.ID, &w.Owner, &w.Label, &w.Constraint, &event, &w.Condition, &mode,
-			&w.CreatedAt, &tracked, &allEnded, &w.Incomplete); err != nil {
+			&w.CreatedAt, &tracked, &allEnded, &w.Incomplete, &w.Project); err != nil {
 			return nil, err
 		}
 		if allEnded.Valid {
@@ -301,7 +318,7 @@ func scanFullWatches(rows *sql.Rows) ([]*Watch, error) {
 		var firedAt, deliveredAt sql.NullTime
 		if err := rows.Scan(&w.ID, &w.Owner, &w.Label, &w.Constraint, &event, &w.Condition, &mode,
 			&w.CreatedAt, &tracked, &firedAt, &matched, &w.MatchedTotal, &deliveredAt,
-			&w.Undetermined, &w.Unsatisfiable, &w.Incomplete); err != nil {
+			&w.Undetermined, &w.Unsatisfiable, &w.Incomplete, &w.Project); err != nil {
 			return nil, err
 		}
 		if err := finish(w, event, mode, tracked); err != nil {

@@ -20,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/internal/nullfile"
 	"github.com/htcondor/golang-htcondor/logging"
@@ -27,11 +29,11 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/idempotency"
 	"github.com/htcondor/golang-htcondor/webapi/matchanalyzer"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 	"github.com/htcondor/golang-htcondor/webapi/submitlint"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Tool represents an MCP tool definition
@@ -77,6 +79,10 @@ type scopeContextKey struct{}
 type scopeGrant struct {
 	scopes []string
 	scoped bool
+	// projectLimited is set for a caller limited to one project, whose
+	// catalogue is projectTools'. Which project is the context's
+	// (ownerscope.Project).
+	projectLimited bool
 }
 
 // unscopedGrant is the grant of a caller with no scope model: stdio, or
@@ -93,7 +99,9 @@ func scopedGrant(scopes []string) scopeGrant {
 // empty set marks the caller as scoped and granted nothing, never as
 // unscoped.
 func WithGrantedScopes(ctx context.Context, scopes []string) context.Context {
-	return withGrant(ctx, scopedGrant(scopes))
+	g := scopedGrant(scopes)
+	g.projectLimited = ownerscope.Project(ctx) != ""
+	return withGrant(ctx, g)
 }
 
 func withGrant(ctx context.Context, g scopeGrant) context.Context {
@@ -1009,6 +1017,9 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 		if _, withheld := s.toolWithheldBySite(t.Name); withheld {
 			continue
 		}
+		if grant.projectLimited && !projectToolAllowed(t.Name) {
+			continue
+		}
 		if scopesAllowTool(grant, t.Name) {
 			filtered = append(filtered, t)
 		}
@@ -1146,6 +1157,16 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (interfac
 			"tool", request.Name, "trace_id", traceID)
 		s.recordToolCall(ctx, request.Name, toolstatsOutcomeRefused, time.Since(started))
 		return nil, fmt.Errorf("the %q tool is not permitted by the scopes this token was granted", request.Name)
+	}
+
+	// And what a caller limited to a project may use. The context is asked
+	// rather than the grant: it is what the tools confine their reads by.
+	if project := ownerscope.Project(ctx); project != "" && !projectToolAllowed(request.Name) {
+		s.logger.Info(logging.DestinationMCP, "MCP tool call refused: not available to a sign-in limited to a project",
+			"tool", request.Name, "project", project, "trace_id", traceID)
+		s.recordToolCall(ctx, request.Name, toolstatsOutcomeRefused, time.Since(started))
+		return nil, fmt.Errorf("this sign-in is limited to project %s, and the %q tool is not available to a sign-in limited to a project",
+			project, request.Name)
 	}
 
 	if s.multi != nil {

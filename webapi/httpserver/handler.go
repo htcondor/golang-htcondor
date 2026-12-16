@@ -181,6 +181,12 @@ type Handler struct {
 	// confinedBearers caches which confined scopes (placement, identity)
 	// bearer tokens hold; see confined_scope.go.
 	confinedBearers confinedBearerCache
+
+	// projectLimits and projectLiveJobs are project_limit.go's: which
+	// accounts may use the project their grant is limited to, and which
+	// live jobs such a caller has been let into.
+	projectLimits   projectLimitCache
+	projectLiveJobs liveJobCache
 	// placementUpgrades throttles re-running a placement-only session's
 	// identity mapping. See placement_session_upgrade.go.
 	placementUpgrades placementUpgradeThrottle
@@ -3472,6 +3478,13 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.confinedBearerGate(w, r) {
 		return
 	}
+	// And one limited to a project carries that limit from here
+	// (project_limit.go).
+	r, done, ok := h.projectLimitGate(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	var next http.Handler = h.mux
 	if h.multi != nil {
 		// Multi-AP mode serves an allowlist; see multiap.go.

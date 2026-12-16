@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // Sessions on a server that fronts several access points.
@@ -412,7 +415,7 @@ func (m *Manager) Find(ctx context.Context, caller Caller, name string) (*Info, 
 	if err != nil {
 		return nil, err
 	}
-	return firstNamed(infos, name), nil
+	return firstNamed(inProject(ctx, infos), name), nil
 }
 
 // FindOn re-reads a known session on the access point it is on (ap; ""
@@ -426,7 +429,13 @@ func (m *Manager) FindOn(ctx context.Context, caller Caller, ap, name string) (*
 	if a.err != nil {
 		return nil, a.err
 	}
-	return firstNamed(a.infos, name), nil
+	return firstNamed(inProject(ctx, a.infos), name), nil
+}
+
+// inProject is the sessions ctx's caller may use: all of them, or for a
+// caller limited to a project, those in it.
+func inProject(ctx context.Context, infos []Info) []Info {
+	return slices.DeleteFunc(infos, func(i Info) bool { return !ownerscope.Allows(ctx, i.project) })
 }
 
 func keysOf(m map[string][]Info) []string {

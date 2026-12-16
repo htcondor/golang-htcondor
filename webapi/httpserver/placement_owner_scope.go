@@ -79,12 +79,15 @@ func ownerKey(ctx context.Context, actor string) string {
 
 // ownerKeyClause is the ClassAd clause naming the jobs of key, an
 // ownerKey: User == key for a placementd account, Owner == key otherwise.
-// key is used as given; a local part may itself contain "@".
+// key is used as given; a local part may itself contain "@". For a caller
+// limited to a project the clause names only its jobs in that project, so a
+// view cached by key is cached by ownerscope.CacheKey of it.
 func ownerKeyClause(ctx context.Context, key string) string {
+	attr := "Owner"
 	if ownerscope.UserScoped(ctx) {
-		return "User == " + classadStringLit(key)
+		attr = "User"
 	}
-	return "Owner == " + classadStringLit(key)
+	return ownerscope.InProject(ctx, attr+" == "+classadStringLit(key))
 }
 
 // placementOutsideUIDDomain reports whether the caller is an account a

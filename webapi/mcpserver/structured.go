@@ -777,6 +777,7 @@ var outputSchemas = map[string]map[string]interface{}{
 		"superuser_via":      strSchema,
 		"job_visibility":     strSchema,
 		"confined_to_owner":  strSchema,
+		"limited_to_project": strSchema,
 		"access_point":       strSchema,
 		"oauth_scopes":       arr(strSchema),
 		// Multi-AP mode only.

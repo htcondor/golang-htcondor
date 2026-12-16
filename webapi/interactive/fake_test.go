@@ -66,6 +66,7 @@ type fakeJob struct {
 	holdCode      int
 	leaseSeconds  int
 	displayName   string
+	project       string
 }
 
 func newFakeSchedd() *fakeSchedd { return &fakeSchedd{nextCluster: 100} }
@@ -172,6 +173,9 @@ func (f *fakeSchedd) QueryWithOptions(_ context.Context, constraint string, opts
 		}
 		if job.leaseSeconds > 0 {
 			ad.InsertAttr(SessionLeaseAttr, int64(job.leaseSeconds))
+		}
+		if job.project != "" {
+			ad.InsertAttrString("ProjectName", job.project)
 		}
 		if job.displayName != "" {
 			ad.InsertAttrString(displayname.Attr, job.displayName)
