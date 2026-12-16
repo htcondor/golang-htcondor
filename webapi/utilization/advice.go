@@ -416,7 +416,7 @@ func cpuAdvice(w *Workflow, jobs []*Job) []Advice {
 			Resource: ResourceCPU,
 			Severity: SeverityWarn,
 			Title:    fmt.Sprintf("Request %s CPUs, or limit threads to %s", number(rec), number(typical)),
-			Detail: fmt.Sprintf("Half of %s jobs kept more than %s cores busy with %s requested, so they compete for cores they did not reserve. Setting OMP_NUM_THREADS or your program's thread option to the request also works.",
+			Detail: fmt.Sprintf("Half of %s jobs kept more than %s cores busy with %s requested, so they compete for cores they did not reserve. Setting your program's own thread option to the request also works; HTCondor already sets OMP_NUM_THREADS for the programs that read it.",
 				count(used.N), number(round(used.P50, 1)), number(typical)),
 			Submit:     []string{"request_cpus = " + number(rec)},
 			Confidence: confidence(used.N),
