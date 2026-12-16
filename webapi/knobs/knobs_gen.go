@@ -632,15 +632,30 @@ var IdentityMap = config.DefineString("HTTP_API_IDENTITY_MAP", "", config.Startu
 var IdentityMapPasswdFile = config.DefineString("HTTP_API_IDENTITY_MAP_PASSWD_FILE", "", config.Startup,
 	"Read accounts from this file instead of /etc/passwd. Both the index and the re-check use it, so the two cannot disagree. Read only when subject mapping or a local group source is configured.")
 
+// IdentityMapRequirements is HTTP_API_IDENTITY_MAP_REQUIREMENTS.
+//
+// Which sign-ins the gecos and username strategies of
+// HTTP_API_IDENTITY_MAP may match to a local account, as a ClassAd
+// expression over the token's claims, for example idp ==
+// "https://login.wisc.edu/idp/shibboleth". A sign-in it is not true
+// for goes on to the other strategies. Who may sign in at all is
+// HTTP_API_OAUTH2_REQUIREMENTS. It may name the claims eppn, eptid,
+// email, email_verified, given_name, family_name, name, idp, idp_name,
+// affiliation, ou, sub and iss; one that names another, or does not
+// parse, stops the server at startup. See "Local identity mapping" in
+// the operator guide.
+var IdentityMapRequirements = config.DefineString("HTTP_API_IDENTITY_MAP_REQUIREMENTS", "", config.Startup,
+	"Which sign-ins the gecos and username strategies of HTTP_API_IDENTITY_MAP may match to a local account, as a ClassAd expression over the token's claims, for example idp == \"https://login.wisc.edu/idp/shibboleth\". A sign-in it is not true for goes on to the other strategies. Who may sign in at all is HTTP_API_OAUTH2_REQUIREMENTS. It may name the claims eppn, eptid, email, email_verified, given_name, family_name, name, idp, idp_name, affiliation, ou, sub and iss; one that names another, or does not parse, stops the server at startup. See \"Local identity mapping\" in the operator guide.")
+
 // IdentityMapStripDomain is HTTP_API_IDENTITY_MAP_STRIP_DOMAIN.
 //
 // Also try the local part of a scoped subject, so bockelman@wisc.edu
 // matches a GECOS of bockelman. The full subject is tried first, so
-// this only ever adds a fallback. Which providers may issue such a
-// token is decided by HTTP_API_OAUTH2_REQUIREMENTS, not here. Refuses
-// to start on a non-boolean.
+// this only ever adds a fallback. Which providers' sign-ins are
+// matched is decided by HTTP_API_IDENTITY_MAP_REQUIREMENTS, not here.
+// Refuses to start on a non-boolean.
 var IdentityMapStripDomain = config.DefineBool("HTTP_API_IDENTITY_MAP_STRIP_DOMAIN", false, config.Startup,
-	"Also try the local part of a scoped subject, so bockelman@wisc.edu matches a GECOS of bockelman. The full subject is tried first, so this only ever adds a fallback. Which providers may issue such a token is decided by HTTP_API_OAUTH2_REQUIREMENTS, not here. Refuses to start on a non-boolean.")
+	"Also try the local part of a scoped subject, so bockelman@wisc.edu matches a GECOS of bockelman. The full subject is tried first, so this only ever adds a fallback. Which providers' sign-ins are matched is decided by HTTP_API_IDENTITY_MAP_REQUIREMENTS, not here. Refuses to start on a non-boolean.")
 
 // IdentityMapTTL is HTTP_API_IDENTITY_MAP_TTL.
 //
@@ -1382,12 +1397,13 @@ var OAuth2RefreshTokenLifespan = config.DefineDuration("HTTP_API_OAUTH2_REFRESH_
 // OAuth2Requirements is HTTP_API_OAUTH2_REQUIREMENTS.
 //
 // Login policy as a ClassAd expression over the token's claims; a
-// login proceeds only where it evaluates true. It is parsed at startup
-// and a malformed one stops the server, rather than failing at
-// somebody's first login. See "Local identity mapping" in the operator
-// guide.
+// login proceeds only where it evaluates true. Which logins are
+// matched to local accounts is HTTP_API_IDENTITY_MAP_REQUIREMENTS. It
+// is parsed at startup and a malformed one stops the server, rather
+// than failing at somebody's first login. See "Local identity mapping"
+// in the operator guide.
 var OAuth2Requirements = config.DefineString("HTTP_API_OAUTH2_REQUIREMENTS", "", config.Startup,
-	"Login policy as a ClassAd expression over the token's claims; a login proceeds only where it evaluates true. It is parsed at startup and a malformed one stops the server, rather than failing at somebody's first login. See \"Local identity mapping\" in the operator guide.")
+	"Login policy as a ClassAd expression over the token's claims; a login proceeds only where it evaluates true. Which logins are matched to local accounts is HTTP_API_IDENTITY_MAP_REQUIREMENTS. It is parsed at startup and a malformed one stops the server, rather than failing at somebody's first login. See \"Local identity mapping\" in the operator guide.")
 
 // OAuth2RevocationOracles is HTTP_API_OAUTH2_REVOCATION_ORACLES.
 //
@@ -3302,6 +3318,7 @@ var All = []config.Knob{
 	IdempotencyKeyTimeout.Knob,
 	IdentityMap.Knob,
 	IdentityMapPasswdFile.Knob,
+	IdentityMapRequirements.Knob,
 	IdentityMapStripDomain.Knob,
 	IdentityMapTTL.Knob,
 	IdleTimeout.Knob,

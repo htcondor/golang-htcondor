@@ -903,15 +903,31 @@ Read accounts from this file instead of /etc/passwd. Both the index
 and the re-check use it, so the two cannot disagree. Read only when
 subject mapping or a local group source is configured.
 
+### `HTTP_API_IDENTITY_MAP_REQUIREMENTS`
+
+**String.** Unset offers the local strategies to every sign-in. Changing it needs a restart.
+
+Which sign-ins the gecos and username strategies of
+`HTTP_API_IDENTITY_MAP` may match to a local account, as a ClassAd
+expression over the token's claims, for example idp ==
+"https://login.wisc.edu/idp/shibboleth". A sign-in it is not true for
+goes on to the other strategies. Who may sign in at all is
+`HTTP_API_OAUTH2_REQUIREMENTS`. It may name the claims eppn, eptid,
+email, email_verified, given_name, family_name, name, idp, idp_name,
+affiliation, ou, sub and iss; one that names another, or does not
+parse, stops the server at startup.
+
+See [Local identity mapping](auth.md#local-identity-mapping).
+
 ### `HTTP_API_IDENTITY_MAP_STRIP_DOMAIN`
 
 **Boolean.** Default `false`. Changing it needs a restart.
 
 Also try the local part of a scoped subject, so bockelman@wisc.edu
 matches a GECOS of bockelman. The full subject is tried first, so this
-only ever adds a fallback. Which providers may issue such a token is
-decided by `HTTP_API_OAUTH2_REQUIREMENTS`, not here. Refuses to start
-on a non-boolean.
+only ever adds a fallback. Which providers' sign-ins are matched is
+decided by `HTTP_API_IDENTITY_MAP_REQUIREMENTS`, not here. Refuses to
+start on a non-boolean.
 
 ### `HTTP_API_IDENTITY_MAP_TTL`
 
@@ -1714,9 +1730,10 @@ re-authorization](auth.md#refresh-grant-re-authorization).
 **String.** Unset by default. Changing it needs a restart.
 
 Login policy as a ClassAd expression over the token's claims; a login
-proceeds only where it evaluates true. It is parsed at startup and a
-malformed one stops the server, rather than failing at somebody's
-first login.
+proceeds only where it evaluates true. Which logins are matched to
+local accounts is `HTTP_API_IDENTITY_MAP_REQUIREMENTS`. It is parsed
+at startup and a malformed one stops the server, rather than failing
+at somebody's first login.
 
 See [Local identity mapping](auth.md#local-identity-mapping).
 

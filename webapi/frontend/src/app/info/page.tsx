@@ -7,7 +7,9 @@ import {
   type DBMirrorHealth,
   type DBMirrorStoreReads,
   type DBMirrorTest,
+  type Session,
 } from "@/lib/api";
+import { SignInDetails } from "@/components/SignInDetails";
 
 export default function InfoPage() {
   const {
@@ -106,6 +108,12 @@ export default function InfoPage() {
         {session?.authenticated && (
           <DefList>
             <Row label="Username" value={session.username ?? "(unknown)"} />
+            {session.sign_in && (
+              <Row
+                label="Signed in as"
+                value={<SignedInAs signIn={session.sign_in} />}
+              />
+            )}
             <Row label="Admin" value={session.is_admin ? "Yes" : "No"} />
             <Row
               label="Groups"
@@ -143,6 +151,31 @@ export default function InfoPage() {
       {session?.is_admin && <DBMirrorSection />}
 
       {session?.is_admin && <CondorConfigSection />}
+    </div>
+  );
+}
+
+// SignedInAs is the identity behind the username: the name the provider
+// knows the person by, the provider, and the rest behind a disclosure.
+function SignedInAs({
+  signIn,
+}: {
+  signIn: NonNullable<Session["sign_in"]>;
+}) {
+  const { identity, claims } = signIn;
+  const name = claims?.eppn || claims?.email || identity;
+  const provider = claims?.idp_name || claims?.idp;
+  return (
+    <div>
+      <span className="font-mono text-xs">{name}</span>
+      {provider && <span className="text-gray-500"> via {provider}</span>}
+      {name !== identity && (
+        <div className="text-xs text-gray-500">
+          Identity on this access point:{" "}
+          <span className="font-mono">{identity}</span>
+        </div>
+      )}
+      <SignInDetails claims={claims} />
     </div>
   );
 }

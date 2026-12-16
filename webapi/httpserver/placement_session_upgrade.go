@@ -94,6 +94,7 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 		placementName: sd.DisplayName,
 		email:         sd.Email,
 		signInClaims:  sd.SignInClaims,
+		mapClaims:     sd.SignInClaims,
 		browser:       true,
 	}
 	// No identity-cookie hint: the request contributes nothing.

@@ -76,9 +76,13 @@ type recordsProposal struct {
 }
 
 // siteAccountFor is the local account the configured local strategies map
-// req's sign-in to, or "".
+// req's sign-in to, or "": when they find none, or are not offered to the
+// sign-in (HTTP_API_IDENTITY_MAP_REQUIREMENTS).
 func (h *Handler) siteAccountFor(ctx context.Context, req *placementAccessRequest) string {
 	if h.localIdentity == nil || !h.localIdentity.mapsAccount() || req.IDPSubject == "" {
+		return ""
+	}
+	if !h.localMappingAllowed(req.SignInClaims) {
 		return ""
 	}
 	account, _, _, err := h.localIdentity.resolveWithHint(ctx, req.IDPSubject, nil, "")

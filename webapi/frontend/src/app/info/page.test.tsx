@@ -1,7 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import type { DBMirrorStatus } from '@/lib/api';
+import type { DBMirrorStatus, Session } from '@/lib/api';
+
+let session: Session = { authenticated: false, username: 'root', is_admin: true };
 
 const status: DBMirrorStatus = {
   enabled: true,
@@ -22,7 +24,7 @@ vi.mock('@/lib/api', async () => {
     ...actual,
     api: {
       ...actual.api,
-      auth: { ...actual.api.auth, me: () => Promise.resolve({ username: 'root', is_admin: true }) },
+      auth: { ...actual.api.auth, me: () => Promise.resolve(session) },
       version: () => Promise.reject(new Error('not here')),
       admin: { ...actual.api.admin, condorConfig: () => Promise.reject(new Error('not here')) },
       dbmirror: { ...actual.api.dbmirror, status: () => Promise.resolve(status) },
@@ -55,5 +57,31 @@ describe('info page mirror section', () => {
     const row = screen.getByText('/api/v1/jobs/{id}').closest('tr') as HTMLElement;
     expect(within(row).getByText('not routed')).toBeInTheDocument();
     expect(within(row).getByText('40')).toBeInTheDocument();
+  });
+});
+
+describe('info page signed-in user', () => {
+  it('shows the identity and provider beside the username', async () => {
+    session = {
+      authenticated: true,
+      username: 'carol@ap.example',
+      is_admin: false,
+      sign_in: {
+        identity: 'http_cilogon.org_serverA_users_1',
+        claims: { eppn: 'carol@cern.example', idp_name: 'CERN', sub: 'http://cilogon.org/serverA/users/1' },
+      },
+    };
+    await renderPage();
+    const row = (await screen.findByText('Signed in as')).nextElementSibling;
+    expect(row).toHaveTextContent('carol@cern.example via CERN');
+    expect(row).toHaveTextContent('http_cilogon.org_serverA_users_1');
+    expect(screen.getByText('carol@ap.example')).toBeInTheDocument();
+  });
+
+  it('has no identity row for a session that keeps none', async () => {
+    session = { authenticated: true, username: 'root', is_admin: false };
+    await renderPage();
+    await screen.findByText('Username');
+    expect(screen.queryByText('Signed in as')).toBeNull();
   });
 });

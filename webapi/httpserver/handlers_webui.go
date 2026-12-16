@@ -164,6 +164,19 @@ type AuthMeResponse struct {
 	// the HTCondor tools accept, as install.sh asks for wherever this
 	// server mints one.
 	ClientIDToken bool `json:"client_idtoken,omitempty"`
+	// SignIn is who the identity provider said signed in, which the
+	// account it was matched to need not resemble. Absent on a session
+	// without a placement identity.
+	SignIn *SignInInfo `json:"sign_in,omitempty"`
+}
+
+// SignInInfo is the identity a session signed in with.
+type SignInInfo struct {
+	// Identity is the sign-in identity, as an account's record lists it.
+	Identity string `json:"identity"`
+	// Claims are the provider's claims about the person
+	// (signInClaimNames).
+	Claims map[string]string `json:"claims,omitempty"`
 }
 
 // PlacementSessionInfo is the placement identity of a session.
@@ -201,6 +214,9 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 				session, r = upgraded, r2
 			}
 		}
+	}
+	if ok && session.PlacementIdentity != "" {
+		resp.SignIn = &SignInInfo{Identity: session.PlacementIdentity, Claims: session.SignInClaims}
 	}
 	if ok && session.IsPlacementOnly() {
 		// Nothing about a local account: there is none.

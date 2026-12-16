@@ -219,7 +219,10 @@ type mcpConfig struct {
 	oauth2UsernameClaim    string
 	oauth2Requirements     string
 	identityMapStripDomain bool
-	oauth2GroupsClaim      string
+	// identityMapRequirements is validated in NewHandler, like
+	// oauth2Requirements.
+	identityMapRequirements string
+	oauth2GroupsClaim       string
 
 	// identityMapGecos maps the OIDC subject to the local account whose
 	// GECOS equals it, and takes group membership from the system
@@ -1596,6 +1599,7 @@ func loadIdentityMapping(cfg *config.Config, mcpCfg *mcpConfig, logger *logging.
 
 	if len(mcpCfg.identityMapStrategies) > 0 || len(mcpCfg.identityGroupSources) > 0 {
 		mcpCfg.identityMapPasswdFile = knobs.IdentityMapPasswdFile.Get(cfg)
+		mcpCfg.identityMapRequirements = knobs.IdentityMapRequirements.Get(cfg)
 		// Whether a scoped subject may also be matched by its local part.
 		// A boolean, because the domain it strips is whichever the token
 		// carried; which providers may issue such a token is decided by
@@ -3091,6 +3095,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		SSHGatewaySessionDiskMB:    mcpCfg.sshSessionDiskMB,
 		IdentityMapTTL:             mcpCfg.identityMapTTL,
 		IdentityMapStripDomain:     mcpCfg.identityMapStripDomain,
+		IdentityMapRequirements:    mcpCfg.identityMapRequirements,
 		OAuth2AccessTokenLifespan:  mcpCfg.oauth2AccessTokenLifespan,
 		OAuth2RefreshTokenLifespan: mcpCfg.oauth2RefreshTokenLifespan,
 		OAuth2MaxGrantLifetime:     mcpCfg.oauth2MaxGrantLifetime,

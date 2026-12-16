@@ -394,6 +394,11 @@ type Config struct {
 	// something else constrains which identity providers may log in,
 	// since the local part is not unique across domains.
 	IdentityMapStripDomain bool
+	// IdentityMapRequirements is a ClassAd expression over the sign-in's
+	// claims (signInClaimNames): only a sign-in it is true for is matched to
+	// a local account by the gecos and username strategies. Empty offers
+	// them to every sign-in.
+	IdentityMapRequirements string
 	// OAuth2AccessTokenLifespan / OAuth2RefreshTokenLifespan control how long the
 	// embedded MCP issuer's tokens are valid. Zero means "use the package default"
 	// (1h access, 30d refresh). RefreshTokenLifespan must be >= AccessTokenLifespan.
@@ -767,6 +772,7 @@ func NewServer(cfg Config) (*Server, error) {
 		SSHGatewaySessionDiskMB:     cfg.SSHGatewaySessionDiskMB,
 		IdentityMapTTL:              cfg.IdentityMapTTL,
 		IdentityMapStripDomain:      cfg.IdentityMapStripDomain,
+		IdentityMapRequirements:     cfg.IdentityMapRequirements,
 		OAuth2AccessTokenLifespan:   cfg.OAuth2AccessTokenLifespan,
 		OAuth2RefreshTokenLifespan:  cfg.OAuth2RefreshTokenLifespan,
 		OAuth2MaxGrantLifetime:      cfg.OAuth2MaxGrantLifetime,
