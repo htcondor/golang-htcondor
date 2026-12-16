@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // handleCalendar handles GET /api/v1/calendar.
@@ -93,7 +94,7 @@ func (s *Handler) handleCalendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.calendars().get(ctx, calendarCacheKey(owner, ownedByMe, days),
+	resp, err := s.calendars().get(ctx, ownerscope.CacheKey(ctx, calendarCacheKey(owner, ownedByMe, days)),
 		func(cctx context.Context) (*CalendarResponse, error) {
 			return s.calendarFromMirror(cctx, owner, ownedByMe, days)
 		})

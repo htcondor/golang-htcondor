@@ -20,6 +20,7 @@ import (
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/authz"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/tracing"
 )
 
@@ -98,7 +99,7 @@ func (s *Handler) projectLeadReadProjects(ctx context.Context, r *http.Request) 
 		return nil
 	}
 	groups, _ := s.liveGroupsFor(ctx, actor)
-	return s.projectLeads.LedProjects(ownerFromActor(actor), groups)
+	return limitProjects(ctx, s.projectLeads.LedProjects(ownerFromActor(actor), groups))
 }
 
 // jobScopeTier is which cross-user power a job request needs. Reading
@@ -158,7 +159,13 @@ const (
 // request was routed to, as read from that AP. An administrator who is a
 // queue superuser on ap1 reads and acts on other users' jobs there and
 // on no other AP. A request routed to no AP sees only its own jobs.
+//
+// A caller limited to a project (ownerscope.WithProject) never sees other
+// users' jobs this way, at any access point.
 func (s *Handler) seesAllJobs(ctx context.Context, r *http.Request, tier jobScopeTier) bool {
+	if ownerscope.Project(ctx) != "" {
+		return false
+	}
 	if !s.seesAllJobsByPolicy(ctx, r, tier) {
 		return false
 	}
@@ -1401,6 +1408,14 @@ func (s *Handler) handleAdminSetTokenScopes(w http.ResponseWriter, r *http.Reque
 			"%s was never authorized for this token. It can be turned off and back on, "+
 				"but granting something new requires a fresh authorization, where the user agrees to it.",
 			strings.Join(added, ", ")))
+		return
+	}
+
+	// A token limited to a project stays limited: without the scope its
+	// bearer would reach every job of the account.
+	if p := scopeProject(current); p != "" && scopeProject(keep) == "" {
+		s.writeError(w, http.StatusConflict, fmt.Sprintf(
+			"This token is limited to project %s, and that cannot be removed; revoke it instead.", p))
 		return
 	}
 

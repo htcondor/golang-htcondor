@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/siteagent"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // AuthMeResponse describes the currently-authenticated browser session.
@@ -620,7 +621,7 @@ func (s *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 // a snapshot that did is never handed to a caller who may not.
 func (s *Handler) dashboardSnapshotFor(ctx context.Context, owner string, ownedByMe, mirror bool,
 	opts *htcondor.QueryOptions) (*dashboardSnapshot, error) {
-	key := dashboardCacheKey(owner, ownedByMe)
+	key := ownerscope.CacheKey(ctx, dashboardCacheKey(owner, ownedByMe))
 	if !mirror {
 		key += "|schedd-only"
 	}

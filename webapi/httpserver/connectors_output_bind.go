@@ -59,6 +59,9 @@ func (s *Handler) prepareOutputBinding(
 	if sheet == nil {
 		return nil, nil, nil
 	}
+	if err := refuseConnectedData(ctx); err != nil {
+		return nil, nil, err
+	}
 
 	id, err := connectors.ParseID(strings.TrimSpace(sheet.Connector))
 	if err != nil {

@@ -591,6 +591,41 @@ connection's `TokenProject`, and the schedd requires a job's
 `PERSISTENT_PROJECT_RECORDS = true` on the schedd, which these access
 points should set.
 
+### Sign-ins limited to a project
+
+A grant holding an `htcondor:project.<name>` scope is limited to that
+project in the REST API and MCP:
+
+- It sees and changes only the account's jobs whose `ProjectName` is the
+  project. Jobs with no project are hidden from it. A project lead's
+  grant also reads the other members' jobs in that project, over the REST
+  API.
+- Jobs it submits get the project. A submit file or an edit naming
+  another project is refused, and so are scheduler and local universe
+  jobs.
+- `mcp:admin`, `anyuser:*` scopes and administrator groups do not widen
+  it.
+- DAGs, stored credentials, connected data, annexes and clusters, job
+  apps, templates, the assistant, webhooks, the live job streams
+  (`/api/v1/jobs/watch` and `/api/v1/dashboard/activity/stream`), SSH
+  certificates, project and account pages and administration answer `403`.
+  Their MCP tools are not offered.
+- Watches, share URLs and interactive sessions it creates keep the limit
+  for as long as they last.
+
+Membership is read again every minute. When the account leaves the
+project, requests answer `403` and open streams end. Refreshing or
+exchanging the token keeps the limit, and an administrator can revoke the
+grant but not remove the scope. `GET /api/v1/whoami` and the MCP `whoami`
+tool name the project.
+
+An HTCondor token from such a grant, used directly with the schedd,
+submits only to the project. The schedd does not limit which of the
+account's jobs it reads or changes.
+
+A default project does not limit a sign-in. This limit is not available
+in multi-AP mode, where such a grant answers `403`.
+
 ## SCIM
 
 SCIM Users read and write the owner attributes through the extension

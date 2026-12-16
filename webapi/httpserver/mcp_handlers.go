@@ -979,7 +979,7 @@ func getScopeDescription(scope string) string {
 		return desc
 	}
 	if p, ok := strings.CutPrefix(scope, projectScopePrefix); ok {
-		return fmt.Sprintf("Name project %s in the HTCondor tokens this sign-in gets; jobs they submit must belong to it", p)
+		return fmt.Sprintf("Limit this sign-in to project %s: here it sees, changes and submits only that project's jobs. HTCondor tokens it gets submit only to the project, but used directly with HTCondor they are not limited in which of your jobs they see or change", p)
 	}
 
 	// Handle custom condor:/* scopes

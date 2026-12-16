@@ -17,6 +17,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
 )
@@ -536,6 +537,7 @@ func (s *Handler) handleUtilizationForJob(w http.ResponseWriter, r *http.Request
 	// shared computation that reads it.
 	caller := s.mirrorCallerFor(ctx, r)
 	cacheKey := htcondor.GetAuthenticatedUserFromContext(ctx) + "|" + j.Owner + "|" + key + mirrorKeySuffix(caller)
+	cacheKey = ownerscope.CacheKey(ctx, cacheKey)
 	has, err := s.workflowHistory().get(ctx, cacheKey, func(computeCtx context.Context) (*bool, error) {
 		return s.workflowHasHistory(computeCtx, r, caller, j.Owner, key)
 	})

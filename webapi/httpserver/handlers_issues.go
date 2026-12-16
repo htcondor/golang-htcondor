@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/issues"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
-	"go.opentelemetry.io/otel/attribute"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // The issues page's endpoint: what is going wrong on this access point,
@@ -248,6 +250,7 @@ func (s *Handler) issuesAnswer(ctx context.Context, r *http.Request, q issueQuer
 	// the mirror must not be handed to a caller who may not read it there.
 	mirror := s.mirrorAllowed(ctx, r) == nil
 	key := fmt.Sprintf("%s|%t|%d|%t|%t|%s", owner, ownedByMe, int64(window/time.Second), q.includeEnded, mirror, filter)
+	key = ownerscope.CacheKey(ctx, key)
 	var src issues.Source = handlerIssueSource{s: s, mirror: mirror}
 	var sources *multiap.Sources
 	if s.multi != nil {

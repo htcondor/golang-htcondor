@@ -143,7 +143,8 @@ func (h *Handler) confinedBearerGate(w http.ResponseWriter, r *http.Request) boo
 	return false
 }
 
-// confinedBearerCache remembers which confined scopes bearers hold.
+// confinedBearerCache remembers which confined scopes bearers hold, and
+// which project they are limited to (project_limit.go).
 type confinedBearerCache struct {
 	mu      sync.Mutex
 	entries map[string]confinedBearerEntry
@@ -151,6 +152,7 @@ type confinedBearerCache struct {
 
 type confinedBearerEntry struct {
 	set   confinedSet
+	limit projectLimit
 	until time.Time
 }
 
@@ -160,40 +162,50 @@ const confinedBearerCacheMax = 10000
 // server did not issue or that is no longer live, and an error when
 // introspection could not tell (see unreadable).
 func (c *confinedBearerCache) held(ctx context.Context, h *Handler, bearer string) (confinedSet, error) {
+	e, err := c.entry(ctx, h, bearer)
+	return e.set, err
+}
+
+// entry is what the grant behind bearer is held to, on held's terms. A site
+// agent's grant has no project limit: its token reaches only the agent
+// endpoints, which hold it to its own site.
+func (c *confinedBearerCache) entry(ctx context.Context, h *Handler, bearer string) (confinedBearerEntry, error) {
 	sum := sha256.Sum256([]byte(bearer))
 	key := hex.EncodeToString(sum[:])
 	now := time.Now()
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && now.Before(e.until) {
 		c.mu.Unlock()
-		return e.set, nil
+		return e, nil
 	}
 	c.mu.Unlock()
 
-	var set confinedSet
-	until := now.Add(time.Hour)
+	e := confinedBearerEntry{until: now.Add(time.Hour)}
 	ar, err := h.oauth2Provider.introspectAnyAccessToken(ctx, bearer)
 	switch {
 	case err == nil:
-		set = confinedSetOf(ar.GetGrantedScopes())
-		if exp := ar.GetSession().GetExpiresAt(fosite.AccessToken); !exp.IsZero() && exp.Before(until) {
-			until = exp
+		e.set = confinedSetOf(ar.GetGrantedScopes())
+		if project := grantProjectLimit(ar.GetGrantedScopes()); project != "" && !isSiteAgentGrant(ar) {
+			e.limit = projectLimit{project: project, username: ar.GetSession().GetSubject(), identity: grantIdentity(ar)}
+		}
+		if exp := ar.GetSession().GetExpiresAt(fosite.AccessToken); !exp.IsZero() && exp.Before(e.until) {
+			e.until = exp
 		}
 	case !unreadable(err):
 		// Not a token this server issued, or not live: nothing to keep
 		// out here, and the handler will refuse it if it must. Not
 		// cached for long, so a token issued a moment later is seen.
-		until = now.Add(time.Minute)
+		e.until = now.Add(time.Minute)
 	default:
-		return 0, err
+		return confinedBearerEntry{}, err
 	}
 	c.mu.Lock()
 	if c.entries == nil || len(c.entries) >= confinedBearerCacheMax {
 		c.entries = make(map[string]confinedBearerEntry)
 	}
-	c.entries[key] = confinedBearerEntry{set: set, until: until}
+	c.entries[key] = e
 	c.mu.Unlock()
-	return set, nil
+	return e, nil
 }
 
 // unreadable reports whether an introspection error is a failure to read

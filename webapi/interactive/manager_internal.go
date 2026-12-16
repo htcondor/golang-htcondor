@@ -10,6 +10,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // HTCondor JobStatus values, named where this package uses them.
@@ -80,7 +81,7 @@ func jobIDOf(cluster, proc int) string { return fmt.Sprintf("%d.%d", cluster, pr
 var sessionAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName", "Owner",
 	"QDate", "StageInStart", "HoldReason", "HoldReasonCode", "JobCurrentStartExecutingDate",
-	SessionLeaseAttr, displayname.Attr,
+	SessionLeaseAttr, displayname.Attr, "ProjectName",
 }
 
 // liveSessionClause restricts a lookup to jobs that could still be a
@@ -180,6 +181,7 @@ func (m *Manager) infoFromAd(ad *classad.ClassAd, caller Caller, name, ap string
 		HoldReasonCode: int(holdCode),
 		DisplayName:    displayname.FromAd(ad),
 	}
+	info.project, _ = ad.EvaluateAttrString("ProjectName")
 	if leaseSecs > 0 {
 		info.LeaseDuration = time.Duration(leaseSecs) * time.Second
 	}
@@ -203,6 +205,11 @@ func (m *Manager) infoFromAd(ad *classad.ClassAd, caller Caller, name, ap string
 // lookup resolves a session name to its job, adopting it into this
 // process if the name is live in the queue but unknown here (a fresh
 // process, or one that restarted since the session was created).
+//
+// A session outside the project the caller is limited to answers as one
+// that does not exist, and this process keeps its record: the query is not
+// narrowed to the project, or its absence would read as the session having
+// ended.
 func (m *Manager) lookup(ctx context.Context, caller Caller, name string) (*Info, error) {
 	var infos []Info
 	if m.multi() {
@@ -228,8 +235,13 @@ func (m *Manager) lookup(ctx context.Context, caller Caller, name string) (*Info
 		m.log().Warn(m.opts.LogDest, "interactive session name is ambiguous",
 			"session", name, "owner", caller.Owner, "jobs", matches)
 	}
+	outside := false
 	for i := range infos {
 		if infos[i].Name != name {
+			continue
+		}
+		if !ownerscope.Allows(ctx, infos[i].project) {
+			outside = true
 			continue
 		}
 		info := infos[i]
@@ -247,7 +259,9 @@ func (m *Manager) lookup(ctx context.Context, caller Caller, name string) (*Info
 	// from outside, or finished. Drop it: otherwise the map grows for
 	// the daemon's lifetime, and the stale entry is what lets a later
 	// Create collide with a heartbeat goroutine that outlived its job.
-	m.forgetNamed(caller.Owner, name, "no live job answers to this name")
+	if !outside {
+		m.forgetNamed(caller.Owner, name, "no live job answers to this name")
+	}
 	return nil, fmt.Errorf("no interactive session named %q (it may have ended; start a new one)", name)
 }
 

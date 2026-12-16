@@ -12,6 +12,7 @@ import (
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 	"github.com/htcondor/golang-htcondor/webapi/submitpolicy"
 )
 
@@ -278,7 +279,10 @@ type Info struct {
 	HoldReasonCode int    `json:"hold_reason_code,omitempty"`
 	// spooling: held only while its files arrive, recently (see
 	// spooling), and so reported as starting.
-	spooling     bool
+	spooling bool
+	// project is the job's ProjectName, or "". A caller limited to a
+	// project (ownerscope.WithProject) sees and uses only its sessions.
+	project      string
 	SubmittedAt  time.Time `json:"submitted_at,omitempty"`
 	LeaseExpires time.Time `json:"lease_expires,omitempty"`
 	// LeaseDuration is what the session was created with, read back off
@@ -581,6 +585,12 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		return nil, err
 	}
 	for _, info := range existing {
+		if info.Name == spec.Name && !ownerscope.Allows(ctx, info.project) {
+			// The name is taken, and which job has it is not this
+			// caller's to know.
+			return nil, fmt.Errorf("the session name %q is in use outside project %s; choose another name",
+				spec.Name, ownerscope.Project(ctx))
+		}
 		if info.Name == spec.Name {
 			return nil, fmt.Errorf("%w (job %s, %s); use it, or stop it first",
 				&SessionExistsError{Name: spec.Name, Info: info}, info.JobID, info.Status)
@@ -756,7 +766,8 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 	return info, nil
 }
 
-// List returns the caller's sessions, from the queue.
+// List returns the caller's sessions, from the queue: for a caller limited
+// to a project, those in that project.
 func (m *Manager) List(ctx context.Context, caller Caller) ([]Info, error) {
 	if !caller.valid() {
 		return nil, fmt.Errorf("authentication required")
@@ -765,6 +776,7 @@ func (m *Manager) List(ctx context.Context, caller Caller) ([]Info, error) {
 	if err != nil {
 		return nil, err
 	}
+	infos = inProject(ctx, infos)
 	for i := range infos {
 		m.mu.Lock()
 		if sess, ok := m.sessions[sessionKey(caller.Owner, infos[i].Name)]; ok {

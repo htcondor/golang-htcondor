@@ -3,6 +3,7 @@ package httpserver
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -81,7 +82,7 @@ func TestPrepareRewritesAndRecords(t *testing.T) {
 		"queue",
 	}, "\n")
 
-	out, err := h.prepareConnectorInputs(in)
+	out, err := h.prepareConnectorInputs(context.Background(), in)
 	if err != nil {
 		t.Fatalf("prepareConnectorInputs: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestPrepareRewritesAndRecords(t *testing.T) {
 func TestPrepareLeavesAnOrdinarySubmitAlone(t *testing.T) {
 	h := &Handler{}
 	in := "executable = run.sh\ntransfer_input_files = a.dat\nqueue\n"
-	out, err := h.prepareConnectorInputs(in)
+	out, err := h.prepareConnectorInputs(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestPrepareRefusesAConnectorOutput(t *testing.T) {
 		"queue",
 	}, "\n")
 
-	if _, err := h.prepareConnectorInputs(in); err == nil {
+	if _, err := h.prepareConnectorInputs(context.Background(), in); err == nil {
 		t.Fatal("a connector output destination was accepted in spool mode")
 	}
 }

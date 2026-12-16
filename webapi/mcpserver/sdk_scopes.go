@@ -38,8 +38,8 @@ func newScopedServers(build func(scopeGrant) *mcp.Server, gen func() uint64) *sc
 	return &scopedServers{build: build, gen: gen, by: map[string]*mcp.Server{}}
 }
 
-// scopeKey is the cache key: whether the caller is scoped, and the granted
-// scopes, order-independent.
+// scopeKey is the cache key: whether the caller is scoped, whether it is
+// limited to a project, and the granted scopes, order-independent.
 //
 // The flag is part of the key because the scopes alone do not say what the
 // catalogue is: an unscoped caller sees everything, and a token granted
@@ -52,7 +52,11 @@ func scopeKey(g scopeGrant) string {
 	}
 	c := append([]string(nil), g.scopes...)
 	sort.Strings(c)
-	return "scoped:" + strings.Join(c, " ")
+	kind := "scoped:"
+	if g.projectLimited {
+		kind = "project-scoped:"
+	}
+	return kind + strings.Join(c, " ")
 }
 
 func (c *scopedServers) get(g scopeGrant) *mcp.Server {

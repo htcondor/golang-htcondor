@@ -111,6 +111,9 @@ func (s *Schedd) EditJob(ctx context.Context, clusterID, procID int, attributes 
 	if opts == nil {
 		opts = &EditJobOptions{}
 	}
+	if err := checkEditProject(ctx, attributes); err != nil {
+		return err
+	}
 
 	// Validate all attributes before making changes
 	if !opts.Force {
@@ -175,6 +178,9 @@ func (s *Schedd) EditJobByID(ctx context.Context, jobID string, attributes map[s
 func (s *Schedd) EditJobs(ctx context.Context, constraint string, attributes map[string]string, opts *EditJobOptions) (int, error) {
 	if opts == nil {
 		opts = &EditJobOptions{}
+	}
+	if err := checkEditProject(ctx, attributes); err != nil {
+		return 0, err
 	}
 
 	// Validate all attributes before making changes

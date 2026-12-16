@@ -603,7 +603,9 @@ func (s *Handler) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 	binding, bindWarnings, err := s.prepareOutputBinding(bctx, r, req.OutputSheet, submitFile)
 	endStep(bspan, err)
 	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+		if !s.writeOutsideProject(w, err) {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	warnings = append(warnings, bindWarnings...)
@@ -722,6 +724,9 @@ func (s *Handler) writeSubmitFailure(ctx context.Context, w http.ResponseWriter,
 			"reason", err)
 		return
 	}
+	if s.writeOutsideProject(w, err) {
+		return
+	}
 	// Check if it's an authentication error
 	if isAuthenticationError(err) {
 		s.logger.Warn(logging.DestinationHTTP, "Job submission auth failed",
@@ -796,6 +801,10 @@ func (s *Handler) serveJobByID(w http.ResponseWriter, r *http.Request) {
 			s.handleBulkRuntimeEstimates(w, r)
 			return
 		}
+	}
+
+	if len(parts) >= 2 && liveJobSubpaths[parts[1]] && !s.projectJobLive(w, r, jobID) {
+		return
 	}
 
 	// Check if this is a sandbox operation or job action on a specific job
@@ -1367,6 +1376,9 @@ func (s *Handler) handleEditJob(w http.ResponseWriter, r *http.Request, jobID st
 		return
 	}
 	if err != nil {
+		if s.writeOutsideProject(w, err) {
+			return
+		}
 		// Check if it's a validation error (immutable/protected attribute)
 		if strings.Contains(err.Error(), "immutable") || strings.Contains(err.Error(), "protected") {
 			s.writeError(w, http.StatusForbidden, fmt.Sprintf("Cannot edit job: %v", err))
@@ -1661,6 +1673,9 @@ func (s *Handler) handleBulkEditJobs(w http.ResponseWriter, r *http.Request) {
 	// Edit jobs matching constraint
 	count, err := s.getSchedd().EditJobs(ctx, constraint, attributes, opts)
 	if err != nil {
+		if s.writeOutsideProject(w, err) {
+			return
+		}
 		// Check if it's a validation error (immutable/protected attribute)
 		if strings.Contains(err.Error(), "immutable") || strings.Contains(err.Error(), "protected") {
 			s.writeError(w, http.StatusForbidden, fmt.Sprintf("Cannot edit jobs: %v", err))
@@ -3685,6 +3700,8 @@ func (s *Handler) handleJobOutputFile(w http.ResponseWriter, r *http.Request, cl
 type WhoAmIResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	User          string `json:"user,omitempty"` // Omit if not authenticated
+	// Project is the project this sign-in is limited to, or empty.
+	Project string `json:"project,omitempty"`
 	// Schedd is the access point (schedd Name, as the collector
 	// advertises it) this server submits the caller's new jobs to: the
 	// server's schedd, or in multi-AP mode the caller's home AP. Empty
@@ -3714,6 +3731,7 @@ func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 		// A grant holding no HTCondor level gets no HTCondor token, so
 		// it cannot authenticate here; it is answered from the grant.
 		if response, ok := s.noLevelWhoAmI(r); ok {
+			response.Project = ownerscope.Project(r.Context())
 			s.writeJSON(w, http.StatusOK, response)
 			return
 		}
@@ -3732,6 +3750,7 @@ func (s *Handler) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	response := WhoAmIResponse{
 		Authenticated: username != "",
 		User:          username,
+		Project:       ownerscope.Project(ctx),
 	}
 	switch {
 	case username == "":

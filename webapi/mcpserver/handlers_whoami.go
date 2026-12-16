@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
 // Who the caller is, and what that gets them.
@@ -61,6 +62,8 @@ type whoamiReport struct {
 	// Owner is the job owner reads and mutations are limited to, empty for
 	// an admin.
 	Owner string `json:"confined_to_owner,omitempty"`
+	// Project is the project this sign-in is limited to, or empty.
+	Project string `json:"limited_to_project,omitempty"`
 	// AccessPoint is the schedd this server submits to.
 	AccessPoint string `json:"access_point,omitempty"`
 	// AccessPoints is how many access points a multi-AP server fronts.
@@ -87,6 +90,7 @@ func (s *Server) toolWhoami(ctx context.Context, _ map[string]interface{}) (inte
 		Authenticated: actor,
 		Admin:         s.allowsAllUsers(ctx, actor, tierRead),
 		Superuser:     s.allowsAllUsers(ctx, actor, tierMutate),
+		Project:       ownerscope.Project(ctx),
 	}
 	rep.AdminVia, rep.SuperuserVia = s.privilegeProvenance(ctx, actor)
 	if s.multi != nil {
@@ -117,6 +121,9 @@ func (s *Server) toolWhoami(ctx context.Context, _ map[string]interface{}) (inte
 	default:
 		rep.Scope = "your own jobs"
 		rep.Owner = scope.Owner
+		if rep.Project != "" {
+			rep.Scope = "your own jobs in project " + rep.Project
+		}
 	}
 
 	var sb strings.Builder
@@ -135,6 +142,10 @@ func (s *Server) toolWhoami(ctx context.Context, _ map[string]interface{}) (inte
 		fmt.Fprintf(&sb, "You can change any user's jobs (%s), though queries are confined to your own.\n", rep.SuperuserVia)
 	case actor != "":
 		fmt.Fprintf(&sb, "You are not an administrator here: every tool is confined to your own jobs (%s).\n", rep.AdminVia)
+	}
+	if rep.Project != "" {
+		fmt.Fprintf(&sb, "This sign-in is limited to project %s: tools see and change only your jobs in it, jobs you submit "+
+			"belong to it, and workflows, stored credentials and connected data are not available.\n", rep.Project)
 	}
 	if rep.AccessPoint != "" {
 		fmt.Fprintf(&sb, "Access point: %s\n", rep.AccessPoint)
@@ -187,6 +198,10 @@ func (s *Server) privilegeProvenance(ctx context.Context, actor string) (adminVi
 	// and the absence is stated as the tier rather than as a list of
 	// spellings to go hunting for.
 	const missingRead = "no cross-user read scope"
+	if p := ownerscope.Project(ctx); p != "" {
+		limited := "this sign-in is limited to project " + p
+		return limited, limited
+	}
 	switch {
 	case actor == "":
 		return "not authenticated", "not authenticated"
