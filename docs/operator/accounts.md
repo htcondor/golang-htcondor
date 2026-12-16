@@ -303,7 +303,9 @@ approval is audited with the reason. The approval writes, in order:
 1. the owner record, with `_htc_SignInIdentities`, `OsUser`,
    `_htc_DefaultProject` and `_htc_ProvisionalExpires` (refused when the
    record exists, unless attaching);
-2. the provisional access membership with its expiry;
+2. the provisional access membership with its expiry. An account attached
+   to keeps the access it has, with no expiry added or moved, unless that
+   access has ended: it is then renewed;
 3. the project memberships, added to each project record's
    `_htc_Members` by compare-and-set on `_htc_MembersVersion`. A project
    with no record gets one, which needs `PERSISTENT_PROJECT_RECORDS =
