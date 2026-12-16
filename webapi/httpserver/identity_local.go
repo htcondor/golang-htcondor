@@ -587,6 +587,8 @@ func describeFailure(err error) string {
 			"problem on the access point, not something you can fix; please report it."
 	case errors.Is(err, idmap.ErrNoMatch):
 		return "Your identity does not correspond to a local account on this access point."
+	case errors.Is(err, errNoUsernameClaim):
+		return "Your identity provider did not say what your username is."
 	case errors.Is(err, errLocalMappingNotAllowed):
 		return "This access point does not match sign-ins from your identity provider to its local accounts."
 	default:

@@ -354,11 +354,10 @@ func (s *onboardingServer) setIdentityCookieOn(t *testing.T, req *http.Request, 
 	}
 }
 
-// A placement-only session from before the provider's subject was kept is
-// not re-mapped.
-func TestPlacementOnlySessionWithoutSubjectStays(t *testing.T) {
-	s, _ := newbieServer(t, nil)
-	s.onboard()
+// A session with no subject is never matched by a local strategy; a
+// directory maps it by its identity.
+func TestPlacementOnlySessionWithoutSubject(t *testing.T) {
+	s, _ := newbieServer(t, nil, idmap.StrategyGecos, idmap.StrategyPlacementd)
 	sid, _, err := s.sessionStore.CreateSession(SessionData{
 		PlacementIdentity: newbieIdentity, Scope: sessionScopePlacement,
 	})
@@ -366,6 +365,10 @@ func TestPlacementOnlySessionWithoutSubjectStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStillPlacementOnly(t, s, testSessionCookie(sid))
+	s.onboard()
+	if me, _ := s.me(t, testSessionCookie(sid)); me.Username != newbieAcct {
+		t.Errorf("after onboarding, username = %q", me.Username)
+	}
 }
 
 // Rotate replaces a placement-only session once: a second rotation of the

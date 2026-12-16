@@ -78,9 +78,9 @@ func (h *Handler) upgradePlacementSession(w http.ResponseWriter, r *http.Request
 	if !sd.IsPlacementOnly() || (!h.placementOnboard.mapIdentity && !h.userrecMapping()) || h.sessionStore == nil {
 		return nil, r
 	}
-	// A session from before the subject was kept cannot be re-mapped; the
-	// person signs in again.
-	if sd.IDPSubject == "" || sd.PlacementIdentity == "" {
+	// With no subject -- the provider sent none -- the local strategies are
+	// passed over, and the directories go by the identity.
+	if sd.PlacementIdentity == "" {
 		return nil, r
 	}
 	if !h.placementUpgrades.allow(sessionKey(sessionID), time.Now()) {

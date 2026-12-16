@@ -306,6 +306,13 @@ func (h *Handler) identityOrder() []identityStep {
 	return out
 }
 
+// directoryMapping reports whether a stage of the identity map goes by the
+// sign-in identity: the placementd or the owner records.
+func (h *Handler) directoryMapping() bool {
+	steps := h.identityOrder()
+	return slices.Contains(steps, stepPlacementd) || slices.Contains(steps, stepUserrec)
+}
+
 // userrecMapping reports whether HTTP_API_IDENTITY_MAP lists userrec.
 func (h *Handler) userrecMapping() bool {
 	return slices.Contains(h.identityStepsCfg, stepUserrec)

@@ -151,3 +151,29 @@ func TestAuthMeSignIn(t *testing.T) {
 		t.Errorf("username %q, sign_in %+v", me.Username, me.SignIn)
 	}
 }
+
+// A provider that sends no username claim: the identity alone gets an
+// onboarding session, then the account whose record lists it. With nothing
+// that goes by the identity, the sign-in is refused as before.
+func TestSignInWithoutAUsernameClaim(t *testing.T) {
+	t.Parallel()
+	claims := map[string]any{"sub": "https://idp.example/users/7", "idp": "https://elsewhere.example/idp"}
+	s := placementSSOServer(t, claims)
+	s.oauth2UsernameClaim = "eppn"
+	mapWith(s, idmap.StrategyGecos, idmap.StrategyUserrec)
+	recs := newRecordsFake()
+	s.placementOnboard.records = recs
+	_, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if !sd.IsPlacementOnly() || sd.Username != "" || sd.PlacementIdentity == "" {
+		t.Fatalf("session = %+v, want an onboarding session", sd)
+	}
+	recs.add(t, `[User = "carol@ap.example"; _htc_SignInIdentities = {"`+sd.PlacementIdentity+`"}]`)
+	if _, sd = sessionOf(t, s, s.ssoCallback(t, "/")); sd.Username != recAcct || !sd.IsUserrec() {
+		t.Errorf("session = %+v, want %s through its record", sd, recAcct)
+	}
+
+	mapWith(s, idmap.StrategyGecos)
+	if rec := s.ssoCallback(t, "/"); sessionCookieFrom(rec) != nil {
+		t.Errorf("with gecos alone, a sign-in with no username got a session: %d", rec.Code)
+	}
+}

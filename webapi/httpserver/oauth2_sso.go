@@ -505,7 +505,14 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if userInfo.Subject == "" {
+	// The identity this person presents to condor_placementd, taken from
+	// the provider's own claims before any local mapping: it is the
+	// left-hand column of the placementd's map file, not a local name.
+	placementID := placementIdentityFromClaims(userInfo.Claims, s.placementOnboard.identityClaims)
+
+	// The username claim is only for the local strategies: an account
+	// directory goes by the identity, so it can do without.
+	if userInfo.Subject == "" && (placementID == "" || !s.directoryMapping()) {
 		// Name the claim that was looked for and what the IDP actually
 		// sent. Without this the message is the same whether the claim is
 		// misconfigured, misspelled, or genuinely absent -- and the
@@ -532,10 +539,6 @@ func (s *Handler) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// the browser session, the OAuth2 session, and through the state
 	// store, the consent and device-approval flows.
 	subject := userInfo.Subject
-	// The identity this person presents to condor_placementd, taken from
-	// the provider's own claims before any local mapping: it is the
-	// left-hand column of the placementd's map file, not a local name.
-	placementID := placementIdentityFromClaims(userInfo.Claims, s.placementOnboard.identityClaims)
 	placementName := placementDisplayName(userInfo.Claims, s.placementOnboard.displayNameClaims)
 	li := loginIdentity{
 		subject: subject, groups: userGroups, placementID: placementID, placementName: placementName,
@@ -894,6 +897,10 @@ type loginIdentity struct {
 	browser          bool
 }
 
+// errNoUsernameClaim is a sign-in without the claim the local strategies
+// match (HTTP_API_OAUTH2_USERNAME_CLAIM).
+var errNoUsernameClaim = errors.New("the identity provider sent no username claim to match to a local account")
+
 // loginMapping is HTTP_API_IDENTITY_MAP's answer for a sign-in.
 type loginMapping struct {
 	// subject and groups are what the sign-in proceeds as: a local
@@ -987,6 +994,10 @@ func (s *Handler) mapLoginIdentity(ctx context.Context, li loginIdentity, hint s
 				directoryErr = err
 			}
 		case stepLocal:
+			if li.subject == "" {
+				skipped = errNoUsernameClaim
+				continue
+			}
 			if !s.localMappingAllowed(li.mapClaims) {
 				skipped = errLocalMappingNotAllowed
 				continue

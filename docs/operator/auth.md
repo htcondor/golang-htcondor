@@ -328,7 +328,8 @@ HTTP_API_IDENTITY_MAP_REQUIREMENTS = idp == "https://login.wisc.edu/idp/shibbole
 A sign-in from any other provider goes on to the rest of the list. With
 `userrec` it signs in as the account whose record lists its identity, and
 with none it gets an [onboarding session](placement.md), to request
-access. The local account proposed for an access request follows the same
+access. It needs no `HTTP_API_OAUTH2_USERNAME_CLAIM` claim: `userrec` goes
+by the sign-in identity. The local account proposed for an access request follows the same
 expression.
 
 `HTTP_API_IDENTITY_MAP_REQUIREMENTS` may name the claims `eppn`, `eptid`,
