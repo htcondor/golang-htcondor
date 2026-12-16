@@ -186,6 +186,9 @@ func (s *Handler) ensureJobAPToken(ctx context.Context) error {
 	if ownerscope.UserScoped(ctx) {
 		return errJobAPTokenDirectory
 	}
+	if project := ownerscope.Project(ctx); project != "" {
+		return fmt.Errorf("%w, %s: its jobs cannot have one", htcondor.ErrOutsideProject, project)
+	}
 	account, err := s.jobAPAccount(htcondor.GetAuthenticatedUserFromContext(ctx))
 	if err != nil {
 		return err

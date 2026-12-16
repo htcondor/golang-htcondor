@@ -106,12 +106,13 @@ func TestJobAPTokenRefusals(t *testing.T) {
 		with func(*Handler)
 		says string
 	}{
-		"nobody":           {ctx: context.Background(), says: "no authenticated user"},
-		"root":             {ctx: asUser("root"), says: "account root"},
-		"condor":           {ctx: asUser("Condor@" + pilotTestUIDDomain), says: "account Condor"},
-		"another domain":   {ctx: asUser("alice@elsewhere.example"), says: "not an account of"},
-		"directory's user": {ctx: ownerscope.WithUserScope(asUser("alice")), says: "assigned by a directory"},
-		"no credd":         {ctx: asUser("alice"), with: func(h *Handler) { h.creddAvailable.Store(false) }, says: "credd is not available"},
+		"nobody":               {ctx: context.Background(), says: "no authenticated user"},
+		"root":                 {ctx: asUser("root"), says: "account root"},
+		"condor":               {ctx: asUser("Condor@" + pilotTestUIDDomain), says: "account Condor"},
+		"another domain":       {ctx: asUser("alice@elsewhere.example"), says: "not an account of"},
+		"directory's user":     {ctx: ownerscope.WithUserScope(asUser("alice")), says: "assigned by a directory"},
+		"limited to a project": {ctx: ownerscope.WithProject(asUser("alice"), "lab"), says: "limited to one project, lab"},
+		"no credd":             {ctx: asUser("alice"), with: func(h *Handler) { h.creddAvailable.Store(false) }, says: "credd is not available"},
 		"disabled": {ctx: asUser("alice"), says: "disabled: left the project", with: func(h *Handler) {
 			userRecord(h, apTokenAlice, false, "left the project")
 		}},

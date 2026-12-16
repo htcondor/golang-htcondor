@@ -671,13 +671,7 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		DisplayName:           spec.DisplayName,
 	})
 
-	script := BuildWatchdogScript(watchdog)
-	if m.opts.AccessPoint != nil {
-		if settings, ok := m.opts.AccessPoint(submitCtx); ok {
-			submitFile = apaccess.AddToSubmit(submitFile)
-			script = apaccess.AddToScript(script, settings, false)
-		}
-	}
+	submitFile, script := m.withAccessPoint(submitCtx, submitFile, BuildWatchdogScript(watchdog))
 
 	applied, err := m.opts.SubmitPolicy.Apply(submitFile)
 	if err != nil {
@@ -779,6 +773,19 @@ func (m *Manager) Create(ctx context.Context, caller Caller, spec CreateSpec) (*
 		DisplayName:  spec.DisplayName,
 	}
 	return info, nil
+}
+
+// withAccessPoint sets a session's submit file and script up to use the
+// access point it is submitted to, where Options.AccessPoint allows it.
+func (m *Manager) withAccessPoint(ctx context.Context, submitFile, script string) (string, string) {
+	if m.opts.AccessPoint == nil {
+		return submitFile, script
+	}
+	settings, ok := m.opts.AccessPoint(ctx)
+	if !ok {
+		return submitFile, script
+	}
+	return apaccess.AddToSubmit(submitFile), apaccess.AddToScript(script, settings, false)
 }
 
 // List returns the caller's sessions, from the queue: for a caller limited

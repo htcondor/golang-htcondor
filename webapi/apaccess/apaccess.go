@@ -30,7 +30,7 @@ import (
 
 const (
 	// Service is the OAuth service name a job asks for the credential by.
-	Service = "htcondor_ap"
+	Service = htcondor.AccessPointService
 
 	// CredentialFile is the credential's name in $_CONDOR_CREDS.
 	CredentialFile = Service + ".use"

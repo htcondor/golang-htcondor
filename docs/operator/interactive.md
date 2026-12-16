@@ -158,7 +158,8 @@ No token is issued for:
 - an account outside `UID_DOMAIN`, or one a placementd or account records
   assigned;
 - an account whose name is also in use in another domain on this access
-  point.
+  point;
+- a sign-in [limited to a project](accounts.md#sign-ins-limited-to-a-project).
 
 The setting is for an access point whose users are all in `UID_DOMAIN`,
 and does nothing in multi-AP mode. Where a session cannot be given the

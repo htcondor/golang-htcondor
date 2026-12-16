@@ -11,6 +11,7 @@ func TestSubmitProjectStampsEveryJob(t *testing.T) {
 		"executable = /bin/true\nqueue 3\n",
 		"executable = /bin/true\n+ProjectName = \"lab\"\nqueue 3\n",
 		"executable = /bin/true\nproject_name = LAB\nqueue 3\n",
+		"executable = /bin/true\nuse_oauth_services = box\nqueue 3\n",
 	} {
 		result := submitProcAds(t, raw)
 		if err := stampSubmitProject(WithSubmitProject(context.Background(), "Lab"), result); err != nil {
@@ -37,6 +38,13 @@ func TestSubmitProjectRefusesJobsOutsideIt(t *testing.T) {
 		"executable = /bin/true\n+ProjectName = undefined\nqueue\n",
 		"executable = /bin/true\nuniverse = scheduler\nqueue\n",
 		"executable = /bin/true\nuniverse = local\nqueue\n",
+		"executable = /bin/true\nuse_oauth_services = htcondor_ap\nqueue\n",
+		"executable = /bin/true\nuse_oauth_services = box, HTCondor_AP\nqueue\n",
+		"executable = /bin/true\na = htcondor\nuse_oauth_services = $(a)_ap\nqueue\n",
+		"executable = /bin/true\nuse_oauth_services = $(s)\nqueue s in (box htcondor_ap)\n",
+		"executable = /bin/true\n+OAuthServicesNeeded = \"htcondor*ap\"\nqueue\n",
+		"executable = /bin/true\n+OAuthServicesNeeded = strcat(\"htcondor\", \"_ap\")\nqueue\n",
+		"executable = /bin/true\n+OAuthServicesNeeded = undefined\nqueue\n",
 	} {
 		result := submitProcAds(t, raw)
 		err := stampSubmitProject(WithSubmitProject(context.Background(), "lab"), result)
@@ -65,6 +73,9 @@ func TestEditsUnderAProjectLimitKeepTheProject(t *testing.T) {
 	}
 	if err := s.EditJob(ctx, 1, 0, attrs, nil); !errors.Is(err, ErrOutsideProject) {
 		t.Errorf("EditJob: err = %v, want ErrOutsideProject", err)
+	}
+	if err := checkEditProject(ctx, map[string]string{"oauthservicesneeded": `"htcondor_ap"`}); !errors.Is(err, ErrOutsideProject) {
+		t.Errorf("an edit of the OAuth services: err = %v, want ErrOutsideProject", err)
 	}
 	if err := checkEditProject(ctx, map[string]string{"RequestMemory": "1"}); err != nil {
 		t.Errorf("an unrelated edit was refused: %v", err)
