@@ -197,8 +197,17 @@ func (s *ReadServer) SetKeepalive(d time.Duration) {
 	s.keepalive.Store(int64(d))
 }
 
-// Handle serves one AUDIT_READ connection; it is a cedar server handler.
+// Handle serves one AUDIT_READ connection to whoever sent it; it is a cedar
+// server handler. Register serves the command with the checks on who may read
+// the journal; a caller that registers Handle itself must register it at
+// DAEMON.
 func (s *ReadServer) Handle(ctx context.Context, c *cedarserver.Conn) error {
+	return s.handle(ctx, c, func() error { return nil })
+}
+
+// handle serves one AUDIT_READ connection if access returns nil, and
+// otherwise answers with its error.
+func (s *ReadServer) handle(ctx context.Context, c *cedarserver.Conn, access func() error) error {
 	// The request is a handful of small attributes; bound it as cedar bounds
 	// a client's security ad.
 	reqAd, err := message.NewMessageFromStream(c.Stream).GetClassAdWithMaxSize(ctx, maxReadRequestSize)
@@ -206,6 +215,9 @@ func (s *ReadServer) Handle(ctx context.Context, c *cedarserver.Conn) error {
 		return fmt.Errorf("audit read: request: %w", err)
 	}
 	req := readRequest(reqAd)
+	if err := access(); err != nil {
+		return sendHeader(ctx, c, Header{Error: err.Error()})
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()

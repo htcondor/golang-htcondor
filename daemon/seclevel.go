@@ -44,8 +44,9 @@ func (d *Daemon) SecurityLevelConfigs() (map[string]*security.SecurityConfig, er
 // UPDATE_STARTD_AD registered at ADVERTISE_STARTD under SEC_ADVERTISE_STARTD_*,
 // falling back setting by setting to SEC_DAEMON_* and SEC_DEFAULT_*. A
 // DC_SEC_QUERY (condor_ping) negotiates under the level of the command it asks
-// about. The policies are rebuilt on every reconfig, keeping the previous ones
-// if the rebuild fails.
+// about. AUDIT_READ, registered at READ, negotiates under SEC_DAEMON_*: the
+// default SEC_READ_AUTHENTICATION_METHODS includes ANONYMOUS. The policies are
+// rebuilt on every reconfig, keeping the previous ones if the rebuild fails.
 //
 // The level is looked up when a connection negotiates, so it covers commands
 // registered on srv after this call too (RegisterDefaultCommands, a CCB
@@ -104,7 +105,11 @@ func installSecurityLevels(srv *cedarserver.Server, byLevel func() map[string]*s
 		if len(perms) == 0 {
 			return nil
 		}
-		sc := byLevel()[perms[0]]
+		level := perms[0]
+		if command == commands.AUDIT_READ {
+			level = string(authz.PermDaemon)
+		}
+		sc := byLevel()[level]
 		if sc == nil || sc.RemoteVersion != "" || srv.SecurityConfig == nil || srv.SecurityConfig.RemoteVersion == "" {
 			return sc
 		}

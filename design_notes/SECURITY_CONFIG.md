@@ -86,6 +86,7 @@ The `GetSecurityConfig` function in `security.go` reads HTCondor's `SEC_*` confi
 - `ALLOW_ADMINISTRATOR`, `DENY_ADMINISTRATOR` - Administrator access control
 - `ALLOW_CONFIG`, `DENY_CONFIG` - Configuration access control
 - `ALLOW_DAEMON`, `DENY_DAEMON` - Daemon access control
+- `ALLOW_AUDIT`, `DENY_AUDIT` - Who may read a daemon's audit journal. Not an authorization level; `DAEMON` decides while `ALLOW_AUDIT` is unset
 - `ALLOW_NEGOTIATOR`, `DENY_NEGOTIATOR` - Negotiator access control
 - `ALLOW_ADVERTISE_MASTER`, `DENY_ADVERTISE_MASTER` - Master ad publishing control
 - `ALLOW_ADVERTISE_STARTD`, `DENY_ADVERTISE_STARTD` - Startd ad publishing control

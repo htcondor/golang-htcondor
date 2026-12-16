@@ -292,10 +292,11 @@ var ClientDir = config.DefineString("HTTP_API_CLIENT_DIR", "", config.Startup,
 // port of its own, never the HTTP listener or a shared-port endpoint.
 // ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their
 // _HTTP_API variants, decide who may send each command; AUDIT_READ
-// needs DAEMON. While it is set, the collector ad's MyAddress is this
-// address. See "The audit journal" in the operator guide.
+// needs READ and ALLOW_AUDIT, or DAEMON while ALLOW_AUDIT is unset.
+// While it is set, the collector ad's MyAddress is this address. See
+// "The audit journal" in the operator guide.
 var CommandListenAddr = config.DefineString("HTTP_API_COMMAND_LISTEN_ADDR", "", config.Startup,
-	"A host:port to serve HTCondor commands on: condor_ping, condor_reconfig and condor_off sent to this daemon, and AUDIT_READ of its audit journal. Unset, the default, binds nothing. It is a TCP port of its own, never the HTTP listener or a shared-port endpoint. ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their _HTTP_API variants, decide who may send each command; AUDIT_READ needs DAEMON. While it is set, the collector ad's MyAddress is this address. See \"The audit journal\" in the operator guide.")
+	"A host:port to serve HTCondor commands on: condor_ping, condor_reconfig and condor_off sent to this daemon, and AUDIT_READ of its audit journal. Unset, the default, binds nothing. It is a TCP port of its own, never the HTTP listener or a shared-port endpoint. ALLOW_DAEMON and the other ALLOW_ and DENY_ settings, with their _HTTP_API variants, decide who may send each command; AUDIT_READ needs READ and ALLOW_AUDIT, or DAEMON while ALLOW_AUDIT is unset. While it is set, the collector ad's MyAddress is this address. See \"The audit journal\" in the operator guide.")
 
 // ConnectorCreddKeepalive is HTTP_API_CONNECTOR_CREDD_KEEPALIVE.
 //

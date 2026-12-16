@@ -47,6 +47,7 @@ type permEntry struct {
 type Policy struct {
 	subsys  string
 	entries map[Perm]*permEntry
+	audit   auditPolicy
 	holes   *Holes
 
 	usePoolUsernameEquiv bool
@@ -84,6 +85,7 @@ func NewPolicy(cfg ConfigGetter, subsys string) (*Policy, error) {
 	for _, perm := range allPerms {
 		p.entries[perm] = p.buildEntry(cfg, perm)
 	}
+	p.audit = p.buildAudit(cfg)
 	return p, nil
 }
 
@@ -97,21 +99,28 @@ var allPerms = []Perm{
 // chain and per-subsystem variants) and computes the optimized behavior exactly
 // as IpVerify::Init does.
 func (p *Policy) buildEntry(cfg ConfigGetter, perm Perm) *permEntry {
+	pAllow, allowKnob, hasAllow := p.getSecSetting(cfg, "ALLOW_%s", perm)
+	pDeny, denyKnob, hasDeny := p.getSecSetting(cfg, "DENY_%s", perm)
+	// READ or WRITE may be implicitly allowed by other permissions.
+	e := p.newEntry(pAllow, hasAllow, pDeny, hasDeny, perm == PermRead || perm == PermWrite)
+	e.allowKnob, e.denyKnob = allowKnob, denyKnob
+	return e
+}
+
+// newEntry parses an allow and a deny list into an entry. implicit is whether
+// the entry may be allowed some other way when there is no allow list;
+// otherwise it denies everyone then.
+func (p *Policy) newEntry(pAllow string, hasAllow bool, pDeny string, hasDeny, implicit bool) *permEntry {
 	e := &permEntry{
 		behavior:   useTable,
 		allowUsers: make(map[string][]string),
 		denyUsers:  make(map[string][]string),
 	}
-	pAllow, allowKnob, hasAllow := p.getSecSetting(cfg, "ALLOW_%s", perm)
-	pDeny, denyKnob, hasDeny := p.getSecSetting(cfg, "DENY_%s", perm)
-	e.allowKnob, e.denyKnob = allowKnob, denyKnob
-
 	allowAllv := hasAllow && (pAllow == "*" || pAllow == "*/*")
 	denyAllv := hasDeny && (pDeny == "*" || pDeny == "*/*")
 
 	switch {
-	case denyAllv || (!hasAllow && perm != PermRead && perm != PermWrite):
-		// READ or WRITE may be implicitly allowed by other permissions.
+	case denyAllv || (!hasAllow && !implicit):
 		e.behavior = denyAll
 	case allowAllv:
 		if !hasDeny {
@@ -152,7 +161,12 @@ func (p *Policy) buildEntry(cfg ConfigGetter, perm Perm) *permEntry {
 // operator meant to block was admitted, with no second gate and nothing in
 // the log.
 func (p *Policy) getSecSetting(cfg ConfigGetter, format string, perm Perm) (value, knob string, ok bool) {
-	for _, pp := range FallbackChain(perm) {
+	return p.settingAlong(cfg, format, FallbackChain(perm))
+}
+
+// settingAlong is getSecSetting over the levels named.
+func (p *Policy) settingAlong(cfg ConfigGetter, format string, chain []Perm) (value, knob string, ok bool) {
+	for _, pp := range chain {
 		base := fmt.Sprintf(format, string(pp))
 		if p.subsys != "" {
 			k := base + "_" + strings.ToUpper(p.subsys)
@@ -348,11 +362,38 @@ func (p *Policy) verify(perm Perm, addr net.IP, user string, names *peerNames) b
 		return false
 	}
 
+	switch e.match(addr, user, names) {
+	case matchAllowed:
+		return true
+	case matchDenied:
+		return false
+	}
+
+	// USE_TABLE with no match: a parent permission may imply this one.
+	for _, parent := range directlyImpliedBy(perm) {
+		if p.verify(parent, addr, user, names) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchResult is what an entry's own lists say about a peer.
+type matchResult int
+
+const (
+	matchNone matchResult = iota // neither list matches
+	matchAllowed
+	matchDenied
+)
+
+// match looks the peer up in e's lists.
+func (e *permEntry) match(addr net.IP, user string, names *peerNames) matchResult {
 	switch e.behavior {
 	case allowAll:
-		return true
+		return matchAllowed
 	case denyAll:
-		return false
+		return matchDenied
 	}
 
 	// USE_TABLE or ONLY_DENIES: match deny first, then allow, by IP then by
@@ -393,25 +434,16 @@ func (p *Policy) verify(perm Perm, addr net.IP, user string, names *peerNames) b
 		}
 	}
 
-	if denied {
-		return false
+	switch {
+	case denied:
+		return matchDenied
+	case allowed:
+		return matchAllowed
+	case e.behavior == onlyDenies:
+		// No match. ONLY_DENIES allows anything not denied.
+		return matchAllowed
 	}
-	if allowed {
-		return true
-	}
-
-	// No match. ONLY_DENIES allows anything not denied.
-	if e.behavior == onlyDenies {
-		return true
-	}
-
-	// USE_TABLE with no match: a parent permission may imply this one.
-	for _, parent := range directlyImpliedBy(perm) {
-		if p.verify(parent, addr, user, names) {
-			return true
-		}
-	}
-	return false
+	return matchNone
 }
 
 // lookupUser reports whether (user from ip OR hostname) matches any entry in the

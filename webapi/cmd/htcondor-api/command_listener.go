@@ -23,10 +23,10 @@ type commandListener struct {
 // newCommandListener builds the command server and binds addr for it. The
 // server answers the DaemonCore default commands (condor_ping,
 // condor_reconfig, condor_off) and, when the daemon keeps an audit journal,
-// AUDIT_READ of it at DAEMON level. Each command is authorized by the
-// daemon's ALLOW_/DENY_ policy for subsystem HTTP_API and negotiated under the
-// SEC_ policy of its level. It returns nil when addr is empty. Call it after
-// d.Listener.
+// AUDIT_READ of it (see audit.ReadServer.Register). Each command is authorized
+// by the daemon's ALLOW_/DENY_ policy for subsystem HTTP_API and negotiated
+// under the SEC_ policy of its level. It returns nil when addr is empty. Call
+// it after d.Listener.
 func newCommandListener(ctx context.Context, d *daemon.Daemon, addr string) (*commandListener, error) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {

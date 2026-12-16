@@ -30,6 +30,7 @@ func newTestPolicy(t *testing.T, cfg mapConfig, fwd map[string][]string, rev map
 	for _, perm := range allPerms {
 		p.entries[perm] = p.buildEntry(cfg, perm)
 	}
+	p.audit = p.buildAudit(cfg)
 	return p
 }
 

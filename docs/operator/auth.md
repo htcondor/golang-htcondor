@@ -1439,6 +1439,26 @@ the first bytes the peer sent (at most eight), in hex. The `AUDIT_*`
 settings are read when the daemon starts; changing them needs a restart.
 
 With [`HTTP_API_COMMAND_LISTEN_ADDR`](config.md#http_api_command_listen_addr)
-set, the journal is read remotely with `AUDIT_READ` on that address, by an
-identity holding `DAEMON` (`ALLOW_DAEMON`, or `ALLOW_DAEMON_HTTP_API` for this
-daemon alone). htcondor-auditd collects it this way.
+set, the journal is read remotely with `AUDIT_READ` on that address.
+htcondor-auditd collects it this way. The reader must hold `READ` and be named
+in `ALLOW_AUDIT`:
+
+```
+ALLOW_AUDIT = auditd@example.org
+ALLOW_READ  = $(ALLOW_READ) auditd@example.org
+```
+
+`ALLOW_AUDIT_HTTP_API` sets it for this daemon alone, and `DENY_AUDIT` refuses
+identities `ALLOW_AUDIT` admits. A token limited to `READ` is enough:
+
+```
+condor_token_create -identity auditd@example.org -authz READ
+```
+
+While `ALLOW_AUDIT` is unset, the reader must hold `DAEMON` instead, and its
+token must not be limited to lower levels. Once it is set, holding `DAEMON` or
+`ADMINISTRATOR` does not admit a reader.
+
+The session must be encrypted, and authenticated by a method other than
+`ANONYMOUS` or `CLAIMTOBE`, whatever the `SEC_*` settings say. Its other
+settings are those of `SEC_DAEMON_*`.
