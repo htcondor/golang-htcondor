@@ -9,12 +9,12 @@ import (
 	"github.com/htcondor/golang-htcondor/idmap"
 )
 
-const homeIdP = "https://login.home.example/idp"
+const homeIDP = "https://login.home.example/idp"
 
-// requireHomeIdP limits s's local strategies to homeIdP.
-func requireHomeIdP(t *testing.T, s *onboardingServer) {
+// requireHomeIDP limits s's local strategies to homeIDP.
+func requireHomeIDP(t *testing.T, s *onboardingServer) {
 	t.Helper()
-	if err := s.configureIdentityMapRequirements(`idp == "` + homeIdP + `"`); err != nil {
+	if err := s.configureIdentityMapRequirements(`idp == "` + homeIDP + `"`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -27,7 +27,7 @@ func TestIdentityMapRequirementsLimitTheLocalStrategies(t *testing.T) {
 		idp  any
 		want string // "" is an onboarding session
 	}{
-		"the provider named":   {homeIdP, "tannenba"},
+		"the provider named":   {homeIDP, "tannenba"},
 		"another provider":     {"https://elsewhere.example/idp", ""},
 		"no idp claim at all":  {nil, ""},
 		"an idp claim of junk": {map[string]any{"a": 1}, ""},
@@ -41,7 +41,7 @@ func TestIdentityMapRequirementsLimitTheLocalStrategies(t *testing.T) {
 			s := placementSSOServer(t, claims)
 			mapWith(s, idmap.StrategyGecos, idmap.StrategyUserrec)
 			s.placementOnboard.records = newRecordsFake()
-			requireHomeIdP(t, s)
+			requireHomeIDP(t, s)
 			_, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
 			if sd.Username != tc.want || sd.IsPlacementOnly() != (tc.want == "") {
 				t.Errorf("session = %+v, want username %q", sd, tc.want)
@@ -58,7 +58,7 @@ func TestIdentityMapRequirementsLeaveUserrecAlone(t *testing.T) {
 		idmap.StrategyGecos, idmap.StrategyUserrec)
 	// userrecServer's mapWith keeps the gecos resolver, so without the
 	// requirements the sign-in is tannenba.
-	requireHomeIdP(t, s)
+	requireHomeIDP(t, s)
 	_, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
 	if sd.Username != recAcct || !sd.IsUserrec() {
 		t.Errorf("session = %+v, want %s through its record", sd, recAcct)
@@ -69,13 +69,13 @@ func TestIdentityMapRequirementsLeaveUserrecAlone(t *testing.T) {
 // the session kept.
 func TestIdentityMapRequirementsHoldOnSessionUpgrade(t *testing.T) {
 	t.Parallel()
-	for idp, want := range map[string]string{homeIdP: "tannenba", "https://elsewhere.example/idp": ""} {
+	for idp, want := range map[string]string{homeIDP: "tannenba", "https://elsewhere.example/idp": ""} {
 		// Signed in while nothing mapped the subject; gecos after that.
 		s, c := newbieServer(t, map[string]any{"sub": "tatannen", "eppn": "tatannen@x.example", "idp": idp}, idmap.StrategyUserrec)
 		s.localIdentity = newLocalIdentity([]idmap.Strategy{idmap.StrategyGecos}, nil, writePasswd(t), time.Minute, false, testLogger(t))
 		s.identityStepsCfg = identitySteps([]idmap.Strategy{idmap.StrategyGecos, idmap.StrategyUserrec})
 		s.placementOnboard.records = newRecordsFake()
-		requireHomeIdP(t, s)
+		requireHomeIDP(t, s)
 		me, _ := s.me(t, c)
 		if me.Username != want || me.PlacementOnly != (want == "") {
 			t.Errorf("%s: after the re-check, username %q placement-only %v; want %q", idp, me.Username, me.PlacementOnly, want)
@@ -88,7 +88,7 @@ func TestIdentityMapRequirementsHoldOnSessionUpgrade(t *testing.T) {
 func TestIdentityMapRequirementsLimitTheSiteAccount(t *testing.T) {
 	t.Parallel()
 	s := placementSSOServer(t, map[string]any{})
-	for idp, want := range map[string]string{homeIdP: "tannenba", "https://elsewhere.example/idp": "", "": ""} {
+	for idp, want := range map[string]string{homeIDP: "tannenba", "https://elsewhere.example/idp": "", "": ""} {
 		req := &placementAccessRequest{Identity: "x", IDPSubject: "tatannen"}
 		if idp != "" {
 			req.SignInClaims = map[string]string{"idp": idp}
@@ -96,7 +96,7 @@ func TestIdentityMapRequirementsLimitTheSiteAccount(t *testing.T) {
 		if got := s.siteAccountFor(context.Background(), req); got != "tannenba" {
 			t.Fatalf("with no requirements, %q got %q", idp, got)
 		}
-		requireHomeIdP(t, s)
+		requireHomeIDP(t, s)
 		if got := s.siteAccountFor(context.Background(), req); got != want {
 			t.Errorf("%q: site account = %q, want %q", idp, got, want)
 		}
