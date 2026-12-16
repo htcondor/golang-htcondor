@@ -16,6 +16,7 @@ import (
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/htcondor/golang-htcondor/logging"
+	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
 // condor_placementd as an identity mapping (HTTP_API_IDENTITY_MAP =
@@ -484,16 +485,18 @@ func (h *Handler) placementSubjectRecorded(ctx context.Context, subject string) 
 
 // placementSubjectBound returns the bound for a grant of subject that
 // identity authorized, or nil when no placementd session authorized grants
-// for subject. A subject that has bounds but none for identity -- identity
-// empty included -- is errPlacementGrantIdentity. Any error is fatal to the
-// mint: without the bound there is nothing to stay within.
+// for subject. A grant a local sign-in approved names no identity and is
+// held to the account's own record (localGrantBound). Any other subject
+// that has bounds but none for identity is errPlacementGrantIdentity. Any
+// error is fatal to the mint: without the bound there is nothing to stay
+// within.
 func (h *Handler) placementSubjectBound(ctx context.Context, subject, identity string) (*placementMintBound, error) {
 	recorded, err := h.placementSubjectRecorded(ctx, subject)
 	if err != nil || !recorded {
 		return nil, err
 	}
 	if identity == "" {
-		return nil, errPlacementGrantIdentity
+		return h.localGrantBound(ctx, subject)
 	}
 	var authz, project, directory string
 	var exp int64
@@ -519,6 +522,47 @@ func (h *Handler) placementSubjectBound(ctx context.Context, subject, identity s
 		grants = nil
 	}
 	return &placementMintBound{Levels: placementLevels(grants), Project: project}, nil
+}
+
+// localGrantBound is the bound for a grant naming no identity, of a subject
+// a directory has also signed in: what the account's owner record allows,
+// whichever sign-in approved the grant, or nil when the account has no
+// record. Only an account of UID_DOMAIN signs in locally, and only where
+// local accounts are mapped; a bound the placementd gave is its identity's
+// alone. Any other such grant is errPlacementGrantIdentity.
+func (h *Handler) localGrantBound(ctx context.Context, subject string) (*placementMintBound, error) {
+	at := strings.LastIndex(subject, "@")
+	if at < 0 || h.uidDomain == "" || !strings.EqualFold(subject[at+1:], h.uidDomain) {
+		return nil, errPlacementGrantIdentity
+	}
+	order := h.identityOrder()
+	directoryOnly := !slices.Contains(order, stepLocal) &&
+		(slices.Contains(order, stepPlacementd) || slices.Contains(order, stepUserrec))
+	if directoryOnly && h.userHeader == "" {
+		return nil, errPlacementGrantIdentity
+	}
+	if slices.Contains(order, stepPlacementd) {
+		var placed int
+		if err := h.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM placement_oauth_subjects
+			WHERE subject = ? AND directory != ?`, subject, directoryRecords).Scan(&placed); err != nil {
+			return nil, fmt.Errorf("reading the placementd bound for %s: %w", subject, err)
+		}
+		if placed > 0 {
+			return nil, errPlacementGrantIdentity
+		}
+	}
+	rec, err := h.ownerRecord(ctx, subject)
+	if err != nil {
+		return nil, fmt.Errorf("could not check the account record for %s: %w", subject, err)
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	bound := &placementMintBound{Directory: directoryRecords}
+	if !rec.IsDisabled() && !recattrs.Deleted(rec.Ad) {
+		bound.Levels = recattrs.Levels(rec.Ad)
+	}
+	return bound, nil
 }
 
 // updatePlacementSubject stores a re-read account for the bound of subject

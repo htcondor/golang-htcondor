@@ -129,6 +129,11 @@ compares exactly, case included.
   schedd would read as any project, nor moves to another. Sign in again
   to choose one. When the schedd cannot be asked, the mint fails and the
   session stays.
+- An account of `UID_DOMAIN` may be signed in to both locally (`gecos`,
+  `username`) and through its record. OAuth2 grants approved from either
+  sign-in work, and carry the levels the record allows. The grants a
+  local sign-in approved end when the record is disabled, not when an
+  identity is removed from it.
 - Groups come from the system, as for a placementd account, when
   `HTTP_API_GROUP_SOURCE` reads them there.
 - Such an account has no local account behind it here, so features that

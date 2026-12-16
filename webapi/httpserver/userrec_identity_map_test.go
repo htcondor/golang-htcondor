@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/ory/fosite"
 )
 
 // recordsFake is a schedd's owner and project records that evaluates each
@@ -790,4 +792,102 @@ func TestLookupOsUID(t *testing.T) {
 	if _, err := lookupOsUID("no-such-user-zz9"); err == nil {
 		t.Error("an unknown account was found")
 	}
+}
+
+// A grant approved from a local sign-in keeps working once another
+// identity signs in to the account through its record: it is held to what
+// the record allows, as that identity's own grants are.
+func TestLocalGrantOfAnAccountTheRecordsMap(t *testing.T) {
+	t.Parallel()
+	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec, idmap.StrategyGecos)
+	s.uidDomain = "ap.example"
+	ctx := context.Background()
+	levels := func(identity string) (string, error) {
+		t.Helper()
+		// A local session's user name has no domain.
+		user := "carol"
+		if identity != "" {
+			user = recAcct
+		}
+		tok, err := s.generateGrantHTCondorToken(user, identity, []string{"mcp:read", "mcp:write"})
+		if err != nil {
+			return "", err
+		}
+		scope, _ := mintedClaims(t, tok)["scope"].(string)
+		held := strings.Fields(scope)
+		slices.Sort(held)
+		return strings.Join(held, " "), nil
+	}
+	refresh := func(user string) ([]string, error) {
+		t.Helper()
+		sess := DefaultOpenIDConnectSession(user)
+		sess.AuthTime = time.Now()
+		ar := fosite.NewAccessRequest(sess)
+		ar.ID = "grant-" + user
+		ar.GrantScope("mcp:read")
+		return s.reauthorizeGrant(ctx, ar)
+	}
+
+	if got, err := levels(""); err != nil || got != "condor:/READ condor:/WRITE" {
+		t.Fatalf("before the other identity signs in: %v %v", got, err)
+	}
+	sessionOf(t, s, s.ssoCallback(t, "/"))
+	for _, want := range []struct{ levels, scope string }{
+		{`{"READ", "WRITE"}`, "condor:/READ condor:/WRITE"}, {`{"READ"}`, "condor:/READ"},
+	} {
+		recs.set(recAcct, "_htc_TokenLevels", want.levels)
+		for _, identity := range []string{"", recIdentity} {
+			if got, err := levels(identity); err != nil || got != want.scope {
+				t.Errorf("levels %s, identity %q: %v %v, want %s", want.levels, identity, got, err, want.scope)
+			}
+		}
+	}
+	for _, user := range []string{"carol", recAcct} {
+		if scopes, err := refresh(user); err != nil || len(scopes) != 1 {
+			t.Errorf("refreshing %s's grant: %v %v", user, scopes, err)
+		}
+	}
+
+	// Disabled: neither minted for nor refreshed. An unreadable record
+	// refuses without saying the grant is over.
+	recs.err = errors.New("schedd down")
+	if _, err := levels(""); err == nil || errors.Is(err, errPlacementGrantIdentity) {
+		t.Errorf("with the schedd down: %v", err)
+	}
+	recs.err = nil
+	recs.set(recAcct, "Enabled", "0")
+	if got, err := levels(""); !errors.Is(err, errNoAuthorizationLimits) {
+		t.Errorf("a disabled account: %v %v", got, err)
+	}
+	if scopes, err := refresh(recAcct); err == nil {
+		t.Errorf("a disabled account's grant was refreshed: %v", scopes)
+	}
+	recs.set(recAcct, "Enabled", "1")
+
+	// An identity that never signed in as the account still has no bound.
+	if _, err := levels("stranger@idp.example"); !errors.Is(err, errPlacementGrantIdentity) {
+		t.Errorf("a stranger's grant: %v", err)
+	}
+	// No local sign-in can have approved a grant of an account of another
+	// domain, of any account where only directories map sign-ins, or one
+	// the placementd bounds by identity.
+	refused := func(why string) {
+		t.Helper()
+		if _, err := s.placementSubjectBound(ctx, recAcct, ""); !errors.Is(err, errPlacementGrantIdentity) {
+			t.Errorf("%s: %v", why, err)
+		}
+	}
+	s.uidDomain = "elsewhere.example"
+	refused("another domain")
+	s.uidDomain = "ap.example"
+	if _, err := s.db.ExecContext(ctx, `UPDATE placement_oauth_subjects SET directory = ''`); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.placementSubjectBound(ctx, recAcct, ""); err != nil || b == nil {
+		t.Errorf("a bound left by a placementd no longer used: %+v %v", b, err)
+	}
+	mapWith(s, idmap.StrategyPlacementd, idmap.StrategyGecos)
+	refused("a placementd account")
+	mapWith(s, idmap.StrategyUserrec)
+	refused("directories alone")
 }
