@@ -19,6 +19,7 @@ import (
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/metricsd"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 	"github.com/htcondor/golang-htcondor/webapi/dagman"
 	"github.com/htcondor/golang-htcondor/webapi/dataapi"
@@ -167,6 +168,8 @@ type Server struct {
 	submitPolicy   submitpolicy.Policy
 	idempotency    *idempotency.Guard
 	ensureCreds    func(ctx context.Context)
+	// prepareJobCredential is Config.PrepareJobCredential; may be nil.
+	prepareJobCredential func(ctx context.Context, submitFile string) error
 	// dagmanPath is the access point's condor_dagman binary. See
 	// Config.DagmanPath.
 	dagmanPath string
@@ -317,6 +320,11 @@ func (s *Server) submitRemote(ctx context.Context, submitFile string) (int, []*c
 // not above it, so neither path can skip it.
 func (s *Server) submitApplied(ctx context.Context, submitFile string) (int, []*classad.ClassAd, error) {
 	s.ensureCredentials(ctx)
+	if s.prepareJobCredential != nil {
+		if err := s.prepareJobCredential(ctx, submitFile); err != nil {
+			return 0, nil, err
+		}
+	}
 
 	// The idempotency key, checked and claimed inside the door for the
 	// same reason the credential bootstrap is: a surface that has to
@@ -565,6 +573,16 @@ type Config struct {
 	// Best effort: it cannot refuse a submit, by design.
 	EnsureCredentials func(ctx context.Context)
 
+	// PrepareJobCredential is run on every submit file after that. It
+	// stores the credential a job asks for to use its own access point,
+	// and its error refuses the submission: the job would be held. Nil
+	// where the host offers no such credential.
+	PrepareJobCredential func(ctx context.Context, submitFile string) error
+
+	// AccessPointSession readies an interactive session to use its own
+	// access point (interactive.Options.AccessPoint). Nil is none.
+	AccessPointSession func(ctx context.Context) (apaccess.Settings, bool)
+
 	// CCB decides how to reach a daemon behind a Condor Connection
 	// Broker. Same setting the REST surface uses (HandlerConfig.CCB),
 	// and it applies to everything here that reaches a daemon behind
@@ -718,15 +736,17 @@ func NewServer(cfg Config) (*Server, error) {
 		submitPolicy:        cfg.SubmitPolicy,
 		idempotency:         cfg.Idempotency,
 		ensureCreds:         cfg.EnsureCredentials,
-		dagmanPath:          cfg.DagmanPath,
-		dagmanEnv:           cfg.DagmanEnvironment,
-		dbMirror:            cfg.DBMirror,
-		jobWatch:            cfg.JobWatch,
-		jobWatchEval:        cfg.JobWatchEval,
-		runtimeEst:          cfg.RuntimeEstimator,
-		watchMaxWait:        cfg.WatchMaxWait,
-		build:               buildSettingsFromConfig(cfg),
-		apPolicy:            cfg.APPolicy,
+
+		prepareJobCredential: cfg.PrepareJobCredential,
+		dagmanPath:           cfg.DagmanPath,
+		dagmanEnv:            cfg.DagmanEnvironment,
+		dbMirror:             cfg.DBMirror,
+		jobWatch:             cfg.JobWatch,
+		jobWatchEval:         cfg.JobWatchEval,
+		runtimeEst:           cfg.RuntimeEstimator,
+		watchMaxWait:         cfg.WatchMaxWait,
+		build:                buildSettingsFromConfig(cfg),
+		apPolicy:             cfg.APPolicy,
 		// Never nil: query_pool asks the policy rather than checking for
 		// one, so an unconfigured server holds an open policy instead.
 		poolPolicy:    cmpOrOpen(cfg.PoolPolicy),
@@ -818,6 +838,7 @@ func NewServer(cfg Config) (*Server, error) {
 		// manager and never through one of the tools, so wiring it in one
 		// place and not the other is exactly the gap that held those jobs.
 		BeforeSubmit: beforeSubmit,
+		AccessPoint:  cfg.AccessPointSession,
 		// And the same request defaults: a session is a job on the same
 		// access point as any other.
 		SubmitContext: s.withSubmitDefaults,

@@ -323,7 +323,11 @@ func (s *Handler) submitApplied(ctx context.Context, submitFile string) (int, []
 	}
 	cctx, span := startSpan(ctx, "submit.credentials")
 	s.ensureRequiredCredentials(cctx)
-	span.End()
+	err = s.prepareJobAPToken(cctx, submitFile)
+	endStep(span, err)
+	if err != nil {
+		return 0, nil, err
+	}
 
 	// The idempotency key is checked, claimed and stamped onto the job
 	// here rather than in the REST handler, for the reason this function

@@ -809,6 +809,19 @@ func loadJobIDTokenMaxLifetime(cfg *config.Config, logger *logging.Logger) time.
 	return time.Duration(n) * time.Second
 }
 
+// loadJobAPTokenLifetime reads how long a job's credential for its own
+// access point is valid, saying so when a value is below the floor the
+// handler applies.
+func loadJobAPTokenLifetime(cfg *config.Config, logger *logging.Logger) time.Duration {
+	d := knobs.JobAPTokenLifetime.Get(cfg)
+	if d < httpserver.MinJobAPTokenLifetime && logger != nil {
+		logger.Warn(logging.DestinationHTTP, "The lifetime of jobs' access point credentials is too short",
+			"parameter", knobs.JobAPTokenLifetime.Name(), "value", d.String(),
+			"minimum", httpserver.MinJobAPTokenLifetime.String())
+	}
+	return d
+}
+
 // loadSpoolBufferDir reads where an archive dropped in /submit/, or
 // posted to the upload endpoints, is buffered while it is unpacked.
 // Empty holds it in memory under a much smaller ceiling.
@@ -3206,6 +3219,8 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		JobIDTokenScopes:            loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:            knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:       loadJobIDTokenMaxLifetime(cfg, logger),
+		JobAPToken:                  knobs.JobAPToken.Get(cfg),
+		JobAPTokenLifetime:          loadJobAPTokenLifetime(cfg, logger),
 		SiteAgent:                   loadSiteAgentConfig(cfg),
 		Client:                      loadClientDistConfig(cfg),
 		Annex:                       annexEnabled(cfg),
@@ -3692,6 +3707,8 @@ func runDemoMode(earlyBuf *logging.EarlyBuffer) error {
 		JobIDTokenScopes:       loadJobIDTokenScopes(cfg, logger),
 		JobIDTokenGroups:       knobs.JobIDTokenGroups.Get(cfg),
 		JobIDTokenMaxLifetime:  loadJobIDTokenMaxLifetime(cfg, logger),
+		JobAPToken:             knobs.JobAPToken.Get(cfg),
+		JobAPTokenLifetime:     loadJobAPTokenLifetime(cfg, logger),
 		SiteAgent:              loadSiteAgentConfig(cfg),
 		Client:                 loadClientDistConfig(cfg),
 		Annex:                  annexEnabled(cfg),

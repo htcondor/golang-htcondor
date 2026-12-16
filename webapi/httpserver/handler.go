@@ -831,6 +831,12 @@ type Handler struct {
 	// jobIDTokenMaxLifetime is HTTP_API_JOB_IDTOKEN_MAX_LIFETIME; zero
 	// means DefaultJobIDTokenMaxLifetime.
 	jobIDTokenMaxLifetime time.Duration
+	// jobAPToken is HTTP_API_JOB_AP_TOKEN and jobAPTokenLifetime its
+	// lifetime, defaulted; jobAPTokens is what has been stored. See
+	// job_ap_token.go.
+	jobAPToken         bool
+	jobAPTokenLifetime time.Duration
+	jobAPTokens        jobAPTokens
 	// siteAgent is HTTP_API_SITE_AGENT* and siteAgentGroups its GROUPS,
 	// parsed; siteAgentWake wakes agents' task claims.
 	siteAgent       SiteAgentConfig
@@ -1208,6 +1214,13 @@ type HandlerConfig struct {
 	// longest such a token may be valid. Zero means
 	// DefaultJobIDTokenMaxLifetime.
 	JobIDTokenMaxLifetime time.Duration
+	// JobAPToken is HTTP_API_JOB_AP_TOKEN: give a job that asks for one a
+	// credential for this access point, and set up the sessions this
+	// server starts to use it.
+	JobAPToken bool
+	// JobAPTokenLifetime is HTTP_API_JOB_AP_TOKEN_LIFETIME. Zero means
+	// DefaultJobAPTokenLifetime; MinJobAPTokenLifetime is the least.
+	JobAPTokenLifetime time.Duration
 	// SiteAgent configures site agents (HTTP_API_SITE_AGENT*).
 	SiteAgent SiteAgentConfig
 	// Client says where the command-line client's builds come from
@@ -2391,6 +2404,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.jobIDTokenScopes = append([]string(nil), cfg.JobIDTokenScopes...)
 	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
+	h.jobAPToken = cfg.JobAPToken
+	h.jobAPTokenLifetime = jobAPTokenLifetimeOrDefault(cfg.JobAPTokenLifetime)
 	h.siteAgent = cfg.SiteAgent.withDefaults()
 	h.client = cfg.Client
 	h.siteAgentGroups = parseGroupList(cfg.SiteAgent.Groups)
@@ -3195,6 +3210,13 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 
 	h.data = h.newDataService()
 
+	// Nil where jobs get no credential for this access point, so that
+	// nothing the MCP server does changes.
+	prepareJobAPToken, jobAPSession := h.prepareJobAPToken, h.jobAPSession
+	if !h.jobAPTokenEnabled() {
+		prepareJobAPToken, jobAPSession = nil, nil
+	}
+
 	openAPIOAuth2 := h.openAPIOAuth2URLs()
 	mcpServer, err := mcpserver.NewServer(mcpserver.Config{
 		// list_data answers from the same service as /api/v1/data.
@@ -3245,6 +3267,10 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		// implementation: the credd handle, the required-service list and
 		// the cache that keeps it off the hot path are all this daemon's.
 		EnsureCredentials: h.ensureRequiredCredentials,
+		// The same two steps the REST submit path and the web sessions
+		// take for a job that uses this access point (job_ap_token.go).
+		PrepareJobCredential: prepareJobAPToken,
+		AccessPointSession:   jobAPSession,
 		// An agent's interactive session is the same kind of job as the
 		// SPA's terminal, on the same pool, so it gets the same
 		// operator-supplied submit directives, the same site-wide
@@ -3924,6 +3950,9 @@ func (h *Handler) Start(ctx context.Context, ln net.Listener, protocol string) e
 	// Keep direct connectors' tokens in the credd ahead of expiry for
 	// users still using them.
 	h.startConnectorCreddRefresher(h.ctx)
+
+	// And the credentials jobs use this access point with.
+	h.startJobAPTokens(h.ctx)
 
 	// Start periodic ping goroutine if enabled
 	if h.pingInterval > 0 {

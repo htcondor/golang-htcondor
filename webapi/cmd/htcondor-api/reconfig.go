@@ -730,6 +730,11 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.JobIDTokenGroups.Knob),
 	fromKnob(knobs.JobIDTokenMaxLifetime.Knob),
 
+	// A job's credential for its own access point. The refresher is
+	// started once, with both.
+	fromKnob(knobs.JobAPToken.Knob),
+	fromKnob(knobs.JobAPTokenLifetime.Knob),
+
 	// Reaching daemons behind CCB. Restart-required: the dialer is
 	// built once at startup. Listed so a change says so -- before
 	// these a change to either was neither applied nor reported.

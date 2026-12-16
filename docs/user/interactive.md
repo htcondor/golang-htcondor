@@ -269,6 +269,39 @@ way, so they show on their job's page too.
 (`not_running`, `waiting`, `ready` or `invalid`) and, when ready, the
 WebSocket path in `url`.
 
+### Submitting jobs from a session
+
+Where your site has turned it on, a session can use the access point it
+came from. Run HTCondor's commands as you would there:
+
+```bash
+condor_submit job.sub
+condor_q
+condor_transfer_data 1234
+```
+
+`condor_submit` sends your input files with the job, and the job is yours
+like any other. Two things differ from a login on the access point:
+
+- **Output waits on the access point.** Fetch it with
+  `condor_transfer_data` and the cluster number, into the directory you
+  submitted from. It is kept for ten days after the job completes.
+- **`condor_submit_dag` does not work from a session.** Submit a workflow
+  [through the API](workflows.md).
+
+The commands have to be installed where the session runs. A container
+image often leaves them out, and `condor_submit` then says so.
+
+In a web terminal or an SSH shell whose session runs in a container, first
+run:
+
+```bash
+. "$_CONDOR_SCRATCH_DIR/.htcondor-ap/env.sh"
+```
+
+[An ordinary job](jobs.md#a-job-that-uses-the-access-point) can ask for
+the same access.
+
 ### From a profile
 
 Your site may offer profiles: a named image and set of resources, such

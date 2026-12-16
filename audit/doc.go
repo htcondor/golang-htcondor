@@ -145,7 +145,7 @@
 //     no Actor). app.oauth.grant_changed: an administrator changed a
 //     grant's scopes.
 //   - app.token.issued, app.token.revoked: Details.Kind is "job_idtoken"
-//     (with its Jti), "placement_token", "ssh_certificate" or
+//     or "job_ap_token" (with their Jti), "placement_token", "ssh_certificate" or
 //     "connector_token" (at most once an hour per user and connector).
 //   - app.identity.mapped: a sign-in through the placementd mapping; Actor
 //     is the external identity, Target the account.

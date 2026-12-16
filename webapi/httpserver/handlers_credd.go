@@ -11,6 +11,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 )
 
 type userCredentialRequest struct {
@@ -136,6 +137,58 @@ func (s *Handler) handleServiceCredentialCollection(w http.ResponseWriter, r *ht
 	s.writeJSON(w, http.StatusOK, resp)
 }
 
+// refuseAPCredential answers 403 for the credential this server keeps for
+// jobs that use this access point, and reports whether it did.
+func (s *Handler) refuseAPCredential(w http.ResponseWriter, service, handle string) bool {
+	if !s.jobAPTokenEnabled() || !apaccess.IsCredential(service, handle) {
+		return false
+	}
+	s.writeError(w, http.StatusForbidden, apaccess.Service+" is issued to jobs by this server; it cannot be stored or read here")
+	return true
+}
+
+// storeServiceCredential is POST on a service credential. The handle in the
+// path wins over the body's.
+func (s *Handler) storeServiceCredential(ctx context.Context, w http.ResponseWriter, r *http.Request, credd htcondor.CreddClient, service, handle string) {
+	var req serviceCredentialRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	}
+	credType, err := parseCredType(req.CredType)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	effectiveHandle := handle
+	if effectiveHandle == "" {
+		effectiveHandle = req.Handle
+	}
+	if s.refuseAPCredential(w, service, effectiveHandle) {
+		return
+	}
+	credBytes := decodeCredential(req.Credential)
+	// The MCP tool has refused non-JSON OAuth credentials since #255;
+	// this path never did, so the trap that change closed was still
+	// wide open for anyone using the REST API. Same rule, same
+	// message, one implementation -- see ValidateOAuthCredential.
+	//
+	// Only for OAuth: a Kerberos credential is an opaque ticket and
+	// has no business being JSON.
+	if credType == htcondor.CredTypeOAuth {
+		if err := htcondor.ValidateOAuthCredential(service, credBytes); err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if err := credd.PutServiceCred(ctx, credType, credBytes, service, effectiveHandle, req.User, req.Refresh); err != nil {
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to store service credential: %v", err))
+		return
+	}
+	now := time.Now()
+	s.writeJSON(w, http.StatusCreated, credentialStatusResponse{Exists: true, UpdatedAt: &now})
+}
+
 // handleServiceCredentialItem manages resource items (/creds/service/{service}[/{handle}][/(credential)]).
 func (s *Handler) handleServiceCredentialItem(w http.ResponseWriter, r *http.Request) {
 	ctx, credd, ok := s.credentialContext(w, r, true)
@@ -175,42 +228,12 @@ func (s *Handler) handleServiceCredentialItem(w http.ResponseWriter, r *http.Req
 
 	switch r.Method {
 	case http.MethodPost:
-		var req serviceCredentialRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
-			return
-		}
-		credType, err := parseCredType(req.CredType)
-		if err != nil {
-			s.writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		effectiveHandle := handle
-		if effectiveHandle == "" {
-			effectiveHandle = req.Handle
-		}
-		credBytes := decodeCredential(req.Credential)
-		// The MCP tool has refused non-JSON OAuth credentials since #255;
-		// this path never did, so the trap that change closed was still
-		// wide open for anyone using the REST API. Same rule, same
-		// message, one implementation -- see ValidateOAuthCredential.
-		//
-		// Only for OAuth: a Kerberos credential is an opaque ticket and
-		// has no business being JSON.
-		if credType == htcondor.CredTypeOAuth {
-			if err := htcondor.ValidateOAuthCredential(service, credBytes); err != nil {
-				s.writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
-		if err := credd.PutServiceCred(ctx, credType, credBytes, service, effectiveHandle, req.User, req.Refresh); err != nil {
-			s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to store service credential: %v", err))
-			return
-		}
-		now := time.Now()
-		s.writeJSON(w, http.StatusCreated, credentialStatusResponse{Exists: true, UpdatedAt: &now})
+		s.storeServiceCredential(ctx, w, r, credd, service, handle)
 	case http.MethodGet:
 		if credentialFetch {
+			if s.refuseAPCredential(w, service, handle) {
+				return
+			}
 			payload, err := credd.GetCredential(ctx, htcondor.CredTypeOAuth, service, handle, user)
 			if err != nil {
 				if errors.Is(err, htcondor.ErrCredentialNotFound) {

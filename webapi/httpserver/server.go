@@ -165,6 +165,10 @@ type Config struct {
 	JobIDTokenScopes      []string
 	JobIDTokenGroups      string
 	JobIDTokenMaxLifetime time.Duration
+	// JobAPToken and JobAPTokenLifetime are HTTP_API_JOB_AP_TOKEN and
+	// _LIFETIME. See the HandlerConfig fields of the same names.
+	JobAPToken         bool
+	JobAPTokenLifetime time.Duration
 	// SiteAgent is HTTP_API_SITE_AGENT and its related settings.
 	SiteAgent SiteAgentConfig
 	// Client is HTTP_API_CLIENT_DIR: where the command-line client's
@@ -692,6 +696,8 @@ func NewServer(cfg Config) (*Server, error) {
 		JobIDTokenScopes:            cfg.JobIDTokenScopes,
 		JobIDTokenGroups:            cfg.JobIDTokenGroups,
 		JobIDTokenMaxLifetime:       cfg.JobIDTokenMaxLifetime,
+		JobAPToken:                  cfg.JobAPToken,
+		JobAPTokenLifetime:          cfg.JobAPTokenLifetime,
 		SiteAgent:                   cfg.SiteAgent,
 		Client:                      cfg.Client,
 		Annex:                       cfg.Annex,

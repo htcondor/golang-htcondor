@@ -16,6 +16,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,5 +83,31 @@ func TestNoPreparationHookIsFine(t *testing.T) {
 	defer cancel()
 	if _, _, serr := s.submitRemote(ctx, "executable = /bin/true\nqueue\n"); serr == nil {
 		t.Fatal("a submit to an address nothing listens on succeeded")
+	}
+}
+
+// A job whose own credential cannot be supplied is refused by the host's
+// hook before anything is sent to the schedd.
+func TestPrepareJobCredentialRefusesTheSubmit(t *testing.T) {
+	refusal := errors.New("no credential for you")
+	var asked string
+	s, err := NewServer(Config{
+		ScheddName: "test",
+		ScheddAddr: "127.0.0.1:1",
+		PrepareJobCredential: func(_ context.Context, submitFile string) error {
+			asked = submitFile
+			return refusal
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(s.Close)
+	const submit = "executable = /bin/true\nqueue\n"
+	if _, _, err := s.submitRemote(context.Background(), submit); !errors.Is(err, refusal) {
+		t.Errorf("got %v, want the hook's refusal", err)
+	}
+	if asked != submit {
+		t.Errorf("the hook was given %q", asked)
 	}
 }

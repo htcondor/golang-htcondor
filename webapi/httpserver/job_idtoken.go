@@ -86,6 +86,8 @@ type jobIDTokenRequest struct {
 // jobIDTokenPlan is a request that passed every check that does not need
 // the job: what to mint, for whom.
 type jobIDTokenPlan struct {
+	// Kind is the audit record's Details.Kind; "" is jobIDTokenKind.
+	Kind     string
 	Name     string
 	Scopes   []string
 	Lifetime time.Duration
@@ -93,6 +95,13 @@ type jobIDTokenPlan struct {
 	// Project is carried in the token's project claim, when set.
 	Project string
 }
+
+// The audit kinds of a token minted for a job: one placed in its input
+// sandbox, and one kept in the credd for it (job_ap_token.go).
+const (
+	jobIDTokenKind = "job_idtoken"
+	jobAPTokenKind = "job_ap_token"
+)
 
 // jobIDToken is a minted token and what may be said about it.
 type jobIDToken struct {
@@ -557,6 +566,10 @@ func checkJobIDTokenAllowSet(name string, ads []*classad.ClassAd) *jobIDTokenErr
 // account's provisional access, and an account whose access has ended
 // gets none (errProvisionalEnded).
 func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToken, error) {
+	kind := plan.Kind
+	if kind == "" {
+		kind = jobIDTokenKind
+	}
 	now := time.Now()
 	exp, err := s.provisionalCap(context.Background(), plan.Subject, now.Add(plan.Lifetime))
 	if err != nil {
@@ -580,7 +593,8 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err == nil {
 		jti, _ = claims["jti"].(string)
 	}
-	s.logger.Info(logging.DestinationSecurity, "Minted an IDTOKEN into a job's input sandbox",
+	s.logger.Info(logging.DestinationSecurity, "Minted an IDTOKEN for a job",
+		"kind", kind,
 		"user", plan.Subject,
 		"job_id", jobID,
 		"file", plan.Name,
@@ -595,7 +609,7 @@ func (s *Handler) mintJobIDToken(plan *jobIDTokenPlan, jobID string) (*jobIDToke
 	e.Target = plan.Subject
 	e.Subject = jobID
 	e.Details = map[string]any{
-		"Kind":    "job_idtoken",
+		"Kind":    kind,
 		"File":    plan.Name,
 		"Scopes":  append([]string(nil), plan.Scopes...),
 		"Expires": exp.Unix(),

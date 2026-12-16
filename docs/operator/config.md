@@ -1129,6 +1129,33 @@ which starts the same thing.
 
 Offer VS Code sessions. On by default, and otherwise exactly as above.
 
+### `HTTP_API_JOB_AP_TOKEN`
+
+**Boolean.** Default `false`. Changing it needs a restart.
+
+Give a job that names htcondor_ap in use_oauth_services an IDTOKEN for
+its owner, and replace it while the job is in the queue. The
+terminals, interactive sessions, notebooks and applications this
+server starts ask for one and are set up to use it, so condor_submit
+and condor_q in them reach this access point. The token carries READ
+and WRITE, and is on the execute node while the job runs. Needs a
+condor_credd with SEC_CREDENTIAL_DIRECTORY_OAUTH, and does nothing in
+multi-AP mode.
+
+See [Submitting from inside a
+job](interactive.md#submitting-from-inside-a-job).
+
+### `HTTP_API_JOB_AP_TOKEN_LIFETIME`
+
+**Duration.** Default `2h`. Changing it needs a restart.
+
+How long such a token is valid, as a Go duration. It is replaced at
+half of that, so a job always holds one with time left. Less than 30m
+is raised to 30m.
+
+See [Submitting from inside a
+job](interactive.md#submitting-from-inside-a-job).
+
 ### `HTTP_API_JOB_IDTOKEN_GROUPS`
 
 **String.** Unset lets nobody have a token minted, whatever HTTP_API_JOB_IDTOKEN_SCOPES says. Changing it needs a restart.

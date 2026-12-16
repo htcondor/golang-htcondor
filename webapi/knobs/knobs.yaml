@@ -1256,6 +1256,36 @@ knobs:
       is not a positive whole number is reported and the default
       applies.
 
+  # A job's credential for its own access point, kept in the credd.
+  - name: HTTP_API_JOB_AP_TOKEN
+    type: bool
+    default: "false"
+    scope: startup
+    see:
+      - text: Submitting from inside a job
+        url: interactive.md#submitting-from-inside-a-job
+    doc: >
+      Give a job that names htcondor_ap in use_oauth_services an IDTOKEN
+      for its owner, and replace it while the job is in the queue. The
+      terminals, interactive sessions, notebooks and applications this
+      server starts ask for one and are set up to use it, so
+      condor_submit and condor_q in them reach this access point. The
+      token carries READ and WRITE, and is on the execute node while the
+      job runs. Needs a condor_credd with SEC_CREDENTIAL_DIRECTORY_OAUTH,
+      and does nothing in multi-AP mode.
+
+  - name: HTTP_API_JOB_AP_TOKEN_LIFETIME
+    type: duration
+    default: 2h
+    scope: startup
+    see:
+      - text: Submitting from inside a job
+        url: interactive.md#submitting-from-inside-a-job
+    doc: >
+      How long such a token is valid, as a Go duration. It is replaced at
+      half of that, so a job always holds one with time left. Less than
+      30m is raised to 30m.
+
   - name: HTTP_API_JUPYTER_WORK_DIR
     type: string
     default: ""
