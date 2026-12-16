@@ -410,7 +410,7 @@ URL fetches send `User-Agent: htcondor-site-agent/<version>`.
   - the agent's log of every operation.
 - **Approval binds the agent to the approver.** The approval page shows the reported host, remote user and platform, so a code pasted from someone else is visibly not one's own. Codes expire after 10 minutes.
 - **Install integrity.** The script checks each build's SHA-256 against the manifest. Authenticity comes from TLS to the server.
-- **Local accounts only.** Clusters and annexes are filed under Owner. A condor_placementd account's domain need not be UID_DOMAIN, so its Owner can be a local user's; the cluster, remote-job and annex endpoints answer 403 to such an account.
+- **Accounts in UID_DOMAIN only.** Clusters and annexes are filed under Owner. An account assigned in another domain can share its Owner with a local user; the cluster, remote-job and annex endpoints answer 403 to it.
 - **Credentials at rest.** The refresh token is in a 0600 file in the user's home.
 - **Audit.** Security-log lines for enrollment requests, approvals, session takeovers, revocations, self-updates, and each submit, cancel, hold and release.
 

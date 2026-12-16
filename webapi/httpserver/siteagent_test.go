@@ -790,10 +790,11 @@ func TestSiteAgentInstallScript(t *testing.T) {
 	}
 }
 
-// TestSiteAgentsRefusePlacementdAccounts: a placementd account named like
-// a local user shares that user's Owner, under which clusters are filed;
-// it is refused rather than shown, or allowed to approve into, alice's.
-func TestSiteAgentsRefusePlacementdAccounts(t *testing.T) {
+// TestSiteAgentsRefuseAccountsOfAnotherDomain: an account of another
+// domain named like a local user shares that user's Owner, under which
+// clusters are filed; it is refused rather than shown, or allowed to
+// approve into, alice's.
+func TestSiteAgentsRefuseAccountsOfAnotherDomain(t *testing.T) {
 	f := newSiteAgentFixture(t, nil)
 	f.enroll(t, "login1.example")
 	sid := placementdSession(t, f.server, "alice@remote.example")
@@ -806,8 +807,8 @@ func TestSiteAgentsRefusePlacementdAccounts(t *testing.T) {
 		req.Header.Set("Origin", f.ts.URL)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sid}) //nolint:gosec // test cookie
 		status, body := f.do(t, req)
-		if status != http.StatusForbidden || !strings.Contains(string(body), "placementd") {
-			t.Errorf("%s %s as a placementd account: %d %s", c.method, c.path, status, body)
+		if status != http.StatusForbidden || !strings.Contains(string(body), "not in this access point's domain (d)") {
+			t.Errorf("%s %s as alice@remote.example: %d %s", c.method, c.path, status, body)
 		}
 	}
 	if status, body := f.asUser(t, "alice", http.MethodGet, siteagent.PathClusters+"/anvil", nil); status != http.StatusOK {

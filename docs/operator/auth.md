@@ -1379,8 +1379,14 @@ token for `ADVERTISE_STARTD` lets a startd join only where the pool's
 configuration admits that user to advertise one.
 
 Not available in multi-AP mode (501): the signing key is this server's,
-and a routed job may live on an access point that does not trust it. A
-sign-in assigned by condor_placementd is refused as well.
+and a routed job may live on an access point that does not trust it.
+
+An account condor_placementd or the owner records assigned gets a token
+only when it is in `UID_DOMAIN`, for levels its sign-in holds on the
+account, and with its sign-in's project as the `project` claim. A browser
+sign-in mapped that way holds READ and WRITE at most, so it cannot obtain
+an `ADVERTISE_*` level, which launching an annex needs. No token outlives
+an account's provisional access.
 
 ## Requests from other sites
 

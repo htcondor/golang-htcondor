@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
@@ -85,15 +87,28 @@ func ownerKeyClause(ctx context.Context, key string) string {
 	return "Owner == " + classadStringLit(key)
 }
 
-// placementOutsideUIDDomain reports whether the caller is a placementd
-// account whose domain is not UID_DOMAIN. The job change feed, and the
-// watches and streams built on it, file a job under its Owner alone, so
-// for such an account they would carry a same-named local user's jobs;
-// they are refused to it instead.
+// placementOutsideUIDDomain reports whether the caller is an account a
+// directory assigned whose domain is not UID_DOMAIN. The job change feed,
+// the watches and streams built on it, and site agents and annexes file
+// what they hold under its Owner alone, so for such an account they would
+// carry a same-named local user's; they are refused to it instead.
 func (h *Handler) placementOutsideUIDDomain(ctx context.Context, actor string) bool {
 	if !ownerscope.UserScoped(ctx) {
 		return false
 	}
 	i := strings.LastIndex(actor, "@")
 	return i < 0 || h.uidDomain == "" || !strings.EqualFold(actor[i+1:], h.uidDomain)
+}
+
+// refuseOutsideUIDDomain answers 403 for a feature a caller outside
+// UID_DOMAIN cannot use (placementOutsideUIDDomain). what is a plural
+// noun. It reports whether it refused.
+func (h *Handler) refuseOutsideUIDDomain(ctx context.Context, w http.ResponseWriter, what string) bool {
+	actor := htcondor.GetAuthenticatedUserFromContext(ctx)
+	if !h.placementOutsideUIDDomain(ctx, actor) {
+		return false
+	}
+	h.writeError(w, http.StatusForbidden, fmt.Sprintf("%s are not available to %s, which is not in this access point's domain (%s)",
+		what, actor, h.uidDomain))
+	return true
 }
