@@ -279,7 +279,13 @@ func TestJobIDTokenForAnAssignedAccount(t *testing.T) {
 	}
 
 	_, refusal = plan(caller(local, []string{"READ"}, ""), "WRITE")
-	wantRefusal(t, refusal, http.StatusForbidden, "WRITE exceeds what this sign-in holds on the account, which is READ")
+	wantRefusal(t, refusal, http.StatusForbidden, "WRITE exceeds what your account holds here, which is READ")
+	// The other levels are the operator's settings to grant.
+	if _, refusal = plan(caller(local, []string{"READ"}, ""), "ADVERTISE_STARTD"); refusal != nil {
+		t.Errorf("ADVERTISE_STARTD, which the settings allow: %s", refusal.msg)
+	}
+	_, refusal = plan(caller(local, nil, ""), "ADVERTISE_STARTD")
+	wantRefusal(t, refusal, http.StatusForbidden, "no HTCondor authorization")
 	_, refusal = plan(caller(local, nil, ""), "READ")
 	wantRefusal(t, refusal, http.StatusForbidden, "no HTCondor authorization")
 	_, refusal = plan(caller(remote, []string{"READ"}, ""), "READ")

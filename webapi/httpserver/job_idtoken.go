@@ -258,7 +258,7 @@ type directoryLimits struct {
 // directoryCredential reads the limits of the HTCondor credential this
 // request presents to the schedd, for an account a directory assigned
 // (withPlacementOwnerScope); for anyone else there are none. The
-// credential was minted within what the caller's sign-in identity holds,
+// credential was minted within what the directory says the account holds,
 // and names its project, or is a token of the caller's own that the
 // schedd has accepted. No credential holds nothing.
 func directoryCredential(ctx context.Context) directoryLimits {
@@ -401,11 +401,17 @@ func (s *Handler) jobIDTokenScopesFor(ctx context.Context, r *http.Request, requ
 			}
 		}
 	}
+	// A directory says which of READ and WRITE an account holds, and
+	// nothing of the other levels: those are the operator's to grant, by
+	// HTTP_API_JOB_IDTOKEN_SCOPES and _GROUPS, however the user signed in.
 	if dir := directoryCredential(ctx); dir.limited {
 		for _, level := range levels {
+			if len(dir.levels) > 0 && !slices.Contains(placementJobLevels, level) {
+				continue
+			}
 			if !slices.Contains(dir.levels, level) {
 				return nil, idTokenRefusal(http.StatusForbidden,
-					"%s scope %s exceeds what this sign-in holds on the account, which is %s",
+					"%s scope %s exceeds what your account holds here, which is %s",
 					jobIDTokenField, level, describeLevels(dir.levels))
 			}
 		}

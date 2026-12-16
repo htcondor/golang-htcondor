@@ -1141,8 +1141,8 @@ func TestAnnexRefusesAccountsOfAnotherDomain(t *testing.T) {
 
 // An account of this domain that a directory has also assigned keeps its
 // clusters and annexes: from a browser, and from the access point with
-// its own token. A sign-in the directory mapped sees them too, and
-// launches only with the levels it holds.
+// its own token, whichever identity signed in. Launching is the job
+// IDTOKEN settings' to allow.
 func TestAnnexForAnAssignedAccountOfThisDomain(t *testing.T) {
 	t.Parallel()
 	f := newAnnexFixture(t, nil)
@@ -1169,15 +1169,17 @@ func TestAnnexForAnAssignedAccountOfThisDomain(t *testing.T) {
 	}
 
 	launch := AnnexLaunchRequest{Cluster: "agent:anvil", Queue: "shared", Hours: 2}
-	status, raw := f.do(t, mapped, http.MethodPost, annexPath, launch)
-	if status != http.StatusForbidden || !strings.Contains(string(raw), "ADVERTISE_STARTD exceeds what this sign-in holds") {
-		t.Errorf("a launch past the sign-in's levels: %d %s", status, raw)
+	for name, auth := range map[string]func(*http.Request){"a local session": local, "a mapped session": mapped} {
+		if status, raw := f.do(t, auth, http.MethodPost, annexPath, launch); status/100 != 2 {
+			t.Errorf("a launch from %s: %d %s", name, status, raw)
+		}
 	}
-	if n := len(f.schedd.SubmittedJobs()); n != 0 {
-		t.Errorf("%d jobs submitted", n)
-	}
-	if status, raw := f.do(t, local, http.MethodPost, annexPath, launch); status/100 != 2 {
-		t.Errorf("a launch from a local session: %d %s", status, raw)
+	f.s.jobIDTokenGroups = []string{"annex-users"}
+	for name, auth := range map[string]func(*http.Request){"a local session": local, "a mapped session": mapped} {
+		status, raw := f.do(t, auth, http.MethodPost, annexPath, launch)
+		if status != http.StatusForbidden || !strings.Contains(string(raw), "HTTP_API_JOB_IDTOKEN_GROUPS") {
+			t.Errorf("a launch from %s outside the groups: %d %s", name, status, raw)
+		}
 	}
 }
 

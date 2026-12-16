@@ -1382,11 +1382,10 @@ Not available in multi-AP mode (501): the signing key is this server's,
 and a routed job may live on an access point that does not trust it.
 
 An account condor_placementd or the owner records assigned gets a token
-only when it is in `UID_DOMAIN`, for levels its sign-in holds on the
-account, and with its sign-in's project as the `project` claim. A browser
-sign-in mapped that way holds READ and WRITE at most, so it cannot obtain
-an `ADVERTISE_*` level, which launching an annex needs. No token outlives
-an account's provisional access.
+only when it is in `UID_DOMAIN`, and with its sign-in's project as the
+`project` claim. `READ` and `WRITE` are limited to those the account holds
+there; the `ADVERTISE_*` levels are decided by the settings above, whichever
+identity signed in. No token outlives an account's provisional access.
 
 ## Requests from other sites
 
