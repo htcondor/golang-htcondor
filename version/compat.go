@@ -29,10 +29,25 @@ import "strings"
 // attribute updates for any peer built since 25.3.0. Audit the
 // built_since_version() calls in the range before raising this.
 //
-// 25.4.0 is the value the file-transfer and peek paths in this library
-// already put on the wire against real C++ daemons, so it is the level
-// this implementation is actually exercised at.
-const HTCondorCompat = "25.4.0"
+// The version-only gates at or above 25.4.0 in v26.1.0, and why each is
+// safe for this library:
+//
+//   - 25.3.0, delayed chirp attributes (remoteresource.cpp,
+//     jic_shadow.cpp): between a shadow and a starter; this library is
+//     neither.
+//   - 25.2.0 and 25.10.0, common-files transfer (cxfer.cpp): also needs
+//     HasCommonFilesTransfer >= 2 or LvmBackingStore, which we do not
+//     advertise.
+//   - 25.14.0, CommonInputFiles (submit_utils.cpp): condor_submit checks
+//     the schedd's version; this library is not a schedd.
+//   - 26.1.0, a match ad after the claim id in MATCH_INFO (dc_startd.h,
+//     startd command.cpp): between a negotiator and a startd. A Go
+//     negotiator or startd built on this library must send and read that
+//     ad before it reports this version.
+//
+// This value is also the ceiling on the condor_submit behavior Schedd.Submit
+// emulates; see submitBehaviorForSchedd.
+const HTCondorCompat = "26.1.0"
 
 // CondorVersionString renders the "$CondorVersion: ... $" string that a
 // C++ peer can parse, carrying our own identity in the BuildID segment

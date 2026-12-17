@@ -635,6 +635,9 @@ func (s *Schedd) Submit(ctx context.Context, submitFileContent string) (string, 
 		return "", submissionErr
 	}
 
+	// Build the job ad the way condor_submit does for this schedd.
+	submitFile.behavior = submitBehaviorForSchedd(qmgmt.scheddVersion)
+
 	// Generate job ads from the submit file.
 	//
 	// A file asking for late materialization is submitted as a job factory
@@ -782,6 +785,9 @@ func (s *Schedd) SubmitRemote(ctx context.Context, submitFileContent string) (cl
 		submissionErr = fmt.Errorf("failed to create cluster: %w", err)
 		return 0, nil, submissionErr
 	}
+
+	// Build the job ad the way condor_submit does for this schedd.
+	submitFile.behavior = submitBehaviorForSchedd(qmgmt.scheddVersion)
 
 	// Generate job ads from the submit file
 	step = tracehook.StartStep(ctx, "htcondor.submit.generate")
