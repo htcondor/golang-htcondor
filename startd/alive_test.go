@@ -28,9 +28,10 @@ import (
 
 // aliveFields holds what the fake schedd's ALIVE handler decoded off the wire.
 type aliveFields struct {
-	claimID   string
-	resumed   bool
-	encrypted bool
+	claimID     string
+	resumed     bool
+	encrypted   bool
+	peerVersion string
 }
 
 // fakeSchedd is a fake C++ schedd: a cedar server that pre-registers the claim
@@ -88,9 +89,10 @@ func newFakeSchedd(t *testing.T, replyInterval int, capture func(aliveFields)) *
 		}
 		if capture != nil {
 			capture(aliveFields{
-				claimID:   cid,
-				resumed:   c.Negotiation != nil && c.Negotiation.SessionResumed,
-				encrypted: c.Stream.IsEncrypted(),
+				claimID:     cid,
+				resumed:     c.Negotiation != nil && c.Negotiation.SessionResumed,
+				encrypted:   c.Stream.IsEncrypted(),
+				peerVersion: c.PeerVersion(),
 			})
 		}
 		out := message.NewMessageForStream(c.Stream)
@@ -133,6 +135,7 @@ func TestSendAliveRenewsLease(t *testing.T) {
 	if got.claimID != f.claimID {
 		t.Errorf("claim id on wire = %q, want %q", got.claimID, f.claimID)
 	}
+	checkAdvertised(t, got.peerVersion)
 }
 
 func TestSendAliveResumesPreImportedSession(t *testing.T) {

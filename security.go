@@ -16,6 +16,7 @@ import (
 	"github.com/htcondor/golang-htcondor/authz"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/ratelimit"
+	"github.com/htcondor/golang-htcondor/version"
 )
 
 // globalDefaultConfig holds a pointer to the default HTCondor configuration.
@@ -484,6 +485,10 @@ var userTokenDir = func() string {
 	return filepath.Join(home, ".condor", "tokens.d")
 }
 
+// handshakeVersion is the CondorVersion the configs built here advertise in
+// the security handshake, so a C++ peer sees the same release as in our ads.
+var handshakeVersion = version.CondorVersionString(version.GetBuild().BuildID())
+
 // GetSecurityConfig creates a SecurityConfig from HTCondor configuration.
 // It reads security-related parameters like SEC_CLIENT_AUTHENTICATION, SEC_DEFAULT_AUTHENTICATION,
 // SEC_CLIENT_AUTHENTICATION_METHODS, etc., and maps them to the cedar SecurityConfig struct.
@@ -516,7 +521,8 @@ func GetSecurityConfig(cfg *config.Config, command int, context string) (*securi
 	}
 
 	secConfig := &security.SecurityConfig{
-		Command: command,
+		Command:       command,
+		RemoteVersion: handshakeVersion,
 		// Read credentials (SSL key/cert, token files, and -- via
 		// CredentialCache.ListCredentialDir -- the token directory) through the
 		// privileged reader, so a daemon that dropped to a service account can still
@@ -1171,5 +1177,6 @@ func loadClientSecurityDefaults(cfg *config.Config, command int, secContext stri
 		Integrity:      security.SecurityOptional,
 		PeerName:       peerName,
 		Credentials:    daemonCredentialCache,
+		RemoteVersion:  handshakeVersion,
 	}, nil
 }
