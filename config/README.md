@@ -223,6 +223,28 @@ cfg := config.NewEmptyWithOptions(config.ConfigOptions{
 err := cfg.ReadSource("profiles/demo.conf", r)
 ```
 
+### Reading a Chain From an fs.FS
+
+With `FS` set, every configuration file is read from it: `ConfigFile`,
+`include` and `include ifexist` (globs too), `LOCAL_CONFIG_DIR` and
+`LOCAL_CONFIG_FILE`. Paths are relative to the FS root, as HTCondor's are to
+the working directory; an absolute path or a `..` element is an error.
+`include command`, a `LOCAL_CONFIG_FILE` ending in `|` and `$ENV()` are
+refused. `Files` and `Origin` report the FS paths.
+
+```go
+cfg := config.NewEmptyWithOptions(config.ConfigOptions{
+    FS: fstest.MapFS{ /* the commit's files */ }, ConfigFile: "fleet.conf",
+    SkipDefaults: true, NoEnvOverrides: true,
+})
+cfg.Set("FLEET_PROFILE", "gpu")
+cfg.Set("FLEET_MACHINE", "gpu-01")
+err := cfg.LoadFromEnvironment() // fleet.conf includes profiles/$(FLEET_PROFILE).conf
+```
+
+`os.DirFS` follows symlinks out of its directory; `os.OpenRoot(dir).FS()`
+does not.
+
 ### Where Values Came From
 
 `Files` lists every configuration file read, in order, and `Commands` the

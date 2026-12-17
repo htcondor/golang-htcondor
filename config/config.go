@@ -24,12 +24,15 @@ package config
 //go:generate go run ../param/generate.go
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -68,7 +71,7 @@ type ConfigOptions struct {
 	// daemon, say — so a remote caller cannot make the parse read the
 	// daemon's files or environment, or run commands as the daemon's
 	// user. Off by default: loading a real configuration chain needs
-	// all three.
+	// all three. It refuses includes from FS too.
 	NoLocalAccess bool
 
 	// NoInclude, when true, refuses `include` and `include command`
@@ -76,7 +79,7 @@ type ConfigOptions struct {
 	// commands -- while still letting $ENV() read the environment. The
 	// differential config fuzzer uses it, with HTCondor's
 	// CONFIG_OPT_NO_INCLUDE_FILE on the C++ side, so a fuzz input never
-	// touches the host.
+	// touches the host. It refuses includes from FS too.
 	NoInclude bool
 
 	// SkipDefaults, when true, suppresses initBuiltins(): no param_info
@@ -112,6 +115,41 @@ type ConfigOptions struct {
 	// process hold the configurations of several pools without touching the
 	// process environment.
 	ConfigFile string
+
+	// FS, when non-nil, is where every configuration file is read from:
+	// ConfigFile, `include` and `include ifexist` (a glob pattern is
+	// matched with fs.Glob), the LOCAL_CONFIG_DIR directories (listed
+	// with fs.ReadDir, files in name order, LOCAL_CONFIG_DIR_EXCLUDE_REGEXP
+	// applied as usual) and LOCAL_CONFIG_FILE. No configuration file is
+	// read from the local disk. With no ConfigFile no root file is read,
+	// since $CONDOR_CONFIG and the default locations name files on the
+	// local disk, and CONFIG_ROOT is ConfigFile's directory in the FS, or
+	// "." without one.
+	//
+	// Paths are FS paths, slash-separated. HTCondor opens an include path
+	// as written, so a relative path is relative to the working directory
+	// and not to the file that names it; here the FS root plays the
+	// working directory's part. "./x" and "a//b" are cleaned. An absolute
+	// path, a path with a ".." element and an empty path are errors, in an
+	// `include ifexist` too. Files and Origin report the cleaned FS path,
+	// and the circular-include guard keys on it.
+	//
+	// An FS also refuses the constructs NoLocalAccess refuses, except that
+	// includes read from the FS: `include command` in every form, a
+	// LOCAL_CONFIG_FILE entry ending in '|', and $ENV(). NoLocalAccess and
+	// NoInclude keep their meaning alongside it: either refuses every
+	// include directive, so with an FS only ConfigFile and the
+	// LOCAL_CONFIG_DIR and LOCAL_CONFIG_FILE chain are read from it.
+	//
+	// What is not a configuration source still comes from the host: the
+	// _CONDOR_ environment overrides, unless NoEnvOverrides, and, unless
+	// SkipDefaults, the detected values -- host names, addresses,
+	// /proc/cpuinfo, /proc/meminfo, /etc/os-release and the like.
+	//
+	// Symlinks behave as the FS has them behave: os.DirFS follows a
+	// symlink out of its directory, and the FS of an os.Root (os.OpenRoot)
+	// does not.
+	FS fs.FS
 }
 
 // Config represents an HTCondor configuration with key-value pairs
@@ -560,9 +598,14 @@ func (c *Config) initBuiltins() {
 	}
 
 	// Config root directory
-	if c.options.ConfigFile != "" {
+	switch {
+	case c.options.FS != nil && c.options.ConfigFile != "":
+		c.Set("CONFIG_ROOT", path.Dir(c.options.ConfigFile))
+	case c.options.FS != nil:
+		c.Set("CONFIG_ROOT", ".")
+	case c.options.ConfigFile != "":
 		c.Set("CONFIG_ROOT", filepath.Dir(c.options.ConfigFile))
-	} else {
+	default:
 		c.Set("CONFIG_ROOT", getConfigRoot())
 	}
 
@@ -1170,6 +1213,10 @@ func (c *Config) loadConfigFileChain() error {
 		}
 		return c.loadLocalConfigChain()
 	}
+	// $CONDOR_CONFIG and the default locations are on the local disk.
+	if c.options.FS != nil {
+		return nil
+	}
 
 	// Locate the root configuration file: CONDOR_CONFIG, or a default location.
 	rootPath := os.Getenv("CONDOR_CONFIG")
@@ -1261,8 +1308,13 @@ func (c *Config) applyCondorEnvOverrides() {
 // thin wrapper around `include : <real config>` came up with nothing
 // but defaults and no diagnostic.
 func (c *Config) parseConfigFile(path string) (err error) {
-	//nolint:gosec // G304: config path comes from CONDOR_CONFIG / known defaults
-	f, err := os.Open(path)
+	// With an FS, a path it cannot name is refused before anything is
+	// opened.
+	absPath, err := c.sourceName(path)
+	if err != nil {
+		return err
+	}
+	f, err := c.openSource(path, absPath)
 	if err != nil {
 		return err
 	}
@@ -1275,17 +1327,13 @@ func (c *Config) parseConfigFile(path string) (err error) {
 	// Cycle guard, keyed the way includeFile keys it, so a root file
 	// that includes itself (directly or around a chain) is reported
 	// rather than recursed.
-	absPath, absErr := filepath.Abs(path)
-	if absErr != nil {
-		absPath = path
-	}
 	if c.includedFiles[absPath] {
 		return fmt.Errorf("circular include detected: %s", path)
 	}
 	c.includedFiles[absPath] = true
 	defer delete(c.includedFiles, absPath)
 
-	c.noteFile(path)
+	c.noteFile(absPath)
 	return c.readText(OriginFile, absPath, f)
 }
 
@@ -1329,7 +1377,15 @@ func (c *Config) processLocalConfigDir() error {
 			if dir == "" {
 				continue
 			}
-			dir = filepath.Clean(dir)
+			if c.options.FS != nil {
+				p, err := fsPath(dir)
+				if err != nil {
+					return fmt.Errorf("LOCAL_CONFIG_DIR: %w", err)
+				}
+				dir = p
+			} else {
+				dir = filepath.Clean(dir)
+			}
 			if scanned[dir] {
 				continue // already scanned on an earlier pass
 			}
@@ -1351,9 +1407,9 @@ func (c *Config) processLocalConfigDir() error {
 // in lexicographic order. A non-existent directory or a non-directory path is
 // skipped; a file whose basename matches excludeRe is skipped.
 func (c *Config) scanConfigDir(dir string, excludeRe *regexp.Regexp) error {
-	info, err := os.Stat(dir)
+	info, err := c.statSource(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil // Skip non-existent directories
 		}
 		return fmt.Errorf("error accessing directory %s: %w", dir, err)
@@ -1362,8 +1418,9 @@ func (c *Config) scanConfigDir(dir string, excludeRe *regexp.Regexp) error {
 		return nil // Skip non-directories
 	}
 
-	// os.ReadDir returns entries sorted by filename (lexicographic order).
-	entries, err := os.ReadDir(dir)
+	// os.ReadDir and fs.ReadDir return entries sorted by filename
+	// (lexicographic order).
+	entries, err := c.readSourceDir(dir)
 	if err != nil {
 		return fmt.Errorf("error reading directory %s: %w", dir, err)
 	}
@@ -1376,15 +1433,18 @@ func (c *Config) scanConfigDir(dir string, excludeRe *regexp.Regexp) error {
 			continue // Excluded by LOCAL_CONFIG_DIR_EXCLUDE_REGEXP
 		}
 
-		filePath := filepath.Join(dir, entry.Name())
+		filePath := c.joinSource(dir, entry.Name())
+		name, err := c.sourceName(filePath)
+		if err != nil {
+			return err
+		}
 		// Open and parse the file
-		//nolint:gosec // G304: Config directory path comes from validated configuration
-		f, err := os.Open(filePath)
+		f, err := c.openSource(filePath, name)
 		if err != nil {
 			return fmt.Errorf("error opening %s: %w", filePath, err)
 		}
-		c.noteFile(filePath)
-		err = c.readText(OriginFile, absOrSelf(filePath), f)
+		c.noteFile(name)
+		err = c.readText(OriginFile, name, f)
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = fmt.Errorf("failed to close file: %w", cerr)
 		}
@@ -1417,6 +1477,9 @@ func (c *Config) processLocalConfigFile() error {
 			// Execute command and parse output
 			cmdLine := strings.TrimSuffix(file, "|")
 			cmdLine = strings.TrimSpace(cmdLine)
+			if err := c.commandRefused(cmdLine); err != nil {
+				return fmt.Errorf("LOCAL_CONFIG_FILE: %w", err)
+			}
 			if err := c.includeCommand(cmdLine); err != nil {
 				return fmt.Errorf("error executing command %q: %w", cmdLine, err)
 			}
@@ -1424,20 +1487,23 @@ func (c *Config) processLocalConfigFile() error {
 		}
 
 		// Regular file - open and parse
-		//nolint:gosec // G304: File path comes from validated config directive
-		f, err := os.Open(file)
+		name, err := c.sourceName(file)
+		if err != nil {
+			return fmt.Errorf("LOCAL_CONFIG_FILE: %w", err)
+		}
+		f, err := c.openSource(file, name)
 		if err != nil {
 			// A missing LOCAL_CONFIG_FILE is tolerated unless
 			// REQUIRE_LOCAL_CONFIG_FILE is true (HTCondor's shipped config sets it
 			// false and points LOCAL_CONFIG_FILE at a file that need not exist).
 			required, _ := c.Get("REQUIRE_LOCAL_CONFIG_FILE")
-			if os.IsNotExist(err) && !c.isTruthy(required) {
+			if errors.Is(err, fs.ErrNotExist) && !c.isTruthy(required) {
 				continue
 			}
 			return fmt.Errorf("error opening %s: %w", file, err)
 		}
-		c.noteFile(file)
-		err = c.readText(OriginFile, absOrSelf(file), f)
+		c.noteFile(name)
+		err = c.readText(OriginFile, name, f)
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = fmt.Errorf("failed to close file: %w", cerr)
 		}

@@ -445,6 +445,9 @@ func (e *expander) evaluate(funcName string, id int, body string) (string, error
 		if c.options.NoLocalAccess {
 			return "", fmt.Errorf("$ENV() is not allowed here: this text is parsed without access to the local host")
 		}
+		if c.options.FS != nil {
+			return "", fmt.Errorf("$ENV() is not allowed here: %s", errNotFromFS)
+		}
 		v, ok := os.LookupEnv(name)
 		if !ok {
 			if hasDef {

@@ -43,7 +43,7 @@ type Origin struct {
 	// Kind is the kind of source.
 	Kind OriginKind
 	// Name names the source. For OriginFile it is the file's absolute
-	// path, for OriginCommand the command line, for OriginText the name
+	// path, or its path in ConfigOptions.FS when there is one, for OriginCommand the command line, for OriginText the name
 	// passed to ReadSource (empty for NewFromReader), and for
 	// OriginEnvironment the variable, e.g. _CONDOR_SCHEDD_NAME. It is
 	// empty for the other kinds.
@@ -124,11 +124,13 @@ func (c *Config) readText(kind OriginKind, name string, r io.Reader) error {
 	return c.parseAndExecute(r)
 }
 
-// noteFile records a configuration file as read. The path is made
-// absolute, not resolved through symlinks; a file read twice is listed
-// once.
+// noteFile records a configuration file as read. A path on disk is made
+// absolute, not resolved through symlinks; a path in ConfigOptions.FS is
+// recorded as it is. A file read twice is listed once.
 func (c *Config) noteFile(path string) {
-	path = absOrSelf(path)
+	if c.options.FS == nil {
+		path = absOrSelf(path)
+	}
 	for _, f := range c.files {
 		if f == path {
 			return
@@ -174,7 +176,9 @@ func (c *Config) recordOrigin(name string) {
 // and $ENV() in the text, so text that arrived from elsewhere -- a
 // file in a fleet repository, say -- cannot read the host's files or
 // environment or run commands. Without it, an include in the text is
-// read as an include in a file would be.
+// read as an include in a file would be: from ConfigOptions.FS when
+// there is one, and an FS refuses `include command` and $ENV() as
+// NoLocalAccess does.
 //
 // Values set before the error stay set when ReadSource fails, as they
 // do for a file. The text is not one of Files.
@@ -194,7 +198,9 @@ func (c *Config) ReadSource(name string, r io.Reader) error {
 // were first read: the root file, then every include, LOCAL_CONFIG_DIR
 // entry and LOCAL_CONFIG_FILE entry as it was reached. Paths are
 // absolute but not resolved through symlinks, so a caller checking who
-// owns each file should check the link and its target. An optional
+// owns each file should check the link and its target. With
+// ConfigOptions.FS they are paths in the FS: relative to its root,
+// slash-separated and cleaned. An optional
 // include that did not exist is not listed, and neither is text given to
 // ReadSource. Commands whose output was read are listed by Commands.
 func (c *Config) Files() []string {

@@ -428,6 +428,10 @@ func (c *Config) applyInclude(line string, nameEnd, pop, depth int) error {
 		}
 	}
 	if isCommand {
+		// Refused before the ifexist form could swallow the refusal.
+		if err := c.commandRefused(source); err != nil {
+			return err
+		}
 		err := c.includeCommand(source)
 		if err != nil && ifExist {
 			return nil
