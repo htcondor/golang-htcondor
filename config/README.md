@@ -70,7 +70,7 @@ against libcondor_utils.
 4. **Conditionals (Complete)**
    - `if`/`elif`/`else`/`endif` block execution
    - `defined(VAR)` function to check variable existence
-   - Version comparisons: `version >= "9.0.0"`
+   - Version comparisons: `version >= 9.0.0`, against `version.HTCondorCompat`
    - Boolean expressions: `&&`, `||`, `!`
    - Comparison operators: `==`, `!=`, `<`, `>`, `<=`, `>=`
    - Truthy value evaluation: `true`, `false`, `yes`, `no`

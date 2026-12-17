@@ -1,10 +1,13 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/version"
 )
 
 func TestEvaluateConditionDefined(t *testing.T) {
@@ -139,59 +142,109 @@ func TestEvaluateConditionLogical(t *testing.T) {
 	}
 }
 
-func TestEvaluateVersionCondition(t *testing.T) {
-	cfg := &Config{
-		values: map[string]string{
-			"CONDOR_VERSION": "9.0.0",
-		},
+// ifVersionCases are `if version` conditions with their answer for a
+// program at version.HTCondorCompat, built from that constant so they hold
+// when it is raised.
+func ifVersionCases(t *testing.T) []struct {
+	cond string
+	want bool
+} {
+	t.Helper()
+	var maj, minor, sub int
+	if n, _ := fmt.Sscanf(version.HTCondorCompat, "%d.%d.%d", &maj, &minor, &sub); n != 3 {
+		t.Fatalf("HTCondorCompat = %q is not a three-part version", version.HTCondorCompat)
 	}
-
-	tests := []struct {
-		condition string
-		expected  bool
+	same := version.HTCondorCompat
+	older := fmt.Sprintf("%d.0.0", maj-1)
+	nextSub := fmt.Sprintf("%d.%d.%d", maj, minor, sub+1)
+	nextMajor := fmt.Sprintf("%d.0.0", maj+1)
+	twoPart := fmt.Sprintf("%d.%d", maj, minor) // the subminor is taken from ours
+	return []struct {
+		cond string
+		want bool
 	}{
-		{"version >= 8.0.0", true},
-		{"version > 8.0.0", true},
-		{"version < 10.0.0", true},
-		{"version <= 9.0.0", true},
-		{"version == 9.0.0", true},
-		{"version != 8.0.0", true},
-		{"version >= 10.0.0", false},
+		{"version >= " + same, true},
+		{"version <= " + same, true},
+		{"version == " + same, true},
+		{"version > " + same, false},
+		{"version < " + same, false},
+		{"version != " + same, false},
+		{"version > " + older, true},
+		{"version >= 9.0.0", true},
+		{"version < " + nextSub, true},
+		{"version >= " + nextMajor, false},
+		{"version > " + nextMajor, false},
+		{"version == " + twoPart, true},
+		{"version >= v" + same, true},
+		{"VERSION >= " + older, true},
 	}
+}
 
-	for _, tt := range tests {
-		result, err := cfg.evaluateCondition(tt.condition)
+// TestIfVersionConfigFile covers `if version` in a config file, which the
+// port of HTCondor's reader evaluates.
+func TestIfVersionConfigFile(t *testing.T) {
+	for _, tc := range ifVersionCases(t) {
+		src := "X = else\nif " + tc.cond + "\nX = then\nendif\n"
+		cfg, err := NewFromReader(strings.NewReader(src))
 		if err != nil {
-			t.Errorf("%s failed: %v", tt.condition, err)
+			t.Errorf("if %s: %v", tc.cond, err)
 			continue
 		}
-
-		if result != tt.expected {
-			t.Errorf("%s: expected %v, got %v", tt.condition, tt.expected, result)
+		got, _ := cfg.Get("X")
+		if want := map[bool]string{true: "then", false: "else"}[tc.want]; got != want {
+			t.Errorf("if %s: X = %q, want %q (HTCondorCompat %s)", tc.cond, got, want, version.HTCondorCompat)
 		}
 	}
 }
 
-func TestCompareVersions(t *testing.T) {
-	tests := []struct {
-		v1       string
-		v2       string
-		expected int
-	}{
-		{"9.0.0", "8.0.0", 1},
-		{"8.0.0", "9.0.0", -1},
-		{"9.0.0", "9.0.0", 0},
-		{"9.0.1", "9.0.0", 1},
-		{"9.0", "9.0.0", 0},
-		{"10.0.0", "9.9.9", 1},
-		{"$CondorVersion: 9.0.0", "9.0.0", 0},
-	}
-
-	for _, tt := range tests {
-		result := compareVersions(tt.v1, tt.v2)
-		if result != tt.expected {
-			t.Errorf("compareVersions(%q, %q): expected %d, got %d", tt.v1, tt.v2, tt.expected, result)
+// TestIfVersionSubmitFile covers `if version` reached the way a submit file
+// reaches it: ParseStrict, then ExecuteStatements. It must agree with the
+// config-file reader.
+func TestIfVersionSubmitFile(t *testing.T) {
+	for _, tc := range ifVersionCases(t) {
+		src := "X = else\nif " + tc.cond + "\nX = then\nendif\n"
+		stmts, err := ParseStrict(NewLexer(strings.NewReader(src)))
+		if err != nil {
+			t.Errorf("if %s: parse: %v", tc.cond, err)
+			continue
 		}
+		cfg := NewSubmitMacroSet(ConfigOptions{})
+		if err := cfg.ExecuteStatements(stmts); err != nil {
+			t.Errorf("if %s: %v", tc.cond, err)
+			continue
+		}
+		got, _ := cfg.Get("X")
+		if want := map[bool]string{true: "then", false: "else"}[tc.want]; got != want {
+			t.Errorf("if %s: X = %q, want %q (HTCondorCompat %s)", tc.cond, got, want, version.HTCondorCompat)
+		}
+	}
+}
+
+// TestIfVersionInvalidLiteral: HTCondor rejects a version condition it
+// cannot read, or a literal below 6.x, and so do both paths here, also
+// outside HTCondorCompat mode.
+func TestIfVersionInvalidLiteral(t *testing.T) {
+	for _, cond := range []string{"version > junk", "version > 5.0", "version >= 26", "version >=", "version !> 9.0.0", "version"} {
+		src := "if " + cond + "\nX = then\nendif\n"
+		if _, err := NewFromReader(strings.NewReader(src)); err == nil {
+			t.Errorf("config file: if %s: no error", cond)
+		}
+		stmts, err := ParseStrict(NewLexer(strings.NewReader(src)))
+		if err != nil {
+			continue // rejected by the grammar, which is also fine
+		}
+		cfg := NewSubmitMacroSet(ConfigOptions{})
+		if err := cfg.ExecuteStatements(stmts); err == nil {
+			t.Errorf("submit path: if %s: no error", cond)
+		}
+	}
+}
+
+// TestCondorVersionCompatIsHTCondorCompat pins the deprecated alias to the
+// one version this library reports.
+func TestCondorVersionCompatIsHTCondorCompat(t *testing.T) {
+	if CondorVersionCompat != version.HTCondorCompat {
+		t.Errorf("CondorVersionCompat = %q, want version.HTCondorCompat %q", CondorVersionCompat, version.HTCondorCompat)
 	}
 }
 
@@ -263,5 +316,17 @@ func TestElifInRootConfigFile(t *testing.T) {
 	}
 	if got, _ := cfg.Get("BRANCH"); got != "elif" {
 		t.Errorf("Get(BRANCH) = %q, want elif", got)
+	}
+}
+
+// TestIfVersionPrefixedVariable: only the bare keyword is a version
+// condition; a variable whose name starts with "version" is looked up.
+func TestIfVersionPrefixedVariable(t *testing.T) {
+	cfg, err := NewFromReader(strings.NewReader("version_tag = true\nX = else\nif version_tag\nX = then\nendif\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cfg.Get("X"); got != "then" {
+		t.Errorf("if version_tag: X = %q, want \"then\"", got)
 	}
 }

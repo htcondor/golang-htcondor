@@ -20,6 +20,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/htcondor/golang-htcondor/version"
 )
 
 // getline options (CONFIG_GETLINE_OPT_*).
@@ -828,8 +830,24 @@ func (c *Config) evaluateIfDefined(expr string) (bool, error) {
 	return false, errors.New("defined argument must be param name, boolean, or number")
 }
 
+// isVersionKeywordExpr reports whether expr starts with the `version`
+// keyword, followed by the end, whitespace or a comparison operator, so
+// that a config variable such as version_tag is not taken for it.
+func isVersionKeywordExpr(expr string) bool {
+	expr = strings.TrimLeft(expr, " \t\n\v\f\r")
+	const kw = "version"
+	if len(expr) < len(kw) || !asciiEqualFold(expr[:len(kw)], kw) {
+		return false
+	}
+	rest := expr[len(kw):]
+	return rest == "" || cIsSpace(rest[0]) || strings.IndexByte("<=>!", rest[0]) >= 0
+}
+
 // evaluateIfVersion handles `version <op> x.y[.z]` against
-// CondorVersionCompat, the HTCondor release this package tracks.
+// version.HTCondorCompat. HTCondor compares against the version of the
+// program reading the file, and HTCondorCompat is the release this
+// library claims to be everywhere else: on the wire, in SubmitVersion and
+// in published ads.
 func evaluateIfVersion(expr string) (bool, error) {
 	ptr := strings.TrimLeft(expr[7:], " \t\n\v\f\r")
 	op := 0
@@ -854,7 +872,7 @@ func evaluateIfVersion(expr string) (bool, error) {
 	if n < 2 || maj < 6 {
 		return false, errors.New("the version literal is invalid")
 	}
-	mine := parseVersionTriple(CondorVersionCompat)
+	mine := parseVersionTriple(version.HTCondorCompat)
 	if n < 3 {
 		sub = mine[2]
 	}
@@ -903,6 +921,8 @@ func parseVersionTriple(v string) [3]int {
 	return [3]int{a, b, c}
 }
 
-// CondorVersionCompat is the HTCondor release whose configuration language
-// this package implements; `if version ...` compares against it.
-const CondorVersionCompat = "25.14.1"
+// CondorVersionCompat is the HTCondor release that `if version ...`
+// compares against.
+//
+// Deprecated: use version.HTCondorCompat.
+const CondorVersionCompat = version.HTCondorCompat

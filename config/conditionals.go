@@ -65,9 +65,16 @@ func (c *Config) evaluateCondition(condition string) (bool, error) {
 		return ok, nil
 	}
 
-	// Handle version comparisons: "version >= 8.9.0"
-	if strings.HasPrefix(condition, "version ") {
-		return c.evaluateVersionCondition(condition[8:])
+	// Version comparisons ("version >= 8.9.0") go to the port of
+	// HTCondor's evaluator, so a submit file (which arrives here) and a
+	// config file (which reaches it through testIfExpression) agree.
+	// Anything else that starts with the keyword is a condition HTCondor
+	// rejects as complex ("version !> 9.0", "version > junk").
+	if isVersionKeywordExpr(condition) {
+		if characterizeIfExpression(condition, true) == ciftVersion {
+			return evaluateIfVersion(condition)
+		}
+		return false, fmt.Errorf("if-condition %q: the version literal is invalid", condition)
 	}
 
 	// Handle boolean expressions and variable references
@@ -124,104 +131,6 @@ func (c *Config) evaluateCondition(condition string) (bool, error) {
 	// Default: try to evaluate as truthy
 	expanded, _ := c.expandMacrosWithFunctions(condition)
 	return c.isTruthy(expanded), nil
-}
-
-// evaluateVersionCondition evaluates version comparison like ">= 8.9.0"
-func (c *Config) evaluateVersionCondition(condition string) (bool, error) {
-	condition = strings.TrimSpace(condition)
-
-	// Parse operator and version
-	var op, versionStr string
-	for _, operator := range []string{">=", "<=", "==", "!=", ">", "<"} {
-		if strings.HasPrefix(condition, operator) {
-			op = operator
-			versionStr = strings.TrimSpace(condition[len(operator):])
-			break
-		}
-	}
-
-	if op == "" {
-		return false, fmt.Errorf("invalid version condition: %s", condition)
-	}
-
-	// Get current HTCondor version (default to a reasonable version for testing)
-	currentVersion := c.values["CONDOR_VERSION"]
-	if currentVersion == "" {
-		currentVersion = "9.0.0" // Default for testing
-	}
-
-	// Compare versions
-	cmp := compareVersions(currentVersion, versionStr)
-
-	switch op {
-	case ">=":
-		return cmp >= 0, nil
-	case "<=":
-		return cmp <= 0, nil
-	case ">":
-		return cmp > 0, nil
-	case "<":
-		return cmp < 0, nil
-	case "==":
-		return cmp == 0, nil
-	case "!=":
-		return cmp != 0, nil
-	}
-
-	return false, fmt.Errorf("unknown operator: %s", op)
-}
-
-// compareVersions compares two version strings
-// Returns: -1 if v1 < v2, 0 if v1 == v2, 1 if v1 > v2
-func compareVersions(v1, v2 string) int {
-	// Extract just the version number (strip any prefix like "$CondorVersion: ")
-	v1 = extractVersionNumber(v1)
-	v2 = extractVersionNumber(v2)
-
-	parts1 := strings.Split(v1, ".")
-	parts2 := strings.Split(v2, ".")
-
-	maxLen := len(parts1)
-	if len(parts2) > maxLen {
-		maxLen = len(parts2)
-	}
-
-	for i := 0; i < maxLen; i++ {
-		var n1, n2 int
-
-		if i < len(parts1) {
-			n1, _ = strconv.Atoi(parts1[i])
-		}
-		if i < len(parts2) {
-			n2, _ = strconv.Atoi(parts2[i])
-		}
-
-		if n1 < n2 {
-			return -1
-		}
-		if n1 > n2 {
-			return 1
-		}
-	}
-
-	return 0
-}
-
-// extractVersionNumber extracts version number from strings like "$CondorVersion: 9.0.0"
-func extractVersionNumber(version string) string {
-	// If it contains ":", extract the part after it
-	if idx := strings.Index(version, ":"); idx != -1 {
-		version = version[idx+1:]
-	}
-
-	// Trim whitespace and any trailing text
-	version = strings.TrimSpace(version)
-	parts := strings.Fields(version)
-	if len(parts) > 0 {
-		return parts[0]
-	}
-
-	return version
 }
 
 // evaluateNumericComparison evaluates numeric comparison
