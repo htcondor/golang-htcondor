@@ -409,9 +409,10 @@ func secondsDuration(n int64) time.Duration {
 // which HTCondor reads as 1 or 0, and a number an int64 cannot hold,
 // which HTCondor saturates (a literal, as strtoll does), reads as 0 (an
 // integer literal inside an expression) or wraps (integer arithmetic).
-// A result, an intermediate integer result or an integer literal out of
-// range is refused. For those HTCondor gives a number and this an
-// error; for every other value the two agree.
+// A result or an integer literal out of range is refused, and so is an
+// intermediate result of + - * / % << on literals and parentheses.
+// Arithmetic inside a function call, ?: or a list subscript is not
+// followed, so a wrap there is not caught.
 //
 // The string is not macro-expanded here: a value read through Get, or a
 // knob, already is, so `8 * $(HOUR)` arrives as `8 * 3600`. An
