@@ -457,3 +457,73 @@ func socketDir(t *testing.T) string {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
 }
+
+// forwardProbe forwards a connection to ln through socket the way
+// condor_shared_port does, and checks ln hands it back with the byte
+// stream intact.
+func forwardProbe(t *testing.T, socket string, ln *Listener) {
+	t.Helper()
+	clientConn, passFd := mustSocketpair(t)
+	defer func() { _ = clientConn.Close() }()
+	defer func() { _ = passFd.Close() }()
+
+	var udsDialer net.Dialer
+	udsConn, err := udsDialer.DialContext(context.Background(), "unix", socket)
+	if err != nil {
+		t.Fatalf("dial unix: %v", err)
+	}
+	defer func() { _ = udsConn.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := SendForwardedConn(ctx, udsConn.(*net.UnixConn), passFd.Fd()); err != nil {
+		t.Fatalf("SendForwardedConn: %v", err)
+	}
+	accepted, err := acceptWithTimeout(ln, 2*time.Second)
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	defer func() { _ = accepted.Close() }()
+	const probe = "successor-probe"
+	if _, err := clientConn.Write([]byte(probe)); err != nil {
+		t.Fatalf("client write: %v", err)
+	}
+	got := make([]byte, len(probe))
+	_ = accepted.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadFull(accepted, got); err != nil || string(got) != probe {
+		t.Fatalf("accepted read = %q, %v; want %q", got, err, probe)
+	}
+}
+
+// A listener whose socket file was replaced by another process's, bound
+// at the same path, leaves that file alone when it closes: the other
+// process stays reachable. A listener whose file is still its own
+// removes it.
+func TestListenerCloseLeavesSuccessorSocket(t *testing.T) {
+	socket := filepath.Join(socketDir(t), "ccb")
+
+	first, err := Listen(socket, Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatalf("Listen first: %v", err)
+	}
+	second, err := Listen(socket, Options{Logf: t.Logf})
+	if err != nil {
+		_ = first.Close()
+		t.Fatalf("Listen second: %v", err)
+	}
+	defer func() { _ = second.Close() }()
+
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close first: %v", err)
+	}
+	if _, err := os.Stat(socket); err != nil {
+		t.Fatalf("closing the replaced listener removed its successor's socket: %v", err)
+	}
+	forwardProbe(t, socket, second)
+
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close second: %v", err)
+	}
+	if _, err := os.Stat(socket); !os.IsNotExist(err) {
+		t.Errorf("socket still present after its own listener closed: %v", err)
+	}
+}
