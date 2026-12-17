@@ -21,11 +21,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/PelicanPlatform/classad/ast"
 	"github.com/PelicanPlatform/classad/classad"
 )
 
@@ -828,16 +830,36 @@ func stringIsLongParam(s string) (int64, bool) {
 // errNotWholeNumber is ParseInteger's refusal.
 var errNotWholeNumber = errors.New("not a whole number or an expression that evaluates to one")
 
-// wholeNumberParam is stringIsLongParam without its two lossy cases: a
-// real with a fractional part, which string_is_long_param truncates,
-// and a boolean, which it reads as 1 or 0. Both are refused.
+// errOutOfRange is ParseInteger's refusal of a number an int64 cannot hold.
+var errOutOfRange = errors.New("out of range for a 64-bit integer")
+
+// wholeNumberParam is stringIsLongParam without its lossy cases: a real
+// with a fractional part, which string_is_long_param truncates, a
+// boolean, which it reads as 1 or 0, and a number out of an int64's
+// range, which strtoll saturates. All are refused.
 func wholeNumberParam(s string) (int64, error) {
-	if v, ok := cStrtollWhole(s); ok {
-		return v, nil
+	if v, n, overflow := cStrtollRange(s); n > 0 {
+		for n < len(s) && cIsSpace(s[n]) {
+			n++
+		}
+		if n == len(s) {
+			if overflow {
+				return 0, fmt.Errorf("%s is %w", strings.TrimSpace(s), errOutOfRange)
+			}
+			return v, nil
+		}
 	}
 	expr, err := parseConfigExpr(s)
 	if err != nil {
 		return 0, errNotWholeNumber
+	}
+	// The ClassAd parser reads an integer literal too large for an int64
+	// as 0, and its integer arithmetic wraps; neither shows in the result.
+	if err := integerLiteralsInRange(s); err != nil {
+		return 0, err
+	}
+	if _, err := integerRange(expr.AST()); err != nil {
+		return 0, err
 	}
 	r := expr.Eval(classad.New())
 	switch {
@@ -846,8 +868,12 @@ func wholeNumberParam(s string) (int64, error) {
 		return n, nil
 	case r.IsReal():
 		f, _ := r.RealValue()
-		// 2^63 is exact as a float64; anything at or past it does not fit.
-		if math.Trunc(f) != f || f >= 0x1p63 || f < -0x1p63 {
+		// 2^63 is exact as a float64; anything at or past it does not
+		// fit, while -2^63 does. NaN fails the first test.
+		if math.IsInf(f, 0) || f >= 0x1p63 || f < -0x1p63 {
+			return 0, fmt.Errorf("evaluates to %v, which is %w", f, errOutOfRange)
+		}
+		if math.Trunc(f) != f {
 			return 0, fmt.Errorf("evaluates to %v, which is not a whole number", f)
 		}
 		return int64(f), nil
@@ -855,6 +881,116 @@ func wholeNumberParam(s string) (int64, error) {
 		return 0, errors.New("evaluates to a boolean, not a number")
 	}
 	return 0, errNotWholeNumber
+}
+
+// integerLiteralsInRange refuses an integer literal in expression text
+// that an int64 cannot hold. A literal is a run of digits not part of a
+// name or a real and not inside a string or a quoted attribute name;
+// 9223372036854775808 is allowed right after a '-', where it may be the
+// magnitude of the smallest int64.
+func integerLiteralsInRange(s string) error {
+	isWord := func(b byte) bool { return cIsDigit(b) || b == '_' || b == '.' || ('a' <= b|0x20 && b|0x20 <= 'z') }
+	for i := 0; i < len(s); i++ {
+		switch b := s[i]; {
+		case b == '"' || b == '\'':
+			// Skip to the closing quote, past backslash escapes.
+			for i++; i < len(s) && s[i] != b; i++ {
+				if s[i] == '\\' {
+					i++
+				}
+			}
+		case cIsDigit(b) && (i == 0 || !isWord(s[i-1])):
+			j := i
+			for j < len(s) && cIsDigit(s[j]) {
+				j++
+			}
+			if j < len(s) && isWord(s[j]) {
+				// A real (1.5, 1e9) or something else that is not an
+				// integer literal.
+				i = j
+				continue
+			}
+			v, ok := new(big.Int).SetString(s[i:j], 10)
+			limit := big.NewInt(math.MaxInt64)
+			if i > 0 && s[i-1] == '-' {
+				limit.Add(limit, big.NewInt(1))
+			}
+			if ok && v.Cmp(limit) > 0 {
+				return fmt.Errorf("%s is %w", s[i:j], errOutOfRange)
+			}
+			i = j - 1
+		}
+	}
+	return nil
+}
+
+// integerRange works out the integer arithmetic in e exactly and refuses
+// a result or intermediate an int64 cannot hold, where ClassAd
+// evaluation would wrap. It follows integer literals, parentheses, unary
+// + and -, and binary +, -, *, /, % and <<; a node of any other kind, or
+// one with a real operand, is not followed, and its value is reported as
+// unknown (nil). Values are otherwise left to the evaluation.
+func integerRange(e ast.Expr) (*big.Int, error) {
+	inRange := func(v *big.Int) (*big.Int, error) {
+		if !v.IsInt64() {
+			return nil, fmt.Errorf("%v is %w", v, errOutOfRange)
+		}
+		return v, nil
+	}
+	switch n := e.(type) {
+	case *ast.IntegerLiteral:
+		return big.NewInt(n.Value), nil
+	case *ast.ParenExpr:
+		return integerRange(n.Inner)
+	case *ast.UnaryOp:
+		v, err := integerRange(n.Expr)
+		if v == nil || err != nil {
+			return nil, err
+		}
+		switch n.Op {
+		case "+":
+			return v, nil
+		case "-":
+			return inRange(v.Neg(v))
+		}
+		return nil, nil
+	case *ast.BinaryOp:
+		l, err := integerRange(n.Left)
+		if err != nil {
+			return nil, err
+		}
+		r, err := integerRange(n.Right)
+		if l == nil || r == nil || err != nil {
+			return nil, err
+		}
+		v := new(big.Int)
+		switch n.Op {
+		case "+":
+			v.Add(l, r)
+		case "-":
+			v.Sub(l, r)
+		case "*":
+			v.Mul(l, r)
+		case "/", "%":
+			if r.Sign() == 0 {
+				return nil, nil // an error value, refused later
+			}
+			if n.Op == "/" {
+				v.Quo(l, r) // truncated toward zero, as C
+			} else {
+				v.Rem(l, r)
+			}
+		case "<<":
+			if r.Sign() < 0 || r.Cmp(big.NewInt(63)) > 0 {
+				return nil, nil
+			}
+			v.Lsh(l, uint(r.Uint64())) // 0..63, checked above
+		default:
+			return nil, nil
+		}
+		return inRange(v)
+	}
+	return nil, nil
 }
 
 // stringIsDouble is string_is_double_param.
@@ -894,6 +1030,13 @@ func cStrtol(s string) (int64, bool) {
 // cStrtoll returns strtoll(s, &end, 10) and the number of bytes consumed (0
 // when no digits were found). Overflow clamps, as strtoll does.
 func cStrtoll(s string) (int64, int) {
+	v, n, _ := cStrtollRange(s)
+	return v, n
+}
+
+// cStrtollRange is cStrtoll, and also reports whether the number was out
+// of an int64's range, which strtoll reports as ERANGE.
+func cStrtollRange(s string) (int64, int, bool) {
 	i := 0
 	for i < len(s) && cIsSpace(s[i]) {
 		i++
@@ -916,18 +1059,18 @@ func cStrtoll(s string) (int64, int) {
 		i++
 	}
 	if i == start {
-		return 0, 0
+		return 0, 0, false
 	}
 	if neg {
 		if overflow || v > 1<<63 {
-			return math.MinInt64, i
+			return math.MinInt64, i, true
 		}
-		return -int64(v), i
+		return -int64(v), i, false
 	}
 	if overflow || v > math.MaxInt64 {
-		return math.MaxInt64, i
+		return math.MaxInt64, i, true
 	}
-	return int64(v), i
+	return int64(v), i, false
 }
 
 // cStrtollWhole is the literal half of string_is_long_param: the whole string

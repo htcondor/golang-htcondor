@@ -12,8 +12,9 @@ type OriginKind int
 
 const (
 	// OriginDefault is HTCondor's compiled-in param table, including the
-	// time constants SECOND, MINUTE, HOUR, DAY and WEEK. condor_config_val
-	// calls it <Default>.
+	// time constants MINUTE and HOUR. condor_config_val calls it
+	// <Default>. A Config with the full defaults also reports SECOND, DAY
+	// and WEEK, which it defines and HTCondor does not, as <Default>.
 	OriginDefault OriginKind = iota
 	// OriginDetected is a value computed from the host when the Config
 	// was made: HOSTNAME, DETECTED_CPUS, ARCH and the like. HTCondor's
@@ -131,21 +132,25 @@ func (c *Config) noteFile(path string) {
 	if c.options.FS == nil {
 		path = absOrSelf(path)
 	}
-	for _, f := range c.files {
-		if f == path {
-			return
-		}
+	if c.fileSeen[path] {
+		return
 	}
+	if c.fileSeen == nil {
+		c.fileSeen = make(map[string]bool)
+	}
+	c.fileSeen[path] = true
 	c.files = append(c.files, path)
 }
 
 // noteCommand records a command whose output was read as configuration.
 func (c *Config) noteCommand(command string) {
-	for _, f := range c.commands {
-		if f == command {
-			return
-		}
+	if c.commandSeen[command] {
+		return
 	}
+	if c.commandSeen == nil {
+		c.commandSeen = make(map[string]bool)
+	}
+	c.commandSeen[command] = true
 	c.commands = append(c.commands, command)
 }
 
@@ -173,12 +178,14 @@ func (c *Config) recordOrigin(name string) {
 // in errors and in Origin; it need not be a path.
 //
 // A Config made with NoLocalAccess refuses `include`, `include command`
-// and $ENV() in the text, so text that arrived from elsewhere -- a
-// file in a fleet repository, say -- cannot read the host's files or
-// environment or run commands. Without it, an include in the text is
-// read as an include in a file would be: from ConfigOptions.FS when
-// there is one, and an FS refuses `include command` and $ENV() as
-// NoLocalAccess does.
+// and $ENV() in the text, and a LOCAL_CONFIG_DIR or LOCAL_CONFIG_FILE it
+// sets if LoadFromEnvironment is called later, so text that arrived from
+// elsewhere -- a file in a fleet repository, say -- cannot read the
+// host's files or environment or run commands. The options apply to the
+// whole Config: read the host's own chain into a different Config.
+// Without NoLocalAccess, an include in the text is read as an include in
+// a file would be: from ConfigOptions.FS when there is one, and an FS
+// refuses `include command` and $ENV() as NoLocalAccess does.
 //
 // Values set before the error stay set when ReadSource fails, as they
 // do for a file. The text is not one of Files.
@@ -219,8 +226,9 @@ func (c *Config) Commands() []string {
 // name, the environment, or HTCondor's defaults. It applies the same
 // subsystem and local-name scoping as Get, and Origin.Param names the
 // definition that won. The second result is false when key is not
-// defined.
+// defined. Like Get, it takes $(NAME) for NAME.
 func (c *Config) Origin(key string) (Origin, bool) {
+	key = stripMacroRef(key)
 	actual, ok := c.resolveKey(c.scopedLookupKey(key))
 	if !ok {
 		return Origin{}, false
@@ -234,21 +242,33 @@ func (c *Config) Origin(key string) (Origin, bool) {
 	return Origin{Kind: OriginDefault, Param: actual}, true
 }
 
-// timeConstants are the param table's SECOND..WEEK.
+// timeConstants are the param table's MINUTE and HOUR: HTCondor has no
+// other.
 var timeConstants = [...]struct{ name, value string }{
-	{"SECOND", "1"},
 	{"MINUTE", "60"},
 	{"HOUR", "3600"},
+}
+
+// extraTimeConstants are SECOND, DAY and WEEK, which HTCondor does not
+// define. A Config with the full defaults has always defined them, and
+// still does so as not to break a configuration that uses them.
+var extraTimeConstants = [...]struct{ name, value string }{
+	{"SECOND", "1"},
 	{"DAY", "86400"},
 	{"WEEK", "604800"},
 }
 
 // defineTimeConstants stores the time constants as built-ins: not
-// assignments anybody made, and reported as <Default>.
-func (c *Config) defineTimeConstants() {
+// assignments anybody made, and reported as <Default>. extra adds
+// SECOND, DAY and WEEK.
+func (c *Config) defineTimeConstants(extra bool) {
 	for _, tc := range timeConstants {
 		c.putValue(tc.name, tc.value)
-		delete(c.origins, tc.name)
+	}
+	if extra {
+		for _, tc := range extraTimeConstants {
+			c.putValue(tc.name, tc.value)
+		}
 	}
 }
 
@@ -260,7 +280,7 @@ func (c *Config) initDefaults() {
 	case !c.options.SkipDefaults:
 		c.initBuiltins()
 	case c.options.TimeConstants:
-		c.defineTimeConstants()
+		c.defineTimeConstants(false)
 		c.snapshotBuiltins()
 	}
 }

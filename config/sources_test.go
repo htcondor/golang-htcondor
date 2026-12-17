@@ -124,14 +124,14 @@ func TestReadSourceBeforeTheChain(t *testing.T) {
 	}
 }
 
-// SkipDefaults with TimeConstants defines the time constants and
-// nothing else, and treats them as built-ins.
+// SkipDefaults with TimeConstants defines HTCondor's time constants,
+// MINUTE and HOUR, and nothing else, and treats them as built-ins.
 func TestTimeConstantsWithSkipDefaults(t *testing.T) {
 	c := NewEmptyWithOptions(ConfigOptions{SkipDefaults: true, TimeConstants: true})
 	if err := c.ReadSource("p.conf", strings.NewReader("StartIdleTime = 30 * $(MINUTE)\n")); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"SECOND": "1", "MINUTE": "60", "HOUR": "3600", "DAY": "86400", "WEEK": "604800"} {
+	for name, want := range map[string]string{"MINUTE": "60", "HOUR": "3600"} {
 		if got, ok := c.Get(name); !ok || got != want {
 			t.Errorf("%s = %q (defined %v), want %q", name, got, ok, want)
 		}
@@ -149,10 +149,10 @@ func TestTimeConstantsWithSkipDefaults(t *testing.T) {
 		t.Errorf("AssignedNames() = %v, want only StartIdleTime", got)
 	}
 	keys := c.Keys()
-	if len(keys) != 6 {
-		t.Errorf("Keys() = %q, want the five time constants and StartIdleTime", keys)
+	if len(keys) != 3 {
+		t.Errorf("Keys() = %q, want MINUTE, HOUR and StartIdleTime", keys)
 	}
-	for _, name := range []string{"LOG", "FULL_HOSTNAME", "DETECTED_CPUS"} {
+	for _, name := range []string{"SECOND", "DAY", "WEEK", "LOG", "FULL_HOSTNAME", "DETECTED_CPUS"} {
 		if _, ok := c.Get(name); ok {
 			t.Errorf("%s is defined; SkipDefaults should leave it out", name)
 		}
@@ -165,9 +165,19 @@ func TestTimeConstantsWithSkipDefaults(t *testing.T) {
 	if _, ok := NewSubmitMacroSet(ConfigOptions{TimeConstants: true}).Get("MINUTE"); ok {
 		t.Error("the submit macro set defined MINUTE; condor_submit does not")
 	}
+	// The full defaults keep SECOND, DAY and WEEK, which this package
+	// has always defined, as built-ins.
 	full := NewEmpty()
-	if o, _ := full.Origin("HOUR"); o.Kind != OriginDefault {
-		t.Errorf("Origin(HOUR) with the param table = %v", o)
+	for name, want := range map[string]string{"SECOND": "1", "MINUTE": "60", "HOUR": "3600", "DAY": "86400", "WEEK": "604800"} {
+		if got, ok := full.Get(name); !ok || got != want {
+			t.Errorf("full defaults: %s = %q (defined %v), want %q", name, got, ok, want)
+		}
+		if o, _ := full.Origin(name); o.Kind != OriginDefault {
+			t.Errorf("Origin(%s) with the param table = %v", name, o)
+		}
+		if !full.IsDefault(name) {
+			t.Errorf("full defaults: IsDefault(%s) = false", name)
+		}
 	}
 	if _, ok := full.AssignedNames()["HOUR"]; ok {
 		t.Error("HOUR is listed as assigned")
@@ -185,7 +195,7 @@ func TestFilesListsTheChainInOrder(t *testing.T) {
 	script := filepath.Join(dir, "lcf.sh")
 	writeFile(t, root, strings.Join([]string{
 		"LOCAL_CONFIG_DIR = " + confd,
-		"LOCAL_CONFIG_FILE = " + local + ", " + script + "|",
+		"LOCAL_CONFIG_FILE = " + local,
 		"include : " + filepath.Join(incd, "a.conf"),
 		"include ifexist : " + filepath.Join(incd, "missing.conf"),
 		"include : " + filepath.Join(incd, "g*.conf"),
@@ -195,11 +205,12 @@ func TestFilesListsTheChainInOrder(t *testing.T) {
 	writeFile(t, filepath.Join(incd, "a.conf"), "A = 1\n")
 	writeFile(t, filepath.Join(incd, "g1.conf"), "G1 = 1\n")
 	writeFile(t, filepath.Join(incd, "g2.conf"), "G2 = 1\n")
-	writeFile(t, filepath.Join(confd, "10-b.conf"), "B = 1\n")
+	writeFile(t, filepath.Join(confd, "10-b.conf"), "B = 1\ninclude : "+filepath.Join(incd, "from-confd.conf")+"\n")
+	writeFile(t, filepath.Join(incd, "from-confd.conf"), "FC = 1\n")
 	writeFile(t, filepath.Join(confd, "00-a.conf"), "LOCAL_CONFIG_DIR = $(LOCAL_CONFIG_DIR) "+extra+"\n")
 	writeFile(t, filepath.Join(confd, "skip.rpmnew"), "SKIPPED = 1\n")
 	writeFile(t, filepath.Join(extra, "x.conf"), "X = 1\n")
-	writeFile(t, local, "L = 1\n")
+	writeFile(t, local, "L = 1\ninclude command : "+script+"\n")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho FROM_LCF_CMD = 1\n"), 0o700); err != nil { //nolint:gosec // an executable test script
 		t.Fatal(err)
 	}
@@ -208,15 +219,20 @@ func TestFilesListsTheChainInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As condor_config_val -config lists them: an include before the
+	// file that includes it, except that a config.d file comes after its
+	// includes; extra.d, appended by 00-a.conf, is read after the
+	// LOCAL_CONFIG_FILE, when the changed list is read again.
 	want := []string{
 		root,
 		filepath.Join(incd, "a.conf"),
 		filepath.Join(incd, "g1.conf"),
 		filepath.Join(incd, "g2.conf"),
 		filepath.Join(confd, "00-a.conf"),
+		filepath.Join(incd, "from-confd.conf"),
 		filepath.Join(confd, "10-b.conf"),
-		filepath.Join(extra, "x.conf"),
 		local,
+		filepath.Join(extra, "x.conf"),
 	}
 	if got := c.Files(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Files() =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -411,11 +427,19 @@ func TestOriginAndFilesMatchCondorConfigVal(t *testing.T) {
 		"",
 	}, "\n"))
 	writeFile(t, inc, "E = 2\nA = 3\n")
-	writeFile(t, filepath.Join(confd, "50-d.conf"), "\n\nDIRVAL = 1\nB = $(B) more\n")
+	incd := filepath.Join(dir, "inc-from-confd.conf")
+	extra := filepath.Join(dir, "extra.d")
+	mkdirs(t, extra)
+	writeFile(t, filepath.Join(confd, "50-d.conf"), "\n\nDIRVAL = 1\nB = $(B) more\ninclude : "+incd+"\n")
+	writeFile(t, incd, "FROM_CONFD_INCLUDE = 1\n")
+	// Appends a directory: the list is read again after LOCAL_CONFIG_FILE,
+	// config.d included, and extra.d once.
+	writeFile(t, filepath.Join(confd, "60-append.conf"), "LOCAL_CONFIG_DIR = $(LOCAL_CONFIG_DIR), "+extra+"\nREADS = $(READS:) confd\n")
+	writeFile(t, filepath.Join(extra, "x.conf"), "READS = $(READS:) extra\n")
 	writeFile(t, local, "LOC = 1\n")
 	env := []string{"_CONDOR_ORIGIN_ORACLE_ENV=1"}
 
-	names := []string{"A", "B", "C", "E", "CMD", "IN_IF", "DIRVAL", "LOC", "DAEMON_LIST",
+	names := []string{"A", "B", "C", "E", "CMD", "IN_IF", "DIRVAL", "LOC", "DAEMON_LIST", "FROM_CONFD_INCLUDE", "READS",
 		"SEC_DEFAULT_ENCRYPTION", "ORIGIN_ORACLE_ENV", "MINUTE", "HOUR", "HOSTNAME", "LOCAL_CONFIG_DIR"}
 	out := condorConfigValOracle(t, root, env, append([]string{"-v"}, names...)...)
 	want := map[string]string{}
@@ -451,6 +475,13 @@ func TestOriginAndFilesMatchCondorConfigVal(t *testing.T) {
 			t.Errorf("Origin(%s) = %q, condor_config_val says %q", name, got, w)
 		}
 	}
+	// How many times each directory was read shows in the value.
+	if got, w := c.RawValue("READS"); true {
+		cpp := strings.TrimSpace(condorConfigValOracle(t, root, nil, "READS"))
+		if !w || strings.TrimSpace(got) != cpp {
+			t.Errorf("READS = %q, condor_config_val says %q", got, cpp)
+		}
+	}
 
 	// condor_config_val -config: the root file, then the local sources
 	// in the order read, a command spelled with its '|'.
@@ -461,18 +492,74 @@ func TestOriginAndFilesMatchCondorConfigVal(t *testing.T) {
 			sources = append(sources, strings.TrimSpace(s))
 		}
 	}
+	// HTCondor lists a file again each time it is read again; Files
+	// lists it once, where it was first read.
 	var wantFiles, wantCommands []string
+	seen := map[string]bool{}
 	for _, s := range sources {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
 		if cmd, ok := strings.CutSuffix(s, " |"); ok {
 			wantCommands = append(wantCommands, cmd)
 		} else {
 			wantFiles = append(wantFiles, s)
 		}
 	}
+	if len(wantFiles) == len(sources)-len(wantCommands) {
+		t.Errorf("condor_config_val -config listed no file twice; the test means config.d to be read again:\n%s", cfgOut)
+	}
 	if got := c.Files(); !reflect.DeepEqual(got, wantFiles) {
 		t.Errorf("Files() = %q, condor_config_val -config lists %q", got, wantFiles)
 	}
 	if got := c.Commands(); !reflect.DeepEqual(got, wantCommands) {
 		t.Errorf("Commands() = %q, condor_config_val -config lists %q", got, wantCommands)
+	}
+}
+
+// Origin takes $(NAME) as Get does, and a `use` the statement executor
+// records as ROLE has an origin like any other value it sets.
+func TestOriginDetails(t *testing.T) {
+	c := NewEmptyWithOptions(ConfigOptions{SkipDefaults: true})
+	if err := c.ReadSource("t.conf", strings.NewReader("\nX = 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	o, ok := c.Origin("$(X)")
+	if !ok || o.String() != "t.conf, line 2" || o.Param != "X" {
+		t.Errorf("Origin($(X)) = %+v, %v", o, ok)
+	}
+	if v, _ := c.Get("$(X)"); v != "1" {
+		t.Errorf("Get($(X)) = %q", v)
+	}
+
+	stmts, err := Parse(NewLexer(strings.NewReader("use NOT_A_CATEGORY\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ExecuteStatements(stmts); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Get("role"); v != "NOT_A_CATEGORY" {
+		t.Errorf("ROLE = %q", v)
+	}
+	if o, ok := c.Origin("ROLE"); !ok || o.Kind != OriginSet {
+		t.Errorf("Origin(ROLE) = %+v, %v; want <Over>", o, ok)
+	}
+}
+
+// HTCondor's param table has MINUTE and HOUR and no other time constant;
+// TimeConstants defines the same.
+func TestTimeConstantsMatchCondorConfigVal(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "condor_config")
+	writeFile(t, root, "USER_CONFIG_FILE =\n")
+	c := NewEmptyWithOptions(ConfigOptions{SkipDefaults: true, TimeConstants: true})
+	for _, name := range []string{"SECOND", "MINUTE", "HOUR", "DAY", "WEEK"} {
+		out, err := runCondorConfigVal(t, root, nil, name)
+		cpp, cppOK := strings.TrimSpace(out), err == nil
+		got, ok := c.Get(name)
+		if ok != cppOK || got != cpp {
+			t.Errorf("%s = %q (defined %v); condor_config_val says %q (defined %v)", name, got, ok, cpp, cppOK)
+		}
 	}
 }

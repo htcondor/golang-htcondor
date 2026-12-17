@@ -14,7 +14,9 @@ import (
 // already macro-expanded, with what condor 26.2.0's $INT() made of each
 // (string_is_long_param, which param_integer also calls). cpp is the
 // result, or ok false where HTCondor finds no integer. lossy marks the
-// two readings ParseInteger refuses although HTCondor gives a number.
+// readings ParseInteger refuses although HTCondor gives a number: a
+// fraction, a boolean, and a number out of an int64's range, which
+// HTCondor saturates, reads as 0 or wraps.
 var paramIntegerCases = []struct {
 	raw   string
 	cpp   int64
@@ -36,8 +38,15 @@ var paramIntegerCases = []struct {
 	{raw: "2.0", cpp: 2, ok: true},
 	{raw: "int(2.7)", cpp: 2, ok: true},
 	{raw: "ifThenElse(true, 3, 4)", cpp: 3, ok: true},
-	{raw: "99999999999999999999", cpp: math.MaxInt64, ok: true},
-	{raw: "-99999999999999999999", cpp: math.MinInt64, ok: true},
+	{raw: "9223372036854775807", cpp: math.MaxInt64, ok: true},
+	{raw: "-9223372036854775808", cpp: math.MinInt64, ok: true},
+	{raw: "-(9223372036854775807) - 1", cpp: math.MinInt64, ok: true},
+	{raw: "99999999999999999999", cpp: math.MaxInt64, ok: true, lossy: true},
+	{raw: "-99999999999999999999", cpp: math.MinInt64, ok: true, lossy: true},
+	{raw: "9223372036854775808", cpp: math.MaxInt64, ok: true, lossy: true},
+	{raw: "99999999999999999999 * 1", cpp: 0, ok: true, lossy: true},
+	{raw: "9223372036854775807 + 1", cpp: math.MinInt64, ok: true, lossy: true},
+	{raw: "4611686018427387904 * 2 / 2", cpp: -4611686018427387904, ok: true, lossy: true},
 	{raw: "1.5", cpp: 1, ok: true, lossy: true},
 	{raw: "-1.5", cpp: -1, ok: true, lossy: true},
 	{raw: "3600 / 7.0", cpp: 514, ok: true, lossy: true},
@@ -160,8 +169,12 @@ func TestSecondsKnob(t *testing.T) {
 		{"1.5 * 3600", 90 * time.Minute},
 		{"0", 0},
 		{"-1", -time.Second},
-		{"99999999999999999999", time.Duration(math.MaxInt64)},
-		{"-99999999999999999999", time.Duration(math.MinInt64)},
+		// Out of an int64's range: malformed, not saturated.
+		{"99999999999999999999", 8 * time.Hour},
+		{"-99999999999999999999", 8 * time.Hour},
+		// In range, but too long for a time.Duration: the longest.
+		{"9223372036854775807", time.Duration(math.MaxInt64)},
+		{"-9223372036854775807", time.Duration(math.MinInt64)},
 		// A Go duration is not seconds; it is malformed here.
 		{"30s", 8 * time.Hour},
 		{"8h", 8 * time.Hour},
@@ -180,11 +193,11 @@ func TestSecondsKnob(t *testing.T) {
 	}
 
 	c := NewEmptyWithOptions(ConfigOptions{SkipDefaults: true, TimeConstants: true})
-	if err := c.ReadSource("t", strings.NewReader("FLEETD_SESSION_LIFETIME = 2 * $(DAY)\n")); err != nil {
+	if err := c.ReadSource("t", strings.NewReader("FLEETD_SESSION_LIFETIME = 2 * 24 * $(HOUR)\n")); err != nil {
 		t.Fatal(err)
 	}
 	if got := k.Get(c); got != 48*time.Hour {
-		t.Errorf("2 * $(DAY) = %v, want 48h", got)
+		t.Errorf("2 * 24 * $(HOUR) = %v, want 48h", got)
 	}
 	var gotErr error
 	c.SetKnobErrorHandler(func(_ Knob, _ string, err error) { gotErr = err })
@@ -211,5 +224,63 @@ func TestParseIntegerErrorIsPlain(t *testing.T) {
 	}
 	if _, err := ParseInteger("1.5"); err == nil || !strings.Contains(err.Error(), "1.5") {
 		t.Errorf("ParseInteger(1.5) error = %v, want it to name the value", err)
+	}
+}
+
+// The edge of an int64 as a real: 2^63 is the first value that does not
+// fit, and -2^63 the last that does. Each is exact as a float64.
+func TestParseIntegerRealBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{
+		{"-9223372036854775808.0", math.MinInt64},
+		{"9223372036854774784.0", 9223372036854774784}, // the largest float64 below 2^63
+		{"-9223372036854774784.0", -9223372036854774784},
+	} {
+		if got, err := ParseInteger(tc.raw); err != nil || got != tc.want {
+			t.Errorf("ParseInteger(%q) = %d, %v; want %d", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, raw := range []string{
+		"9223372036854775808.0",
+		"9223372036854775807.0",  // rounds to 2^63
+		"-9223372036854777856.0", // the next float64 below -2^63
+		"1e19",
+		"-1e19",
+		"1e400",
+	} {
+		got, err := ParseInteger(raw)
+		if !errors.Is(err, errOutOfRange) {
+			t.Errorf("ParseInteger(%q) = %d, %v; want out of range", raw, got, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "whole number") {
+			t.Errorf("ParseInteger(%q): %v; it is whole, but out of range", raw, err)
+		}
+	}
+}
+
+// IntKnob refuses an out-of-range value as malformed, and reports it,
+// where it once saturated.
+func TestIntKnobRefusesOutOfRange(t *testing.T) {
+	var reported []string
+	c := NewEmptyWithOptions(ConfigOptions{SkipDefaults: true})
+	c.SetKnobErrorHandler(func(_ Knob, raw string, err error) {
+		reported = append(reported, raw+": "+err.Error())
+	})
+	k := DefineInt("N", 7, Startup, "")
+	for _, raw := range []string{"99999999999999999999", "9223372036854775807 * 2", "1 << 63", "x * 99999999999999999999"} {
+		c.Set("N", raw)
+		if got := k.Get(c); got != 7 {
+			t.Errorf("N = %q read as %d, want the default", raw, got)
+		}
+	}
+	if len(reported) != 4 {
+		t.Errorf("reported %q, want 4 reports", reported)
+	}
+	for _, r := range reported {
+		if !strings.Contains(r, "out of range") {
+			t.Errorf("report %q does not say out of range", r)
+		}
 	}
 }

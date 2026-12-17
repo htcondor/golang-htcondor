@@ -402,13 +402,16 @@ func secondsDuration(n int64) time.Duration {
 // ParseInteger reads an integer setting as HTCondor's param_integer and
 // $INT() do (string_is_long_param): a decimal literal, or else a ClassAd
 // expression that evaluates to a number. So `2 * 1024` is 2048 and
-// `1.5 * 3600` is 5400. A literal too large for an int64 saturates, as
-// strtoll does.
+// `1.5 * 3600` is 5400.
 //
-// It refuses the two values HTCondor reads with a loss: a result with a
-// fractional part, which HTCondor truncates (1.5 would be 1), and a
-// boolean, which HTCondor reads as 1 or 0. For those HTCondor gives a
-// number and this an error; for every other value the two agree.
+// It refuses the values HTCondor reads with a loss: a result with a
+// fractional part, which HTCondor truncates (1.5 would be 1), a boolean,
+// which HTCondor reads as 1 or 0, and a number an int64 cannot hold,
+// which HTCondor saturates (a literal, as strtoll does), reads as 0 (an
+// integer literal inside an expression) or wraps (integer arithmetic).
+// A result, an intermediate integer result or an integer literal out of
+// range is refused. For those HTCondor gives a number and this an
+// error; for every other value the two agree.
 //
 // The string is not macro-expanded here: a value read through Get, or a
 // knob, already is, so `8 * $(HOUR)` arrives as `8 * 3600`. An

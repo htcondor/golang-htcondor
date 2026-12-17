@@ -308,7 +308,8 @@ func (c *Config) executeUse(use *UseDirective) error {
 	category = strings.TrimSpace(category)
 	if !ok || metaknobCategory(category) == nil {
 		// Not a known metaknob: record the role, as this path always has.
-		c.values["ROLE"] = use.Role
+		c.putValue("ROLE", use.Role)
+		c.recordOrigin("ROLE")
 		return nil
 	}
 	expanded, err := c.expandMacro(category)

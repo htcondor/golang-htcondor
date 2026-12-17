@@ -63,15 +63,24 @@ type ConfigOptions struct {
 	// config fuzzer sets it.
 	HTCondorCompat bool
 
-	// NoLocalAccess, when true, refuses every parse-time construct that
-	// touches the host doing the parsing: `include` and `include
-	// command` directives (the latter runs a shell command) and the
-	// $ENV() macro function. Set it when parsing configuration text
-	// that arrived from somewhere else — a submit file posted to an API
-	// daemon, say — so a remote caller cannot make the parse read the
-	// daemon's files or environment, or run commands as the daemon's
-	// user. Off by default: loading a real configuration chain needs
-	// all three. It refuses includes from FS too.
+	// NoLocalAccess, when true, refuses everything configuration text
+	// can name on the host doing the parsing: `include` and `include
+	// command` directives (the latter runs a shell command), the
+	// $ENV() macro function, and a LOCAL_CONFIG_DIR or LOCAL_CONFIG_FILE
+	// when LoadFromEnvironment reaches the local chain, which would read
+	// those files or run that command. Set it when parsing
+	// configuration text that arrived from somewhere else — a submit
+	// file posted to an API daemon, say — so a remote caller cannot
+	// make the parse read the daemon's files or environment, or run
+	// commands as the daemon's user.
+	//
+	// It applies to the whole Config, whatever the text came from: a
+	// Config cannot hold both the host's own configuration chain, which
+	// needs all of these, and untrusted text. Read each into a Config of
+	// its own. The root file LoadFromEnvironment reads (ConfigFile or
+	// $CONDOR_CONFIG) is named by the program, not by text, and is still
+	// read. With FS, includes are refused and the local chain is read
+	// from the FS.
 	NoLocalAccess bool
 
 	// NoInclude, when true, refuses `include` and `include command`
@@ -79,7 +88,9 @@ type ConfigOptions struct {
 	// commands -- while still letting $ENV() read the environment. The
 	// differential config fuzzer uses it, with HTCondor's
 	// CONFIG_OPT_NO_INCLUDE_FILE on the C++ side, so a fuzz input never
-	// touches the host. It refuses includes from FS too.
+	// touches the host. It refuses includes from FS too. Unlike
+	// NoLocalAccess it does not touch LOCAL_CONFIG_DIR or
+	// LOCAL_CONFIG_FILE, which HTCondor's option does not either.
 	NoInclude bool
 
 	// SkipDefaults, when true, suppresses initBuiltins(): no param_info
@@ -92,13 +103,17 @@ type ConfigOptions struct {
 	// must not depend on host state.
 	SkipDefaults bool
 
-	// TimeConstants, with SkipDefaults, still defines SECOND, MINUTE,
-	// HOUR, DAY and WEEK, so a standalone snippet parsed without host
-	// state can write 8 * $(HOUR). They are built-ins, as in HTCondor's
-	// param table: AssignedNames does not list them, IsDefault reports
-	// true for them until something sets them, and Origin reports
-	// <Default>. Without SkipDefaults they are always defined and this
-	// has no effect.
+	// TimeConstants, with SkipDefaults, still defines MINUTE and HOUR,
+	// the two time constants in HTCondor's param table, so a standalone
+	// snippet parsed without host state can write 8 * $(HOUR). They are
+	// built-ins, as in the param table: AssignedNames does not list them,
+	// IsDefault reports true for them until something sets them, and
+	// Origin reports <Default>. HTCondor defines no SECOND, DAY or WEEK,
+	// and neither does this.
+	//
+	// Without SkipDefaults this has no effect. Those Configs define
+	// SECOND, DAY and WEEK as well, as this package always has, though
+	// HTCondor does not; Origin reports them as <Default> too.
 	TimeConstants bool
 
 	// NoEnvOverrides, when true, leaves out the _CONDOR_<PARAM>
@@ -162,14 +177,17 @@ type Config struct {
 	includedFiles map[string]bool
 	// Configuration options
 	options ConfigOptions
-	// builtinDefaults is a snapshot of values as they stood at the end of
-	// initBuiltins — HTCondor's compiled-in param defaults plus the
-	// auto-detected macros. Anything differing from it afterwards came
-	// from the deployment: a config file, the environment, or Set.
-	// nil when the Config was built with SkipDefaults, in which case
-	// "is this a default?" has no meaning and IsDefault reports false.
+	// builtinDefaults is a snapshot of values as they stood once the
+	// built-ins were in place (initDefaults, or NewSubmitMacroSet's fixed
+	// entries) — HTCondor's compiled-in param defaults plus the
+	// auto-detected macros, or with SkipDefaults only the time constants
+	// TimeConstants asks for. Anything differing from it afterwards came
+	// from the deployment: a config file, the environment, or Set. nil
+	// when the Config was built with SkipDefaults and nothing else, in
+	// which case "is this a default?" has no meaning and IsDefault
+	// reports false.
 	builtinDefaults map[string]string
-	// assignedByExec records every name an executed assignment statement
+	// assignedByText records every name an executed assignment statement
 	// set, keyed upper-cased and holding the spelling the file used.
 	//
 	// Recorded in insertMacro, the one chokepoint both the statement
@@ -196,8 +214,12 @@ type Config struct {
 	// files and commands are the configuration files read and the
 	// commands whose output was read, in the order first read. See
 	// Files and Commands.
-	files    []string
-	commands []string
+	// fileSeen and commandSeen hold the same entries, to keep each
+	// listed once.
+	files       []string
+	commands    []string
+	fileSeen    map[string]bool
+	commandSeen map[string]bool
 	// origins maps an upper-cased name to where its stored value was
 	// set. A name with no entry holds one of HTCondor's defaults. See
 	// Origin.
@@ -424,6 +446,15 @@ func (c *Config) hasKey(key string) bool {
 	return ok
 }
 
+// stripMacroRef is key without a $( ) around it: Get("$(LOG)") is
+// Get("LOG").
+func stripMacroRef(key string) string {
+	if strings.HasPrefix(key, "$(") && strings.HasSuffix(key, ")") {
+		return key[2 : len(key)-1]
+	}
+	return key
+}
+
 // Get retrieves a configuration value, honoring HTCondor's subsystem and
 // local-name prefix precedence. For a Config created with a Subsystem and/or
 // LocalName, a more specific definition overrides the bare parameter, most
@@ -439,10 +470,7 @@ func (c *Config) hasKey(key string) bool {
 // an htc-collector view host (started with -local-name HTCVIEW) taking different
 // COLLECTOR_LOG, COLLECTOR_ADDRESS_FILE, and CONDOR_VIEW_HOST values.
 func (c *Config) Get(key string) (string, bool) {
-	// Check for macro expansion
-	if strings.HasPrefix(key, "$(") && strings.HasSuffix(key, ")") {
-		key = key[2 : len(key)-1]
-	}
+	key = stripMacroRef(key)
 
 	key = c.scopedLookupKey(key)
 
@@ -554,8 +582,9 @@ func (c *Config) initBuiltins() {
 		c.putValue(po.Name, po.Default)
 	}
 
-	// Time constants (these override param defaults)
-	c.defineTimeConstants()
+	// Time constants (these override param defaults), with the three
+	// HTCondor lacks.
+	c.defineTimeConstants(true)
 
 	// Everything else set here is computed from the host.
 	defer c.enterSource(OriginDetected, "")()
@@ -1265,8 +1294,14 @@ func (c *Config) loadLocalConfigChain() error {
 	// recheck is what lets that config.d (holding TRUST_DOMAIN, security, and
 	// pool knobs) take effect, matching condor_config_val. Comparing against the
 	// pre-file value also fires when a scanned dir file appended a directory.
+	//
+	// The first LOCAL_CONFIG_DIR pass reads the list as it stands, as C++
+	// process_directory does; a directory a file in it appends is left to
+	// the second pass, which reads the whole new list. The second pass
+	// also follows directories appended while it runs, which C++ does
+	// not; see processLocalConfigDir.
 	dirlistBefore, _ := c.Get("LOCAL_CONFIG_DIR")
-	if err := c.processLocalConfigDir(); err != nil {
+	if err := c.readLocalConfigDirs(false); err != nil {
 		return err
 	}
 	if err := c.processLocalConfigFile(); err != nil {
@@ -1278,6 +1313,16 @@ func (c *Config) loadLocalConfigChain() error {
 		}
 	}
 	return nil
+}
+
+// localChainRefused is the error for reading the local chain knob name,
+// whose value is list, when NoLocalAccess forbids it, or nil. An FS keeps
+// the chain off the host, so with one the chain is read from it.
+func (c *Config) localChainRefused(name, list string) error {
+	if !c.options.NoLocalAccess || c.options.FS != nil {
+		return nil
+	}
+	return fmt.Errorf("%s = %s is not allowed here: this configuration is read without access to the local host", name, list)
 }
 
 // applyCondorEnvOverrides applies _CONDOR_<PARAM> (and _condor_<param>)
@@ -1342,21 +1387,37 @@ func (c *Config) parseConfigFile(path string) (err error) {
 // lexicographic order.
 //
 // A config file inside a scanned directory may itself append to LOCAL_CONFIG_DIR
-// (for example LOCAL_CONFIG_DIR = $(LOCAL_CONFIG_DIR),/extra/dir). After each
-// pass we re-read the list and scan any directory not scanned yet, matching
-// condor_config's real_config, which re-processes LOCAL_CONFIG_DIR when a config
-// file changed it. Already-scanned directories are tracked so their files are
-// not re-parsed (which would re-apply a self-referential append), and the number
-// of passes is bounded so a config that keeps appending cannot loop forever.
+// (for example LOCAL_CONFIG_DIR = $(LOCAL_CONFIG_DIR),/extra/dir). Without
+// follow (readLocalConfigDirs), the list is read once as it stood, as C++
+// process_directory reads it, and loadLocalConfigChain calls again with follow, as real_config does
+// when the list changed. With follow, after each pass we re-read the list and
+// scan any directory this call has not scanned yet, so a chain of appends
+// (a.d appends b.d, b.d appends c.d) is followed to its end; C++ stops after
+// the second pass. Directories scanned in this call are tracked so their
+// files are not re-parsed (which would re-apply a self-referential append),
+// and the number of passes is bounded so a config that keeps appending cannot
+// loop forever.
 func (c *Config) processLocalConfigDir() error {
+	return c.readLocalConfigDirs(true)
+}
+
+// readLocalConfigDirs is processLocalConfigDir, following appended
+// directories only when follow is set.
+func (c *Config) readLocalConfigDirs(follow bool) error {
 	scanned := make(map[string]bool)
 	// Real configurations converge in one or two passes; the bound only guards a
 	// pathological config that appends a fresh directory on every pass.
-	const maxPasses = 128
+	maxPasses := 128
+	if !follow {
+		maxPasses = 1
+	}
 	for pass := 0; pass < maxPasses; pass++ {
 		dirList, ok := c.Get("LOCAL_CONFIG_DIR")
 		if !ok || dirList == "" {
 			return nil
+		}
+		if err := c.localChainRefused("LOCAL_CONFIG_DIR", dirList); err != nil {
+			return err
 		}
 
 		// Files whose basename matches LOCAL_CONFIG_DIR_EXCLUDE_REGEXP are skipped --
@@ -1443,8 +1504,10 @@ func (c *Config) scanConfigDir(dir string, excludeRe *regexp.Regexp) error {
 		if err != nil {
 			return fmt.Errorf("error opening %s: %w", filePath, err)
 		}
-		c.noteFile(name)
 		err = c.readText(OriginFile, name, f)
+		// C++ process_directory lists a config.d file after reading it,
+		// so the files it includes come before it in Files.
+		c.noteFile(name)
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = fmt.Errorf("failed to close file: %w", cerr)
 		}
@@ -1462,6 +1525,23 @@ func (c *Config) processLocalConfigFile() error {
 	if !ok || fileList == "" {
 		return nil
 	}
+	if err := c.localChainRefused("LOCAL_CONFIG_FILE", fileList); err != nil {
+		return err
+	}
+
+	// A value with a '|' anywhere in it is one command, arguments and
+	// all, not a list (is_piped_command in C++ process_locals); the
+	// trailing '|' and spaces are not part of it (fixup_pipe_source).
+	if strings.Contains(fileList, "|") {
+		cmdLine := strings.TrimRight(fileList, "| ")
+		if err := c.commandRefused(cmdLine); err != nil {
+			return fmt.Errorf("LOCAL_CONFIG_FILE: %w", err)
+		}
+		if err := c.includeCommand(cmdLine); err != nil {
+			return fmt.Errorf("error executing command %q: %w", cmdLine, err)
+		}
+		return nil
+	}
 
 	// Split on comma and/or space
 	files := SplitConfigList(fileList)
@@ -1469,20 +1549,6 @@ func (c *Config) processLocalConfigFile() error {
 	for _, file := range files {
 		file = strings.TrimSpace(file)
 		if file == "" {
-			continue
-		}
-
-		// Check if this is a command (ends with |)
-		if strings.HasSuffix(file, "|") {
-			// Execute command and parse output
-			cmdLine := strings.TrimSuffix(file, "|")
-			cmdLine = strings.TrimSpace(cmdLine)
-			if err := c.commandRefused(cmdLine); err != nil {
-				return fmt.Errorf("LOCAL_CONFIG_FILE: %w", err)
-			}
-			if err := c.includeCommand(cmdLine); err != nil {
-				return fmt.Errorf("error executing command %q: %w", cmdLine, err)
-			}
 			continue
 		}
 
