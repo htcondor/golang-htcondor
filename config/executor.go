@@ -257,7 +257,8 @@ func (c *Config) includeFile(path string, optional bool) error {
 	defer delete(c.includedFiles, absPath)
 
 	// Parse and execute the file
-	return c.parseAndExecute(f)
+	c.noteFile(absPath)
+	return c.readText(OriginFile, absPath, f)
 }
 
 // includeCommand executes a command and includes its output. The process is
@@ -275,7 +276,8 @@ func (c *Config) includeCommand(command string) error {
 	}
 
 	// Parse the output as configuration
-	return c.parseAndExecute(&output)
+	c.noteCommand(command)
+	return c.readText(OriginCommand, command, &output)
 }
 
 // executeUse executes a use directive from a parsed statement list (the

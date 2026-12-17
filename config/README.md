@@ -195,6 +195,45 @@ if err != nil {
 }
 ```
 
+### Reading Text Into a Config
+
+`ReadSource` reads text as a file read at that point in the chain would be
+read. Embedded defaults go before the chain:
+
+```go
+cfg := config.NewEmptyWithOptions(config.ConfigOptions{
+    ConfigFile: "/etc/htc-zygote/htc-zygote.conf",
+})
+if err := cfg.ReadSource("defaults.conf", bytes.NewReader(embeddedDefaults)); err != nil {
+    log.Fatal(err)
+}
+if err := cfg.LoadFromEnvironment(); err != nil { // the chain, then _CONDOR_*
+    log.Fatal(err)
+}
+```
+
+Text from elsewhere is read with `NoLocalAccess`, which refuses `include`,
+`include command` and `$ENV()`. `SkipDefaults` with `TimeConstants` defines
+only `SECOND`, `MINUTE`, `HOUR`, `DAY` and `WEEK`:
+
+```go
+cfg := config.NewEmptyWithOptions(config.ConfigOptions{
+    SkipDefaults: true, TimeConstants: true, NoLocalAccess: true,
+})
+err := cfg.ReadSource("profiles/demo.conf", r)
+```
+
+### Where Values Came From
+
+`Files` lists every configuration file read, in order, and `Commands` the
+commands whose output was read. `Origin` reports where a value was set, as
+`condor_config_val -v` does:
+
+```go
+o, _ := cfg.Origin("ZYGOTE_ALLOWED_IMAGES")
+fmt.Println(o) // /etc/htc-zygote/config.d/50-site.conf, line 3
+```
+
 ### Configuration with Options
 
 ```go

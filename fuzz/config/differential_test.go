@@ -1096,6 +1096,20 @@ var seeds = []seedCase{
 	// A leading dot is a root-scope reference, not decoration: it survives the
 	// round trip and resolves against the outermost ad (classad v0.33.3).
 	{input: "L = $EVAL({1, 1+ .A0})\n"},
+
+	// --- $INT(X) reads X as param_integer does (string_is_long_param), the
+	// reading config.ParseInteger and IntKnob share. ParseInteger refuses the
+	// truncated real and the boolean, where $INT gives 1 ---
+	{input: "X = 8 * $(HOUR)\nI = $INT(X)\n"},             // -> 28800
+	{input: "X = $(DAY) + 30 * $(MINUTE)\nI = $INT(X)\n"}, // -> 88200
+	{input: "X = 1.5 * $(HOUR)\nI = $INT(X)\n"},           // a whole real result -> 5400
+	{input: "X = 7 / 2\nI = $INT(X)\n"},                   // integer division -> 3
+	{input: "X = 1.5\nI = $INT(X)\n"},                     // truncated -> 1
+	{input: "X = true\nI = $INT(X)\n"},                    // a boolean -> 1
+	{input: "X = 2G\nI = $INT(X)\n"},                      // a unit is not a number -> ""
+	{input: "X = 99999999999999999999\nI = $INT(X)\n"},    // strtoll saturates
+	{input: "X = ifThenElse(true, 3, 4)\nI = $INT(X)\n"},  // -> 3
+	{input: "X = StartIdleTime * 2\nI = $INT(X)\n"},       // an attribute is undefined -> ""
 }
 
 // divergence runs both engines on the same preluded source and returns a

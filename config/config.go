@@ -89,6 +89,15 @@ type ConfigOptions struct {
 	// must not depend on host state.
 	SkipDefaults bool
 
+	// TimeConstants, with SkipDefaults, still defines SECOND, MINUTE,
+	// HOUR, DAY and WEEK, so a standalone snippet parsed without host
+	// state can write 8 * $(HOUR). They are built-ins, as in HTCondor's
+	// param table: AssignedNames does not list them, IsDefault reports
+	// true for them until something sets them, and Origin reports
+	// <Default>. Without SkipDefaults they are always defined and this
+	// has no effect.
+	TimeConstants bool
+
 	// NoEnvOverrides, when true, leaves out the _CONDOR_<PARAM>
 	// environment overrides: the configuration is the files' alone. A
 	// long-running client that must reach the same daemons however it was
@@ -146,6 +155,17 @@ type Config struct {
 	// read as its type; see SetKnobErrorHandler. nil discards those
 	// reports, which is what a library embedding this wants.
 	knobErr KnobErrorFunc
+	// files and commands are the configuration files read and the
+	// commands whose output was read, in the order first read. See
+	// Files and Commands.
+	files    []string
+	commands []string
+	// origins maps an upper-cased name to where its stored value was
+	// set. A name with no entry holds one of HTCondor's defaults. See
+	// Origin.
+	origins map[string]Origin
+	// frame is the source being read right now, nil between sources.
+	frame *sourceFrame
 }
 
 // localHostSystem is the machine HOSTNAME and FULL_HOSTNAME are computed
@@ -173,9 +193,7 @@ func NewEmptyWithOptions(opts ConfigOptions) *Config {
 	}
 
 	// Initialize with built-in macros and param defaults
-	if !opts.SkipDefaults {
-		cfg.initBuiltins()
-	}
+	cfg.initDefaults()
 
 	return cfg
 }
@@ -250,6 +268,7 @@ func spoolDefault() string {
 // sets them per proc.
 func NewSubmitMacroSet(opts ConfigOptions) *Config {
 	opts.SkipDefaults = true
+	opts.TimeConstants = false
 	cfg := NewEmptyWithOptions(opts)
 	for _, m := range submitScopeMacros {
 		if v := m.value(); v != "" {
@@ -279,9 +298,7 @@ func NewWithOptions(opts ConfigOptions) (*Config, error) {
 	}
 
 	// Initialize with built-in macros and param defaults
-	if !opts.SkipDefaults {
-		cfg.initBuiltins()
-	}
+	cfg.initDefaults()
 
 	// Load from environment
 	return cfg, cfg.LoadFromEnvironment()
@@ -301,12 +318,10 @@ func NewFromReaderWithOptions(r io.Reader, opts ConfigOptions) (*Config, error) 
 	}
 
 	// Initialize built-in macros and param defaults
-	if !opts.SkipDefaults {
-		cfg.initBuiltins()
-	}
+	cfg.initDefaults()
 
 	// Parse and execute using the new parser
-	if err := cfg.parseAndExecute(r); err != nil {
+	if err := cfg.readText(OriginText, "", r); err != nil {
 		return nil, err
 	}
 
@@ -464,6 +479,7 @@ func (c *Config) Set(key, value string) {
 	}
 	if err := c.insertMacro(key, value); err != nil {
 		c.putValue(key, value)
+		c.recordOrigin(key)
 	}
 }
 
@@ -501,11 +517,10 @@ func (c *Config) initBuiltins() {
 	}
 
 	// Time constants (these override param defaults)
-	c.Set("SECOND", "1")
-	c.Set("MINUTE", "60")
-	c.Set("HOUR", "3600")
-	c.Set("DAY", "86400")
-	c.Set("WEEK", "604800")
+	c.defineTimeConstants()
+
+	// Everything else set here is computed from the host.
+	defer c.enterSource(OriginDetected, "")()
 
 	// Auto-detected values. HOSTNAME and FULL_HOSTNAME are computed as C++
 	// HTCondor computes them (localHostnames), so UID_DOMAIN and
@@ -1137,6 +1152,7 @@ func (c *Config) applyLocalHostname() {
 		c.hosts = &memoHosts{hostSystem: localHostSystem}
 	}
 	short, fqdn := localHostnames(c.Get, c.hosts)
+	defer c.enterSource(OriginDetected, "")()
 	c.Set("HOSTNAME", short)
 	c.Set("FULL_HOSTNAME", fqdn)
 }
@@ -1228,7 +1244,9 @@ func (c *Config) applyCondorEnvOverrides() {
 			if len(parts) == 2 {
 				key := strings.TrimPrefix(parts[0], "_CONDOR_")
 				key = strings.TrimPrefix(key, "_condor_")
+				leave := c.enterSource(OriginEnvironment, parts[0])
 				c.Set(key, parts[1])
+				leave()
 			}
 		}
 	}
@@ -1267,7 +1285,8 @@ func (c *Config) parseConfigFile(path string) (err error) {
 	c.includedFiles[absPath] = true
 	defer delete(c.includedFiles, absPath)
 
-	return c.parseAndExecute(f)
+	c.noteFile(path)
+	return c.readText(OriginFile, absPath, f)
 }
 
 // processLocalConfigDir processes directories listed in LOCAL_CONFIG_DIR.
@@ -1364,7 +1383,8 @@ func (c *Config) scanConfigDir(dir string, excludeRe *regexp.Regexp) error {
 		if err != nil {
 			return fmt.Errorf("error opening %s: %w", filePath, err)
 		}
-		err = c.parseAndExecute(f)
+		c.noteFile(filePath)
+		err = c.readText(OriginFile, absOrSelf(filePath), f)
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = fmt.Errorf("failed to close file: %w", cerr)
 		}
@@ -1416,7 +1436,8 @@ func (c *Config) processLocalConfigFile() error {
 			}
 			return fmt.Errorf("error opening %s: %w", file, err)
 		}
-		err = c.parseAndExecute(f)
+		c.noteFile(file)
+		err = c.readText(OriginFile, absOrSelf(file), f)
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = fmt.Errorf("failed to close file: %w", cerr)
 		}

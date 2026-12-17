@@ -18,6 +18,9 @@ import (
 var (
 	metaknobOnce   sync.Once
 	metaknobTables map[string]map[string]string // category -> knob -> body, lower-cased keys
+	// metaknobNames maps "category:knob", lower-cased, to the spelling
+	// in the param table (ROLE:Personal), which is how Origin names it.
+	metaknobNames map[string]string
 )
 
 // metaknobCategory returns the knobs of a metaknob category (param_meta_table),
@@ -25,6 +28,7 @@ var (
 func metaknobCategory(category string) map[string]string {
 	metaknobOnce.Do(func() {
 		metaknobTables = make(map[string]map[string]string)
+		metaknobNames = make(map[string]string)
 		for _, pd := range paramDefaults {
 			if !strings.HasPrefix(pd.Name, "$") {
 				continue
@@ -38,6 +42,7 @@ func metaknobCategory(category string) map[string]string {
 				metaknobTables[cat] = make(map[string]string)
 			}
 			metaknobTables[cat][asciiLower(knob)] = pd.Default
+			metaknobNames[cat+":"+asciiLower(knob)] = pd.Name[1:len(cat)+1] + ":" + knob
 		}
 	})
 	if i := strings.IndexByte(category, ':'); i >= 0 {
@@ -75,7 +80,10 @@ func (c *Config) readMetaConfig(depth int, name, rhs string) error {
 			}
 			body = x
 		}
-		if err := c.parseConfigString(body, depth); err != nil {
+		leave := c.enterMetaknob(name, knob)
+		err := c.parseConfigString(body, depth)
+		leave()
+		if err != nil {
 			return fmt.Errorf("use %s: %s is invalid: %w", name, knob, err)
 		}
 	}
@@ -312,7 +320,12 @@ func (c *Config) parseConfigString(config string, depth int) error {
 	errInvalid := errors.New("invalid metaknob line")
 
 	it := &tokenIter{s: config, delims: "\n"}
+	useLine := -1
 	for line, ok := it.token(); ok; line, ok = it.token() {
+		// Parse_config_string's source.meta_off: every line counts,
+		// comments too.
+		useLine++
+		c.setMetaknobLine(useLine)
 		if line[0] == '#' || blankLine(line) {
 			continue
 		}
@@ -477,4 +490,29 @@ func (c *Config) parseConfigString(config string, depth int) error {
 		}
 	}
 	return nil
+}
+
+// enterMetaknob records that the values set until the returned function
+// is called come from the body of metaknob category:knob, used on the
+// current line of the source being read.
+func (c *Config) enterMetaknob(category, knob string) func() {
+	if c.frame == nil {
+		return func() {}
+	}
+	metaknobCategory(category) // builds metaknobNames
+	name, ok := metaknobNames[asciiLower(category)+":"+asciiLower(knob)]
+	if !ok {
+		name = category + ":" + knob
+	}
+	f := c.frame
+	savedUse, savedLine := f.origin.Use, f.origin.UseLine
+	f.origin.Use, f.origin.UseLine = name, 0
+	return func() { f.origin.Use, f.origin.UseLine = savedUse, savedLine }
+}
+
+// setMetaknobLine records which line of a metaknob body is being read.
+func (c *Config) setMetaknobLine(line int) {
+	if c.frame != nil && c.frame.origin.Use != "" {
+		c.frame.origin.UseLine = line
+	}
 }

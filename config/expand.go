@@ -787,10 +787,16 @@ func (e *expander) eval(body string) (string, error) {
 	return "", nil
 }
 
-// stringIsLong is string_is_long_param: a decimal integer literal (with
-// optional surrounding whitespace), or else a ClassAd expression that
-// evaluates to a number.
+// stringIsLong is string_is_long_param; see stringIsLongParam.
 func (e *expander) stringIsLong(s string) (int64, bool) {
+	return stringIsLongParam(s)
+}
+
+// stringIsLongParam is string_is_long_param, which $INT() and
+// param_integer both use: a decimal integer literal (with optional
+// surrounding whitespace), or else a ClassAd expression that evaluates
+// to a number, a real truncated toward zero and a boolean as 1 or 0.
+func stringIsLongParam(s string) (int64, bool) {
 	if v, ok := cStrtollWhole(s); ok {
 		return v, true
 	}
@@ -814,6 +820,38 @@ func (e *expander) stringIsLong(s string) (int64, bool) {
 		return 0, true
 	}
 	return 0, false
+}
+
+// errNotWholeNumber is ParseInteger's refusal.
+var errNotWholeNumber = errors.New("not a whole number or an expression that evaluates to one")
+
+// wholeNumberParam is stringIsLongParam without its two lossy cases: a
+// real with a fractional part, which string_is_long_param truncates,
+// and a boolean, which it reads as 1 or 0. Both are refused.
+func wholeNumberParam(s string) (int64, error) {
+	if v, ok := cStrtollWhole(s); ok {
+		return v, nil
+	}
+	expr, err := parseConfigExpr(s)
+	if err != nil {
+		return 0, errNotWholeNumber
+	}
+	r := expr.Eval(classad.New())
+	switch {
+	case r.IsInteger():
+		n, _ := r.IntValue()
+		return n, nil
+	case r.IsReal():
+		f, _ := r.RealValue()
+		// 2^63 is exact as a float64; anything at or past it does not fit.
+		if math.Trunc(f) != f || f >= 0x1p63 || f < -0x1p63 {
+			return 0, fmt.Errorf("evaluates to %v, which is not a whole number", f)
+		}
+		return int64(f), nil
+	case r.IsBool():
+		return 0, errors.New("evaluates to a boolean, not a number")
+	}
+	return 0, errNotWholeNumber
 }
 
 // stringIsDouble is string_is_double_param.
