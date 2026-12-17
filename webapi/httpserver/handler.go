@@ -159,8 +159,9 @@ type Handler struct {
 	// placementTokenLifetime is HTTP_API_PLACEMENT_TOKEN_LIFETIME: how
 	// long a placement token minted here (for a userrec account) lives.
 	placementTokenLifetime time.Duration
-	// projectMemberMax is HTTP_API_PROJECT_MEMBER_MAX_DURATION: how far
-	// ahead a lead may set a member's expiry.
+	// projectMemberMax is HTTP_API_PROJECT_MEMBER_MAX_DURATION, else
+	// HTTP_API_PROVISIONAL_MAX_DURATION: how far ahead a lead may set a
+	// member's expiry.
 	projectMemberMax time.Duration
 	// deprecations remembers when each deprecated path and client was
 	// last logged (deprecation.go).
@@ -1838,7 +1839,7 @@ type HandlerConfig struct {
 	// (the default, for "") or AccountDirectoryRecords.
 	AccountDirectory string
 	// ProjectMemberMaxDuration is HTTP_API_PROJECT_MEMBER_MAX_DURATION;
-	// zero means DefaultProjectMemberMaxDuration.
+	// zero means the provisional maximum (ProvisionalMaxDuration).
 	ProjectMemberMaxDuration time.Duration
 	// GenericOSUsers is HTTP_API_GENERIC_OS_USERS, GenericOSUsersKnob
 	// HTTP_API_GENERIC_OS_USERS_KNOB and GenericOSUserQuarantine
@@ -2669,7 +2670,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.configureAccessGroups(cfg)
 	h.projectMemberMax = cfg.ProjectMemberMaxDuration
 	if h.projectMemberMax <= 0 {
-		h.projectMemberMax = DefaultProjectMemberMaxDuration
+		h.projectMemberMax = h.access.maxDuration
 	}
 	h.genericOS = genericPool{
 		spec:       strings.TrimSpace(cfg.GenericOSUsers),

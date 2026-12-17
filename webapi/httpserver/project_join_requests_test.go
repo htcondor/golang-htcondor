@@ -96,8 +96,8 @@ func TestProjectJoinRequest(t *testing.T) { //nolint:gocyclo // one request, fil
 		t.Errorf("the administrators' list = %s", rec.Body.String())
 	}
 
-	// Approved with nothing asked: a lead's approval lasts as long as a
-	// lead may grant.
+	// Approved with nothing asked: the membership lasts as provisional
+	// access does.
 	rec = e.as(t, lena, false, http.MethodPost, projectRequestPath("lab", id, "approve"), "{}")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"committed":true`) {
 		t.Fatalf("lead approval = %d %s", rec.Code, rec.Body.String())
@@ -107,7 +107,7 @@ func TestProjectJoinRequest(t *testing.T) { //nolint:gocyclo // one request, fil
 	}
 	ms, _ := e.s.projectMeta(context.Background(), `project = ? AND account = ?`, "lab", nia)
 	if len(ms) != 1 || ms[0].Role != projectRoleMember || ms[0].AddedBy != lena ||
-		!ms[0].ExpiresAt.Equal(e.clock.Now().Add(e.s.projectMemberMax)) {
+		!ms[0].ExpiresAt.Equal(e.clock.Now().Add(DefaultProvisionalDuration)) {
 		t.Errorf("membership = %+v", ms)
 	}
 	if after := e.recs.owners[nia].String(); after != before {
@@ -317,12 +317,14 @@ func TestProjectJoinRequestScopesLeads(t *testing.T) {
 		t.Error("a refused approval decided the request")
 	}
 
-	// An administrator's approval has no expiry of its own.
+	// An administrator's approval with nothing asked lasts as provisional
+	// access does, too.
 	rec := e.as(t, "root", true, http.MethodPost, projectRequestPath("other", other, "approve"), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("administrator's approval = %d %s", rec.Code, rec.Body.String())
 	}
-	if ms, _ := e.s.projectMeta(context.Background(), `project = ? AND account = ?`, "other", pat); len(ms) != 1 || !ms[0].ExpiresAt.IsZero() {
+	if ms, _ := e.s.projectMeta(context.Background(), `project = ? AND account = ?`, "other", pat); len(ms) != 1 ||
+		!ms[0].ExpiresAt.Equal(e.clock.Now().Add(DefaultProvisionalDuration)) {
 		t.Errorf("membership = %+v", ms)
 	}
 
@@ -433,5 +435,120 @@ func TestRecordsProjectNamesTakeDots(t *testing.T) {
 	}
 	if got := sanitizePlacementProject("cs.101"); got != "cs_101" {
 		t.Errorf("the placementd's name for cs.101 = %q", got)
+	}
+}
+
+// A join approval's expiry: the provisional default when none is asked,
+// a lead's no later than the member maximum (the default shortened to
+// it), an administrator's any date asked.
+func TestProjectJoinRequestExpiry(t *testing.T) {
+	t.Parallel()
+	expiry := func(t *testing.T, e *projectsEnv, project, account string) time.Time {
+		t.Helper()
+		ms, _ := e.s.projectMeta(context.Background(), `project = ? AND account = ?`, project, account)
+		if len(ms) != 1 {
+			t.Fatalf("membership of %s in %s = %+v", account, project, ms)
+		}
+		return ms[0].ExpiresAt
+	}
+	at := func(e *projectsEnv, d time.Duration) string {
+		return e.clock.Now().Add(d).UTC().Format(time.RFC3339)
+	}
+
+	t.Run("lead within the maximum", func(t *testing.T) {
+		t.Parallel()
+		e := newProjectsEnv(t)
+		if e.s.projectMemberMax != DefaultProvisionalMaxDuration {
+			t.Fatalf("member maximum = %s, want the provisional maximum", e.s.projectMemberMax)
+		}
+		id := e.fileJoin(t, nia, "lab")
+		rec := e.as(t, lena, false, http.MethodPost, projectRequestPath("lab", id, "approve"), `{"expires_at":"`+at(e, 91*24*time.Hour)+`"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "90 days") {
+			t.Errorf("91 days = %d %s", rec.Code, rec.Body.String())
+		}
+		rec = e.as(t, lena, false, http.MethodPost, projectRequestPath("lab", id, "approve"), `{"expires_at":"`+at(e, 90*24*time.Hour)+`"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("90 days = %d %s", rec.Code, rec.Body.String())
+		}
+		if got := expiry(t, e, "lab", nia); !got.Equal(e.clock.Now().Add(90 * 24 * time.Hour)) {
+			t.Errorf("expiry = %s", got)
+		}
+	})
+
+	t.Run("lead default shortened to the maximum", func(t *testing.T) {
+		t.Parallel()
+		e := newProjectsEnv(t)
+		e.s.projectMemberMax = 7 * 24 * time.Hour
+		id := e.fileJoin(t, nia, "lab")
+		if rec := e.as(t, lena, false, http.MethodPost, projectRequestPath("lab", id, "approve"), "{}"); rec.Code != http.StatusOK {
+			t.Fatalf("approval = %d %s", rec.Code, rec.Body.String())
+		}
+		if got := expiry(t, e, "lab", nia); !got.Equal(e.clock.Now().Add(7 * 24 * time.Hour)) {
+			t.Errorf("expiry = %s", got)
+		}
+	})
+
+	t.Run("administrator default and any date", func(t *testing.T) {
+		t.Parallel()
+		e := newProjectsEnv(t)
+		e.s.projectMemberMax = 7 * 24 * time.Hour
+		id := e.fileJoin(t, nia, "lab")
+		if rec := e.as(t, "root", true, http.MethodPost, projectRequestPath("lab", id, "approve"), "{}"); rec.Code != http.StatusOK {
+			t.Fatalf("approval = %d %s", rec.Code, rec.Body.String())
+		}
+		if got := expiry(t, e, "lab", nia); !got.Equal(e.clock.Now().Add(DefaultProvisionalDuration)) {
+			t.Errorf("default expiry = %s", got)
+		}
+		id = e.fileJoin(t, pat, "lab")
+		if rec := e.as(t, "root", true, http.MethodPost, projectRequestPath("lab", id, "approve"), `{"expires_at":"`+at(e, 400*24*time.Hour)+`"}`); rec.Code != http.StatusOK {
+			t.Fatalf("approval for 400 days = %d %s", rec.Code, rec.Body.String())
+		}
+		if got := expiry(t, e, "lab", pat); !got.Equal(e.clock.Now().Add(400 * 24 * time.Hour)) {
+			t.Errorf("asked expiry = %s", got)
+		}
+	})
+}
+
+// HTTP_API_PROJECT_MEMBER_MAX_DURATION, unset, follows
+// HTTP_API_PROVISIONAL_MAX_DURATION, with or without database access
+// groups; set, it stands.
+func TestProjectMemberMaxFollowsProvisional(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                     string
+		sources                  []string
+		provisionalMax, override time.Duration
+		want                     time.Duration
+	}{
+		{"defaults", []string{"db"}, 0, 0, DefaultProvisionalMaxDuration},
+		{"no database groups", []string{"token"}, 0, 0, DefaultProvisionalMaxDuration},
+		{"provisional maximum set", []string{"db"}, 60 * 24 * time.Hour, 0, 60 * 24 * time.Hour},
+		{"own setting", []string{"db"}, 60 * 24 * time.Hour, 200 * 24 * time.Hour, 200 * 24 * time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv, err := NewServer(Config{
+				Logger:                   newTestLogger(t),
+				ScheddName:               "ap.example",
+				ScheddAddr:               "127.0.0.1:1",
+				OAuth2DBPath:             t.TempDir() + "/oauth2.db",
+				SigningKeyPath:           writeTestSigningKey(t),
+				TrustDomain:              "test.domain",
+				UIDDomain:                "ap.example",
+				SessionTTL:               time.Hour,
+				IdentityGroupSources:     c.sources,
+				ProvisionalMaxDuration:   c.provisionalMax,
+				ProjectMemberMaxDuration: c.override,
+			})
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
+			if srv.projectMemberMax != c.want {
+				t.Errorf("member maximum = %s, want %s", srv.projectMemberMax, c.want)
+			}
+			if srv.access.defaultDuration != DefaultProvisionalDuration {
+				t.Errorf("default = %s", srv.access.defaultDuration)
+			}
+		})
 	}
 }

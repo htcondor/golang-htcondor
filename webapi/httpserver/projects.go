@@ -43,9 +43,12 @@ import (
 const (
 	projectRoleMember = "member"
 	projectRoleLead   = "lead"
-	// DefaultProjectMemberMaxDuration is
-	// HTTP_API_PROJECT_MEMBER_MAX_DURATION's default: how far ahead a
-	// lead may set a member's expiry.
+	// DefaultProjectMemberMaxDuration was
+	// HTTP_API_PROJECT_MEMBER_MAX_DURATION's default.
+	//
+	// Deprecated: unset, HTTP_API_PROJECT_MEMBER_MAX_DURATION follows
+	// HTTP_API_PROVISIONAL_MAX_DURATION (DefaultProvisionalMaxDuration
+	// by default). Nothing reads this value.
 	DefaultProjectMemberMaxDuration = 365 * 24 * time.Hour
 )
 

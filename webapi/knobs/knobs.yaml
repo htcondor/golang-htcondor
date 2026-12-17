@@ -3419,15 +3419,16 @@ knobs:
   # Read through Name() like the other durations.
   - name: HTTP_API_PROJECT_MEMBER_MAX_DURATION
     type: duration
-    default: 8760h
+    default: 0s
     scope: startup
+    default_doc: Unset uses HTTP_API_PROVISIONAL_MAX_DURATION.
     see:
       - text: Projects
         url: accounts.md#projects
     doc: >
       How far ahead a project lead may set a member's expiry, on the
-      project pages. Administrators may set any expiry, or none. A value
-      without a unit refuses to start.
+      project pages and when approving a join request. Administrators may
+      set any expiry, or none. A value without a unit refuses to start.
 
   # Generic OS accounts for approvals on the records. Read at startup;
   # a pool that does not parse refuses to start, and the quarantine is

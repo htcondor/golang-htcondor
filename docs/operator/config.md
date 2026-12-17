@@ -2118,11 +2118,11 @@ See [Project leads](auth.md#project-leads).
 
 ### `HTTP_API_PROJECT_MEMBER_MAX_DURATION`
 
-**Duration.** Default `8760h`. Changing it needs a restart.
+**Duration.** Unset uses HTTP_API_PROVISIONAL_MAX_DURATION. Changing it needs a restart.
 
 How far ahead a project lead may set a member's expiry, on the project
-pages. Administrators may set any expiry, or none. A value without a
-unit refuses to start.
+pages and when approving a join request. Administrators may set any
+expiry, or none. A value without a unit refuses to start.
 
 See [Projects](accounts.md#projects).
 

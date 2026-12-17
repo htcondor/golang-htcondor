@@ -466,7 +466,7 @@ function UsageSummary({ project: p }: { project: Project }) {
 
 function Members({ project, run }: { project: Project; run: (f: () => Promise<unknown>) => void }) {
   const [account, setAccount] = useState('');
-  const [days, setDays] = useState(project.role === 'lead' ? 365 : 0);
+  const [days, setDays] = useState(project.role === 'lead' ? 30 : 0);
   const manage = project.role === 'admin' || project.role === 'lead';
   const members = project.member_list ?? [];
   const expiry = (d: number) => (d > 0 ? new Date(Date.now() + d * DAY_MS).toISOString() : undefined);

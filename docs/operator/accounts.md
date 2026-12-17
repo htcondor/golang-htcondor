@@ -433,7 +433,7 @@ the `/projects` page and `/api/v1/projects` manage them.
 
 | Setting | Meaning |
 |---|---|
-| [`HTTP_API_PROJECT_MEMBER_MAX_DURATION`](config.md#http_api_project_member_max_duration) | How far ahead a lead may set a member's expiry. Default `8760h`. Administrators may set any expiry, or none. Read at startup. |
+| [`HTTP_API_PROJECT_MEMBER_MAX_DURATION`](config.md#http_api_project_member_max_duration) | How far ahead a lead may set a member's expiry. Unset uses `HTTP_API_PROVISIONAL_MAX_DURATION` (default `2160h`, 90 days). Administrators may set any expiry, or none. Read at startup. |
 
 ### Join requests
 
@@ -447,10 +447,11 @@ project at `/projects` and on the Requests tab, marked as a join by an
 existing account (`kind` is `join`, and `account` names it). An
 administrator or a lead of the project approves or denies it; a denial
 takes a reason, which the requester sees. Approving adds the account to
-the project's members and changes nothing else. A lead's approval sets
-the membership's expiry, by default
-`HTTP_API_PROJECT_MEMBER_MAX_DURATION` ahead; an administrator's sets
-none unless asked. Decisions are audited as
+the project's members and changes nothing else. The membership expires
+as provisional access does: `HTTP_API_PROVISIONAL_DEFAULT_DURATION` from
+approval unless the approver sets another date. A lead's date is at most
+`HTTP_API_PROJECT_MEMBER_MAX_DURATION` ahead. An administrator may clear
+it afterwards on the project page. Decisions are audited as
 `app.placement.access_request` with `Kind = "join"`.
 
 ### Leads
