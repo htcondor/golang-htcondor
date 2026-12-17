@@ -56,9 +56,11 @@ type Options struct {
 	// is named exactly Sock; when Sock is empty it is named
 	// <LocalName, else Subsys, lower-cased>_<pid>_<random 4 hex digits>, as a
 	// DaemonCore daemon names it. An endpoint inherited from condor_master keeps
-	// the name the master gave it. New refuses a Sock the shared_port server
-	// could not route to: anything but letters, digits, '.', '-' and '_', or
-	// "." or "..".
+	// the name the master gave it. A Sock the shared_port server could not
+	// route to (anything but letters, digits, '.', '-' and '_', or "." or "..")
+	// is not registered: Listener logs why and binds the fallback instead. As
+	// in DaemonCore, Sock is otherwise unchecked, and unused when shared port is
+	// off or the endpoint is inherited.
 	Sock string
 
 	// Config is the HTCondor configuration. If nil, it is loaded from
@@ -119,11 +121,6 @@ type Daemon struct {
 func New(opts Options) (*Daemon, error) {
 	if opts.Subsys == "" {
 		return nil, fmt.Errorf("daemon: Subsys is required")
-	}
-	if opts.Sock != "" {
-		if err := checkSharedPortID(opts.Sock); err != nil {
-			return nil, fmt.Errorf("daemon: -sock: %w", err)
-		}
 	}
 
 	cfg := opts.Config

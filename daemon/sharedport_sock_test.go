@@ -197,14 +197,10 @@ func TestSelfRegisterReplacesExistingSocket(t *testing.T) {
 
 // An id the shared_port server could not route to is refused, never altered.
 func TestBadSharedPortIDRefused(t *testing.T) {
-	bad := []string{".", "..", "a/b", "../ccb", "/abs", "sp ace", "café", "semi;colon"}
+	bad := []string{".", "..", "a/b", "../ccb", "/abs", "sp ace", "caf\u00e9", "semi;colon"}
 	for _, id := range bad {
 		if err := checkSharedPortID(id); err == nil {
 			t.Errorf("checkSharedPortID(%q) = nil, want an error", id)
-		}
-		t.Setenv("CONDOR_CONFIG", "/dev/null")
-		if _, err := New(Options{Subsys: "TESTD", Config: spConfig(t, ""), Sock: id}); err == nil {
-			t.Errorf("New with Sock %q succeeded, want an error", id)
 		}
 	}
 	for _, id := range []string{"ccb", "My-CCB.1", "http_api_29_7856", "a..b"} {
@@ -213,19 +209,52 @@ func TestBadSharedPortIDRefused(t *testing.T) {
 		}
 	}
 
-	// A local name that makes an unroutable id is not registered: no socket anywhere
-	// under the socket directory, and the daemon falls back.
-	pool := newSockTestPool(t)
-	d := newSockTestDaemon(t, pool.config, Options{LocalName: "sub/dir"})
-	if !d.listen(t) {
-		t.Errorf("registered %q from an unroutable local name", d.SharedPortName())
+	for _, tc := range []struct {
+		name string
+		opts Options
+		// stray is where an unchecked id would have put a socket.
+		stray func(pool sockTestPool) string
+	}{
+		{"-sock", Options{Sock: "../ccb"}, func(p sockTestPool) string { return filepath.Join(p.lock, "ccb") }},
+		{"local name", Options{LocalName: "sub/dir"}, func(p sockTestPool) string { return filepath.Join(p.socketDir, "sub") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newSockTestPool(t)
+			d := newSockTestDaemon(t, pool.config, tc.opts)
+			if !d.listen(t) {
+				t.Errorf("registered %q from an unroutable id", d.SharedPortName())
+			}
+			if _, err := os.Stat(tc.stray(pool)); !os.IsNotExist(err) {
+				t.Errorf("something was made at %s: %v", tc.stray(pool), err)
+			}
+			if !strings.Contains(d.log(t), "is not a shared-port id") {
+				t.Errorf("no error naming the refused id; log:\n%s", d.log(t))
+			}
+		})
 	}
-	if _, err := os.Stat(filepath.Join(pool.socketDir, "sub")); !os.IsNotExist(err) {
-		t.Errorf("something was made under the socket directory: %v", err)
-	}
-	if !strings.Contains(d.log(t), "is not a shared-port id") {
-		t.Errorf("no error naming the refused id; log:\n%s", d.log(t))
-	}
+}
+
+// A -sock nothing would use is not checked, as DaemonCore does not check it: a daemon
+// with shared port off, or with an inherited endpoint, starts whatever -sock says.
+func TestBadSockUnusedIsAccepted(t *testing.T) {
+	const bad = "a;b"
+	t.Run("shared port off", func(t *testing.T) {
+		d := newSockTestDaemon(t, "USE_SHARED_PORT = false\n", Options{Sock: bad})
+		if !d.listen(t) {
+			t.Error("expected the standalone bind")
+		}
+	})
+	t.Run("inherited endpoint", func(t *testing.T) {
+		pool := newSockTestPool(t)
+		d := newSockTestDaemon(t, pool.config, Options{Sock: bad})
+		inheritEndpoint(t, "http_api_29_7856")
+		if d.listen(t) {
+			t.Fatal("fell back to a standalone bind")
+		}
+		if got := d.SharedPortName(); got != "http_api_29_7856" {
+			t.Errorf("SharedPortName = %q, want the inherited http_api_29_7856", got)
+		}
+	})
 }
 
 // A socket directory this process cannot write means no shared port, as
@@ -304,23 +333,7 @@ func TestInheritedEndpointKeepsMasterName(t *testing.T) {
 	pool := newSockTestPool(t)
 	d := newSockTestDaemon(t, pool.config, Options{Sock: "ccb", LocalName: "BROKER"})
 
-	inhDir := shortTempDir(t)
-	uln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(inhDir, "http_api_29_7856"), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = uln.Close() }()
-	f, err := uln.File()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	fd, err := syscall.Dup(int(f.Fd()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Set only now: New, seeing CONDOR_INHERIT, would point the test's stderr at its log.
-	t.Setenv("CONDOR_INHERIT", fmt.Sprintf("29 <127.0.0.1:9618?sock=master_29_7856> 0 SharedPort:cookie/http_api_29_7856*%d*6*0 0", fd))
+	inheritEndpoint(t, "http_api_29_7856")
 
 	if d.listen(t) {
 		t.Fatal("fell back to a standalone bind")
@@ -334,4 +347,26 @@ func TestInheritedEndpointKeepsMasterName(t *testing.T) {
 	if entries, _ := os.ReadDir(pool.socketDir); len(entries) != 0 {
 		t.Errorf("registered an endpoint beside the inherited one: %v", entries)
 	}
+}
+
+// inheritEndpoint sets CONDOR_INHERIT as condor_master does to hand a daemon a shared-port
+// endpoint named name. Call it after New: New, seeing CONDOR_INHERIT, would point the
+// test's stderr at the daemon log.
+func inheritEndpoint(t *testing.T, name string) {
+	t.Helper()
+	uln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(shortTempDir(t), name), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = uln.Close() })
+	f, err := uln.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONDOR_INHERIT", fmt.Sprintf("29 <127.0.0.1:9618?sock=master_29_7856> 0 SharedPort:cookie/%s*%d*6*0 0", name, fd))
 }
