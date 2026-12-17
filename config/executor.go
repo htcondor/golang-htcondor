@@ -3,10 +3,11 @@ package config
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -183,6 +184,14 @@ func (c *Config) executeInclude(inc *IncludeDirective) error {
 		return fmt.Errorf("error expanding include path %q: %w", inc.Path, err)
 	}
 
+	// Reading from an FS refuses commands in every form, before the
+	// ifexist form could swallow the refusal.
+	if inc.Type == "include_command" || inc.Type == "include_ifexist_command" {
+		if err := c.commandRefused(path); err != nil {
+			return err
+		}
+	}
+
 	switch inc.Type {
 	case "include":
 		return c.includeFile(path, false)
@@ -202,11 +211,19 @@ func (c *Config) executeInclude(inc *IncludeDirective) error {
 	}
 }
 
-// includeFile includes a configuration file or glob pattern
+// includeFile includes a configuration file or glob pattern. With
+// ConfigOptions.FS the path is a path in the FS, and one the FS cannot
+// name is an error even for an optional include.
 func (c *Config) includeFile(path string, optional bool) error {
+	if c.options.FS != nil {
+		if _, err := fsPath(path); err != nil {
+			return err
+		}
+	}
+
 	// Check for glob patterns
 	if strings.ContainsAny(path, "*?[]") {
-		matches, err := filepath.Glob(path)
+		matches, err := c.globSource(path)
 		if err != nil {
 			if optional {
 				return nil
@@ -227,10 +244,11 @@ func (c *Config) includeFile(path string, optional bool) error {
 		return nil
 	}
 
-	// Check for circular includes
-	absPath, err := filepath.Abs(path)
+	// Check for circular includes, keyed on the absolute path, or the
+	// path in the FS.
+	absPath, err := c.sourceName(path)
 	if err != nil {
-		absPath = path
+		return err
 	}
 
 	if c.includedFiles[absPath] {
@@ -238,10 +256,9 @@ func (c *Config) includeFile(path string, optional bool) error {
 	}
 
 	// Open the file
-	//nolint:gosec // G304: Config path comes from validated config directive
-	f, err := os.Open(path)
+	f, err := c.openSource(path, absPath)
 	if err != nil {
-		if optional && os.IsNotExist(err) {
+		if optional && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("error opening %q: %w", path, err)
@@ -257,12 +274,16 @@ func (c *Config) includeFile(path string, optional bool) error {
 	defer delete(c.includedFiles, absPath)
 
 	// Parse and execute the file
-	return c.parseAndExecute(f)
+	c.noteFile(absPath)
+	return c.readText(OriginFile, absPath, f)
 }
 
 // includeCommand executes a command and includes its output. The process is
 // started by startCommand (see SetCommandStarter).
 func (c *Config) includeCommand(command string) error {
+	if err := c.commandRefused(command); err != nil {
+		return err
+	}
 	//nolint:gosec // G204: command comes from trusted config include_command directives
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", command)
 	var output bytes.Buffer
@@ -275,7 +296,8 @@ func (c *Config) includeCommand(command string) error {
 	}
 
 	// Parse the output as configuration
-	return c.parseAndExecute(&output)
+	c.noteCommand(command)
+	return c.readText(OriginCommand, command, &output)
 }
 
 // executeUse executes a use directive from a parsed statement list (the
@@ -286,7 +308,8 @@ func (c *Config) executeUse(use *UseDirective) error {
 	category = strings.TrimSpace(category)
 	if !ok || metaknobCategory(category) == nil {
 		// Not a known metaknob: record the role, as this path always has.
-		c.values["ROLE"] = use.Role
+		c.putValue("ROLE", use.Role)
+		c.recordOrigin("ROLE")
 		return nil
 	}
 	expanded, err := c.expandMacro(category)

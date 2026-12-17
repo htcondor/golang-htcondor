@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -295,6 +296,9 @@ func (k BytesKnob) Default() int64 { return k.def }
 // (HTTP_API_BUILD_MAX_MEMORY_MB is in MiB). It is deliberately not
 // BytesKnob, which reads 2048 as 2048 bytes; a setting whose name ends
 // in _MB means 2048 of them.
+//
+// The value is read as HTCondor's param_integer reads one (see
+// ParseInteger), so `8 * $(HOUR)` and `2 * 1024` are numbers too.
 type IntKnob struct {
 	Knob
 	def int64
@@ -318,11 +322,9 @@ func (k IntKnob) Get(c Source) int64 {
 	if !ok {
 		return k.def
 	}
-	n, err := strconv.ParseInt(v, 10, 64)
+	n, err := ParseInteger(v)
 	if err != nil {
-		// The parse error names strconv and the function, which is not
-		// what an operator wants to read about their configuration.
-		k.malformed(c, v, fmt.Errorf("not a whole number"))
+		k.malformed(c, v, err)
 		return k.def
 	}
 	return n
@@ -338,6 +340,90 @@ func (k IntKnob) Lookup(c Source) (int64, bool) {
 
 // Default is the value that applies when the setting is absent.
 func (k IntKnob) Default() int64 { return k.def }
+
+// SecondsKnob is a length of time written as HTCondor writes one: a
+// number of seconds, which may be an expression such as
+// `8 * $(HOUR)` (see ParseInteger). It is for settings that follow
+// HTCondor's convention; DurationKnob reads Go durations such as 30s
+// instead, and the two are not mixed: a SecondsKnob does not accept
+// 30s, and a DurationKnob does not accept 30.
+type SecondsKnob struct {
+	Knob
+	def time.Duration
+}
+
+// DefineSeconds declares a setting in seconds. def is the default as a
+// duration; a fraction of a second in it is kept, though a configured
+// value is whole seconds. For generated knob tables.
+func DefineSeconds(name string, def time.Duration, scope Scope, doc string) SecondsKnob {
+	return SecondsKnob{Knob{name, doc, scope}, def}
+}
+
+// Get returns the configured time, or the default when it is unset or
+// cannot be read as a number of seconds. Like IntKnob it returns a
+// negative value as written, for the caller to judge, and clamps a
+// value too long for a time.Duration (about 292 years) to the longest.
+func (k SecondsKnob) Get(c Source) time.Duration {
+	v, ok := k.raw(c)
+	if !ok {
+		return k.def
+	}
+	n, err := ParseInteger(v)
+	if err != nil {
+		k.malformed(c, v, err)
+		return k.def
+	}
+	return secondsDuration(n)
+}
+
+// Lookup is Get, and also reports whether the setting was present.
+func (k SecondsKnob) Lookup(c Source) (time.Duration, bool) {
+	if _, found := k.raw(c); !found {
+		return k.def, false
+	}
+	return k.Get(c), true
+}
+
+// Default is the value that applies when the setting is absent.
+func (k SecondsKnob) Default() time.Duration { return k.def }
+
+// secondsDuration converts whole seconds to a Duration, saturating.
+func secondsDuration(n int64) time.Duration {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	switch {
+	case n > maxSeconds:
+		return time.Duration(math.MaxInt64)
+	case n < -maxSeconds:
+		return time.Duration(math.MinInt64)
+	}
+	return time.Duration(n) * time.Second
+}
+
+// ParseInteger reads an integer setting as HTCondor's param_integer and
+// $INT() do (string_is_long_param): a decimal literal, or else a ClassAd
+// expression that evaluates to a number. So `2 * 1024` is 2048 and
+// `1.5 * 3600` is 5400.
+//
+// It refuses the values HTCondor reads with a loss: a result with a
+// fractional part, which HTCondor truncates (1.5 would be 1), a boolean,
+// which HTCondor reads as 1 or 0, and a number an int64 cannot hold,
+// which HTCondor saturates (a literal, as strtoll does), reads as 0 (an
+// integer literal inside an expression) or wraps (integer arithmetic).
+// A result or an integer literal out of range is refused, and so is an
+// intermediate result of + - * / % << on literals and parentheses.
+// Arithmetic inside a function call, ?: or a list subscript is not
+// followed, so a wrap there is not caught.
+//
+// The string is not macro-expanded here: a value read through Get, or a
+// knob, already is, so `8 * $(HOUR)` arrives as `8 * 3600`. An
+// attribute name left in the expression is undefined, since HTCondor
+// evaluates it against an empty ad, and so is not a number.
+//
+// HTCondor's param_integer goes on to narrow the result to an int; this
+// does not, as IntKnob holds an int64 like param_longlong.
+func ParseInteger(s string) (int64, error) {
+	return wholeNumberParam(s)
+}
 
 // ListKnob is a setting read the way HTCondor reads a list: separated
 // by commas OR whitespace, or written as a JSON array.

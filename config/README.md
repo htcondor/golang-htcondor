@@ -103,7 +103,8 @@ against libcondor_utils.
    - Circular reference detection
 
 8. **Built-in Macros (Complete)**
-   - Time constants: `SECOND`, `MINUTE`, `HOUR`, `DAY`, `WEEK`
+   - Time constants: `MINUTE` and `HOUR`, as in HTCondor, and with the full
+     defaults also `SECOND`, `DAY` and `WEEK`, which HTCondor lacks
    - Host information: `HOSTNAME`, `FULL_HOSTNAME`
    - Process information: `PID`, `PPID`
    - System information: `SUBSYSTEM`
@@ -193,6 +194,75 @@ cfg, err := config.NewFromReader(strings.NewReader(configText))
 if err != nil {
     log.Fatal(err)
 }
+```
+
+### Reading Text Into a Config
+
+`ReadSource` reads text as a file read at that point in the chain would be
+read. Embedded defaults go before the chain:
+
+```go
+cfg := config.NewEmptyWithOptions(config.ConfigOptions{
+    ConfigFile: "/etc/htc-zygote/htc-zygote.conf",
+})
+if err := cfg.ReadSource("defaults.conf", bytes.NewReader(embeddedDefaults)); err != nil {
+    log.Fatal(err)
+}
+if err := cfg.LoadFromEnvironment(); err != nil { // the chain, then _CONDOR_*
+    log.Fatal(err)
+}
+```
+
+Text from elsewhere is read with `NoLocalAccess`, which refuses `include`,
+`include command`, `$ENV()`, and a `LOCAL_CONFIG_DIR` or `LOCAL_CONFIG_FILE`
+when `LoadFromEnvironment` reaches the local chain. The options apply to the
+whole `Config`, so the host's own chain, which needs all of those, and text
+from elsewhere belong in separate `Config`s. Don't call `LoadFromEnvironment`
+on a `NoLocalAccess` `Config`. `SkipDefaults` with `TimeConstants` defines
+only `MINUTE` and `HOUR`, HTCondor's two time constants:
+
+```go
+// The host's configuration: trusted, read with every option off.
+host, err := config.New()
+
+// Text from a repository: its own Config, nothing from the host.
+repo := config.NewEmptyWithOptions(config.ConfigOptions{
+    SkipDefaults: true, TimeConstants: true, NoLocalAccess: true,
+})
+err = repo.ReadSource("profiles/demo.conf", r)
+```
+
+### Reading a Chain From an fs.FS
+
+With `FS` set, every configuration file is read from it: `ConfigFile`,
+`include` and `include ifexist` (globs too), `LOCAL_CONFIG_DIR` and
+`LOCAL_CONFIG_FILE`. Paths are relative to the FS root, as HTCondor's are to
+the working directory; an absolute path or a `..` element is an error.
+`include command`, a `LOCAL_CONFIG_FILE` command and `$ENV()` are refused.
+`Files` and `Origin` report the FS paths.
+
+```go
+cfg := config.NewEmptyWithOptions(config.ConfigOptions{
+    FS: fstest.MapFS{ /* the commit's files */ }, ConfigFile: "fleet.conf",
+    SkipDefaults: true, NoEnvOverrides: true,
+})
+cfg.Set("FLEET_PROFILE", "gpu")
+cfg.Set("FLEET_MACHINE", "gpu-01")
+err := cfg.LoadFromEnvironment() // fleet.conf includes profiles/$(FLEET_PROFILE).conf
+```
+
+`os.DirFS` follows symlinks out of its directory; `os.OpenRoot(dir).FS()`
+does not.
+
+### Where Values Came From
+
+`Files` lists every configuration file read, in order, and `Commands` the
+commands whose output was read. `Origin` reports where a value was set, as
+`condor_config_val -v` does:
+
+```go
+o, _ := cfg.Origin("ZYGOTE_ALLOWED_IMAGES")
+fmt.Println(o) // /etc/htc-zygote/config.d/50-site.conf, line 3
 ```
 
 ### Configuration with Options

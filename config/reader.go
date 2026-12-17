@@ -125,6 +125,11 @@ func (c *Config) parseAndExecute(r io.Reader) error {
 //nolint:gocyclo // ported as one function, as in config.cpp
 func (c *Config) parseMacros(data string, depth int) error {
 	src := &lineSource{data: data}
+	if c.frame != nil && c.frame.lines == nil {
+		// This text is the source being read, so its line count is
+		// the line every value it sets is recorded at.
+		c.frame.lines = src
+	}
 	glOpt := glOptNew
 	optMetaColon := 1 // CONFIG_OPT_COLON_IS_META_ONLY
 	ifs := newIfStack()
@@ -381,6 +386,7 @@ func (c *Config) insertMacro(name, value string) error {
 		value = v
 	}
 	c.putValue(name, value)
+	c.recordOrigin(name)
 	return nil
 }
 
@@ -424,6 +430,10 @@ func (c *Config) applyInclude(line string, nameEnd, pop, depth int) error {
 		}
 	}
 	if isCommand {
+		// Refused before the ifexist form could swallow the refusal.
+		if err := c.commandRefused(source); err != nil {
+			return err
+		}
 		err := c.includeCommand(source)
 		if err != nil && ifExist {
 			return nil

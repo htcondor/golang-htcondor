@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -85,5 +86,73 @@ func TestNoLocalAccessEnv(t *testing.T) {
 	}
 	if got, _ := relaxed.Get("VALUE"); got != "daemon-secret" {
 		t.Errorf("expected $ENV() to expand by default, got %q", got)
+	}
+}
+
+// TestNoLocalAccessLocalChain is a Config whose root file the program
+// names and trusts, with text from elsewhere read into it. The text
+// sets LOCAL_CONFIG_FILE and LOCAL_CONFIG_DIR; LoadFromEnvironment must
+// neither read them nor run the command.
+func TestNoLocalAccessLocalChain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "condor_config")
+	secret := filepath.Join(dir, "secret.conf")
+	confd := filepath.Join(dir, "config.d")
+	marker := filepath.Join(dir, "ran")
+	script := filepath.Join(dir, "touch-marker")
+	mkdirs(t, confd)
+	writeFile(t, root, "ROOT = 1\n")
+	writeFile(t, secret, "SECRET = from-file\n")
+	writeFile(t, filepath.Join(confd, "x"), "SECRET_DIR = from-dir\n")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil { //nolint:gosec // an executable test script
+		t.Fatal(err)
+	}
+
+	for _, text := range []string{
+		"LOCAL_CONFIG_FILE = " + secret + "\n",
+		"LOCAL_CONFIG_FILE = " + secret + ", " + script + " |\n",
+		"LOCAL_CONFIG_FILE = " + script + " |\n",
+		"LOCAL_CONFIG_DIR = " + confd + "\n",
+	} {
+		c := NewEmptyWithOptions(ConfigOptions{ConfigFile: root, NoLocalAccess: true, SkipDefaults: true, NoEnvOverrides: true})
+		if err := c.ReadSource("repo.conf", strings.NewReader(text)); err != nil {
+			t.Fatal(err)
+		}
+		err := c.LoadFromEnvironment()
+		if err == nil || !strings.Contains(err.Error(), "not allowed") {
+			t.Errorf("%q: err = %v, want a refusal", text, err)
+		}
+		if v, _ := c.Get("ROOT"); v != "1" {
+			t.Errorf("%q: the root file was not read", text)
+		}
+		for _, name := range []string{"SECRET", "SECRET_DIR"} {
+			if v, ok := c.Get(name); ok {
+				t.Errorf("%q: %s = %q was read", text, name, v)
+			}
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatalf("%q: the command ran", text)
+		}
+		if got := c.Files(); len(got) != 1 {
+			t.Errorf("%q: Files() = %q, want only the root file", text, got)
+		}
+	}
+
+	// Without NoLocalAccess the same chain is read and the command runs.
+	c := NewEmptyWithOptions(ConfigOptions{ConfigFile: root, SkipDefaults: true, NoEnvOverrides: true})
+	if err := c.ReadSource("repo.conf", strings.NewReader("LOCAL_CONFIG_DIR = "+confd+"\nLOCAL_CONFIG_FILE = "+script+" |\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.LoadFromEnvironment(); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Get("SECRET_DIR"); v != "from-dir" {
+		t.Errorf("without NoLocalAccess: SECRET_DIR = %q", v)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("without NoLocalAccess the command did not run: %v", err)
 	}
 }
