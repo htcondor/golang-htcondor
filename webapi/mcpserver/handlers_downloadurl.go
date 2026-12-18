@@ -80,8 +80,8 @@ func (s *Server) toolCreateOutputDownloadURL(ctx context.Context, args map[strin
 				"a sandbox can only be fetched while the job is still there, and a job that "+
 				"has left takes its sandbox with it", target.Cluster, caller.Owner)
 		}
-		return nil, fmt.Errorf("job %s was not found among jobs owned by %s; a sandbox can "+
-			"only be fetched while the job is still in the queue", jobID, caller.Owner)
+		idClause, _ := ownerScope(fmt.Sprintf("ClusterId == %d && ProcId == %d", target.Cluster, target.Proc))
+		return nil, s.jobGoneError(ctx, jobID, idClause)
 	}
 
 	exp := time.Now().Add(ttl)
