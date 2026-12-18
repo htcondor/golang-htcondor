@@ -19,6 +19,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/logging"
 )
 
 func TestScheddAdminIdentity(t *testing.T) {
@@ -56,6 +57,14 @@ type adminCall struct {
 }
 
 const adminPoolDaemonIdentity = "SCHEDD_ap@cm.pool.example"
+
+// adminPoolConfig is the schedd's configuration as DC_CONFIG_VAL reports
+// it; any other name is not defined.
+var adminPoolConfig = map[string]string{
+	"QUEUE_SUPER_USERS": "condor, alice",
+	"UID_DOMAIN":        "pool.example",
+	"GENERIC_POOL":      "gen%02d:1-3",
+}
 
 func newAdminPool(t *testing.T) *adminPool {
 	t.Helper()
@@ -110,6 +119,22 @@ UID_DOMAIN = pool.example
 		summary := classad.New()
 		_ = summary.Set("MyType", "Summary")
 		if err := out.PutClassAd(ctx, summary); err != nil {
+			return err
+		}
+		return out.FinishMessage(ctx)
+	}, "READ")
+	srv.Handle(int(commands.DC_CONFIG_VAL), func(ctx context.Context, c *cedarserver.Conn) error {
+		record(int(commands.DC_CONFIG_VAL), c)
+		name, err := message.NewMessageFromStream(c.Stream).GetString(ctx)
+		if err != nil {
+			return err
+		}
+		val, ok := adminPoolConfig[name]
+		if !ok {
+			val = "Not defined"
+		}
+		out := message.NewMessageForStream(c.Stream)
+		if err := out.PutString(ctx, val); err != nil {
 			return err
 		}
 		return out.FinishMessage(ctx)
@@ -243,5 +268,117 @@ func TestUserRecordLookupUsesTheScheddAdminCredential(t *testing.T) {
 	_, _ = h.userRecordLookup().GetUserRecord(context.Background(), "alice@pool.example")
 	if calls := p.recorded(); len(calls) != 1 || calls[0].user != "condor@pool.example" {
 		t.Fatalf("calls = %+v, want one as condor@pool.example", calls)
+	}
+}
+
+// configReadHandler is p.handler with the schedd the configuration is read
+// from.
+func (p *adminPool) configReadHandler(t *testing.T, signingKey string) *Handler {
+	t.Helper()
+	h := p.handler(t, signingKey, "")
+	h.placementOnboard.records = nil
+	h.schedd = htcondor.NewSchedd("ap", p.addr).WithConfig(p.cfg)
+	return h
+}
+
+// configReads makes the two configuration reads: the generic account pool
+// and AP_GENERIC_OS_USERS (from the access point's knob), and the queue
+// superusers.
+func configReads(ctx context.Context, t *testing.T, h *Handler) {
+	t.Helper()
+	h.genericOS = genericPool{knob: "GENERIC_POOL"}
+	names, _, err := h.genericPoolNames(ctx)
+	if err != nil {
+		t.Fatalf("genericPoolNames: %v", err)
+	}
+	if !slices.Equal(names, []string{"gen01", "gen02", "gen03"}) {
+		t.Fatalf("pool = %v, want gen01..gen03", names)
+	}
+	users, err := h.queueSuperUserSource().QueueSuperUsers(ctx)
+	if err != nil {
+		t.Fatalf("QueueSuperUsers: %v", err)
+	}
+	if !slices.Contains(users, "alice@pool.example") {
+		t.Fatalf("queue superusers = %v, want alice@pool.example among them", users)
+	}
+}
+
+// The access point's configuration is read as the administrator identity,
+// not the daemon's.
+func TestConfigReadsUseTheScheddAdminCredential(t *testing.T) {
+	p := newAdminPool(t)
+	h := p.configReadHandler(t, filepath.Join(p.keyDir, "POOL"))
+	configReads(htcondor.WithDaemonCredential(context.Background(), "test"), t, h)
+	calls := p.recorded()
+	// GENERIC_POOL, AP_GENERIC_OS_USERS, QUEUE_SUPER_USERS, UID_DOMAIN.
+	if len(calls) != 4 {
+		t.Fatalf("schedd saw %d calls, want 4: %+v", len(calls), calls)
+	}
+	for _, c := range calls {
+		if c.cmd != int(commands.DC_CONFIG_VAL) || c.user != "condor@pool.example" {
+			t.Errorf("command %d authenticated as %q, want DC_CONFIG_VAL as condor@pool.example", c.cmd, c.user)
+		}
+	}
+}
+
+// Without an administrator credential the reads use the daemon's, even
+// from a request made for somebody else.
+func TestConfigReadsWithoutSigningKeyUseTheDaemonCredential(t *testing.T) {
+	p := newAdminPool(t)
+	h := p.configReadHandler(t, "")
+	configReads(htcondor.WithUserRequest(context.Background(), "test"), t, h)
+	calls := p.recorded()
+	if len(calls) != 4 {
+		t.Fatalf("schedd saw %d calls, want 4: %+v", len(calls), calls)
+	}
+	for _, c := range calls {
+		if c.user != adminPoolDaemonIdentity {
+			t.Errorf("command %d authenticated as %q, want %s", c.cmd, c.user, adminPoolDaemonIdentity)
+		}
+	}
+}
+
+// A token that cannot be minted fails the reads; they do not fall back to
+// the daemon's credential.
+func TestConfigReadsMintFailureDoesNotFallBack(t *testing.T) {
+	p := newAdminPool(t)
+	h := p.configReadHandler(t, filepath.Join(t.TempDir(), "missing-key"))
+	h.genericOS = genericPool{knob: "GENERIC_POOL"}
+	ctx := htcondor.WithDaemonCredential(context.Background(), "test")
+	if _, _, err := h.genericPoolNames(ctx); err == nil {
+		t.Error("genericPoolNames succeeded with no key to mint the administrator credential")
+	}
+	if _, err := h.queueSuperUserSource().QueueSuperUsers(ctx); err == nil {
+		t.Error("QueueSuperUsers succeeded with no key to mint the administrator credential")
+	}
+	if calls := p.recorded(); len(calls) != 0 {
+		t.Fatalf("the schedd was reached anyway: %+v", calls)
+	}
+}
+
+// Superuser mode's policy reads the queue superusers as the administrator
+// identity.
+func TestSuperuserPolicyReadsAsTheScheddAdmin(t *testing.T) {
+	p := newAdminPool(t)
+	h := p.configReadHandler(t, filepath.Join(p.keyDir, "POOL"))
+	logger, err := logging.New(&logging.Config{OutputPath: "stderr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.initSuperuserMode(HandlerConfig{SuperuserGroup: "admins"}, logger)
+	if h.superuserPolicy == nil {
+		t.Fatal("superuser mode did not start")
+	}
+	if err := h.superuserPolicy.Refresh(htcondor.WithDaemonCredential(context.Background(), "test")); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	calls := p.recorded()
+	if len(calls) == 0 {
+		t.Fatal("the schedd was not asked")
+	}
+	for _, c := range calls {
+		if c.user != "condor@pool.example" {
+			t.Errorf("command %d authenticated as %q, want condor@pool.example", c.cmd, c.user)
+		}
 	}
 }

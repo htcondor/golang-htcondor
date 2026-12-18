@@ -12,7 +12,8 @@ import (
 )
 
 // The schedd administrator credential: what this server presents to its own
-// schedd when it reads or writes user and project records.
+// schedd when it reads or writes user and project records, and when it reads
+// the access point's configuration.
 //
 // It is not the daemon credential. The daemon credential is whatever
 // SEC_TOKEN_DIRECTORY holds -- on a containerised access point, usually a
@@ -136,6 +137,17 @@ func (h *Handler) scheddAdminContext(ctx context.Context, reason string) (contex
 	// daemon.
 	ctx = htcondor.WithUserRequest(ctx, "schedd administrator credential: "+reason)
 	return htcondor.WithSecurityConfig(ctx, sec), nil
+}
+
+// scheddConfigContext returns ctx for reading the access point's
+// configuration from the schedd (DC_CONFIG_VAL, at READ): the
+// administrator credential when there is one, as scheddAdminContext gives
+// it, else the daemon's own.
+func (h *Handler) scheddConfigContext(ctx context.Context, reason string) (context.Context, error) {
+	if h.scheddAdmin == nil {
+		return htcondor.WithDaemonCredential(ctx, reason), nil
+	}
+	return h.scheddAdminContext(ctx, reason)
 }
 
 // adminRecords wraps the user and project record calls so each one goes to

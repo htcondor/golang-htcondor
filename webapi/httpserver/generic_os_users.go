@@ -198,7 +198,11 @@ func (h *Handler) apConfigVal(ctx context.Context, name string) (string, bool, e
 	if schedd == nil {
 		return "", false, errNoSchedd
 	}
-	return schedd.ConfigVal(htcondor.WithDaemonCredential(ctx, "generic accounts: access point configuration"), name)
+	rctx, err := h.scheddConfigContext(ctx, "generic accounts: access point configuration")
+	if err != nil {
+		return "", false, err
+	}
+	return schedd.ConfigVal(rctx, name)
 }
 
 func (p *genericPool) configured() bool { return p.spec != "" || p.knob != "" }

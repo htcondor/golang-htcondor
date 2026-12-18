@@ -34,7 +34,9 @@ The schedd keeps project records only with
 The server reads records with `QUERY_USERREC_ADS`, which the schedd
 authorizes at READ. It writes them with `ENABLE_USERREC`,
 `EDIT_USERREC` and `DISABLE_USERREC`, which the schedd authorizes at
-ADMINISTRATOR.
+ADMINISTRATOR. It reads the schedd's `QUEUE_SUPER_USERS`,
+`AP_GENERIC_OS_USERS` and the knob `HTTP_API_GENERIC_OS_USERS_KNOB`
+names with `DC_CONFIG_VAL`, which the schedd authorizes at READ.
 
 These calls are not made with the daemon's own credential. The server
 mints a ten-minute IDTOKEN with
@@ -52,7 +54,9 @@ identity READ and ADMINISTRATOR instead.
 
 A refusal appears on the Users and Projects pages as
 `command 540 refused by the peer (DENIED)`, naming the identity the
-schedd authenticated.
+schedd authenticated. A refused configuration read is
+`command 60007 refused by the peer (DENIED)`, on the Generic accounts
+tab and in the log line "Could not read the schedd's queue superusers".
 
 ## Record attributes
 
