@@ -11079,7 +11079,7 @@
           "projects",
           "access"
         ],
-        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request whose projects in force name the project: the account the proposal makes (an administrator's choice in an edit of the request, else the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator. A join request (kind join) adds its account to the project and changes nothing else; expires_at is then the membership's expiry, by default none for an administrator and HTTP_API_PROJECT_MEMBER_MAX_DURATION ahead for a lead.",
+        "description": "With HTTP_API_ACCOUNT_DIRECTORY = records. Approves a pending request whose projects in force name the project: the account the proposal makes (an administrator's choice in an edit of the request, else the person's own, else the suggested name with a generic account assigned), provisional access, and membership of this project only. A lead chooses neither the account name nor the OS account, and an existing account is left to an administrator. A join request (kind join) adds its account to the project and changes nothing else; expires_at is then the membership's expiry, by default HTTP_API_PROVISIONAL_DEFAULT_DURATION ahead; a lead's is at most HTTP_API_PROJECT_MEMBER_MAX_DURATION ahead.",
         "parameters": [
           {
             "name": "project",

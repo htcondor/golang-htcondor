@@ -349,9 +349,8 @@ func (h *Handler) joinRequestAdmin(w http.ResponseWriter, r *http.Request, id in
 
 // approveJoinRequest approves join request id for by, an administrator
 // when admin: adds its account to its project, with the expiry asked
-// for. A lead's approval sets one, by default the longest a lead may
-// (HTTP_API_PROJECT_MEMBER_MAX_DURATION); an administrator's has none
-// unless asked.
+// for, else joinDefaultExpiry's. A lead's is at most
+// HTTP_API_PROJECT_MEMBER_MAX_DURATION ahead.
 func (h *Handler) approveJoinRequest(w http.ResponseWriter, r *http.Request, id int64, by accessActor, admin bool) {
 	ctx := r.Context()
 	var body struct {
@@ -375,12 +374,9 @@ func (h *Handler) approveJoinRequest(w http.ResponseWriter, r *http.Request, id 
 		h.writeError(w, http.StatusBadRequest, capitalize(err.Error())+".")
 		return
 	}
-	var expires time.Time
-	switch {
-	case body.ExpiresAt != nil:
+	expires := h.joinDefaultExpiry(!admin)
+	if body.ExpiresAt != nil {
 		expires = *body.ExpiresAt
-	case !admin:
-		expires = h.access.clock().Add(h.projectMemberMax)
 	}
 	if err := h.projectMemberExpiryOK(expires, !admin); err != nil {
 		refused(http.StatusBadRequest, capitalize(err.Error())+".")
@@ -446,6 +442,17 @@ func (h *Handler) approveJoinRequest(w http.ResponseWriter, r *http.Request, id 
 		j = j.forLead()
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"committed": true, "account": account, "project": project, "request": j})
+}
+
+// joinDefaultExpiry is a join approval's expiry when none is asked for:
+// HTTP_API_PROVISIONAL_DEFAULT_DURATION ahead, as for an access approval,
+// and for a lead no later than HTTP_API_PROJECT_MEMBER_MAX_DURATION.
+func (h *Handler) joinDefaultExpiry(lead bool) time.Time {
+	d := h.access.defaultDuration
+	if lead && h.projectMemberMax < d {
+		d = h.projectMemberMax
+	}
+	return h.access.clock().Add(d).Truncate(time.Second)
 }
 
 // denyJoinRequest denies join request id for by, with the reason the

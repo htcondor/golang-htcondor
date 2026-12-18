@@ -226,6 +226,32 @@ describe('Projects page', () => {
     expect(promptSpy).not.toHaveBeenCalled();
   });
 
+  it('starts a lead adding a member at 30 days', async () => {
+    addMember.mockResolvedValue(undefined);
+    list.mockResolvedValue({ projects: [lab('lead')], admin: false });
+    get.mockResolvedValue(lab('lead'));
+    renderPage();
+    fireEvent.click(await screen.findByTestId('project-lab'));
+    expect(await screen.findByLabelText('Member expiry days')).toHaveValue(30);
+    fireEvent.change(screen.getByLabelText('Member account'), { target: { value: 'nia@ap.example' } });
+    const before = Date.now();
+    fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
+    await waitFor(() => expect(addMember).toHaveBeenCalled());
+    const [project, account, iso] = addMember.mock.calls[0] as [string, string, string];
+    expect([project, account]).toEqual(['lab', 'nia@ap.example']);
+    const days = (Date.parse(iso) - before) / 86400000;
+    expect(days).toBeGreaterThan(29.99);
+    expect(days).toBeLessThan(30.01);
+  });
+
+  it('starts an administrator adding a member with no expiry', async () => {
+    list.mockResolvedValue({ projects: [lab('admin')], admin: true });
+    get.mockResolvedValue(lab('admin'));
+    renderPage();
+    fireEvent.click(await screen.findByTestId('project-lab'));
+    expect(await screen.findByLabelText('Member expiry days')).toHaveValue(0);
+  });
+
   it('marks a request to join, and approves or denies it', async () => {
     list.mockResolvedValue({ projects: [lab('lead')], admin: false });
     get.mockResolvedValue(lab('lead'));

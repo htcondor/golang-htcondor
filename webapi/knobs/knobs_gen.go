@@ -1704,11 +1704,11 @@ var ProjectLeadsGroup = config.DefineString("HTTP_API_PROJECT_LEADS_GROUP", "", 
 // ProjectMemberMaxDuration is HTTP_API_PROJECT_MEMBER_MAX_DURATION.
 //
 // How far ahead a project lead may set a member's expiry, on the
-// project pages. Administrators may set any expiry, or none. A value
-// without a unit refuses to start. See "Projects" in the operator
-// guide.
-var ProjectMemberMaxDuration = config.DefineDuration("HTTP_API_PROJECT_MEMBER_MAX_DURATION", time.Duration(31536000000000000) /* 8760h */, config.Startup,
-	"How far ahead a project lead may set a member's expiry, on the project pages. Administrators may set any expiry, or none. A value without a unit refuses to start. See \"Projects\" in the operator guide.")
+// project pages and when approving a join request. Administrators may
+// set any expiry, or none. A value without a unit refuses to start.
+// See "Projects" in the operator guide.
+var ProjectMemberMaxDuration = config.DefineDuration("HTTP_API_PROJECT_MEMBER_MAX_DURATION", time.Duration(0) /* 0s */, config.Startup,
+	"How far ahead a project lead may set a member's expiry, on the project pages and when approving a join request. Administrators may set any expiry, or none. A value without a unit refuses to start. See \"Projects\" in the operator guide.")
 
 // ProvisionalDefaultDuration is HTTP_API_PROVISIONAL_DEFAULT_DURATION.
 //
