@@ -55,7 +55,8 @@ type placementOnboarding struct {
 	// kept (HTTP_API_PLACEMENT_REQUEST_RETENTION).
 	requestRetention time.Duration
 	// prefillDomains are the identity domains, lower-cased, whose
-	// requests get an account suggested (HTTP_API_PLACEMENT_PREFILL_DOMAINS).
+	// requests are suggested their own name's account whether or not it
+	// exists (HTTP_API_PLACEMENT_PREFILL_DOMAINS).
 	prefillDomains map[string]bool
 	// reservedAccounts are the account names, lower-cased and without a
 	// domain, an approval may never create or attach to: root, condor,

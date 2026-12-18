@@ -118,9 +118,9 @@ type accessRequestProposed struct {
 const accessRequestProposalLimit = 50
 
 // recordsAccountFor proposes the account for req: the site account in
-// UID_DOMAIN, else the one suggested from the identity, and the OS account
-// -- the site account, else a generic one when there is a pool.
-func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessRequest) accessRequestProposed {
+// UID_DOMAIN, else the one sg suggests, and the OS account -- the site
+// account, else a generic one when there is a pool.
+func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessRequest, sg *accountSuggester) accessRequestProposed {
 	var p accessRequestProposed
 	if h.genericOS.configured() {
 		p.OsUser = OsUserPoolValue
@@ -132,7 +132,7 @@ func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessReq
 		}
 	}
 	if p.Account == "" {
-		p.Account = h.suggestedPlacementAccount(req.Identity)
+		p.Account = sg.suggest(req.Identity, req.Email)
 	}
 	// An administrator's edit of the request chose these.
 	if e := req.Edited; e != nil {
@@ -153,7 +153,7 @@ func (h *Handler) recordsAccountFor(ctx context.Context, req *placementAccessReq
 
 func (h *Handler) recordsProposalFor(ctx context.Context, req *placementAccessRequest) recordsProposal {
 	now := h.access.clock()
-	a := h.recordsAccountFor(ctx, req)
+	a := h.recordsAccountFor(ctx, req, h.newAccountSuggester(ctx))
 	p := recordsProposal{
 		SiteAccount:             a.SiteAccount,
 		Account:                 a.Account,
@@ -370,7 +370,7 @@ func (h *Handler) executeRecordsApproval(w http.ResponseWriter, r *http.Request,
 	h.logger.Info(logging.DestinationSecurity, "Access request approved on the records",
 		"admin", admin, "request", id, "identity", req.Identity, "account", a.account, "os_user", osUser,
 		"attached", existing != nil, "projects", a.projects)
-	j := h.accessRequestJSON(decided)
+	j := h.accessRequestJSON(decided, nil)
 	if by.Role != "admin" {
 		j = j.forLead()
 	}

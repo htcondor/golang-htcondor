@@ -2009,9 +2009,11 @@ See [Placement](placement.md).
 
 **List, separated by commas or spaces.** Unset by default. Changing it needs a restart.
 
-Identity domains an access request's account is suggested from: for an
-identity in one of these, the suggestion is the part before its last
-"@", in UID_DOMAIN. Unset suggests nothing.
+Identity domains where the part of an identity before its last "@" is
+the same person as that name in UID_DOMAIN. An access request from an
+identity in one of these is suggested that account, whether or not it
+exists; any other request is suggested a name no account has. Unset
+lists no domain.
 
 See [Placement](placement.md).
 

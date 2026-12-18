@@ -54,7 +54,7 @@ func (h *Handler) handleProjectRequests(w http.ResponseWriter, r *http.Request) 
 		h.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	rows, err := h.approvableRequests(r.Context(), h.projectCallerFor(r, "", nil))
+	rows, err := h.approvableRequests(r.Context(), h.projectCallerFor(r, "", nil), rest != "count")
 	if err != nil {
 		h.writeError(w, http.StatusBadGateway, "Could not list the requests.")
 		return
@@ -73,7 +73,8 @@ func (h *Handler) handleProjectRequests(w http.ResponseWriter, r *http.Request) 
 // pendingProjectRequests is the pending requests as a project lead sees
 // them. The per-project list, the queue and the list's counts all read
 // this, so they agree.
-func (h *Handler) pendingProjectRequests(ctx context.Context) ([]placementAccessRequestJSON, error) {
+// With suggest, each carries the account suggested for it.
+func (h *Handler) pendingProjectRequests(ctx context.Context, suggest bool) ([]placementAccessRequestJSON, error) {
 	store := h.placementOnboard.requests
 	if store == nil {
 		return nil, nil
@@ -82,9 +83,13 @@ func (h *Handler) pendingProjectRequests(ctx context.Context) ([]placementAccess
 	if err != nil {
 		return nil, err
 	}
+	var sg *accountSuggester
+	if suggest {
+		sg = h.newAccountSuggester(ctx)
+	}
 	out := make([]placementAccessRequestJSON, 0, len(reqs))
 	for i := range reqs {
-		out = append(out, *h.accessRequestJSON(&reqs[i]).forLead())
+		out = append(out, *h.accessRequestJSON(&reqs[i], sg).forLead())
 	}
 	return out, nil
 }
@@ -112,14 +117,15 @@ func (h *Handler) requestApprover(c projectCaller) (all bool, led map[string]boo
 
 // approvableRequests is the queue: each pending request once under each
 // project, with a record, it names and c may approve it for; by project,
-// then oldest first.
-func (h *Handler) approvableRequests(ctx context.Context, c projectCaller) ([]projectRequestJSON, error) {
+// then oldest first. With suggest, each carries the account suggested for
+// it.
+func (h *Handler) approvableRequests(ctx context.Context, c projectCaller, suggest bool) ([]projectRequestJSON, error) {
 	out := []projectRequestJSON{}
 	all, led := h.requestApprover(c)
 	if !all && len(led) == 0 {
 		return out, nil
 	}
-	reqs, err := h.pendingProjectRequests(ctx)
+	reqs, err := h.pendingProjectRequests(ctx, suggest)
 	if err != nil || len(reqs) == 0 {
 		return out, err
 	}
@@ -178,7 +184,7 @@ func (h *Handler) pendingRequestCounts(ctx context.Context, c projectCaller) map
 	if !all && len(led) == 0 {
 		return nil
 	}
-	reqs, err := h.pendingProjectRequests(ctx)
+	reqs, err := h.pendingProjectRequests(ctx, false)
 	if err != nil {
 		h.logger.Warn(logging.DestinationHTTP, "Could not count the pending requests by project", "error", err)
 		return nil

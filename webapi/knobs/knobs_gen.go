@@ -1601,12 +1601,13 @@ var PlacementIdentityClaims = config.DefineList("HTTP_API_PLACEMENT_IDENTITY_CLA
 
 // PlacementPrefillDomains is HTTP_API_PLACEMENT_PREFILL_DOMAINS.
 //
-// Identity domains an access request's account is suggested from: for
-// an identity in one of these, the suggestion is the part before its
-// last "@", in UID_DOMAIN. Unset suggests nothing. See "Placement" in
-// the operator guide.
+// Identity domains where the part of an identity before its last "@"
+// is the same person as that name in UID_DOMAIN. An access request
+// from an identity in one of these is suggested that account, whether
+// or not it exists; any other request is suggested a name no account
+// has. Unset lists no domain. See "Placement" in the operator guide.
 var PlacementPrefillDomains = config.DefineList("HTTP_API_PLACEMENT_PREFILL_DOMAINS", nil, config.Startup,
-	"Identity domains an access request's account is suggested from: for an identity in one of these, the suggestion is the part before its last \"@\", in UID_DOMAIN. Unset suggests nothing. See \"Placement\" in the operator guide.")
+	"Identity domains where the part of an identity before its last \"@\" is the same person as that name in UID_DOMAIN. An access request from an identity in one of these is suggested that account, whether or not it exists; any other request is suggested a name no account has. Unset lists no domain. See \"Placement\" in the operator guide.")
 
 // PlacementRequestRetention is HTTP_API_PLACEMENT_REQUEST_RETENTION.
 //

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -130,6 +131,15 @@ func TestProjectRequestQueueCost(t *testing.T) {
 	if got := queries() - before; got != 1 {
 		t.Errorf("the queue read the records %d times, want 1", got)
 	}
+	// The queue itself also reads the account directory once, for the
+	// suggested accounts.
+	before = queries()
+	if rows, _ := queueRows(t, e, "root", true); len(rows) != 50 {
+		t.Fatalf("queue = %d rows", len(rows))
+	}
+	if got := queries() - before; got != 2 {
+		t.Errorf("the queue read the records %d times, want 2", got)
+	}
 	before = queries()
 	e.as(t, "root", true, http.MethodGet, projectsPath, "")
 	if got := queries() - before; got != 1 {
@@ -210,5 +220,33 @@ func TestProjectRequestQueueRouteClash(t *testing.T) {
 		if rec := e.as(t, "root", true, tc.method, tc.path, ""); rec.Code != tc.code {
 			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, rec.Code, tc.code)
 		}
+	}
+}
+
+// The queue and the project's request list show a lead the account an
+// approval would create, free in the directory, and the lead's approval
+// creates it.
+func TestProjectRequestQueueSuggestsAFreeAccount(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	id := e.request(t, "lena@uni.example", "lab")
+	for _, path := range []string{projectRequestsPath, projectsPath + "/lab/requests"} {
+		rec := e.as(t, lena, false, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Requests []projectRequestJSON `json:"requests"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Requests) != 1 || body.Requests[0].SuggestedAccount != "lena2@ap.example" {
+			t.Errorf("%s = %+v", path, body.Requests)
+		}
+	}
+	rec := e.as(t, lena, false, http.MethodPost, fmt.Sprintf("%s/lab/requests/%d/approve", projectsPath, id), `{}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"account":"lena2@ap.example"`) {
+		t.Errorf("lead approval = %d %s", rec.Code, rec.Body.String())
 	}
 }
