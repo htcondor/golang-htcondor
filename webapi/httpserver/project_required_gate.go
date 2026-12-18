@@ -24,20 +24,30 @@ const projectRequiredErrorCode = "project_required"
 
 // projectRequiredOpenPaths are the API paths such a session still reaches.
 var projectRequiredOpenPaths = map[string]bool{
-	"/api/v1/auth/me":     true,
-	"/api/v1/auth/logout": true,
-	"/api/v1/me/project":  true,
-	"/api/v1/me/access":   true,
-	brandingPath:          true,
+	"/api/v1/auth/me":      true,
+	"/api/v1/auth/logout":  true,
+	"/api/v1/me/project":   true,
+	"/api/v1/me/access":    true,
+	"/api/v1/placement/me": true,
+	brandingPath:           true,
 }
+
+// projectRequiredOpenPrefixes are the API subtrees such a session still
+// reaches: the placement form, and share links, which carry their own
+// authority and mint nothing from the session.
+var projectRequiredOpenPrefixes = []string{"/api/v1/placement/me/", "/api/v1/share/"}
 
 // projectRequiredGate answers r, and reports true, when it is an API request
 // of a browser session that must select a project first.
 func (h *Handler) projectRequiredGate(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
-	if !h.tokenRequireProject || !strings.HasPrefix(p, "/api/") || projectRequiredOpenPaths[p] ||
-		p == "/api/v1/placement/me" || strings.HasPrefix(p, "/api/v1/placement/me/") {
+	if !h.tokenRequireProject || !strings.HasPrefix(p, "/api/") || projectRequiredOpenPaths[p] {
 		return false
+	}
+	for _, prefix := range projectRequiredOpenPrefixes {
+		if strings.HasPrefix(p, prefix) {
+			return false
+		}
 	}
 	if tok, err := extractBearerToken(r); err == nil && tok != "" {
 		return false

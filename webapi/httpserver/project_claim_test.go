@@ -461,3 +461,84 @@ func TestProjectRequiredLocalSession(t *testing.T) {
 		t.Errorf("mo, whose only project is lab: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// The fallback a changed default replaces is remembered for
+// requiredProjectTTL and no longer.
+func TestRequiredProjectCacheExpires(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newProjectsEnv(t)
+	e.s.tokenRequireProject = true
+	clock := time.Unix(1_000_000, 0)
+	e.s.requiredProjects.now = func() time.Time { return clock }
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "lab" {
+		t.Fatalf("the only project = %q, %v", got, err)
+	}
+	e.recs.set("other", "_htc_Members", `{"nia@ap.example", "mo@ap.example"}`)
+	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
+	clock = clock.Add(requiredProjectTTL - time.Millisecond)
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "lab" {
+		t.Errorf("just inside the cache's life = %q, %v; want the remembered lab", got, err)
+	}
+	clock = clock.Add(time.Millisecond)
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "other" {
+		t.Errorf("at the end of the cache's life = %q, %v; want the new default", got, err)
+	}
+}
+
+// A request that presents a bearer is not a browser session's, whatever
+// cookie comes with it: the gate leaves it to the bearer.
+func TestProjectRequiredGateSkipsBearers(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.s.tokenRequireProject = true
+	sid := e.session(t, SessionData{Username: "lena", Groups: []string{"ap-login"}})
+	send := func(bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", nil)
+		req.AddCookie(testSessionCookie(sid))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		e.s.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := send(""); rec.Code != http.StatusConflict {
+		t.Fatalf("lena's session alone: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send("not-a-token"); rec.Code == http.StatusConflict || strings.Contains(rec.Body.String(), projectRequiredErrorCode) {
+		t.Errorf("a bearer with lena's cookie: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A share link carries its own authority, so it works from a browser
+// whose session has no project to name.
+func TestShareLinkFromASessionWithNoProject(t *testing.T) {
+	t.Parallel()
+	server, _ := newDataServer(t)
+	recs := newRecordsFake()
+	server.placementOnboard.records = recs
+	server.accountDirectory = AccountDirectoryRecords
+	server.tokenRequireProject = true
+	recs.add(t, `[User = "carol@test.domain"]`)
+	recs.add(t, `[Name = "p1"; _htc_Members = {"carol@test.domain"}; _htc_MembersVersion = 1]`)
+	recs.add(t, `[Name = "p2"; _htc_Members = {"carol@test.domain"}; _htc_MembersVersion = 1]`)
+	sid, _, err := server.sessionStore.CreateSession(SessionData{Username: "carol"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+		req.AddCookie(testSessionCookie(sid))
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := send("/api/v1/jobs"); rec.Code != http.StatusConflict {
+		t.Fatalf("carol's session has a project to name: /api/v1/jobs = %d %s", rec.Code, rec.Body.String())
+	}
+	tok := dataShareToken(t, server, "osdf", "/pub/data/a.txt", "")
+	if rec := send("/api/v1/share/data?t=" + tok); rec.Code != http.StatusOK || rec.Body.String() != "alpha\n" {
+		t.Errorf("share link from carol's session: %d %s", rec.Code, rec.Body.String())
+	}
+}

@@ -126,6 +126,8 @@ const requiredProjectTimeout = 10 * time.Second
 type requiredProjectCache struct {
 	mu      sync.Mutex
 	entries map[string]requiredProjectEntry
+	// now is the clock; nil is time.Now.
+	now func() time.Time
 }
 
 type requiredProjectEntry struct {
@@ -137,8 +139,11 @@ type requiredProjectEntry struct {
 // when it has no record or neither project, remembered for
 // requiredProjectTTL. An error reading the records is not remembered.
 func (h *Handler) requiredProjectName(ctx context.Context, account string) (string, error) {
-	now := time.Now()
 	c := &h.requiredProjects
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
 	c.mu.Lock()
 	e, ok := c.entries[account]
 	c.mu.Unlock()
