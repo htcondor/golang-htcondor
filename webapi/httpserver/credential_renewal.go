@@ -34,12 +34,18 @@ import (
 // was minted from.
 type reminter func(ctx context.Context) (string, error)
 
+// sessionKeyer is the session cache and tag a token this server minted is
+// used with, derived from what the token authorizes.
+type sessionKeyer func(token string) (*security.SessionCache, string)
+
 // renewWith is the renewer for base, a config built around a token this
 // server minted: remint mints the token again, and the config is rebuilt
-// around it as base was, keeping base's session cache and tag -- they stand
-// for the grant, not for one token. Nil when remint is: a credential the
-// caller presented cannot be renewed here.
-func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminter) htcondor.SecurityConfigRenewer {
+// around it as base was. It keeps base's session cache and tag -- they
+// stand for the grant, not for one token -- unless rekey is set: then the
+// cache and tag are rekey's for the new token, which may authorize
+// something else (a session that selected another project). Nil when
+// remint is: a credential the caller presented cannot be renewed here.
+func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminter, rekey sessionKeyer) htcondor.SecurityConfigRenewer {
 	if remint == nil {
 		return nil
 	}
@@ -48,6 +54,10 @@ func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminte
 		tok, err := remint(ctx)
 		if err != nil {
 			return nil, err
+		}
+		cache, tag := cache, tag
+		if rekey != nil {
+			cache, tag = rekey(tok)
 		}
 		sc, err := configureSecurityForToken(cfg, tok, cache, false)
 		if err != nil {

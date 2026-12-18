@@ -1496,8 +1496,9 @@ const requestTokenLifetime = 1 * time.Minute
 
 // mintRequestToken mints the IDTOKEN a session-cookie or user-header
 // request presents to HTCondor, for username qualified with UID_DOMAIN.
-// source names where the identity came from, for the log. It carries no
-// project claim, so HTTP_API_TOKEN_REQUIRE_PROJECT refuses it.
+// source names where the identity came from, for the log. Nothing in such
+// a request names a project, so it carries none, or with
+// HTTP_API_TOKEN_REQUIRE_PROJECT the account's requiredProject.
 func (s *Handler) mintRequestToken(username, source string) (token, subject string, err error) {
 	issuer := s.trustDomain
 	if issuer == "" {
@@ -1509,10 +1510,9 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		}
 		username = username + "@" + s.uidDomain
 	}
-	if s.tokenRequireProject {
-		// Nothing names a project for such a request, and the account's
-		// default project is not put in tokens.
-		return "", "", errProjectRequired
+	project, err := s.tokenProject(context.Background(), username, "")
+	if err != nil {
+		return "", "", err
 	}
 	now := time.Now()
 	exp, err := s.provisionalCap(context.Background(), username, now.Add(requestTokenLifetime))
@@ -1540,8 +1540,16 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		s.logger.Debug(logging.DestinationSecurity, "Generating token for user", "username", username,
 			"source", source, "issuer", issuer, "key", kid)
 	}
-	token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
-		now.Unix(), exp.Unix(), nil)
+	if project == "" {
+		token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
+			now.Unix(), exp.Unix(), nil)
+	} else {
+		token, _, err = mintPoolJWT(poolJWTRequest{
+			keyDir: filepath.Dir(s.signingKeyPath), keyID: kid, subject: username, issuer: issuer,
+			issuedAt: now.Unix(), expiration: exp.Unix(), unlimited: true,
+			extraClaims: placementProjectClaim(project),
+		})
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
 	}
@@ -1664,6 +1672,9 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 	// privateUserCache is set when sessionCache belongs to one user
 	// rather than one credential (session-cookie mode).
 	var privateUserCache bool
+	// rekey picks the cache and tag for a renewed token where they follow
+	// what the token authorizes; nil keeps the first token's.
+	var rekey sessionKeyer
 
 	// Check if we're using user header mode (generated token)
 	if s.userHeader != "" {
@@ -1680,6 +1691,10 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 			// global one, which also holds this daemon's own sessions.
 			sessionTag = mintedCredentialSessionTag("rest", token)
 			sessionCache = s.credentialSessions.sessionCacheFor(sessionTag)
+			rekey = func(tok string) (*security.SessionCache, string) {
+				tag := mintedCredentialSessionTag("rest", tok)
+				return s.credentialSessions.sessionCacheFor(tag), tag
+			}
 			s.logger.Debug(logging.DestinationSecurity, "Using private session cache for user header mode", "security_tag", shortTag(sessionTag))
 		} else {
 			// Real bearer token provided even though user header is configured
@@ -1698,16 +1713,19 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 				s.logger.Debug(logging.DestinationSecurity, "Created new session cache for bearer token", "expiration", entry.Expiration)
 			}
 		}
-	} else if sessionUser, ok := s.sessionCookieUser(r); ok {
+	} else if _, ok := s.sessionCookieUser(r); ok {
 		// Session-cookie mode: extractOrGenerateToken minted this token
 		// for the session's user, afresh on every request (new iat), so
 		// as a cache key it would add an entry per request that is never
-		// seen again. Key the session cache on the user this server
-		// authenticated instead: one private cache per user, never the
-		// global one, which also holds sessions other identities
-		// (this daemon's own among them) would resume.
-		sessionCache = s.cookieSessionCaches.sessionCacheFor(cookieSessionKey(sessionUser, token))
+		// seen again. Key the session cache on what it authorizes
+		// instead (cookieSessionKey): a private cache per user, levels
+		// and project, never the global one, which also holds sessions
+		// other identities (this daemon's own among them) would resume.
+		sessionCache = s.cookieSessionCaches.sessionCacheFor(cookieSessionKey(token))
 		privateUserCache = true
+		rekey = func(tok string) (*security.SessionCache, string) {
+			return s.cookieSessionCaches.sessionCacheFor(cookieSessionKey(tok)), ""
+		}
 	} else {
 		// Not using user header mode - this is a real JWT token
 		// Check if token is already in cache
@@ -1871,7 +1889,7 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 		// would differ every request, and no session would be reused.
 		secConfig.SecurityTag = ""
 	}
-	ctx = htcondor.WithRenewableSecurityConfig(ctx, secConfig, renewWith(s.clientConfig, secConfig, remint))
+	ctx = htcondor.WithRenewableSecurityConfig(ctx, secConfig, renewWith(s.clientConfig, secConfig, remint, rekey))
 
 	// What this request will present to HTCondor, for correlating a
 	// refusal with the credential that caused it. Debug level: it is

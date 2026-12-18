@@ -187,7 +187,8 @@ working with it until it expires.
 is limited to the project too: through the API it sees and changes only
 your jobs in it, and cannot use DAGs, stored credentials, connected data
 or annexes. Without `--project` the token names no project, even if your
-account has a default project. Run the command again with another
+account has a default project, unless the access point requires one:
+then it names your default project, or your only one. Run the command again with another
 `--project` to switch.
 The Connectors page shows the command for each of your projects.
 

@@ -178,7 +178,7 @@ func TestRevokedGrantStopsALongLivedHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	renew := renewWith(pool.cfg, held, h.grantReminter(opaque, "alice", scopes, time.Now().Add(time.Hour)))
+	renew := renewWith(pool.cfg, held, h.grantReminter(opaque, "alice", scopes, time.Now().Add(time.Hour)), nil)
 	holder := htcondor.WithRenewableSecurityConfig(
 		htcondor.WithUserRequest(context.Background(), "test holder"), held, renew)
 

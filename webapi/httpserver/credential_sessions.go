@@ -71,33 +71,11 @@ func mintedCredentialSessionTag(kind, token string) string {
 	return kind + ":" + hex.EncodeToString(sum[:])
 }
 
-// mintedProjectClaim is the project claim of a token this server minted,
-// read without verifying it, or "".
-func mintedProjectClaim(token string) string {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return ""
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return ""
-	}
-	var claims struct {
-		Project string `json:"project"`
-	}
-	if json.Unmarshal(payload, &claims) != nil {
-		return ""
-	}
-	return claims.Project
-}
-
 // cookieSessionKey is the key of a session-cookie user's private session
-// cache: the user, and the project claim of the token minted for the
-// request. A session that selects another project, or none, negotiates
-// afresh rather than resuming one the schedd holds under the old project.
-func cookieSessionKey(user, token string) string {
-	if p := mintedProjectClaim(token); p != "" {
-		return user + "\x00project=" + p
-	}
-	return user
+// cache, from the token minted for the request: its subject, levels and
+// project (mintedCredentialSessionTag). A session that selects another
+// project, or two identities holding different levels on one account,
+// negotiate their own sessions rather than resuming another's.
+func cookieSessionKey(token string) string {
+	return mintedCredentialSessionTag("cookie", token)
 }

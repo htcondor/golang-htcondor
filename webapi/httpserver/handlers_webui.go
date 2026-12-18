@@ -198,6 +198,20 @@ type PlacementSessionInfo struct {
 	ProjectOptional bool `json:"project_optional,omitempty"`
 }
 
+// placementSessionInfo is what auth/me says of session's sign-in identity
+// and, when a directory mapped it, its account.
+func (s *Handler) placementSessionInfo(session *SessionData) *PlacementSessionInfo {
+	info := &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
+	if session.IsDirectoryMapped() {
+		info.Account = session.Placement.Account
+		info.Levels = session.Placement.Levels()
+		info.Projects = session.Placement.Projects
+		info.Project = session.Placement.Project
+		info.ProjectOptional = session.IsUserrec() && !s.tokenRequireProject
+	}
+	return info
+}
+
 // handleAuthMe handles GET /api/v1/auth/me. Resolves the browser session
 // cookie (only) — bearer tokens and the user-header path are deliberately
 // NOT consulted, because this endpoint is meant to describe the SPA's
@@ -232,14 +246,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		resp.Authenticated = true
 		if session.PlacementIdentity != "" &&
 			(s.placementOnboardingEnabled(r.Context()) || (session.IsUserrec() && s.userrecTokensEnabled())) {
-			resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
-			if session.IsDirectoryMapped() {
-				resp.Placement.Account = session.Placement.Account
-				resp.Placement.Levels = session.Placement.Levels()
-				resp.Placement.Projects = session.Placement.Projects
-				resp.Placement.Project = session.Placement.Project
-				resp.Placement.ProjectOptional = session.IsUserrec()
-			}
+			resp.Placement = s.placementSessionInfo(session)
 		}
 		resp.Username = session.Username
 		resp.Groups = session.Groups

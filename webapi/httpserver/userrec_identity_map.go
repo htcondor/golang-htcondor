@@ -178,7 +178,11 @@ func (h *Handler) readUserrecAccount(ctx context.Context, records placementRecor
 		CheckedAt:      time.Now(),
 	}
 	// No project is selected: a records sign-in names one only when the
-	// person chooses it (handlePlacementMeProject), never its default.
+	// person chooses it (handlePlacementMeProject). Where every token must
+	// name one, it starts with the default or only one.
+	if h.tokenRequireProject {
+		info.Project = defaultOrOnlyProject(match, projects)
+	}
 	return info, nil
 }
 
@@ -350,6 +354,9 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		h.endUserrecSession(ctx, sessionID, sd, reason)
 		return nil, errPlacementSessionEnded
 	}
+	// Where a project is required, a session with none takes the one a
+	// sign-in now would.
+	fallback := info.Project
 	info.Project = ""
 	for _, p := range info.Projects {
 		if strings.EqualFold(p, sd.Placement.Project) {
@@ -362,6 +369,9 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		h.endUserrecSession(ctx, sessionID, sd, "project_membership_changed")
 		return nil, fmt.Errorf("%w: %w: %s is no longer a member of project %s; sign in again",
 			errPlacementSessionEnded, errProjectMembershipChanged, sd.Placement.Account, sd.Placement.Project)
+	}
+	if info.Project == "" && h.tokenRequireProject {
+		info.Project = fallback
 	}
 	expires := sd.ExpiresAt
 	if !info.MappingExpiresAt.IsZero() && info.MappingExpiresAt.Before(expires) {

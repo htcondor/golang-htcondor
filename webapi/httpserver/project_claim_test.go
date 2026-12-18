@@ -9,13 +9,15 @@ import (
 	"testing"
 	"time"
 
+	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/ory/fosite"
 )
 
 // A token names the project asked for, and only while the account is an
-// enabled member (or lead) of an enabled project; with none asked for it
-// names none, whatever the account's default, unless every token must.
+// enabled member (or lead) of an enabled project. With none asked for it
+// names none, whatever the account's default -- unless every token must:
+// then the default, else the only project, else the mint is refused.
 func TestTokenProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -43,12 +45,20 @@ func TestTokenProject(t *testing.T) {
 	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
 	check(mo, "", "", nil)
 
-	// Every token must name one: none asked for is refused, default or not.
+	// Every token must name one: none asked for takes the default, else
+	// the only project; with neither it is refused.
 	e.s.tokenRequireProject = true
-	check(mo, "", "", errProjectRequired)
-	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
-	check(mo, "", "", errProjectRequired)
+	e.recs.set(mo, "_htc_DefaultProject", `""`)
+	check(mo, "", "lab", nil) // the only one
+	check(lena, "", "", errProjectRequired)
+	e.recs.set("other", "_htc_Members", `{"nia@ap.example", "mo@ap.example"}`)
+	check(mo, "", "", errProjectRequired) // two, no default
+	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
+	check(mo, "", "other", nil)
+	e.recs.set(mo, "_htc_DefaultProject", `"gone"`)
+	check(mo, "", "", errProjectRequired) // a stale default, two projects
 	check(mo, "lab", "lab", nil)
+	e.recs.set("other", "_htc_Members", `{"nia@ap.example"}`)
 	e.recs.set(mo, "_htc_DefaultProject", `""`)
 	e.s.tokenRequireProject = false
 
@@ -74,7 +84,8 @@ func TestTokenProject(t *testing.T) {
 
 // An htcondor:idtoken grant's token carries the project its scope names,
 // checked at the mint; a project the account may not use refuses it. A
-// grant with no project scope names none, though the account has a default.
+// grant with no project scope names none, though the account has a default,
+// unless every token must name one: then its default or only project.
 func TestGrantTokenProjectClaim(t *testing.T) {
 	t.Parallel()
 	e := newProjectsEnv(t)
@@ -105,15 +116,42 @@ func TestGrantTokenProjectClaim(t *testing.T) {
 		t.Errorf("a default project, project scope: %v %v", c, err)
 	}
 	e.s.tokenRequireProject = true
-	if _, err := mint(); !errors.Is(err, errProjectRequired) {
-		t.Errorf("a default project, none asked for, one required: %v", err)
+	if c, err := mint(); err != nil || c["project"] != "lab" {
+		t.Errorf("a default project, none asked for, one required: %v %v", c, err)
 	}
 	if c, err := mint(projectScope("lab")); err != nil || c["project"] != "lab" {
 		t.Errorf("project scope, one required: %v %v", c, err)
 	}
+	// A single-project account with no default: its only project.
 	e.recs.set(mo, "_htc_DefaultProject", `""`)
+	if c, err := mint(); err != nil || c["project"] != "lab" {
+		t.Errorf("the only project, one required: %v %v", c, err)
+	}
+	e.recs.set("lab", "_htc_Members", `{}`)
 	if _, err := mint(); !errors.Is(err, errProjectRequired) {
-		t.Errorf("none, required: %v", err)
+		t.Errorf("no project, one required: %v", err)
+	}
+}
+
+// An SSH gateway login can name no project limit. It carries none, or
+// where every token must name one, the account's only project.
+func TestSSHLoginProject(t *testing.T) {
+	t.Parallel()
+	for _, required := range []bool{false, true} {
+		e := newProjectsEnv(t)
+		e.s.tokenRequireProject = required
+		ctx, err := e.s.sshGatewayCredential(context.Background(), mo, sshGatewayScopes)
+		if err != nil {
+			t.Fatalf("required=%v: %v", required, err)
+		}
+		sc, ok := htcondor.GetSecurityConfigFromContext(ctx)
+		if !ok {
+			t.Fatal("no security config")
+		}
+		want := map[bool]any{false: nil, true: "lab"}[required]
+		if got := mintedClaims(t, sc.Token)["project"]; got != want {
+			t.Errorf("required=%v: the SSH login's token names %v, want %v", required, got, want)
+		}
 	}
 }
 
@@ -203,8 +241,8 @@ func TestPlacementTokenProjectRule(t *testing.T) {
 }
 
 // With every token required to name a project, the per-request tokens of
-// a session do too: a records session that selected no project, and a
-// local account, get none, though the account has a default project.
+// a session do too: a records session whose account has no project, and a
+// local account in none, get none; others carry the default or only one.
 func TestR2RequireProjectSessionToken(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
@@ -221,13 +259,18 @@ func TestR2RequireProjectSessionToken(t *testing.T) {
 
 	e := newProjectsEnv(t)
 	e.s.tokenRequireProject = true
-	if _, _, err := e.s.mintRequestToken("nia", "session"); !errors.Is(err, errProjectRequired) {
+	if _, _, err := e.s.mintRequestToken("lena", "session"); !errors.Is(err, errProjectRequired) {
 		t.Errorf("request token with no project = %v", err)
+	}
+	tok, _, err := e.s.mintRequestToken("nia", "session")
+	if err != nil || mintedClaims(t, tok)["project"] != "other" {
+		t.Errorf("request token, the only project = %v", err)
 	}
 	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
 	for _, dir := range []string{AccountDirectoryRecords, AccountDirectoryPlacementd} {
 		e.s.accountDirectory = dir
-		if _, _, err := e.s.mintRequestToken("mo", "session"); !errors.Is(err, errProjectRequired) {
+		tok, _, err := e.s.mintRequestToken("mo", "session")
+		if err != nil || mintedClaims(t, tok)["project"] != "lab" || mintedClaims(t, tok)["sub"] != mo {
 			t.Errorf("request token with a default project, %s directory = %v", dir, err)
 		}
 	}

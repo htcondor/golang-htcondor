@@ -116,7 +116,9 @@ VS Code, a desktop or a shell over the [SSH gateway](ssh-gateway.md),
 reach this schedd as the session's owner, with nothing to configure and
 no login. It is off by default and read at startup.
 
-The credential is an IDTOKEN for the job's owner with `READ` and `WRITE`.
+The credential is an IDTOKEN for the job's owner with `READ` and `WRITE`,
+and no project claim unless the access point requires one
+([`HTTP_API_TOKEN_REQUIRE_PROJECT`](accounts.md#the-project-claim)).
 This server stores it in the credd as the OAuth service `htcondor_ap`,
 and HTCondor delivers it to `$_CONDOR_CREDS/htcondor_ap.use` as it does
 any other OAuth credential. While its owner has a job in the queue that

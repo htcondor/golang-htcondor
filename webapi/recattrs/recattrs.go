@@ -25,7 +25,8 @@ const (
 	// record.
 	SignInIdentities = "_htc_SignInIdentities"
 	// DefaultProject is the project offered first where one is chosen. It
-	// is never put in a token unless chosen.
+	// is put in a token only when chosen, or when every token must name a
+	// project and none was chosen.
 	DefaultProject = "_htc_DefaultProject"
 	// TokenLevels narrows the HTCondor authorization levels minted for
 	// the account; absent means READ and WRITE.

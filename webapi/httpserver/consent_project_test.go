@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -549,11 +550,29 @@ func TestNoProjectLimitNamesNoProject(t *testing.T) {
 	}
 	check("MCP", ctx)
 
-	// Where every token must name a project, such a grant gets no new
-	// token: the default project does not stand in.
+	// Its refresh names none either.
+	code, out := e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok["refresh_token"].(string)}})
+	if code != http.StatusOK || mintedClaims(t, out["access_token"].(string))["project"] != nil {
+		t.Fatalf("refresh = %d %v", code, out)
+	}
+	// Where every token must name a project, the refresh of this grant,
+	// which has no project limit, names the account's default.
 	e.s.tokenRequireProject = true
-	if code, out := e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok["refresh_token"].(string)}}); code == http.StatusOK {
-		t.Errorf("refresh with a project required = %d %v", code, out)
+	code, out = e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {out["refresh_token"].(string)}})
+	if code != http.StatusOK {
+		t.Fatalf("refresh with a project required = %d %v", code, out)
+	}
+	if got := mintedClaims(t, out["access_token"].(string))["project"]; got != "second" {
+		t.Errorf("the refreshed token names %v, want the default", got)
+	}
+	// With no default and two projects there is none to name: the
+	// refresh is refused as invalid_grant, saying why, not as a
+	// server_error a client retries.
+	e.recs.set(mo, "_htc_DefaultProject", `""`)
+	code, out = e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {out["refresh_token"].(string)}})
+	if code != http.StatusBadRequest || out["error"] != "invalid_grant" ||
+		!strings.Contains(fmt.Sprint(out["error_description"]), "HTTP_API_TOKEN_REQUIRE_PROJECT") {
+		t.Errorf("refresh with no project to name = %d %v", code, out)
 	}
 }
 

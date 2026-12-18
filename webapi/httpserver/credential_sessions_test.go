@@ -353,8 +353,17 @@ func TestSessionKeysCarryTheProject(t *testing.T) {
 	if mintedCredentialSessionTag("user", none) != mintedCredentialSessionTag("user", scopedPoolIDToken(iss, "alice@x", "condor:/READ")) {
 		t.Error("a token with no project claim changed its tag")
 	}
-	if cookieSessionKey("alice", none) != "alice" || cookieSessionKey("alice", lab) == cookieSessionKey("alice", other) ||
-		cookieSessionKey("alice", lab) == "alice" {
-		t.Errorf("cookie session keys: %q %q %q", cookieSessionKey("alice", none), cookieSessionKey("alice", lab), cookieSessionKey("alice", other))
+	if cookieSessionKey(none) == cookieSessionKey(lab) || cookieSessionKey(lab) == cookieSessionKey(other) ||
+		cookieSessionKey(lab) != cookieSessionKey(mint("lab")) {
+		t.Errorf("cookie session keys: %q %q %q", cookieSessionKey(none), cookieSessionKey(lab), cookieSessionKey(other))
+	}
+	// Two identities holding different levels on one account do not
+	// share a cookie session cache.
+	rw, err := generateMCPAccessJWTWithClaims(key, "POOL", "alice@x", iss, 1, 2, []string{"READ", "WRITE"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cookieSessionKey(none) == cookieSessionKey(rw) {
+		t.Error("READ and READ+WRITE session tokens share a cookie session cache")
 	}
 }

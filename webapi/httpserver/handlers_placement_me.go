@@ -563,7 +563,8 @@ func jsonNumberClaim(claims map[string]any, name string) (int64, bool) {
 
 // handlePlacementMeProject is POST /api/v1/placement/me/project {project}:
 // selects the project a directory-mapped session's tokens name. Only a
-// project the account has; for a records session, "" selects none again.
+// project the account has; for a records session, "" selects none again,
+// unless every token must name one.
 func (s *Handler) handlePlacementMeProject(w http.ResponseWriter, r *http.Request, session *SessionData) {
 	if !session.IsDirectoryMapped() {
 		s.writeError(w, http.StatusConflict, "This sign-in has no account whose project can be selected.")
@@ -587,7 +588,7 @@ func (s *Handler) handlePlacementMeProject(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	switch {
-	case asked == "" && session.IsUserrec():
+	case asked == "" && session.IsUserrec() && !s.tokenRequireProject:
 		// No project: the session's tokens carry no project claim.
 	case chosen == "":
 		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not one of your projects.", req.Project))

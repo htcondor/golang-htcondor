@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/ory/fosite"
@@ -934,4 +935,127 @@ func TestLocalGrantOfAnAccountTheRecordsMap(t *testing.T) {
 	refused("a placementd account")
 	mapWith(s, idmap.StrategyUserrec)
 	refused("directories alone")
+}
+
+// A records sign-in starts with no project, and may return to none --
+// unless every token must name one: then it starts with the account's
+// default, else its only project, and cannot select none.
+func TestUserrecSignInProjectRequired(t *testing.T) {
+	t.Parallel()
+	optional := func(s *onboardingServer, sid string) bool {
+		t.Helper()
+		rec := s.do(t, testSessionCookie(sid), http.MethodGet, "/api/v1/auth/me", "")
+		var me struct {
+			Placement *PlacementSessionInfo `json:"placement"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil || me.Placement == nil {
+			t.Fatalf("auth/me = %d %s", rec.Code, rec.Body.String())
+		}
+		return me.Placement.ProjectOptional
+	}
+	mint := func(s *onboardingServer, sid string) (any, error) {
+		t.Helper()
+		tok, _, err := s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
+		if err != nil {
+			return nil, err
+		}
+		return mintedClaims(t, tok)["project"], nil
+	}
+	for _, required := range []bool{false, true} {
+		s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+		want := map[bool]string{false: "", true: "lab"}[required]
+		if sd.Placement.Project != want {
+			t.Errorf("required=%v: the session starts with %q, want %q", required, sd.Placement.Project, want)
+		}
+		if got, err := mint(s, sid); err != nil || (want == "" && got != nil) || (want != "" && got != want) {
+			t.Errorf("required=%v: the session's token names %v, %v", required, got, err)
+		}
+		if optional(s, sid) == required {
+			t.Errorf("required=%v: project_optional = %v", required, !required)
+		}
+		code := selectSessionProject(t, s, sid, "").Code
+		if (code == http.StatusOK) == required {
+			t.Errorf("required=%v: selecting no project = %d", required, code)
+		}
+
+		if !required {
+			continue
+		}
+		// No default: the only project; with two and no default, none to
+		// start with, and the session's tokens are refused.
+		recs.set(recAcct, "_htc_DefaultProject", `""`)
+		recs.set("other", "_htc_Members", `{"x@ap.example"}`)
+		if _, sd := sessionOf(t, s, s.ssoCallback(t, "/")); sd.Placement.Project != "lab" {
+			t.Errorf("the only project: the session starts with %q", sd.Placement.Project)
+		}
+		recs.set("other", "_htc_Members", `{"carol@ap.example", "x@ap.example"}`)
+		sid, sd = sessionOf(t, s, s.ssoCallback(t, "/"))
+		if sd.Placement.Project != "" {
+			t.Errorf("two projects, no default: the session starts with %q", sd.Placement.Project)
+		}
+		if _, err := mint(s, sid); !errors.Is(err, errProjectRequired) {
+			t.Errorf("two projects, no default: the session's token = %v", err)
+		}
+	}
+}
+
+// Switching a session's project, mid-request too, moves its schedd
+// sessions to that project's cache; switching back returns to the first
+// project's, never to the other's.
+func TestSessionProjectSwitchKeepsSessionsApart(t *testing.T) {
+	t.Parallel()
+	for _, required := range []bool{false, true} {
+		s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+		first := map[bool]string{false: "", true: "lab"}[required]
+		request := func() context.Context {
+			t.Helper()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", nil)
+			req.AddCookie(testSessionCookie(sid))
+			ctx, err := s.createAuthenticatedContext(req)
+			if err != nil {
+				t.Fatalf("required=%v: %v", required, err)
+			}
+			return ctx
+		}
+		cacheOf := func(ctx context.Context) *security.SessionCache {
+			t.Helper()
+			sc, ok := htcondor.GetSecurityConfigFromContext(ctx)
+			if !ok || sc.SessionCache == nil {
+				t.Fatal("no session cache")
+			}
+			return sc.SessionCache
+		}
+		held := request()
+		a := cacheOf(held)
+		if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+			t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+		}
+		b := cacheOf(request())
+		if a == b {
+			t.Errorf("required=%v: projects %q and other share a session cache", required, first)
+		}
+		// A request that began under the first project renews under the
+		// one now selected, and its new sessions go to that project's cache.
+		cred, ok := htcondor.CallerCredentialFromContext(held)
+		if !ok {
+			t.Fatal("no credential")
+		}
+		renewed, err := cred.Renew(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cacheOf(renewed.Attach(context.Background())); got != b {
+			t.Errorf("required=%v: the renewed credential kept the first project's session cache", required)
+		}
+		if rec := selectSessionProject(t, s, sid, first); rec.Code != http.StatusOK {
+			t.Fatalf("select %q: %d %s", first, rec.Code, rec.Body.String())
+		}
+		if got := cacheOf(request()); got != a || got == b {
+			t.Errorf("required=%v: switching back did not return to the first project's sessions", required)
+		}
+	}
 }
