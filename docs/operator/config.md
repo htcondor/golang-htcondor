@@ -2952,12 +2952,13 @@ to condor and does not need widening.
 Refuse every token that names no project: placement tokens,
 htcondor:idtoken grants' tokens (htcondor-api token fetch --idtoken),
 and the short-lived tokens presented to the schedd for each web
-request, for records and local accounts alike. A token names the
-project the caller asked for, else the session's, else the account's
-_htc_DefaultProject, always after checking the account is an enabled
-member. Turn it on only when every account has such a project. With
-false, a token with no project known carries no project claim. A value
-that is not a boolean refuses to start.
+request, for records and local accounts alike. A token names only a
+project that was asked for: a placement token's, a grant's project
+limit, or the one a web session selected, always after checking the
+account is an enabled member. The account's _htc_DefaultProject is
+never used. With true, a request that names no project is refused;
+with false, its token carries no project claim. A value that is not a
+boolean refuses to start.
 
 See [The project claim](accounts.md#the-project-claim).
 

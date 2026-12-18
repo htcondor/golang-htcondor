@@ -342,6 +342,16 @@ func userrecServer(t *testing.T, claims map[string]any, strategies ...idmap.Stra
 	return s, recs
 }
 
+// selectSessionProject selects project for the session sid, as the web
+// UI's project switcher does; "" selects none.
+func selectSessionProject(t *testing.T, s *onboardingServer, sid, project string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"project": project})
+	return s.do(t, testSessionCookie(sid), http.MethodPost, "/api/v1/me/project", string(body))
+}
+
+// A records sign-in selects no project, whatever the account's default:
+// its tokens carry no project claim until the person selects one.
 func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 	t.Parallel()
 	s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
@@ -349,7 +359,7 @@ func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 	if !sd.IsUserrec() || sd.IsPlacementd() || sd.Username != recAcct || sd.PlacementIdentity != recIdentity {
 		t.Fatalf("session = %+v", sd)
 	}
-	if sd.Placement.Project != "lab" || strings.Join(sd.Placement.Projects, ",") != "lab,other" {
+	if sd.Placement.Project != "" || strings.Join(sd.Placement.Projects, ",") != "lab,other" {
 		t.Errorf("projects = %v, selected %q", sd.Placement.Projects, sd.Placement.Project)
 	}
 	token, subject, err := s.mintPlacementSessionToken(context.Background(), sid, sd)
@@ -357,8 +367,22 @@ func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := mintedClaims(t, token)
-	if subject != recAcct || c["sub"] != recAcct || c["scope"] != "condor:/READ condor:/WRITE" || c["project"] != "lab" {
+	if subject != recAcct || c["sub"] != recAcct || c["scope"] != "condor:/READ condor:/WRITE" || c["project"] != nil {
 		t.Errorf("claims = %v", c)
+	}
+	// Selecting a project puts it in the session's tokens; selecting none
+	// takes it out again.
+	for _, want := range []string{"other", ""} {
+		if rec := selectSessionProject(t, s, sid, want); rec.Code != http.StatusOK {
+			t.Fatalf("select %q: %d %s", want, rec.Code, rec.Body.String())
+		}
+		token, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := mintedClaims(t, token)["project"].(string); got != want {
+			t.Errorf("after selecting %q the token names %q", want, got)
+		}
 	}
 	// The bound is recorded for OAuth2 grants the session approves, as
 	// coming from the records.
@@ -385,6 +409,9 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	}
 	// Dropped from the selected project: the session ends rather than
 	// minting with no claim or moving to another project.
+	if rec := selectSessionProject(t, s, sid, "lab"); rec.Code != http.StatusOK {
+		t.Fatalf("select lab: %d %s", rec.Code, rec.Body.String())
+	}
 	recs.set("lab", "_htc_Members", `{"x@ap.example"}`)
 	if _, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid)); !errors.Is(err, errProjectMembershipChanged) ||
 		!errors.Is(err, errPlacementSessionEnded) {
@@ -393,11 +420,11 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	if s.sessionStore.Get(sid) != nil {
 		t.Fatal("the session outlived its project membership")
 	}
-	// Signing in again selects a project the account is still in; a
-	// disabled project is not offered.
+	// Signing in again selects no project and offers the ones the account
+	// is still in; a disabled project is not offered.
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-	if sd.Placement.Project != "other" {
-		t.Errorf("project after signing in again = %q", sd.Placement.Project)
+	if sd.Placement.Project != "" || strings.Join(sd.Placement.Projects, ",") != "other" {
+		t.Errorf("after signing in again: projects %v, selected %q", sd.Placement.Projects, sd.Placement.Project)
 	}
 	recs.set("other", "Enabled", "0")
 	sid2, sd2 := sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -522,18 +549,26 @@ func TestUserrecIdentityComparesExactly(t *testing.T) {
 }
 
 // An OAuth2 grant a userrec session approved is minted within the record as
-// it is at each mint.
+// it is at each mint. It names no project but by its project limit: not the
+// account's default, nor the one the session selected.
 func TestUserrecGrantBoundReadsTheRecord(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
-	sessionOf(t, s, s.ssoCallback(t, "/"))
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+		t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+	}
 	token, err := s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", "mcp:write"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c := mintedClaims(t, token); !strings.Contains(c["scope"].(string), "condor:/READ") ||
-		!strings.Contains(c["scope"].(string), "condor:/WRITE") || c["project"] != "lab" {
+		!strings.Contains(c["scope"].(string), "condor:/WRITE") || c["project"] != nil {
 		t.Errorf("claims = %v", c)
+	}
+	token, err = s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", projectScope("lab")})
+	if err != nil || mintedClaims(t, token)["project"] != "lab" {
+		t.Errorf("a grant limited to lab: %v", err)
 	}
 	recs.set(recAcct, "_htc_TokenLevels", `{"READ"}`)
 	token, err = s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", "mcp:write"})
@@ -761,8 +796,11 @@ func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
 	ctx := context.Background()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
 	s.placementd = nil
-	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-	tok, _, err := s.mintPlacementSessionToken(ctx, sid, sd)
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if rec := selectSessionProject(t, s, sid, "lab"); rec.Code != http.StatusOK {
+		t.Fatalf("select lab: %d %s", rec.Code, rec.Body.String())
+	}
+	tok, _, err := s.mintPlacementSessionToken(ctx, sid, s.sessionStore.Get(sid))
 	if err != nil || mintedClaims(t, tok)["project"] != "lab" {
 		t.Fatalf("before: %v", err)
 	}
@@ -773,12 +811,18 @@ func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
 	if s.sessionStore.Get(sid) != nil {
 		t.Error("the session was not ended")
 	}
-	// The grant this session approved is bound to lab too.
-	if _, _, err := s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity, scopes: []string{"mcp:read"},
-		issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, errProjectMembershipChanged) {
-		t.Errorf("grant token after leaving lab = %v", err)
+	// A grant limited to lab is refused; one with no project limit is
+	// not bound to the session's project and goes on, naming none.
+	if _, _, err := s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity,
+		scopes: []string{"mcp:read", projectScope("lab")}, issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, errProjectRefused) {
+		t.Errorf("grant token limited to lab after leaving lab = %v", err)
 	}
-	if reason, err := s.reauthorizeUserrecIdentity(ctx, recIdentity, recAcct); err != nil || reason == "" {
+	tok, _, err = s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity, scopes: []string{"mcp:read"},
+		issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
+	if err != nil || mintedClaims(t, tok)["project"] != nil {
+		t.Errorf("grant token with no project limit after leaving lab = %v", err)
+	}
+	if reason, err := s.reauthorizeUserrecIdentity(ctx, recIdentity, recAcct); err != nil || reason != "" {
 		t.Errorf("refresh after leaving lab = %q, %v", reason, err)
 	}
 }

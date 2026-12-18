@@ -144,6 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         projectLead={!!session?.project_lead_of?.length}
         placementProjects={session?.placement?.projects}
         placementProject={session?.placement?.project}
+        placementProjectOptional={!!session?.placement?.project_optional}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />

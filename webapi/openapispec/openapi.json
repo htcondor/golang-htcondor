@@ -11462,7 +11462,7 @@
     "/me/project": {
       "post": {
         "summary": "Select your project",
-        "description": "For a session signed in through the placementd identity mapping: the project its tokens name. Requires the X-Requested-With header.",
+        "description": "For a session signed in through the placementd or owner-records identity mapping: the project its tokens name. An owner-records session starts with none, and an empty project selects none again. Requires the X-Requested-With header.",
         "operationId": "selectMyProject",
         "tags": [
           "projects"

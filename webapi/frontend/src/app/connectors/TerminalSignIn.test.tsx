@@ -35,6 +35,25 @@ describe('signing in from a terminal', () => {
     expect(screen.getByTestId('token-project-picker').textContent).toContain('--project lab');
   });
 
+  // A records account's tokens name no project unless one is asked for:
+  // nothing is picked until the person picks it.
+  it('starts at no project where tokens name none by default', () => {
+    render(
+      <TerminalSignIn
+        installURL="https://ap.example.edu/install.sh"
+        htcondorTools
+        projects={['lab']}
+        defaultProject="lab"
+        projectOptional
+      />,
+    );
+    const picker = screen.getByTestId('token-project-picker');
+    expect(picker.textContent).not.toContain('--project');
+    expect(screen.queryByTestId('token-project')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'lab' } });
+    expect(screen.getByTestId('token-project-picker').textContent).toContain('--project lab');
+  });
+
   it('names the one project with nothing to pick', () => {
     render(<TerminalSignIn installURL="https://ap.example.edu/install.sh" htcondorTools projects={['lab']} />);
     expect(screen.queryByTestId('token-project-picker')).toBeNull();

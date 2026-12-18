@@ -319,6 +319,9 @@ export interface PlacementSessionIdentity {
   levels?: string[];
   projects?: string[];
   project?: string;
+  // Set when the session may select no project (a records-mapped sign-in
+  // starts with none): its tokens then name no project.
+  project_optional?: boolean;
 }
 
 // APAssignment is where a caller's new work goes in multi-AP mode: the

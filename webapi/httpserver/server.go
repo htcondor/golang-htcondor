@@ -1496,7 +1496,8 @@ const requestTokenLifetime = 1 * time.Minute
 
 // mintRequestToken mints the IDTOKEN a session-cookie or user-header
 // request presents to HTCondor, for username qualified with UID_DOMAIN.
-// source names where the identity came from, for the log.
+// source names where the identity came from, for the log. It carries no
+// project claim, so HTTP_API_TOKEN_REQUIRE_PROJECT refuses it.
 func (s *Handler) mintRequestToken(username, source string) (token, subject string, err error) {
 	issuer := s.trustDomain
 	if issuer == "" {
@@ -1507,6 +1508,11 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 			return "", "", fmt.Errorf("UID_DOMAIN not configured for server; cannot create username %s", username)
 		}
 		username = username + "@" + s.uidDomain
+	}
+	if s.tokenRequireProject {
+		// Nothing names a project for such a request, and the account's
+		// default project is not put in tokens.
+		return "", "", errProjectRequired
 	}
 	now := time.Now()
 	exp, err := s.provisionalCap(context.Background(), username, now.Add(requestTokenLifetime))
@@ -1534,24 +1540,8 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		s.logger.Debug(logging.DestinationSecurity, "Generating token for user", "username", username,
 			"source", source, "issuer", issuer, "key", kid)
 	}
-	if !s.tokenRequireProject {
-		token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
-			now.Unix(), exp.Unix(), nil)
-		if err != nil {
-			return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
-		}
-		return token, username, nil
-	}
-	// Every token must name a project: this one too, the account's own.
-	project, err := s.tokenProject(context.Background(), username, "")
-	if err != nil {
-		return "", "", err
-	}
-	token, _, err = mintPoolJWT(poolJWTRequest{
-		keyDir: filepath.Dir(s.signingKeyPath), keyID: kid, subject: username, issuer: issuer,
-		issuedAt: now.Unix(), expiration: exp.Unix(), unlimited: true,
-		extraClaims: placementProjectClaim(project),
-	})
+	token, err = security.GenerateJWT(filepath.Dir(s.signingKeyPath), kid, username, issuer,
+		now.Unix(), exp.Unix(), nil)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to generate token for %s user %s: %w", source, username, err)
 	}

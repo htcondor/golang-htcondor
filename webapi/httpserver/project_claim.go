@@ -16,16 +16,18 @@ import (
 //
 // An IDTOKEN this server issues -- a placement token, an htcondor:idtoken
 // grant's access token, so `htcondor-api token fetch --idtoken` -- carries
-// a project claim when a project is known: the one the caller asked for (a
-// placement token's project, a grant's htcondor:project.<name> scope, which
-// `token fetch --project` adds), or else the account's _htc_DefaultProject.
-// HTCondor reads the claim into the authenticated TokenProject, and the
-// schedd requires a job's ProjectName to match it.
+// a project claim only when one was asked for: a placement token's
+// project, a grant's project limit (its htcondor:project.<name> scope,
+// which `token fetch --project` adds, or the project chosen on the consent
+// page), or the project a sign-in selected. The account's
+// _htc_DefaultProject is never put in a token. HTCondor reads the claim
+// into the authenticated TokenProject, and the schedd requires a job's
+// ProjectName to match it.
 //
 // A named project is checked at every mint: its record is enabled, lists
 // the account in _htc_Members with a membership that has not expired (or
 // the account leads it), and the account's own record is enabled. With no
-// project known the token carries no claim, unless
+// project asked for the token carries no claim, unless
 // HTTP_API_TOKEN_REQUIRE_PROJECT is true: then the mint is refused.
 
 const (
@@ -38,10 +40,10 @@ const (
 )
 
 var (
-	// errProjectRequired is a mint with no project known while
+	// errProjectRequired is a mint with no project asked for while
 	// HTTP_API_TOKEN_REQUIRE_PROJECT is true.
 	errProjectRequired = errors.New("this access point issues tokens only for a project (HTTP_API_TOKEN_REQUIRE_PROJECT); " +
-		"name one, or set a default project for the account")
+		"choose a project when signing in or approving access, or name one in the request")
 	// errProjectRefused is a named project the account may not use.
 	errProjectRefused = errors.New("refused project")
 )
@@ -80,44 +82,18 @@ func projectScopeError(scopes []string) error {
 	return nil
 }
 
-// tokenProject is the project a token minted for account carries: asked
-// when the caller named one, else the account's _htc_DefaultProject. It is
-// checked against the records (checkTokenProject). "" with no error is a
-// token with no claim; with HTTP_API_TOKEN_REQUIRE_PROJECT that is
-// errProjectRequired instead.
+// tokenProject is the project a token minted for account carries: asked,
+// checked against the records (checkTokenProject). "" asked is a token
+// with no claim, or errProjectRequired with HTTP_API_TOKEN_REQUIRE_PROJECT;
+// the account's _htc_DefaultProject is not read.
 func (h *Handler) tokenProject(ctx context.Context, account, asked string) (string, error) {
-	account = h.accessAccount(account)
-	project := asked
-	if project == "" && (h.accountDirectory == AccountDirectoryRecords || h.tokenRequireProject) {
-		def, err := h.defaultProjectOf(ctx, account)
-		if err != nil {
-			return "", err
-		}
-		project = def
-	}
-	if project == "" {
+	if asked == "" {
 		if h.tokenRequireProject {
 			return "", errProjectRequired
 		}
 		return "", nil
 	}
-	return h.checkTokenProject(ctx, account, project)
-}
-
-// defaultProjectOf is account's _htc_DefaultProject, or "" with no records
-// or no record.
-func (h *Handler) defaultProjectOf(ctx context.Context, account string) (string, error) {
-	if h.placementRecords() == nil {
-		return "", nil
-	}
-	rec, err := h.ownerRecord(ctx, account)
-	if err != nil {
-		return "", fmt.Errorf("reading the account record of %s: %w", account, err)
-	}
-	if rec == nil {
-		return "", nil
-	}
-	return recordString(*rec, recattrs.DefaultProject), nil
+	return h.checkTokenProject(ctx, h.accessAccount(account), asked)
 }
 
 // checkTokenProject is project as the records name it, when account may
@@ -167,8 +143,7 @@ func (h *Handler) checkTokenProject(ctx context.Context, account, project string
 // grantProject is the project an htcondor:idtoken grant's token names. A
 // placementd-mapped subject carries the placementd's project, which a
 // project scope may only repeat. Any other subject carries the project its
-// scope asks for, else the one its sign-in chose (a records-mapped
-// session's), else its default, checked by tokenProject.
+// scope asks for (its project limit), else none, checked by tokenProject.
 func (h *Handler) grantProject(ctx context.Context, username string, scopes []string, bound *placementMintBound) (string, error) {
 	asked := scopeProject(scopes)
 	if bound != nil && bound.Directory != directoryRecords {
@@ -179,9 +154,6 @@ func (h *Handler) grantProject(ctx context.Context, username string, scopes []st
 			return "", errProjectRequired
 		}
 		return bound.Project, nil
-	}
-	if asked == "" && bound != nil {
-		asked = bound.Project
 	}
 	return h.tokenProject(ctx, username, asked)
 }

@@ -24,7 +24,8 @@ const (
 	// (HTTP_API_IDENTITY_MAP = userrec). An identity names at most one
 	// record.
 	SignInIdentities = "_htc_SignInIdentities"
-	// DefaultProject is the project tokens name when none is chosen.
+	// DefaultProject is the project offered first where one is chosen. It
+	// is never put in a token unless chosen.
 	DefaultProject = "_htc_DefaultProject"
 	// TokenLevels narrows the HTCondor authorization levels minted for
 	// the account; absent means READ and WRITE.

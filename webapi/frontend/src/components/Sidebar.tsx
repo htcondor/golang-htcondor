@@ -59,6 +59,8 @@ interface SidebarProps {
   // A placement-assigned account's projects and the selected one.
   placementProjects?: string[];
   placementProject?: string;
+  // The session may select no project (a records-mapped sign-in).
+  placementProjectOptional?: boolean;
   // Mobile drawer state. On lg+ the sidebar is always visible -- pinned
   // to the viewport's height, so the account controls at its foot stay on
   // screen however long the page -- and these are ignored.
@@ -156,6 +158,7 @@ export function Sidebar({
   projectLead,
   placementProjects,
   placementProject,
+  placementProjectOptional,
   open,
   onClose,
 }: SidebarProps) {
@@ -346,7 +349,11 @@ export function Sidebar({
             <>
               <div className="truncate text-gray-300">{userName}</div>
               {placementProjects && (
-                <ProjectSwitcher projects={placementProjects} project={placementProject} />
+                <ProjectSwitcher
+                  projects={placementProjects}
+                  project={placementProject}
+                  optional={placementProjectOptional}
+                />
               )}
               <button
                 type="button"

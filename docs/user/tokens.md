@@ -186,8 +186,9 @@ working with it until it expires.
 `--idtoken`); jobs it submits must belong to that project. The sign-in
 is limited to the project too: through the API it sees and changes only
 your jobs in it, and cannot use DAGs, stored credentials, connected data
-or annexes. Without `--project` the token names your default project, if
-you have one. Run the command again with another `--project` to switch.
+or annexes. Without `--project` the token names no project, even if your
+account has a default project. Run the command again with another
+`--project` to switch.
 The Connectors page shows the command for each of your projects.
 
 If the access point does not issue IDTOKENs, or your administrator has

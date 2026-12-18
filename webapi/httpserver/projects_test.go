@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -207,13 +208,19 @@ func TestProjectMemberExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := e.s.lookupUserrecAccount(ctx, "zed@uni.example")
-	if err != nil || info.Project != "lab" {
+	if err != nil || !slices.Equal(info.Projects, []string{"lab"}) {
 		t.Fatalf("before expiry = %+v, %v", info, err)
+	}
+	if _, err := e.s.tokenProject(ctx, "zed@ap.example", "lab"); err != nil {
+		t.Errorf("a token naming lab before expiry: %v", err)
 	}
 	e.clock.advance(2 * time.Hour)
 	info, err = e.s.lookupUserrecAccount(ctx, "zed@uni.example")
-	if err != nil || info.Project != "" {
+	if err != nil || len(info.Projects) != 0 {
 		t.Errorf("past the expiry, before the sweep: %+v, %v", info, err)
+	}
+	if _, err := e.s.tokenProject(ctx, "zed@ap.example", "lab"); !errors.Is(err, errProjectRefused) {
+		t.Errorf("a token naming lab past the expiry: %v", err)
 	}
 	e.s.sweepProjectMembers(ctx)
 	if got := recattrs.MembersOf(e.recs.projects["lab"]); slices.Contains(got, "zed@ap.example") {

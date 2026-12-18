@@ -192,6 +192,10 @@ type PlacementSessionInfo struct {
 	Levels   []string `json:"levels,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Project  string   `json:"project,omitempty"`
+	// ProjectOptional is set when the session may select no project, as
+	// a records-mapped one starts out: its tokens then carry no project
+	// claim.
+	ProjectOptional bool `json:"project_optional,omitempty"`
 }
 
 // handleAuthMe handles GET /api/v1/auth/me. Resolves the browser session
@@ -234,6 +238,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 				resp.Placement.Levels = session.Placement.Levels()
 				resp.Placement.Projects = session.Placement.Projects
 				resp.Placement.Project = session.Placement.Project
+				resp.Placement.ProjectOptional = session.IsUserrec()
 			}
 		}
 		resp.Username = session.Username

@@ -507,6 +507,56 @@ func TestConsentProjectInScheddCredentials(t *testing.T) {
 	check("MCP", ctx)
 }
 
+// A grant approved with no project limit names no project in any credential
+// the schedd sees -- the access token, REST and MCP -- though the records
+// account has a default project; the consent page starts at no limit.
+func TestNoProjectLimitNamesNoProject(t *testing.T) {
+	e := newConsentEnv(t)
+	e.s.accountDirectory = AccountDirectoryRecords
+	e.recs.set(mo, "_htc_DefaultProject", `"second"`)
+	page := e.consentPage(t, append(slices.Clone(consentTestScopes), idTokenScope))
+	if !strings.Contains(page, `<option value="" selected>`) || strings.Contains(page, `value="second" selected`) {
+		t.Error("the consent page does not start at no project limit")
+	}
+	tok := e.redeemCode(t, e.browser(t, "/mcp/oauth2/consent", approval(page, "")))
+	bearer := tok["access_token"].(string)
+	if !isAccessIDToken(bearer) {
+		t.Fatal("the access token is not an IDTOKEN")
+	}
+	if got := mintedClaims(t, bearer)["project"]; got != nil {
+		t.Errorf("the access token names %v", got)
+	}
+	check := func(what string, ctx context.Context) {
+		t.Helper()
+		cred, ok := htcondor.CallerCredentialFromContext(ctx)
+		if !ok {
+			t.Fatalf("%s: no credential", what)
+		}
+		if got := mintedClaims(t, cred.Token())["project"]; got != nil {
+			t.Errorf("%s: the credential names %v", what, got)
+		}
+	}
+	if rec := e.bearer(t, bearer, http.MethodPost, "/api/v1/jobs", `{"submit_file":"executable = /bin/true\nqueue"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("REST submit = %d %s", rec.Code, rec.Body.String())
+	}
+	check("REST submit", e.submits[0])
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", nil)
+	req.Header.Set("Accept", mcpserver.AcceptHeader)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	ctx, _, ok := e.s.mcpAuthContext(httptest.NewRecorder(), req)
+	if !ok {
+		t.Fatal("mcpAuthContext refused the bearer")
+	}
+	check("MCP", ctx)
+
+	// Where every token must name a project, such a grant gets no new
+	// token: the default project does not stand in.
+	e.s.tokenRequireProject = true
+	if code, out := e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok["refresh_token"].(string)}}); code == http.StatusOK {
+		t.Errorf("refresh with a project required = %d %v", code, out)
+	}
+}
+
 // projectOracle records the project each check's tokens would name.
 type projectOracle struct{ seen []string }
 

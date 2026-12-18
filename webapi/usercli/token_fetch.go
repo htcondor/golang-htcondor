@@ -96,8 +96,8 @@ OPTIONS:
     --project NAME  Ask for the IDTOKEN to name project NAME, which must be one
                     of your projects on the access point. The schedd then
                     requires every job the token submits to belong to it.
-                    Without it the token names your default project, if
-                    you have one. Implies --idtoken.
+                    Without it the token names no project. Implies
+                    --idtoken.
 
     --protect MODE
                     How to protect the token store: keychain (macOS only),

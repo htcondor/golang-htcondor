@@ -13,9 +13,9 @@ import (
 	"github.com/ory/fosite"
 )
 
-// A token names the project asked for, else the account's default, and
-// only while the account is an enabled member (or lead) of an enabled
-// project; with none known it names none, unless every token must.
+// A token names the project asked for, and only while the account is an
+// enabled member (or lead) of an enabled project; with none asked for it
+// names none, whatever the account's default, unless every token must.
 func TestTokenProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -33,15 +33,23 @@ func TestTokenProject(t *testing.T) {
 	check(mo, "nosuch", "", errProjectRefused)
 	check(lena, "lab", "lab", nil) // a lead, not listed
 
+	// The default project is never put in a token, with either directory.
 	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
-	check(mo, "", "lab", nil)
+	for _, dir := range []string{AccountDirectoryRecords, AccountDirectoryPlacementd} {
+		e.s.accountDirectory = dir
+		check(mo, "", "", nil)
+	}
+	e.s.accountDirectory = AccountDirectoryRecords
 	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
-	check(mo, "", "", errProjectRefused)
-	e.recs.set(mo, "_htc_DefaultProject", `""`)
+	check(mo, "", "", nil)
 
+	// Every token must name one: none asked for is refused, default or not.
 	e.s.tokenRequireProject = true
 	check(mo, "", "", errProjectRequired)
+	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
+	check(mo, "", "", errProjectRequired)
 	check(mo, "lab", "lab", nil)
+	e.recs.set(mo, "_htc_DefaultProject", `""`)
 	e.s.tokenRequireProject = false
 
 	// An expired membership.
@@ -65,7 +73,8 @@ func TestTokenProject(t *testing.T) {
 }
 
 // An htcondor:idtoken grant's token carries the project its scope names,
-// checked at the mint; a project the account may not use refuses it.
+// checked at the mint; a project the account may not use refuses it. A
+// grant with no project scope names none, though the account has a default.
 func TestGrantTokenProjectClaim(t *testing.T) {
 	t.Parallel()
 	e := newProjectsEnv(t)
@@ -87,13 +96,34 @@ func TestGrantTokenProjectClaim(t *testing.T) {
 	if _, err := mint(projectScope("other")); !errors.Is(err, errProjectRefused) {
 		t.Errorf("another project: %v", err)
 	}
+	e.s.accountDirectory = AccountDirectoryRecords
+	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
+	if c, err := mint(); err != nil || c["project"] != nil {
+		t.Errorf("a default project, no project scope: %v %v", c, err)
+	}
+	if c, err := mint(projectScope("lab")); err != nil || c["project"] != "lab" {
+		t.Errorf("a default project, project scope: %v %v", c, err)
+	}
 	e.s.tokenRequireProject = true
+	if _, err := mint(); !errors.Is(err, errProjectRequired) {
+		t.Errorf("a default project, none asked for, one required: %v", err)
+	}
+	if c, err := mint(projectScope("lab")); err != nil || c["project"] != "lab" {
+		t.Errorf("project scope, one required: %v %v", c, err)
+	}
+	e.recs.set(mo, "_htc_DefaultProject", `""`)
 	if _, err := mint(); !errors.Is(err, errProjectRequired) {
 		t.Errorf("none, required: %v", err)
 	}
-	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
-	if c, err := mint(); err != nil || c["project"] != "lab" {
-		t.Errorf("default, required: %v %v", c, err)
+}
+
+// The refusal says how to name a project, and no longer points at the
+// account's default project.
+func TestProjectRequiredText(t *testing.T) {
+	t.Parallel()
+	msg := errProjectRequired.Error()
+	if strings.Contains(msg, "default project") || !strings.Contains(msg, "HTTP_API_TOKEN_REQUIRE_PROJECT") {
+		t.Errorf("errProjectRequired = %q", msg)
 	}
 }
 
@@ -136,9 +166,9 @@ func TestGrantRefusedWithoutARequiredProject(t *testing.T) {
 	}
 }
 
-// A records account's placement token is held to the same rule: a default
-// project the account is no longer in refuses it, and with every token
-// required to name a project, none known refuses it too.
+// A records account's placement token is held to the same rule: it names
+// the project chosen, never the account's default, and with every token
+// required to name a project, none chosen refuses it.
 func TestPlacementTokenProjectRule(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
@@ -155,10 +185,11 @@ func TestPlacementTokenProjectRule(t *testing.T) {
 		s.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	// Out of both projects; the default still names lab.
+	// Out of both projects; the default still names lab, which is not
+	// read.
 	recs.set("lab", "_htc_Members", `{}`)
 	recs.set("other", "_htc_Members", `{"x@ap.example"}`)
-	if code := mint(); code != http.StatusForbidden {
+	if code := mint(); code != http.StatusCreated {
 		t.Errorf("a stale default project = %d", code)
 	}
 	recs.set(recAcct, "_htc_DefaultProject", `""`)
@@ -172,9 +203,8 @@ func TestPlacementTokenProjectRule(t *testing.T) {
 }
 
 // With every token required to name a project, the per-request tokens of
-// a session do too: a records session with no project, and a local
-// account with no resolvable project, get none; one with a default project
-// carries it.
+// a session do too: a records session that selected no project, and a
+// local account, get none, though the account has a default project.
 func TestR2RequireProjectSessionToken(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
@@ -195,25 +225,19 @@ func TestR2RequireProjectSessionToken(t *testing.T) {
 		t.Errorf("request token with no project = %v", err)
 	}
 	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
-	tok, _, err := e.s.mintRequestToken("mo", "session")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := mintedClaims(t, tok); c["project"] != "lab" || c["sub"] != mo {
-		t.Errorf("request token claims = %v", c)
-	}
-	// With the placementd as the directory, the default project is read
-	// only because one is required.
-	e.s.accountDirectory = AccountDirectoryPlacementd
-	tok, _, err = e.s.mintRequestToken("mo", "session")
-	if err != nil || mintedClaims(t, tok)["project"] != "lab" {
-		t.Errorf("request token, placementd directory = %v", err)
+	for _, dir := range []string{AccountDirectoryRecords, AccountDirectoryPlacementd} {
+		e.s.accountDirectory = dir
+		if _, _, err := e.s.mintRequestToken("mo", "session"); !errors.Is(err, errProjectRequired) {
+			t.Errorf("request token with a default project, %s directory = %v", dir, err)
+		}
 	}
 	e.s.accountDirectory = AccountDirectoryRecords
 	e.s.tokenRequireProject = false
-	tok, _, err = e.s.mintRequestToken("nia", "session")
-	if err != nil || mintedClaims(t, tok)["project"] != nil {
-		t.Errorf("request token, project not required = %v", err)
+	for _, user := range []string{"nia", "mo"} {
+		tok, _, err := e.s.mintRequestToken(user, "session")
+		if err != nil || mintedClaims(t, tok)["project"] != nil {
+			t.Errorf("request token for %s, project not required = %v", user, err)
+		}
 	}
 }
 
@@ -242,13 +266,13 @@ func TestR2CaseVariantAccountMembership(t *testing.T) {
 	}
 }
 
-// An htcondor:idtoken grant bound to a project the account left is refused
-// at the token endpoint, not handed an opaque token.
+// An htcondor:idtoken grant limited to a project the account left is
+// refused at the token endpoint, not handed an opaque token.
 func TestGrantRefusedAfterProjectMembershipChanged(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
 	s.placementd = nil
-	sessionOf(t, s, s.ssoCallback(t, "/")) // records the grant bound, project lab
+	sessionOf(t, s, s.ssoCallback(t, "/")) // records the grant bound
 	recs.set("lab", "_htc_Members", `{}`)
 	ctx := context.Background()
 	session := DefaultOpenIDConnectSession(recAcct)
@@ -257,6 +281,7 @@ func TestGrantRefusedAfterProjectMembershipChanged(t *testing.T) {
 	ar.Client = &fosite.DefaultClient{ID: "c", Scopes: []string{"mcp:read", idTokenScope}}
 	ar.GrantScope("mcp:read")
 	ar.GrantScope(idTokenScope)
+	ar.GrantScope(projectScope("lab"))
 	setStandardTokenExpiries(ctx, s.oauth2Provider.config, session)
 	if _, _, err := s.oauth2Provider.GetStrategy().GenerateAccessToken(ctx, ar); !errors.Is(err, fosite.ErrAccessDenied) {
 		t.Errorf("GenerateAccessToken = %v, want access denied", err)
