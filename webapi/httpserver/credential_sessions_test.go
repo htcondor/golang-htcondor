@@ -325,3 +325,36 @@ func TestMintedCredentialSessionTag(t *testing.T) {
 		t.Error("unreadable tokens share a tag")
 	}
 }
+
+// The schedd keeps a token's project claim as the session's TokenProject,
+// so tokens naming different projects, or one and none, never share a
+// session: not two grants of one user, and not a session that selected
+// another project.
+func TestSessionKeysCarryTheProject(t *testing.T) {
+	const iss = "test.htcondor.org"
+	key := filepath.Dir(credTestKey(t))
+	mint := func(project string) string {
+		t.Helper()
+		tok, err := generateMCPAccessJWTWithClaims(key, "POOL", "alice@x", iss, 1, 2, []string{"READ"},
+			placementProjectClaim(project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	none, lab, other := mint(""), mint("lab"), mint("other")
+	if mintedCredentialSessionTag("user", none) == mintedCredentialSessionTag("user", lab) ||
+		mintedCredentialSessionTag("user", lab) == mintedCredentialSessionTag("user", other) {
+		t.Error("tokens naming different projects share a tag")
+	}
+	if mintedCredentialSessionTag("user", lab) != mintedCredentialSessionTag("user", mint("lab")) {
+		t.Error("two tokens naming one project get different tags")
+	}
+	if mintedCredentialSessionTag("user", none) != mintedCredentialSessionTag("user", scopedPoolIDToken(iss, "alice@x", "condor:/READ")) {
+		t.Error("a token with no project claim changed its tag")
+	}
+	if cookieSessionKey("alice", none) != "alice" || cookieSessionKey("alice", lab) == cookieSessionKey("alice", other) ||
+		cookieSessionKey("alice", lab) == "alice" {
+		t.Errorf("cookie session keys: %q %q %q", cookieSessionKey("alice", none), cookieSessionKey("alice", lab), cookieSessionKey("alice", other))
+	}
+}

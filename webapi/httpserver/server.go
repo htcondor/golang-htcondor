@@ -1706,7 +1706,7 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 		// authenticated instead: one private cache per user, never the
 		// global one, which also holds sessions other identities
 		// (this daemon's own among them) would resume.
-		sessionCache = s.cookieSessionCaches.sessionCacheFor(sessionUser)
+		sessionCache = s.cookieSessionCaches.sessionCacheFor(cookieSessionKey(sessionUser, token))
 		privateUserCache = true
 	} else {
 		// Not using user header mode - this is a real JWT token
