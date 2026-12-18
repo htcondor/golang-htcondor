@@ -172,21 +172,19 @@ func TestSelfRegisterReplacesExistingSocket(t *testing.T) {
 				old.SetUnlinkOnClose(false)
 				_ = old.Close()
 			}
-			before, err := os.Stat(path)
-			if err != nil {
+			if _, err := os.Stat(path); err != nil {
 				t.Fatal(err)
 			}
 
+			// Binding a socket where a file exists fails, so a bind without
+			// a fallback means the old socket was removed. Its inode number
+			// may be reused for the new one, so it is not compared.
 			d := newSockTestDaemon(t, pool.config, Options{Sock: "ccb"})
 			if d.listen(t) {
 				t.Fatalf("fell back to a standalone bind; log:\n%s", d.log(t))
 			}
-			after, err := os.Stat(path)
-			if err != nil {
+			if _, err := os.Stat(path); err != nil {
 				t.Fatal(err)
-			}
-			if os.SameFile(before, after) {
-				t.Error("the existing socket was not replaced")
 			}
 			if !strings.Contains(d.log(t), "removing pre-existing shared-port socket") {
 				t.Errorf("no warning about the replaced socket; log:\n%s", d.log(t))

@@ -41,7 +41,9 @@ type Listener struct {
 	// socketFile is the file Listen bound at socketPath. Close unlinks
 	// socketPath only while it is still this file: another process
 	// given the same name replaces it, and its socket is not ours to
-	// remove.
+	// remove. A replacement that reuses this file's inode number looks
+	// like this file, and is removed, as HTCondor's C++ endpoint always
+	// removes the path.
 	socketFile os.FileInfo
 	uln        *net.UnixListener
 	conns      chan net.Conn

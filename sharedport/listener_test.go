@@ -505,6 +505,11 @@ func TestListenerCloseLeavesSuccessorSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Listen first: %v", err)
 	}
+	// Keep the first file's inode in use, so the second socket cannot get
+	// the same inode number and look like the first.
+	if err := os.Link(socket, socket+".first"); err != nil {
+		t.Fatalf("link: %v", err)
+	}
 	second, err := Listen(socket, Options{Logf: t.Logf})
 	if err != nil {
 		_ = first.Close()
