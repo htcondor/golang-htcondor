@@ -363,7 +363,10 @@ func (h *Handler) reauthorizeGrant(ctx context.Context, ar fosite.Requester) ([]
 		}
 	}
 
-	granted, reason := h.reevaluateSubjectWith(ctx, username, sess.Groups, granted, ar.GetID(), bound != nil && identity != "")
+	granted, reason, err := h.reevaluateSubjectWith(ctx, username, sess.Groups, granted, ar.GetID(), bound != nil && identity != "")
+	if err != nil {
+		return nil, fosite.ErrTemporarilyUnavailable.WithHint(err.Error())
+	}
 	if reason != "" {
 		h.revokeGrant(ctx, ar.GetID(), username, reason)
 		return nil, grantRevokedError(reason)
@@ -436,12 +439,14 @@ func (h *Handler) reauthorizePlacementIdentity(ctx context.Context, identity, wa
 
 // reevaluateSubject applies the current group policy and the revocation
 // oracles to username, holding groups, and returns what is left of granted.
-// A non-empty refusal means the subject may hold nothing at all.
+// A non-empty refusal means the subject may hold nothing at all. An error
+// means the subject could not be judged: the request is refused, and
+// nothing the subject holds is ended for it.
 //
 // It revokes nothing: a refresh or exchange from a stored grant revokes that
 // grant on refusal, while an exchange of an external issuer's token has no
 // grant here to revoke. requestID is for the log only and may be empty.
-func (h *Handler) reevaluateSubject(ctx context.Context, username string, groups, granted []string, requestID string) (scopes []string, refusal string) {
+func (h *Handler) reevaluateSubject(ctx context.Context, username string, groups, granted []string, requestID string) (scopes []string, refusal string, err error) {
 	return h.reevaluateSubjectWith(ctx, username, groups, granted, requestID, false)
 }
 
@@ -449,13 +454,17 @@ func (h *Handler) reevaluateSubject(ctx context.Context, username string, groups
 // subject that is an account the placementd assigned, which has no local
 // account for the system-groups oracle to find -- its absence there is not a
 // deletion -- and is checked against the placementd instead.
-func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, groups, granted []string, requestID string, placementdAccount bool) (scopes []string, refusal string) {
+func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, groups, granted []string, requestID string, placementdAccount bool) (scopes []string, refusal string, err error) {
 	// An account whose provisional access ended holds nothing until it is
 	// renewed or promoted, whatever the groups stored with the grant say.
-	if _, ended := h.provisionalStanding(ctx, username); ended {
+	_, ended, err := h.provisionalRead(ctx, username)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading the provisional access of %s: %w", username, err)
+	}
+	if ended {
 		h.logger.Info(logging.DestinationHTTP, "Refusing grant: the account's provisional access has ended",
 			"username", username, "request_id", requestID)
-		return nil, "the account's provisional access has ended"
+		return nil, "the account's provisional access has ended", nil
 	}
 	// --- group policy re-evaluation -------------------------------------
 	// IMPORTANT: for a stored grant, groups is the session's membership
@@ -492,7 +501,7 @@ func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, gr
 		if err := h.validateGroupAccess(username, groups); err != nil {
 			h.logger.Info(logging.DestinationHTTP, "Refusing grant on lost group access",
 				"username", username, "request_id", requestID, "groups", groups)
-			return nil, fmt.Sprintf("user no longer has required group membership: %v", err)
+			return nil, fmt.Sprintf("user no longer has required group membership: %v", err), nil
 		}
 		allowed := h.getScopesForGroups(username, groups, granted)
 		if narrowed := intersectScopes(granted, allowed); len(narrowed) != len(granted) {
@@ -526,7 +535,7 @@ func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, gr
 			h.logger.Info(logging.DestinationHTTP, "Refusing grant on oracle verdict",
 				"oracle", oracle.Name(), "username", username,
 				"request_id", requestID, "reason", reason)
-			return nil, reason
+			return nil, reason, nil
 		case UserStatusActive, UserStatusUnknown:
 			// Fall through to the per-scope denials below; an oracle may
 			// vouch for the user while still stripping individual scopes.
@@ -543,7 +552,7 @@ func (h *Handler) reevaluateSubjectWith(ctx context.Context, username string, gr
 		}
 	}
 
-	return granted, ""
+	return granted, "", nil
 }
 
 // revokeGrant kills every token in a refresh chain. fosite preserves the

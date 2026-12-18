@@ -269,6 +269,41 @@ func TestProvisionalSessionEndsAtExpiry(t *testing.T) {
 	}
 }
 
+// A re-check that cannot read the database refuses the one request and
+// ends nothing: not the session, not a refresh grant. A request whose
+// client went away mid-request -- its context canceled -- is the everyday
+// case, and it used to sign the user out.
+func TestProvisionalReadErrorEndsNothing(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t)
+	sid := e.session(t, SessionData{Username: "bob", Groups: []string{"ap-login"}})
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(canceled, http.MethodGet, "/", nil)
+	req.AddCookie(testSessionCookie(sid))
+	if _, ok := e.s.getAnySessionFromRequest(req); ok {
+		t.Error("a lookup whose re-check could not read the database was served")
+	}
+	if e.s.sessionStore.GetFresh(sid) == nil {
+		t.Fatal("a re-check that could not read the database ended the session")
+	}
+	if _, ok := e.lookup(sid); !ok {
+		t.Error("the session is unusable after a failed re-check")
+	}
+	if n := len(e.audit.of(audit.AppSessionEnded)); n != 0 {
+		t.Errorf("session-ended events = %d, want 0", n)
+	}
+
+	_, refusal, err := e.s.reevaluateSubject(canceled, "bob", []string{"ap-login"}, []string{"mcp:read"}, "req")
+	if refusal != "" {
+		t.Errorf("a refresh whose re-check could not read the database was refused for good: %q", refusal)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("reevaluateSubject error = %v, want context.Canceled", err)
+	}
+}
+
 // Revoking ends the account's access sessions at once.
 func TestRevokeEndsAccessSessions(t *testing.T) {
 	t.Parallel()
@@ -554,8 +589,7 @@ func TestProvisionalEndedRefusesTokensAndSessions(t *testing.T) {
 		_, _, grantErr := e.s.mintGrantIDToken(grantIDTokenRequest{username: account, scopes: []string{"mcp:read"},
 			issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
 		_, _, reqErr := e.s.mintRequestToken(context.Background(), account, "session")
-		_, refusal := e.s.reevaluateSubject(ctx, account, []string{"ap-login"}, []string{"mcp:read"}, "req")
-		var reauthErr error
+		_, refusal, reauthErr := e.s.reevaluateSubject(ctx, account, []string{"ap-login"}, []string{"mcp:read"}, "req")
 		if refusal != "" {
 			reauthErr = errors.New(refusal)
 		}
