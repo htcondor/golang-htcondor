@@ -19,6 +19,7 @@ func TestSessionDBFileName(t *testing.T) {
 		{"COLLECTOR", "", "sessions_collector.db"},
 		{"COLLECTOR", "ViewServer", "sessions_collector_viewserver.db"},
 		{"HTCONDORDB", "JobsDB", "sessions_htcondordb_jobsdb.db"},
+		{"HTTP_API", "http_api", "sessions_http_api.db"},
 	}
 	for _, tc := range cases {
 		if got := SessionDBFileName(tc.subsys, tc.local); got != tc.want {

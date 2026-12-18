@@ -85,14 +85,12 @@ var (
 	// We capture it here so flag.Parse() doesn't reject our launch and
 	// thread the value through the HTCondor config layer so subsystem-
 	// scoped lookups (HTTP_API.<key> beats <key>) resolve correctly.
-	localName = flag.String("local-name", "", "HTCondor subsystem local-name; passed by condor_master for non-default DC daemons. Used as a config-lookup prefix.")
-	// -sock is the other HCondor-standard DaemonCore flag the master may
-	// append: it fixes the shared-port endpoint name (so SHARED_PORT_HTTP_
-	// FORWARDING_ID can target this daemon, and reconnects are stable). The
-	// master creates and names the endpoint; we inherit its fd via
-	// CONDOR_INHERIT regardless, so we only need to accept the flag without
-	// letting flag.Parse() reject our launch.
-	_ = flag.String("sock", "", "HTCondor shared-port endpoint name; passed by condor_master. Accepted for compatibility; the endpoint fd is inherited via CONDOR_INHERIT.")
+	localName = flag.String("local-name", "", "HTCondor subsystem local-name; passed by condor_master for non-default DC daemons. Used as a config-lookup prefix, and names a shared-port endpoint this daemon registers itself.")
+	// -sock is the other HTCondor-standard DaemonCore flag: condor_master
+	// passes it when HTTP_API_ARGS give one. An endpoint inherited from the
+	// master already carries that name; when the daemon registers its own
+	// shared-port endpoint, it is named exactly this.
+	sockName = flag.String("sock", "", "HTCondor shared-port id. When no endpoint is inherited from condor_master, the shared-port endpoint this daemon registers is named exactly this, rather than <local-name or http_api>_<pid>_<random>.")
 
 	showVersion = flag.Bool("version", false, "Print version and exit")
 )
@@ -3254,7 +3252,13 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	// Privileges were already dropped and the logger built above, so daemon.New
 	// reuses the logger and its own privilege drop is a no-op.
 	placeAuditJournal(cfg, "HTTP_API", mcpCfg.oauth2DBPath, logger)
-	d, err := daemon.New(daemon.Options{Subsys: "HTTP_API", Config: cfg, Logger: logger})
+	d, err := daemon.New(daemon.Options{
+		Subsys:    "HTTP_API",
+		LocalName: *localName,
+		Sock:      *sockName,
+		Config:    cfg,
+		Logger:    logger,
+	})
 	if err != nil {
 		return fmt.Errorf("daemon bootstrap: %w", err)
 	}

@@ -45,8 +45,23 @@ type Options struct {
 	// LocalName is the daemon's HTCondor local-name (-local-name), when running
 	// as a named instance of the subsystem. It scopes the default session-
 	// database file name (see SessionDBFileName), so several instances sharing
-	// a SPOOL keep separate session caches.
+	// a SPOOL keep separate session caches. condor_master passes it to a daemon
+	// that is not one of its built-in ones. When the daemon registers its own
+	// shared-port endpoint (see Sock), the generated id is named after it.
 	LocalName string
+
+	// Sock is the daemon's shared-port id (-sock), which condor_master passes
+	// when the daemon's <NAME>_ARGS give one. When the daemon registers its own
+	// endpoint with condor_shared_port, because none was inherited, the endpoint
+	// is named exactly Sock; when Sock is empty it is named
+	// <LocalName, else Subsys, lower-cased>_<pid>_<random 4 hex digits>, as a
+	// DaemonCore daemon names it. An endpoint inherited from condor_master keeps
+	// the name the master gave it. A Sock the shared_port server could not
+	// route to (anything but letters, digits, '.', '-' and '_', or "." or "..")
+	// is not registered: Listener logs why and binds the fallback instead. As
+	// in DaemonCore, Sock is otherwise unchecked, and unused when shared port is
+	// off or the endpoint is inherited.
+	Sock string
 
 	// Config is the HTCondor configuration. If nil, it is loaded from
 	// CONDOR_CONFIG.
@@ -66,6 +81,7 @@ type Options struct {
 type Daemon struct {
 	subsys    string
 	localName string
+	sock      string // Options.Sock
 	// cfg is swapped atomically on SIGHUP reconfigure; readers (Config) load it
 	// without locking, so a reconfigure never races a concurrent reader.
 	cfg   atomic.Pointer[config.Config]
@@ -155,6 +171,7 @@ func New(opts Options) (*Daemon, error) {
 	d := &Daemon{
 		subsys:     opts.Subsys,
 		localName:  opts.LocalName,
+		sock:       opts.Sock,
 		log:        logger,
 		grace:      grace,
 		shutdownCh: make(chan struct{}),
@@ -296,6 +313,7 @@ func (d *Daemon) listen(fallback func() (net.Listener, error)) (net.Listener, er
 	// and inherited to us, rather than binding our own (which would EADDRINUSE against the
 	// master's already-bound port). See issue #119.
 	if iln := resolveInheritedListener(d.log); iln != nil {
+		d.warnSockUnused(iln)
 		d.mu.Lock()
 		d.adoptedInherited = true
 		d.mu.Unlock()
@@ -305,7 +323,8 @@ func (d *Daemon) listen(fallback func() (net.Listener, error)) (net.Listener, er
 	// condor_master, or the master didn't pass a socket). Rather than a standalone bind
 	// that peers can't reach through the shared port, self-register our own named socket
 	// in the shared-port socket directory so the shared_port server routes to us.
-	if spln, sock, advertised, err := selfRegisterSharedPort(d.Config(), d.subsys, d.log); err != nil {
+	id := sharedPortID(d.subsys, d.localName, d.sock)
+	if spln, sock, advertised, err := selfRegisterSharedPort(d.Config(), d.subsys, id, d.log); err != nil {
 		d.log.Warn(logging.DestinationGeneral,
 			"shared-port self-registration failed; falling back to standalone bind", "err", err.Error())
 	} else if spln != nil {
@@ -324,10 +343,27 @@ func (d *Daemon) listen(fallback func() (net.Listener, error)) (net.Listener, er
 	if err != nil {
 		return nil, err
 	}
+	d.warnSockUnused(ln)
 	d.mu.Lock()
 	d.boundFallback = true
 	d.mu.Unlock()
 	return ln, nil
+}
+
+// warnSockUnused logs that -sock names nothing when the command socket ln is not behind
+// condor_shared_port: shared port is off, the socket directory is not writable, or the
+// endpoint could not be registered.
+func (d *Daemon) warnSockUnused(ln net.Listener) {
+	if d.sock == "" {
+		return
+	}
+	addr := ""
+	if ln != nil && ln.Addr() != nil {
+		addr = ln.Addr().String()
+	}
+	d.log.Warn(logging.DestinationGeneral,
+		"-sock is not used: the command socket is not behind condor_shared_port",
+		"sock", d.sock, "command_socket", addr)
 }
 
 // AdoptedInheritedListener reports whether Listener returned a socket inherited from

@@ -93,9 +93,10 @@ func (d *Daemon) snapshotSessions(ctx context.Context) error {
 // (plus any local-name) keeps the name per-daemon: several daemons, or several
 // instances of one under distinct local-names, may share a SPOOL, and two
 // daemons writing one session database would corrupt each other's caches.
+// A local-name equal to the subsystem adds nothing and is left out.
 func SessionDBFileName(subsys, localName string) string {
 	name := "sessions_" + strings.ToLower(subsys)
-	if localName != "" {
+	if localName != "" && !strings.EqualFold(localName, subsys) {
 		name += "_" + strings.ToLower(localName)
 	}
 	return name + ".db"

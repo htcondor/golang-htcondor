@@ -113,7 +113,7 @@ func TestSelfRegisterSharedPort(t *testing.T) {
 	cfg := spConfig(t, "LOCK = "+lock+"\nUSE_SHARED_PORT = true\n")
 	logger := newTestDaemon(t).Logger()
 
-	ln, sock, advertised, err := selfRegisterSharedPort(cfg, "TESTD", logger)
+	ln, sock, advertised, err := selfRegisterSharedPort(cfg, "TESTD", generateEndpointName("TESTD"), logger)
 	if err != nil {
 		t.Fatalf("selfRegisterSharedPort: %v", err)
 	}
@@ -179,14 +179,14 @@ func TestSelfRegisterSharedPortSkips(t *testing.T) {
 	logger := newTestDaemon(t).Logger()
 
 	// USE_SHARED_PORT off -> (nil, no error): caller falls back to a standalone bind.
-	ln, _, _, err := selfRegisterSharedPort(spConfig(t, "USE_SHARED_PORT = false\n"), "TESTD", logger)
+	ln, _, _, err := selfRegisterSharedPort(spConfig(t, "USE_SHARED_PORT = false\n"), "TESTD", "testd", logger)
 	if err != nil || ln != nil {
 		t.Errorf("disabled: got ln=%v err=%v, want nil,nil", ln, err)
 	}
 
 	// Enabled but no server ad file -> (nil, no error): can't advertise, fall back.
 	lock := t.TempDir()
-	ln, _, _, err = selfRegisterSharedPort(spConfig(t, "LOCK = "+lock+"\nUSE_SHARED_PORT = true\n"), "TESTD", logger)
+	ln, _, _, err = selfRegisterSharedPort(spConfig(t, "LOCK = "+lock+"\nUSE_SHARED_PORT = true\n"), "TESTD", "testd", logger)
 	if err != nil || ln != nil {
 		t.Errorf("no server ad: got ln=%v err=%v, want nil,nil", ln, err)
 	}

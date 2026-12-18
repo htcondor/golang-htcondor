@@ -38,6 +38,13 @@ const defaultHandshakeTimeout = 10 * time.Second
 // into http.Server.Serve / ServeTLS.
 type Listener struct {
 	socketPath string
+	// socketFile is the file Listen bound at socketPath. Close unlinks
+	// socketPath only while it is still this file: another process
+	// given the same name replaces it, and its socket is not ours to
+	// remove. A replacement that reuses this file's inode number looks
+	// like this file, and is removed, as HTCondor's C++ endpoint always
+	// removes the path.
+	socketFile os.FileInfo
 	uln        *net.UnixListener
 	conns      chan net.Conn
 	closed     chan struct{}
@@ -86,6 +93,9 @@ func Listen(socketPath string, opts Options) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sharedport: listen %s: %w", socketPath, err)
 	}
+	// Close does the unlinking, and only of the file bound here; see
+	// socketFile.
+	uln.SetUnlinkOnClose(false)
 	// shared_port_server runs as the same user as the daemon process,
 	// so 0700 on the socket is fine and matches the C++ endpoint
 	// default. Lock down anyway — shared_port handshakes are unauthen-
@@ -94,7 +104,14 @@ func Listen(socketPath string, opts Options) (*Listener, error) {
 	//nolint:gosec // G302: 0700 is intentional for a UDS shared with one peer
 	if err := os.Chmod(socketPath, 0o700); err != nil {
 		_ = uln.Close()
+		_ = os.Remove(socketPath)
 		return nil, fmt.Errorf("sharedport: chmod %s: %w", socketPath, err)
+	}
+	socketFile, err := os.Stat(socketPath)
+	if err != nil {
+		_ = uln.Close()
+		_ = os.Remove(socketPath)
+		return nil, fmt.Errorf("sharedport: stat %s: %w", socketPath, err)
 	}
 
 	timeout := opts.HandshakeTimeout
@@ -108,6 +125,7 @@ func Listen(socketPath string, opts Options) (*Listener, error) {
 
 	l := &Listener{
 		socketPath: socketPath,
+		socketFile: socketFile,
 		uln:        uln,
 		conns:      make(chan net.Conn),
 		closed:     make(chan struct{}),
@@ -338,7 +356,9 @@ func (l *Listener) terminalErr() error {
 	return errClosed
 }
 
-// Close stops accepting new fd-pass handshakes, unlinks the UDS file,
+// Close stops accepting new fd-pass handshakes, unlinks the UDS file
+// if it is still the one Listen bound (not one another process has
+// since bound at the same path),
 // unblocks any pending Accept calls, and waits for in-flight handler
 // goroutines to finish before returning. Safe to call multiple times.
 //
@@ -360,8 +380,13 @@ func (l *Listener) Close() error {
 		// Listen). Listeners adopted via AdoptFD borrow the parent's
 		// listening socket — removing it would orphan any other
 		// daemons the parent is forwarding to.
+		// Nor when another process has since replaced the file with
+		// its own socket of the same name: removing that would cut
+		// the other process off from shared_port.
 		if l.socketPath != "" {
-			_ = os.Remove(l.socketPath)
+			if fi, err := os.Stat(l.socketPath); err == nil && os.SameFile(fi, l.socketFile) {
+				_ = os.Remove(l.socketPath)
+			}
 		}
 	})
 	// Wait outside the Once: it's idempotent (Wait on a
