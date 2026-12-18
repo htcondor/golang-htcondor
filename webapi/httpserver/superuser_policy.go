@@ -154,7 +154,8 @@ func (p *superuserPolicy) Refresh(ctx context.Context) error {
 // project-lead action, and an API server that came up before its schedd
 // should not lock leads out for a quarter of an hour.
 func (p *superuserPolicy) Run(ctx context.Context) {
-	// Reading the schedd's configuration is this daemon's own work.
+	// Reading the schedd's configuration is this daemon's own work. The
+	// source may present the schedd administrator credential instead.
 	ctx = htcondor.WithDaemonCredential(ctx, "queue superuser refresh")
 	_ = p.Refresh(ctx)
 	retry := p.retryInitial
@@ -323,7 +324,7 @@ func (h *Handler) initSuperuserMode(cfg HandlerConfig, logger *logging.Logger) {
 	h.superuserGroups.set(group)
 	h.superuserArmed = newSuperuserSessions(cfg.SuperuserArmTTL)
 	h.superuserPolicy = newSuperuserPolicy(
-		scheddSuperUserSource{get: h.getSchedd},
+		h.queueSuperUserSource(),
 		h.uidDomain,
 		cfg.SuperuserFallbackIdentity,
 		cfg.SuperuserRefreshInterval,
@@ -415,15 +416,31 @@ func (h *Handler) mayUseSuperuserMode(r *http.Request) bool {
 
 // scheddSuperUserSource adapts the handler's schedd accessor to the narrow
 // interface the policy needs. The accessor is re-read on each call because the
-// handler replaces its Schedd when the daemon's address changes.
+// handler replaces its Schedd when the daemon's address changes. credential,
+// when set, gives the context the read goes out with.
 type scheddSuperUserSource struct {
-	get func() *htcondor.Schedd
+	get        func() *htcondor.Schedd
+	credential func(context.Context) (context.Context, error)
+}
+
+// queueSuperUserSource is the schedd the superuser policy reads
+// QUEUE_SUPER_USERS from, with the credential scheddConfigContext gives.
+func (h *Handler) queueSuperUserSource() scheddSuperUserSource {
+	return scheddSuperUserSource{get: h.getSchedd, credential: func(ctx context.Context) (context.Context, error) {
+		return h.scheddConfigContext(ctx, "queue superuser refresh")
+	}}
 }
 
 func (s scheddSuperUserSource) QueueSuperUsers(ctx context.Context) ([]string, error) {
 	schedd := s.get()
 	if schedd == nil {
 		return nil, fmt.Errorf("no schedd configured")
+	}
+	if s.credential != nil {
+		var err error
+		if ctx, err = s.credential(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return schedd.QueueSuperUsers(ctx)
 }

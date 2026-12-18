@@ -2288,11 +2288,12 @@ is not a whole number.
 **String.** Unset uses condor@$(UID_DOMAIN). Changing it needs a restart.
 
 The identity this server presents to its schedd when it reads or
-writes user and project records, in a token it mints with
-`HTTP_API_SIGNING_KEY` limited to READ and ADMINISTRATOR. The schedd
-must grant it both: ADMINISTRATOR for ENABLE_USERREC, EDIT_USERREC and
-DISABLE_USERREC. A name with no domain gets UID_DOMAIN. Without a
-signing key and TRUST_DOMAIN, the records are read and written with
+writes user and project records and when it reads the access point's
+configuration (QUEUE_SUPER_USERS, AP_GENERIC_OS_USERS), in a token it
+mints with `HTTP_API_SIGNING_KEY` limited to READ and ADMINISTRATOR.
+The schedd must grant it both: ADMINISTRATOR for ENABLE_USERREC,
+EDIT_USERREC and DISABLE_USERREC. A name with no domain gets
+UID_DOMAIN. Without a signing key and TRUST_DOMAIN, these calls use
 the daemon's own credential instead.
 
 See [Accounts on the schedd's
