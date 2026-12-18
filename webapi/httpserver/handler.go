@@ -186,8 +186,11 @@ type Handler struct {
 	// projectLimits and projectLiveJobs are project_limit.go's: which
 	// accounts may use the project their grant is limited to, and which
 	// live jobs such a caller has been let into.
-	projectLimits   projectLimitCache
-	projectLiveJobs liveJobCache
+	projectLimits projectLimitCache
+	// requiredProjects is project_claim.go's: the project each account's
+	// tokens fall back on where every token must name one.
+	requiredProjects requiredProjectCache
+	projectLiveJobs  liveJobCache
 	// placementUpgrades throttles re-running a placement-only session's
 	// identity mapping. See placement_session_upgrade.go.
 	placementUpgrades placementUpgradeThrottle
@@ -3498,6 +3501,11 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// A placement-only session reaches the placement pages and nothing
 	// else; see placement_session_gate.go.
 	if h.placementSessionGate(w, r) {
+		return
+	}
+	// A session that must select a project before its requests can be
+	// served is told so, not sent to log in (project_required_gate.go).
+	if h.projectRequiredGate(w, r) {
 		return
 	}
 	// And a bearer token holding a confined scope (placement, identity)

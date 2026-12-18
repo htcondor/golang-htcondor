@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
@@ -98,30 +100,76 @@ func (h *Handler) tokenProject(ctx context.Context, account, asked string) (stri
 }
 
 // requiredProject is the project a token for account names when every
-// token must name one and none was asked for: defaultOrOnlyProject of its
-// record, checked as any named project is. errProjectRequired when there
-// is none.
+// token must name one and none was asked for: requiredProjectName, checked
+// at every mint as any named project is. errProjectRequired when there is
+// none.
 func (h *Handler) requiredProject(ctx context.Context, account string) (string, error) {
-	records := h.placementRecords()
-	if records == nil {
-		return "", errProjectRequired
-	}
-	rec, err := h.ownerRecord(ctx, account)
-	if err != nil {
-		return "", fmt.Errorf("reading the account record of %s: %w", account, err)
-	}
-	if rec == nil {
-		return "", errProjectRequired
-	}
-	projects, err := h.userrecProjects(htcondor.WithDaemonCredential(ctx, "token project: the account's projects"), records, rec)
+	project, err := h.requiredProjectName(ctx, account)
 	if err != nil {
 		return "", err
 	}
-	project := defaultOrOnlyProject(rec, projects)
 	if project == "" {
 		return "", errProjectRequired
 	}
 	return h.checkTokenProject(ctx, account, project)
+}
+
+// requiredProjectTTL is how long requiredProjectName remembers an
+// account's answer. Only which project to fall back on is remembered:
+// membership is checked at every mint.
+const requiredProjectTTL = 5 * time.Second
+
+// requiredProjectTimeout bounds reading the records for it.
+const requiredProjectTimeout = 10 * time.Second
+
+// requiredProjectCache remembers requiredProjectName per account.
+type requiredProjectCache struct {
+	mu      sync.Mutex
+	entries map[string]requiredProjectEntry
+}
+
+type requiredProjectEntry struct {
+	project string
+	until   time.Time
+}
+
+// requiredProjectName is defaultOrOnlyProject of account's record, or ""
+// when it has no record or neither project, remembered for
+// requiredProjectTTL. An error reading the records is not remembered.
+func (h *Handler) requiredProjectName(ctx context.Context, account string) (string, error) {
+	now := time.Now()
+	c := &h.requiredProjects
+	c.mu.Lock()
+	e, ok := c.entries[account]
+	c.mu.Unlock()
+	if ok && now.Before(e.until) {
+		return e.project, nil
+	}
+	records := h.placementRecords()
+	if records == nil {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, requiredProjectTimeout)
+	defer cancel()
+	project := ""
+	rec, err := h.ownerRecord(ctx, account)
+	if err != nil {
+		return "", fmt.Errorf("reading the account record of %s: %w", account, err)
+	}
+	if rec != nil {
+		projects, err := h.userrecProjects(htcondor.WithDaemonCredential(ctx, "token project: the account's projects"), records, rec)
+		if err != nil {
+			return "", err
+		}
+		project = defaultOrOnlyProject(rec, projects)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= projectLimitCacheMax {
+		c.entries = make(map[string]requiredProjectEntry)
+	}
+	c.entries[account] = requiredProjectEntry{project: project, until: now.Add(requiredProjectTTL)}
+	return project, nil
 }
 
 // defaultOrOnlyProject is the project rec's tokens name when one is
@@ -220,4 +268,11 @@ func (h *Handler) leadsProject(account, project string) bool {
 		return false
 	}
 	return slices.ContainsFunc(h.projectLeads.LedProjects(account, nil), func(p string) bool { return strings.EqualFold(p, project) })
+}
+
+// forget drops every remembered answer.
+func (c *requiredProjectCache) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
 }

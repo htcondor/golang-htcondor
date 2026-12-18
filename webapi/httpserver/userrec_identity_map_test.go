@@ -1059,3 +1059,49 @@ func TestSessionProjectSwitchKeepsSessionsApart(t *testing.T) {
 		}
 	}
 }
+
+// Where every token must name a project, a session with none to name --
+// two projects, no default -- is answered 409 project_required, not the
+// 401 the web UI reads as signed out. It still reads its session and
+// selects a project, after which its requests go through.
+func TestProjectRequiredSessionIsNotSignedOut(t *testing.T) {
+	t.Parallel()
+	for _, required := range []bool{false, true} {
+		s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		recs.set(recAcct, "_htc_DefaultProject", `""`)
+		sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+		if sd.Placement.Project != "" {
+			t.Fatalf("required=%v: the session starts with %q", required, sd.Placement.Project)
+		}
+		c := testSessionCookie(sid)
+		jobs := s.do(t, c, http.MethodGet, "/api/v1/jobs", "")
+		var body ErrorResponse
+		_ = json.Unmarshal(jobs.Body.Bytes(), &body)
+		if required && (jobs.Code != http.StatusConflict || body.Error != projectRequiredErrorCode) {
+			t.Errorf("required: jobs = %d %s, want 409 project_required", jobs.Code, jobs.Body.String())
+		}
+		if !required && (jobs.Code == http.StatusConflict || body.Error == projectRequiredErrorCode) {
+			t.Errorf("not required: jobs = %d %s", jobs.Code, jobs.Body.String())
+		}
+		me := s.do(t, c, http.MethodGet, "/api/v1/auth/me", "")
+		var info struct {
+			Placement *PlacementSessionInfo `json:"placement"`
+		}
+		if err := json.Unmarshal(me.Body.Bytes(), &info); err != nil || me.Code != http.StatusOK || info.Placement == nil {
+			t.Fatalf("required=%v: auth/me = %d %s", required, me.Code, me.Body.String())
+		}
+		if info.Placement.ProjectRequired != required || info.Placement.Project != "" {
+			t.Errorf("required=%v: auth/me placement = %+v", required, info.Placement)
+		}
+		if !required {
+			continue
+		}
+		if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+			t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+		}
+		if rec := s.do(t, c, http.MethodGet, "/api/v1/jobs", ""); rec.Code == http.StatusConflict || rec.Code == http.StatusUnauthorized {
+			t.Errorf("after selecting a project: jobs = %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}

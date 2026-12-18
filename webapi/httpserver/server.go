@@ -1460,7 +1460,7 @@ func (s *Handler) extractOrGenerateToken(r *http.Request) (token, mintedFor stri
 			sid, _ := getSessionCookie(r)
 			return s.mintPlacementSessionToken(r.Context(), sid, sessionData)
 		}
-		return s.mintRequestToken(sessionData.Username, "session")
+		return s.mintRequestToken(r.Context(), sessionData.Username, "session")
 	}
 
 	// If userHeader is configured and signing key is available, try to generate token.
@@ -1481,7 +1481,7 @@ func (s *Handler) extractOrGenerateToken(r *http.Request) (token, mintedFor stri
 		if username == "" {
 			return "", "", fmt.Errorf("no authorization token and %s header is empty", s.userHeader)
 		}
-		return s.mintRequestToken(username, "header")
+		return s.mintRequestToken(r.Context(), username, "header")
 	}
 
 	// No token and can't generate one
@@ -1499,7 +1499,7 @@ const requestTokenLifetime = 1 * time.Minute
 // source names where the identity came from, for the log. Nothing in such
 // a request names a project, so it carries none, or with
 // HTTP_API_TOKEN_REQUIRE_PROJECT the account's requiredProject.
-func (s *Handler) mintRequestToken(username, source string) (token, subject string, err error) {
+func (s *Handler) mintRequestToken(ctx context.Context, username, source string) (token, subject string, err error) {
 	issuer := s.trustDomain
 	if issuer == "" {
 		return "", "", fmt.Errorf("TRUST_DOMAIN not configured for server; cannot generate token")
@@ -1510,12 +1510,12 @@ func (s *Handler) mintRequestToken(username, source string) (token, subject stri
 		}
 		username = username + "@" + s.uidDomain
 	}
-	project, err := s.tokenProject(context.Background(), username, "")
+	project, err := s.tokenProject(ctx, username, "")
 	if err != nil {
 		return "", "", err
 	}
 	now := time.Now()
-	exp, err := s.provisionalCap(context.Background(), username, now.Add(requestTokenLifetime))
+	exp, err := s.provisionalCap(ctx, username, now.Add(requestTokenLifetime))
 	if err != nil {
 		return "", "", err
 	}
@@ -1889,6 +1889,7 @@ func (s *Handler) authenticateRequest(r *http.Request) (context.Context, error) 
 		// would differ every request, and no session would be reused.
 		secConfig.SecurityTag = ""
 	}
+	rekey = digestRekey(rekey, sessionCache, privateUserCache, sessionTag)
 	ctx = htcondor.WithRenewableSecurityConfig(ctx, secConfig, renewWith(s.clientConfig, secConfig, remint, rekey))
 
 	// What this request will present to HTCondor, for correlating a

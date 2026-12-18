@@ -119,7 +119,9 @@ compares exactly, case included.
   UI, and selecting "No project" removes it. With
   `HTTP_API_TOKEN_REQUIRE_PROJECT = true` the session starts with
   `_htc_DefaultProject`, else the account's only project, and "No
-  project" is not offered. OAuth2 grants the session
+  project" is not offered. With neither, the session starts with none:
+  its API requests are answered `409` with error `project_required`
+  until the person selects a project. OAuth2 grants the session
   approves do not take the selection (see
   [The project claim](#the-project-claim)). A project is offered when
   its record is enabled and lists the account in `_htc_Members`;

@@ -24,6 +24,7 @@ func TestTokenProject(t *testing.T) {
 	e := newProjectsEnv(t)
 	check := func(account, asked, want string, wantErr error) {
 		t.Helper()
+		e.s.requiredProjects.forget() // the records change between checks
 		got, err := e.s.tokenProject(ctx, account, asked)
 		if !errors.Is(err, wantErr) || (wantErr == nil && err != nil) || got != want {
 			t.Errorf("tokenProject(%s, %q) = %q, %v; want %q, %v", account, asked, got, err, want, wantErr)
@@ -90,6 +91,7 @@ func TestGrantTokenProjectClaim(t *testing.T) {
 	t.Parallel()
 	e := newProjectsEnv(t)
 	mint := func(scopes ...string) (map[string]any, error) {
+		e.s.requiredProjects.forget() // the records change between mints
 		tok, _, err := e.s.mintGrantIDToken(grantIDTokenRequest{username: mo, scopes: append([]string{"mcp:read"}, scopes...),
 			issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
 		if err != nil {
@@ -259,17 +261,19 @@ func TestR2RequireProjectSessionToken(t *testing.T) {
 
 	e := newProjectsEnv(t)
 	e.s.tokenRequireProject = true
-	if _, _, err := e.s.mintRequestToken("lena", "session"); !errors.Is(err, errProjectRequired) {
+	e.s.requiredProjects.forget()
+	if _, _, err := e.s.mintRequestToken(context.Background(), "lena", "session"); !errors.Is(err, errProjectRequired) {
 		t.Errorf("request token with no project = %v", err)
 	}
-	tok, _, err := e.s.mintRequestToken("nia", "session")
+	tok, _, err := e.s.mintRequestToken(context.Background(), "nia", "session")
 	if err != nil || mintedClaims(t, tok)["project"] != "other" {
 		t.Errorf("request token, the only project = %v", err)
 	}
 	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
+	e.s.requiredProjects.forget()
 	for _, dir := range []string{AccountDirectoryRecords, AccountDirectoryPlacementd} {
 		e.s.accountDirectory = dir
-		tok, _, err := e.s.mintRequestToken("mo", "session")
+		tok, _, err := e.s.mintRequestToken(context.Background(), "mo", "session")
 		if err != nil || mintedClaims(t, tok)["project"] != "lab" || mintedClaims(t, tok)["sub"] != mo {
 			t.Errorf("request token with a default project, %s directory = %v", dir, err)
 		}
@@ -277,7 +281,7 @@ func TestR2RequireProjectSessionToken(t *testing.T) {
 	e.s.accountDirectory = AccountDirectoryRecords
 	e.s.tokenRequireProject = false
 	for _, user := range []string{"nia", "mo"} {
-		tok, _, err := e.s.mintRequestToken(user, "session")
+		tok, _, err := e.s.mintRequestToken(context.Background(), user, "session")
 		if err != nil || mintedClaims(t, tok)["project"] != nil {
 			t.Errorf("request token for %s, project not required = %v", user, err)
 		}
@@ -328,5 +332,132 @@ func TestGrantRefusedAfterProjectMembershipChanged(t *testing.T) {
 	setStandardTokenExpiries(ctx, s.oauth2Provider.config, session)
 	if _, _, err := s.oauth2Provider.GetStrategy().GenerateAccessToken(ctx, ar); !errors.Is(err, fosite.ErrAccessDenied) {
 		t.Errorf("GenerateAccessToken = %v, want access denied", err)
+	}
+}
+
+// Which project to fall back on is remembered briefly; membership is not:
+// an account removed from that project gets no token naming it at the
+// next mint.
+func TestRequiredProjectCache(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newProjectsEnv(t)
+	e.s.tokenRequireProject = true
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "lab" {
+		t.Fatalf("the only project = %q, %v", got, err)
+	}
+	e.recs.set("other", "_htc_Members", `{"nia@ap.example", "mo@ap.example"}`)
+	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "lab" {
+		t.Errorf("within the cache's life = %q, %v; want the remembered lab", got, err)
+	}
+	e.recs.set("lab", "_htc_Members", `{}`)
+	if got, err := e.s.tokenProject(ctx, mo, ""); !errors.Is(err, errProjectRefused) {
+		t.Errorf("removed from the remembered project = %q, %v; want refused", got, err)
+	}
+	e.s.requiredProjects.forget()
+	if got, err := e.s.tokenProject(ctx, mo, ""); err != nil || got != "other" {
+		t.Errorf("after the cache's life = %q, %v", got, err)
+	}
+}
+
+// renewedTo renews the credential ctx carries and returns the security
+// config of the renewal.
+func renewedTo(ctx context.Context, t *testing.T, what string) context.Context {
+	t.Helper()
+	cred, ok := htcondor.CallerCredentialFromContext(ctx)
+	if !ok || !cred.Renewable() {
+		t.Fatalf("%s: no renewable credential", what)
+	}
+	fresh, err := cred.Renew(context.Background())
+	if err != nil {
+		t.Fatalf("%s: renew: %v", what, err)
+	}
+	return fresh.Attach(context.Background())
+}
+
+// moMovesToOther makes other mo's default project, where tokens must name
+// one, and forgets the remembered fallback as its lifetime would.
+func moMovesToOther(e *projectsEnv) {
+	e.recs.set("other", "_htc_Members", `{"nia@ap.example", "mo@ap.example"}`)
+	e.recs.set(mo, "_htc_DefaultProject", `"other"`)
+	e.s.requiredProjects.forget()
+}
+
+// A renewed credential whose token names another project than the first --
+// the default changed where one is required -- takes the session cache and
+// tag of what it now authorizes, the ones a new request gets, not the
+// first token's: the SSH gateway's and a user-header request's alike.
+func TestRenewalFollowsTheRequiredProject(t *testing.T) {
+	t.Parallel()
+	t.Run("SSH gateway", func(t *testing.T) {
+		t.Parallel()
+		e := newProjectsEnv(t)
+		e.s.tokenRequireProject = true
+		login := func() context.Context {
+			t.Helper()
+			ctx, err := e.s.sshGatewayCredential(context.Background(), mo, sshGatewayScopes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ctx
+		}
+		first := login()
+		credTestSame(t, "an SSH credential and its renewal in one project",
+			credTestSecConfig(first, t, "first"), credTestSecConfig(renewedTo(first, t, "same project"), t, "renewed"))
+		moMovesToOther(e)
+		renewed := renewedTo(first, t, "after the default moved")
+		cfg := credTestSecConfig(renewed, t, "renewed")
+		if got := mintedClaims(t, cfg.Token)["project"]; got != "other" {
+			t.Fatalf("the renewed token names %v, want other", got)
+		}
+		credTestDistinct(t, "an SSH credential for lab and its renewal for other", credTestSecConfig(first, t, "first"), cfg)
+		credTestSame(t, "a renewal for other and a new SSH credential for other", cfg, credTestSecConfig(login(), t, "new"))
+	})
+	t.Run("user header", func(t *testing.T) {
+		t.Parallel()
+		e := newProjectsEnv(t)
+		e.s.tokenRequireProject = true
+		e.s.userHeader = "X-Test-User"
+		e.s.userHeaderUnsafeAllowAll = true
+		request := func() context.Context {
+			t.Helper()
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", nil)
+			r.Header.Set("X-Test-User", "mo")
+			ctx, err := e.s.createAuthenticatedContext(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ctx
+		}
+		first := request()
+		if got := mintedClaims(t, credTestSecConfig(first, t, "first").Token)["project"]; got != "lab" {
+			t.Fatalf("the first token names %v, want lab", got)
+		}
+		moMovesToOther(e)
+		cfg := credTestSecConfig(renewedTo(first, t, "after the default moved"), t, "renewed")
+		if got := mintedClaims(t, cfg.Token)["project"]; got != "other" {
+			t.Fatalf("the renewed token names %v, want other", got)
+		}
+		credTestDistinct(t, "a user-header request for lab and its renewal for other", credTestSecConfig(first, t, "first"), cfg)
+		credTestSame(t, "a renewal for other and a new request for other", cfg, credTestSecConfig(request(), t, "new"))
+	})
+}
+
+// A local session with no project to name, where one is required, is
+// answered 409 project_required; one with a project to fall back on is not.
+func TestProjectRequiredLocalSession(t *testing.T) {
+	t.Parallel()
+	e := newProjectsEnv(t)
+	e.s.tokenRequireProject = true
+	if rec := e.as(t, "lena", false, http.MethodGet, "/api/v1/jobs", ""); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), `"project_required"`) {
+		t.Errorf("lena, no project: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.as(t, "lena", false, http.MethodGet, "/api/v1/auth/me", ""); rec.Code != http.StatusOK {
+		t.Errorf("lena's auth/me: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.as(t, "mo", false, http.MethodGet, "/api/v1/jobs", ""); rec.Code == http.StatusConflict {
+		t.Errorf("mo, whose only project is lab: %d %s", rec.Code, rec.Body.String())
 	}
 }

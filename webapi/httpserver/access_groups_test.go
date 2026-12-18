@@ -553,7 +553,7 @@ func TestProvisionalEndedRefusesTokensAndSessions(t *testing.T) {
 	mints := func(account string) map[string]error {
 		_, _, grantErr := e.s.mintGrantIDToken(grantIDTokenRequest{username: account, scopes: []string{"mcp:read"},
 			issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
-		_, _, reqErr := e.s.mintRequestToken(account, "session")
+		_, _, reqErr := e.s.mintRequestToken(context.Background(), account, "session")
 		_, refusal := e.s.reevaluateSubject(ctx, account, []string{"ap-login"}, []string{"mcp:read"}, "req")
 		var reauthErr error
 		if refusal != "" {

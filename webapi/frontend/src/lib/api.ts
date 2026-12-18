@@ -34,6 +34,9 @@ export class ApiError extends Error {
   // A refusal of one field of a request, as the server names it (an
   // annex customization's job_attributes, batch_args, execute_config).
   field?: string;
+  // A 409 "project_required": the session must select a project before
+  // its requests are served. Not a sign-out: nothing redirects to /login.
+  projectRequired?: boolean;
   // The body was this API's own JSON error ({error, message, code}),
   // not a page from a proxy or ingress in front of it. A 404 that is
   // ours means the thing is not there; one that is not may only mean
@@ -170,6 +173,7 @@ async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
     );
     err.fromServer = typeof body.error === "string" || typeof body.message === "string";
     if (typeof body.field === "string" && body.field) err.field = body.field;
+    if (res.status === 409 && body.error === "project_required") err.projectRequired = true;
     if (res.status === 409 && typeof body.idempotency_key === "string") {
       err.duplicate = { job_id: typeof body.job_id === "string" && body.job_id ? body.job_id : undefined };
     }
@@ -322,6 +326,9 @@ export interface PlacementSessionIdentity {
   // Set when the session may select no project (a records-mapped sign-in
   // starts with none): its tokens then name no project.
   project_optional?: boolean;
+  // Set when the session must select a project before its requests are
+  // served: they are answered 409 with error "project_required".
+  project_required?: boolean;
 }
 
 // APAssignment is where a caller's new work goes in multi-AP mode: the

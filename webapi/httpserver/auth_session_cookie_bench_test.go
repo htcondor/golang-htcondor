@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,12 +119,12 @@ func BenchmarkSessionCookieAuthParts(b *testing.B) {
 	b.Run("mintRequestToken", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, _, err := h.mintRequestToken("alice", "header"); err != nil {
+			if _, _, err := h.mintRequestToken(context.Background(), "alice", "header"); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
-	tok, _, _ := h.mintRequestToken("alice", "header")
+	tok, _, _ := h.mintRequestToken(context.Background(), "alice", "header")
 	b.Run("configureSecurityForToken", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
