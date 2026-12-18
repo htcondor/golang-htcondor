@@ -462,7 +462,7 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"Also works on a RUNNING scheduler-universe job (a DAGMan manager): its files are written in place " +
 				"in its spool, so this returns a live snapshot -- for a DAGMan workflow, get_job_output includes " +
 				"the <dag>.dagman.out log. Each call re-fetches the job's whole spool from the access point; " +
-				"do not poll.",
+				"do not poll." + outputToolScope,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -480,7 +480,7 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"Also works on a RUNNING scheduler-universe job (a DAGMan manager): its files are written in place " +
 				"in its spool, so this returns a live snapshot -- for a DAGMan workflow, get_job_output includes " +
 				"the <dag>.dagman.out log. Each call re-fetches the job's whole spool from the access point; " +
-				"do not poll.",
+				"do not poll." + outputToolScope,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -736,9 +736,9 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"them to click.\n\n" +
 				"A sandbox is PER PROC. Pass a bare cluster id (job_id=\"123\") to get one URL for " +
 				"every proc of that cluster in the queue; pass \"cluster.proc\" for exactly one.\n\n" +
-				"The sandbox lives only while the job is in the queue, so mint this before the " +
-				"job leaves it. Works on a running job too, including a DAGMan manager, where it " +
-				"returns a live snapshot of the workflow's spool.",
+				"Works on a running job too, including a DAGMan manager, where it returns a live " +
+				"snapshot of the workflow's spool. Mint the URL before the job leaves the queue." +
+				outputToolScope,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -765,7 +765,7 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 				"Also works on a RUNNING scheduler-universe job (a DAGMan manager): its files are written in place " +
 				"in its spool, so this returns a live snapshot -- for a DAGMan workflow, get_job_output includes " +
 				"the <dag>.dagman.out log. Each call re-fetches the job's whole spool from the access point; " +
-				"do not poll.",
+				"do not poll." + outputToolScope,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -2514,7 +2514,7 @@ func (s *Server) toolGetJobOutput(ctx context.Context, args map[string]interface
 		return nil, err
 	}
 	opts, ok := s.selfScopedQueryOptions(ctx, &htcondor.QueryOptions{
-		Projection: []string{"ClusterId", "ProcId", "JobStatus", attributeName},
+		Projection: []string{"ClusterId", "ProcId", "JobStatus", "JobUniverse", attributeName},
 	})
 	if !ok {
 		return nil, fmt.Errorf("authentication required")
@@ -2525,7 +2525,7 @@ func (s *Server) toolGetJobOutput(ctx context.Context, args map[string]interface
 	}
 
 	if len(jobAds) == 0 {
-		return nil, fmt.Errorf("job not found: %s", jobID)
+		return nil, s.jobGoneError(ctx, jobID, constraint)
 	}
 
 	jobAd := jobAds[0]
@@ -2557,6 +2557,11 @@ func (s *Server) toolGetJobOutput(ctx context.Context, args map[string]interface
 		return nil, err
 	}
 	if !match.found {
+		status, _ := jobAd.EvaluateAttrInt("JobStatus")
+		universe, _ := jobAd.EvaluateAttrInt("JobUniverse")
+		if msg := notRunYetMessage(jobID, status, universe); msg != "" {
+			return nil, errors.New(msg)
+		}
 		// Say what was there. Previously this named only what was
 		// wanted, which left "the transfer returned nothing" and "the
 		// file is called something else" looking identical from the
@@ -3126,6 +3131,13 @@ func (s *Server) toolGetJobOutputFiles(ctx context.Context, args map[string]inte
 		return nil, err
 	}
 
+	// A job that has left the queue has no sandbox to fetch, and one that
+	// has not finished has not sent its output back yet.
+	stateNote, err := s.jobOutputState(ctx, jobID, constraint)
+	if err != nil {
+		return nil, err
+	}
+
 	// Streamed rather than buffered: the sandbox can be far larger than
 	// anything this process should hold, and only maxFileSize of each
 	// file -- maxOutputTotalSize of them all -- is returned.
@@ -3197,12 +3209,16 @@ func (s *Server) toolGetJobOutputFiles(ctx context.Context, args map[string]inte
 	}
 
 	if len(outputFiles) == 0 {
+		note := stateNote
+		if note == "" {
+			note = fmt.Sprintf("No output files found for job %s. The job may not have produced any output yet.", jobID)
+		}
 		empty := map[string]interface{}{"job_id": jobID, "file_count": 0, "files": []OutputFile{}}
 		return withStructured(map[string]interface{}{
 			"content": []map[string]interface{}{
 				{
 					"type": "text",
-					"text": fmt.Sprintf("No output files found for job %s. The job may not have produced any output yet.", jobID),
+					"text": note,
 				},
 			},
 			"metadata": empty,
@@ -3236,6 +3252,9 @@ func (s *Server) toolGetJobOutputFiles(ctx context.Context, args map[string]inte
 		if s.httpBaseURL != "" {
 			summaryText += "\nUse the provided URLs to download the complete files."
 		}
+	}
+	if stateNote != "" {
+		summaryText += "\n\n" + stateNote
 	}
 
 	structured := map[string]interface{}{

@@ -32,6 +32,15 @@ event="held" and event="failed", on the same constraint.
   check a process, read a file mid-run).
 - After it FINISHES: get_job_stdout, get_job_stderr, get_job_output.
 
+The after-it-finishes tools read the job's sandbox, which exists only while
+the job is in the queue. A job submitted with submit_job or submit_dag is
+spooled and stays in the queue for up to 10 days after it finishes. A job
+submitted any other way -- condor_submit on the access point, or a node job of
+a DAG -- leaves the queue as soon as it finishes, and its output stays in its
+working directory on the access point, out of these tools' reach. For a DAG
+node, call get_job_output on the DAGMan job: the nodes' output is in the
+workflow's directory.
+
 These return at most 100 KB of each file and say when they truncated. An
 error is often at the end of a long log, so when the answer is truncated,
 fetch the whole sandbox with create_output_download_url and search it there.

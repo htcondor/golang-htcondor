@@ -303,17 +303,32 @@ queue
 	// what OtherJobRemoveRequirements matches on, so nothing else in
 	// this test would notice if DAGMan stopped setting it.
 	sawNodeJobs := 0
+	var nodeCluster int64
 	waitForDagComplete(t, ctx, schedd, cluster, 8*time.Minute, func() {
 		ads, err := schedd.Query(ctx, fmt.Sprintf("DAGManJobId == %d", cluster),
 			[]string{"ClusterId", "DAGNodeName"})
 		if err == nil && len(ads) > sawNodeJobs {
 			sawNodeJobs = len(ads)
 		}
+		if err == nil && len(ads) > 0 && nodeCluster == 0 {
+			nodeCluster, _ = ads[0].EvaluateAttrInt("ClusterId")
+		}
 	})
 	if sawNodeJobs == 0 {
 		t.Error("no node job ever carried DAGManJobId == the manager's cluster; the workflow's jobs are " +
 			"not attributable to it, which is what get_job's workflow section and the remove-the-whole-" +
 			"workflow rule both depend on")
+	}
+
+	// A node job leaves the queue when it finishes, and its output is in
+	// the workflow's directory. Asking for it by the node's own id has to
+	// send the caller to the workflow's job.
+	if nodeCluster > 0 {
+		nodeID := fmt.Sprintf("%d.0", nodeCluster)
+		text, _, isErr := callToolOverMCP(t, server, ctx, "get_job_stdout", map[string]interface{}{"job_id": nodeID})
+		if want := fmt.Sprintf(`get_job_output with job_id="%d.0"`, cluster); !isErr || !strings.Contains(text, want) {
+			t.Errorf("get_job_stdout on finished node job %s (isError=%v) does not say %q:\n%s", nodeID, isErr, want, text)
+		}
 	}
 
 	// The proof that the workflow really ran is in its spool directory:
