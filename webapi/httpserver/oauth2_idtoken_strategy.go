@@ -81,13 +81,33 @@ func (s *idTokenAccessStrategy) GenerateAccessToken(ctx context.Context, r fosit
 			// refuses the grant: an opaque token in its place would hide
 			// why.
 			if errors.Is(err, errProjectRequired) || errors.Is(err, errProjectRefused) || errors.Is(err, errProjectMembershipChanged) {
-				return "", "", fosite.ErrAccessDenied.WithWrap(err).WithHint(err.Error())
+				return "", "", fosite.ErrAccessDenied.WithWrap(grantTokenRefusal{err}).WithHint(err.Error())
 			}
 			// mint logged why; the grant still gets a working,
 			// opaque access token.
 		}
 	}
 	return s.CoreStrategy.GenerateAccessToken(ctx, r)
+}
+
+// grantTokenRefusal is a grant whose IDTOKEN may not be minted: its project
+// is refused or required. fosite's refresh and code exchange report any
+// error from GenerateAccessToken as server_error, which a client retries;
+// the token endpoint finds this one in the chain and answers invalid_grant
+// (grantRefusalError).
+type grantTokenRefusal struct{ err error }
+
+func (e grantTokenRefusal) Error() string { return e.err.Error() }
+func (e grantTokenRefusal) Unwrap() error { return e.err }
+
+// grantRefusalError is err as the token endpoint answers it: invalid_grant,
+// with the reason, for a grantTokenRefusal anywhere in its chain, else err.
+func grantRefusalError(err error) error {
+	var refusal grantTokenRefusal
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return fosite.ErrInvalidGrant.WithWrap(refusal).WithHint(capitalize(refusal.Error()) + ".")
 }
 
 // AccessTokenSignature is the key fosite stores the token under. For an

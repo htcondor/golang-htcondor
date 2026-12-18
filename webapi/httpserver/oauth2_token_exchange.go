@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -160,6 +161,11 @@ func (h *Handler) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 	accessToken, _, err := strategy.GenerateAccessToken(ctx, ar)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Token exchange: generate access token", "error", err)
+		var refusal grantTokenRefusal
+		if errors.As(err, &refusal) {
+			h.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", capitalize(refusal.Error())+".")
+			return
+		}
 		h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not issue token")
 		return
 	}
