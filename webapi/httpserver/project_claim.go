@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
@@ -16,17 +18,19 @@ import (
 //
 // An IDTOKEN this server issues -- a placement token, an htcondor:idtoken
 // grant's access token, so `htcondor-api token fetch --idtoken` -- carries
-// a project claim when a project is known: the one the caller asked for (a
-// placement token's project, a grant's htcondor:project.<name> scope, which
-// `token fetch --project` adds), or else the account's _htc_DefaultProject.
-// HTCondor reads the claim into the authenticated TokenProject, and the
-// schedd requires a job's ProjectName to match it.
+// a project claim when one was asked for: a placement token's project, a
+// grant's project limit (its htcondor:project.<name> scope, which `token
+// fetch --project` adds, or the project chosen on the consent page), or the
+// project a sign-in selected. With none asked for it carries no claim --
+// unless HTTP_API_TOKEN_REQUIRE_PROJECT is true: then it names the
+// account's _htc_DefaultProject, else the account's only project, and with
+// neither the mint is refused. HTCondor reads the claim into the
+// authenticated TokenProject, and the schedd requires a job's ProjectName
+// to match it.
 //
 // A named project is checked at every mint: its record is enabled, lists
 // the account in _htc_Members with a membership that has not expired (or
-// the account leads it), and the account's own record is enabled. With no
-// project known the token carries no claim, unless
-// HTTP_API_TOKEN_REQUIRE_PROJECT is true: then the mint is refused.
+// the account leads it), and the account's own record is enabled.
 
 const (
 	// projectScopeRoot is what a client registration holds to ask for a
@@ -38,10 +42,10 @@ const (
 )
 
 var (
-	// errProjectRequired is a mint with no project known while
-	// HTTP_API_TOKEN_REQUIRE_PROJECT is true.
+	// errProjectRequired is a mint with no project asked for, and none
+	// to fall back on, while HTTP_API_TOKEN_REQUIRE_PROJECT is true.
 	errProjectRequired = errors.New("this access point issues tokens only for a project (HTTP_API_TOKEN_REQUIRE_PROJECT); " +
-		"name one, or set a default project for the account")
+		"choose a project when signing in or approving access, or name one in the request")
 	// errProjectRefused is a named project the account may not use.
 	errProjectRefused = errors.New("refused project")
 )
@@ -80,44 +84,111 @@ func projectScopeError(scopes []string) error {
 	return nil
 }
 
-// tokenProject is the project a token minted for account carries: asked
-// when the caller named one, else the account's _htc_DefaultProject. It is
-// checked against the records (checkTokenProject). "" with no error is a
-// token with no claim; with HTTP_API_TOKEN_REQUIRE_PROJECT that is
-// errProjectRequired instead.
+// tokenProject is the project a token minted for account carries: asked,
+// checked against the records (checkTokenProject). "" asked is a token
+// with no claim, or with HTTP_API_TOKEN_REQUIRE_PROJECT the account's
+// requiredProject.
 func (h *Handler) tokenProject(ctx context.Context, account, asked string) (string, error) {
 	account = h.accessAccount(account)
-	project := asked
-	if project == "" && (h.accountDirectory == AccountDirectoryRecords || h.tokenRequireProject) {
-		def, err := h.defaultProjectOf(ctx, account)
-		if err != nil {
-			return "", err
-		}
-		project = def
-	}
-	if project == "" {
+	if asked == "" {
 		if h.tokenRequireProject {
-			return "", errProjectRequired
+			return h.requiredProject(ctx, account)
 		}
 		return "", nil
+	}
+	return h.checkTokenProject(ctx, account, asked)
+}
+
+// requiredProject is the project a token for account names when every
+// token must name one and none was asked for: requiredProjectName, checked
+// at every mint as any named project is. errProjectRequired when there is
+// none.
+func (h *Handler) requiredProject(ctx context.Context, account string) (string, error) {
+	project, err := h.requiredProjectName(ctx, account)
+	if err != nil {
+		return "", err
+	}
+	if project == "" {
+		return "", errProjectRequired
 	}
 	return h.checkTokenProject(ctx, account, project)
 }
 
-// defaultProjectOf is account's _htc_DefaultProject, or "" with no records
-// or no record.
-func (h *Handler) defaultProjectOf(ctx context.Context, account string) (string, error) {
-	if h.placementRecords() == nil {
+// requiredProjectTTL is how long requiredProjectName remembers an
+// account's answer. Only which project to fall back on is remembered:
+// membership is checked at every mint.
+const requiredProjectTTL = 5 * time.Second
+
+// requiredProjectTimeout bounds reading the records for it.
+const requiredProjectTimeout = 10 * time.Second
+
+// requiredProjectCache remembers requiredProjectName per account.
+type requiredProjectCache struct {
+	mu      sync.Mutex
+	entries map[string]requiredProjectEntry
+	// now is the clock; nil is time.Now.
+	now func() time.Time
+}
+
+type requiredProjectEntry struct {
+	project string
+	until   time.Time
+}
+
+// requiredProjectName is defaultOrOnlyProject of account's record, or ""
+// when it has no record or neither project, remembered for
+// requiredProjectTTL. An error reading the records is not remembered.
+func (h *Handler) requiredProjectName(ctx context.Context, account string) (string, error) {
+	c := &h.requiredProjects
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
+	c.mu.Lock()
+	e, ok := c.entries[account]
+	c.mu.Unlock()
+	if ok && now.Before(e.until) {
+		return e.project, nil
+	}
+	records := h.placementRecords()
+	if records == nil {
 		return "", nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, requiredProjectTimeout)
+	defer cancel()
+	project := ""
 	rec, err := h.ownerRecord(ctx, account)
 	if err != nil {
 		return "", fmt.Errorf("reading the account record of %s: %w", account, err)
 	}
-	if rec == nil {
-		return "", nil
+	if rec != nil {
+		projects, err := h.userrecProjects(htcondor.WithDaemonCredential(ctx, "token project: the account's projects"), records, rec)
+		if err != nil {
+			return "", err
+		}
+		project = defaultOrOnlyProject(rec, projects)
 	}
-	return recordString(*rec, recattrs.DefaultProject), nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= projectLimitCacheMax {
+		c.entries = make(map[string]requiredProjectEntry)
+	}
+	c.entries[account] = requiredProjectEntry{project: project, until: now.Add(requiredProjectTTL)}
+	return project, nil
+}
+
+// defaultOrOnlyProject is the project rec's tokens name when one is
+// required and none was chosen: its _htc_DefaultProject when that is one
+// of projects (userrecProjects lists it first), else the only one of
+// projects, else "".
+func defaultOrOnlyProject(rec *htcondor.UserRecord, projects []string) string {
+	if len(projects) == 1 {
+		return projects[0]
+	}
+	if def, _ := rec.Ad.EvaluateAttrString(recattrs.DefaultProject); def != "" && len(projects) > 0 && projects[0] == def {
+		return def
+	}
+	return ""
 }
 
 // checkTokenProject is project as the records name it, when account may
@@ -167,8 +238,8 @@ func (h *Handler) checkTokenProject(ctx context.Context, account, project string
 // grantProject is the project an htcondor:idtoken grant's token names. A
 // placementd-mapped subject carries the placementd's project, which a
 // project scope may only repeat. Any other subject carries the project its
-// scope asks for, else the one its sign-in chose (a records-mapped
-// session's), else its default, checked by tokenProject.
+// scope asks for (its project limit), else none or, where one is required,
+// requiredProject's, checked by tokenProject.
 func (h *Handler) grantProject(ctx context.Context, username string, scopes []string, bound *placementMintBound) (string, error) {
 	asked := scopeProject(scopes)
 	if bound != nil && bound.Directory != directoryRecords {
@@ -179,9 +250,6 @@ func (h *Handler) grantProject(ctx context.Context, username string, scopes []st
 			return "", errProjectRequired
 		}
 		return bound.Project, nil
-	}
-	if asked == "" && bound != nil {
-		asked = bound.Project
 	}
 	return h.tokenProject(ctx, username, asked)
 }
@@ -205,4 +273,11 @@ func (h *Handler) leadsProject(account, project string) bool {
 		return false
 	}
 	return slices.ContainsFunc(h.projectLeads.LedProjects(account, nil), func(p string) bool { return strings.EqualFold(p, project) })
+}
+
+// forget drops every remembered answer.
+func (c *requiredProjectCache) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
 }

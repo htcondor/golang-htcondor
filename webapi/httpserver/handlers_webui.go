@@ -192,6 +192,29 @@ type PlacementSessionInfo struct {
 	Levels   []string `json:"levels,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Project  string   `json:"project,omitempty"`
+	// ProjectOptional is set when the session may select no project, as
+	// a records-mapped one starts out: its tokens then carry no project
+	// claim.
+	ProjectOptional bool `json:"project_optional,omitempty"`
+	// ProjectRequired is set when the session must select a project
+	// before its requests are served (HTTP_API_TOKEN_REQUIRE_PROJECT, and
+	// none to fall back on); they are answered 409 project_required.
+	ProjectRequired bool `json:"project_required,omitempty"`
+}
+
+// placementSessionInfo is what auth/me says of session's sign-in identity
+// and, when a directory mapped it, its account.
+func (s *Handler) placementSessionInfo(ctx context.Context, session *SessionData) *PlacementSessionInfo {
+	info := &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
+	if session.IsDirectoryMapped() {
+		info.Account = session.Placement.Account
+		info.Levels = session.Placement.Levels()
+		info.Projects = session.Placement.Projects
+		info.Project = session.Placement.Project
+		info.ProjectOptional = session.IsUserrec() && !s.tokenRequireProject
+		info.ProjectRequired = s.tokenRequireProject && s.sessionNeedsProject(ctx, session)
+	}
+	return info
 }
 
 // handleAuthMe handles GET /api/v1/auth/me. Resolves the browser session
@@ -228,13 +251,7 @@ func (s *Handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		resp.Authenticated = true
 		if session.PlacementIdentity != "" &&
 			(s.placementOnboardingEnabled(r.Context()) || (session.IsUserrec() && s.userrecTokensEnabled())) {
-			resp.Placement = &PlacementSessionInfo{Identity: session.PlacementIdentity, DisplayName: session.DisplayName}
-			if session.IsDirectoryMapped() {
-				resp.Placement.Account = session.Placement.Account
-				resp.Placement.Levels = session.Placement.Levels()
-				resp.Placement.Projects = session.Placement.Projects
-				resp.Placement.Project = session.Placement.Project
-			}
+			resp.Placement = s.placementSessionInfo(r.Context(), session)
 		}
 		resp.Username = session.Username
 		resp.Groups = session.Groups

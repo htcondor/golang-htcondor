@@ -269,7 +269,7 @@ func TestSessionMintIsLoggedAtInfoOnce(t *testing.T) {
 	h := credSessTestHandler(t)
 	h.logger = logger
 	for range 3 {
-		if _, _, err := h.mintRequestToken("alice", "session"); err != nil {
+		if _, _, err := h.mintRequestToken(context.Background(), "alice", "session"); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -63,7 +63,7 @@ Every attribute this server creates on a schedd record starts with
 | Record | Attribute | Meaning |
 |---|---|---|
 | Owner | `_htc_SignInIdentities` | sign-in identities mapped to this account (list of strings) |
-| Owner | `_htc_DefaultProject` | the project tokens name when none is chosen |
+| Owner | `_htc_DefaultProject` | the project offered first where one is chosen; put in a token only when chosen, or when a project is required and none was chosen |
 | Owner | `_htc_TokenLevels` | optional narrowing of READ and WRITE (list) |
 | Owner | `_htc_ProvisionalExpires` | provisional expiry, epoch seconds (informational) |
 | Owner | `_htc_ProvisionalDisabled` | set when this server disabled the record at expiry |
@@ -113,9 +113,18 @@ compares exactly, case included.
   {}`), or two records list the identity. A strategy later in the list
   is not tried. A record SCIM has deleted is ignored.
 - The session signs in as the record's `User`. Its tokens carry READ and
-  WRITE, or the levels `_htc_TokenLevels` names, and the selected
-  project in the `project` claim. A project is offered when its record
-  is enabled and lists the account in `_htc_Members`;
+  WRITE, or the levels `_htc_TokenLevels` names. A session starts with
+  no project selected, whatever `_htc_DefaultProject` says; its tokens
+  carry a `project` claim only after the person selects one in the web
+  UI, and selecting "No project" removes it. With
+  `HTTP_API_TOKEN_REQUIRE_PROJECT = true` the session starts with
+  `_htc_DefaultProject`, else the account's only project, and "No
+  project" is not offered. With neither, the session starts with none:
+  its API requests, other than share links, are answered `409` with
+  error `project_required` until the person selects a project. OAuth2 grants the session
+  approves do not take the selection (see
+  [The project claim](#the-project-claim)). A project is offered when
+  its record is enabled and lists the account in `_htc_Members`;
   `_htc_DefaultProject` comes first when it is one of them.
 - When the records cannot be read, the sign-in is refused with a
   message saying so; later strategies are not tried.
@@ -561,14 +570,24 @@ no token of any kind.
 ## The project claim
 
 An IDTOKEN this server issues -- a placement token, the token of an
-`htcondor:idtoken` grant, so `htcondor-api token fetch --idtoken` --
-carries a `project` claim when a project is known:
+`htcondor:idtoken` grant (so `htcondor-api token fetch --idtoken`), the
+tokens presented to the schedd for web, REST, MCP and SSH gateway
+requests, and the [credential for the access
+point](interactive.md#submitting-from-inside-a-job) stored for jobs --
+carries a `project` claim when a project was asked for:
 
-- the one the caller asked for: the placement token's project, or a
-  grant's `htcondor:project.<name>` scope, which `token fetch --project
-  <name>` adds; else
-- with `HTTP_API_ACCOUNT_DIRECTORY = records`, or whenever a project is
-  required, the account's `_htc_DefaultProject`.
+- a placement token's project;
+- a grant's project limit: the project chosen on the consent page, or
+  its `htcondor:project.<name>` scope, which `token fetch --project
+  <name>` adds;
+- for the web UI's own requests, the project the session selected.
+
+With none asked for, the token carries no claim, so the schedd's
+transforms and policy decide a job's `ProjectName`.
+`_htc_DefaultProject` is not used. With
+`HTTP_API_TOKEN_REQUIRE_PROJECT = true`, a token with none asked for
+names the account's `_htc_DefaultProject` when the account may use it,
+else the account's only project; with neither the mint is refused.
 
 Every mint checks the project: its record is enabled and lists the
 account in `_htc_Members` (exactly, as the schedd compares owner names)
@@ -584,7 +603,7 @@ is ended, never re-minted without the claim (see
 
 | Setting | Meaning |
 |---|---|
-| [`HTTP_API_TOKEN_REQUIRE_PROJECT`](config.md#http_api_token_require_project) | `true` refuses every token that names no project: placement and grant tokens, and the short-lived tokens this server presents to the schedd for each web request and for credential renewal, for records and local accounts alike. Turn it on only when every account has a project: a session's chosen one, or a `_htc_DefaultProject` it is a member of. Default `false`. A value that is not a boolean refuses to start. Read at startup. |
+| [`HTTP_API_TOKEN_REQUIRE_PROJECT`](config.md#http_api_token_require_project) | `true` puts a project in every token: placement and grant tokens, the short-lived tokens this server presents to the schedd for each web request and for credential renewal, and the credential for the access point, for records and local accounts alike. With none asked for, a token names the account's `_htc_DefaultProject`, else its only project; an account with neither gets no token. Default `false`. A value that is not a boolean refuses to start. Read at startup. |
 
 HTCondor enforces the claim: `condor_auth_passwd` reads it into the
 connection's `TokenProject`, and the schedd requires a job's

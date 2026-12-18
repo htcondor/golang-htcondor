@@ -1332,6 +1332,7 @@ func (h *Handler) handleOAuth2Token(w http.ResponseWriter, r *http.Request) {
 		"requested_scopes", accessRequest.GetRequestedScopes())
 	response, err := h.oauth2Provider.GetProvider().NewAccessResponse(ctx, accessRequest)
 	if err != nil {
+		err = grantRefusalError(err)
 		h.logger.Error(logging.DestinationHTTP, "Failed to create access response",
 			append(oauthErrorFields(err),
 				"grant_type", accessRequest.GetRequestForm().Get("grant_type"),
@@ -1477,6 +1478,12 @@ func (h *Handler) handleDeviceCodeTokenRequest(w http.ResponseWriter, r *http.Re
 	accessToken, _, err := strategy.GenerateAccessToken(ctx, request)
 	if err != nil {
 		h.logger.Error(logging.DestinationHTTP, "Failed to generate access token", "error", err)
+		var refusal grantTokenRefusal
+		if errors.As(err, &refusal) {
+			// Polling again would get the same answer.
+			h.writeOAuthError(w, http.StatusBadRequest, "access_denied", capitalize(refusal.Error())+".")
+			return
+		}
 		h.writeOAuthError(w, http.StatusInternalServerError, "server_error", "Failed to generate token")
 		return
 	}

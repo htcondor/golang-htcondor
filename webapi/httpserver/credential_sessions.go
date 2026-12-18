@@ -30,9 +30,10 @@ import (
 
 // mintedCredentialSessionTag derives the cedar session tag for a token this
 // server minted, from what the schedd will authorize it for: its issuer,
-// subject and authorization limits (the scope claim; absent means
-// unlimited). kind separates paths whose sessions must not be resumed by
-// each other even for the same grant.
+// subject, authorization limits (the scope claim; absent means unlimited)
+// and project claim, which the schedd keeps as the session's TokenProject.
+// kind separates paths whose sessions must not be resumed by each other
+// even for the same grant.
 //
 // Tokens minted per request differ in jti and iat, so a digest of the whole
 // token would never match twice. A bare username is not enough either: once
@@ -49,6 +50,7 @@ func mintedCredentialSessionTag(kind, token string) string {
 		Issuer  string `json:"iss"`
 		Subject string `json:"sub"`
 		Scope   string `json:"scope"`
+		Project string `json:"project"`
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -60,8 +62,20 @@ func mintedCredentialSessionTag(kind, token string) string {
 	}
 	scopes := strings.Fields(claims.Scope)
 	sort.Strings(scopes)
-	sum := sha256.Sum256([]byte(strings.Join([]string{
-		kind, claims.Issuer, claims.Subject, strings.Join(scopes, " "),
-	}, "\x00")))
+	parts = []string{kind, claims.Issuer, claims.Subject, strings.Join(scopes, " ")}
+	if claims.Project != "" {
+		// Only when set, so that a token without one keeps the tag it had.
+		parts = append(parts, "project="+claims.Project)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return kind + ":" + hex.EncodeToString(sum[:])
+}
+
+// cookieSessionKey is the key of a session-cookie user's private session
+// cache, from the token minted for the request: its subject, levels and
+// project (mintedCredentialSessionTag). A session that selects another
+// project, or two identities holding different levels on one account,
+// negotiate their own sessions rather than resuming another's.
+func cookieSessionKey(token string) string {
+	return mintedCredentialSessionTag("cookie", token)
 }

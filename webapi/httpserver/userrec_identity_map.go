@@ -177,8 +177,11 @@ func (h *Handler) readUserrecAccount(ctx context.Context, records placementRecor
 		Directory:      directoryRecords,
 		CheckedAt:      time.Now(),
 	}
-	if len(projects) > 0 {
-		info.Project = projects[0]
+	// No project is selected: a records sign-in names one only when the
+	// person chooses it (handlePlacementMeProject). Where every token must
+	// name one, it starts with the default or only one.
+	if h.tokenRequireProject {
+		info.Project = defaultOrOnlyProject(match, projects)
 	}
 	return info, nil
 }
@@ -351,6 +354,9 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		h.endUserrecSession(ctx, sessionID, sd, reason)
 		return nil, errPlacementSessionEnded
 	}
+	// Where a project is required, a session with none takes the one a
+	// sign-in now would.
+	fallback := info.Project
 	info.Project = ""
 	for _, p := range info.Projects {
 		if strings.EqualFold(p, sd.Placement.Project) {
@@ -364,8 +370,8 @@ func (h *Handler) revalidateUserrecSession(ctx context.Context, sessionID string
 		return nil, fmt.Errorf("%w: %w: %s is no longer a member of project %s; sign in again",
 			errPlacementSessionEnded, errProjectMembershipChanged, sd.Placement.Account, sd.Placement.Project)
 	}
-	if info.Project == "" && sd.Placement.Project == "" && len(info.Projects) > 0 {
-		info.Project = info.Projects[0]
+	if info.Project == "" && h.tokenRequireProject {
+		info.Project = fallback
 	}
 	expires := sd.ExpiresAt
 	if !info.MappingExpiresAt.IsZero() && info.MappingExpiresAt.Before(expires) {
@@ -411,7 +417,10 @@ func sameAccountBounds(a, b *PlacementAccountInfo) bool {
 // authorized through identity, read from the record now. A record that no
 // longer maps identity to subject leaves no level to mint; a schedd that
 // cannot be asked is an error, which refuses the mint.
-func (h *Handler) userrecGrantBound(ctx context.Context, subject, identity, project string) (*placementMintBound, error) {
+//
+// The bound names no project: a project the session selected is the
+// session's own, and a grant names one only by its project limit.
+func (h *Handler) userrecGrantBound(ctx context.Context, subject, identity string) (*placementMintBound, error) {
 	info, err := h.lookupUserrecAccount(ctx, identity)
 	if userrecUnanswered(err) {
 		return nil, fmt.Errorf("could not check the account record for %s: %w", subject, err)
@@ -419,17 +428,7 @@ func (h *Handler) userrecGrantBound(ctx context.Context, subject, identity, proj
 	if err != nil || info.Account != subject {
 		return &placementMintBound{Directory: directoryRecords}, nil
 	}
-	bound := &placementMintBound{Levels: info.Levels(), Directory: directoryRecords}
-	for _, p := range info.Projects {
-		if strings.EqualFold(p, project) {
-			bound.Project = p
-		}
-	}
-	if project != "" && bound.Project == "" {
-		// A grant bound to a project never mints without it.
-		return nil, fmt.Errorf("%w: %s is no longer a member of project %s", errProjectMembershipChanged, subject, project)
-	}
-	return bound, nil
+	return &placementMintBound{Levels: info.Levels(), Directory: directoryRecords}, nil
 }
 
 // reauthorizeUserrecIdentity is reauthorizePlacementIdentity for an identity
@@ -453,24 +452,9 @@ func (h *Handler) reauthorizeUserrecIdentity(ctx context.Context, identity, want
 		return "the sign-in identity now maps to a different account", nil
 	}
 	if wantAccount != "" {
-		if project := h.placementSubjectProject(ctx, wantAccount, identity); project != "" && !containsFold(info.Projects, project) {
-			return fmt.Sprintf("%s: %s is no longer a member of project %s", errProjectMembershipChanged, wantAccount, project), nil
-		}
 		h.updatePlacementSubject(ctx, wantAccount, identity, info)
 	}
 	return "", nil
-}
-
-// placementSubjectProject is the project a grant for subject through
-// identity was bound to, or "".
-func (h *Handler) placementSubjectProject(ctx context.Context, subject, identity string) string {
-	if h.db == nil {
-		return ""
-	}
-	var project string
-	_ = h.db.QueryRowContext(ctx, `SELECT project FROM placement_oauth_subjects WHERE subject = ? AND identity = ?`,
-		subject, identity).Scan(&project)
-	return project
 }
 
 // directoryForIdentity is the account directory that maps identity, by

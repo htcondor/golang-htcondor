@@ -121,7 +121,7 @@ func (h *Handler) schemas(groups bool) []map[string]any {
 			schemaAttr("identities", "string",
 				"Sign-in identities mapped to this account (_htc_SignInIdentities). An identity names one account. Left as it is when a write omits it.",
 				"readWrite", false, true, map[string]any{"multiValued": true, "uniqueness": "server"}),
-			schemaAttr("defaultProject", "string", "The project tokens name when none is chosen (_htc_DefaultProject).",
+			schemaAttr("defaultProject", "string", "The project offered first where one is chosen; put in a token only when chosen, or when a project is required and none was chosen (_htc_DefaultProject).",
 				"readWrite", false, false, nil),
 			schemaAttr("levels", "string",
 				"The HTCondor authorization levels minted for the account, READ and WRITE (_htc_TokenLevels); absent means both.",

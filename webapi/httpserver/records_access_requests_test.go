@@ -302,7 +302,7 @@ func TestRecordsApprovalCreatesTheAccount(t *testing.T) {
 	}
 	// The identity now maps: it signs in as the account.
 	info, err := e.s.lookupUserrecAccount(context.Background(), "zoe@uni.example")
-	if err != nil || info.Account != "zoe@ap.example" || info.Project != "physics" {
+	if err != nil || info.Account != "zoe@ap.example" || !slices.Equal(info.Projects, []string{"physics"}) || info.Project != "" {
 		t.Errorf("lookup = %+v, %v", info, err)
 	}
 

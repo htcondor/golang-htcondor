@@ -11,11 +11,11 @@ vi.mock('@/lib/api', async () => {
   };
 });
 
-async function renderSwitcher(projects: string[], project?: string) {
+async function renderSwitcher(projects: string[], project?: string, optional?: boolean) {
   const { ProjectSwitcher } = await import('./ProjectSwitcher');
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ProjectSwitcher projects={projects} project={project} />
+      <ProjectSwitcher projects={projects} project={project} optional={optional} />
     </QueryClientProvider>,
   );
 }
@@ -31,5 +31,26 @@ describe('ProjectSwitcher', () => {
   it('is absent with one project', async () => {
     await renderSwitcher(['ProjA']);
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  // A session that must select a project and has none: nothing is shown
+  // as selected, so choosing any project is a change, and it is asked for.
+  it('selects nothing and asks for a project where one is required and none is selected', async () => {
+    setProject.mockResolvedValue({ project: 'ProjA' });
+    await renderSwitcher(['ProjA', 'ProjB']);
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(screen.getByRole('alert').textContent).toContain('Choose a project');
+    fireEvent.change(select, { target: { value: 'ProjA' } });
+    await waitFor(() => expect(setProject).toHaveBeenCalledWith('ProjA'));
+  });
+
+  it('starts at no project where none may be selected, and can return to it', async () => {
+    setProject.mockResolvedValue({ project: '' });
+    await renderSwitcher(['ProjA'], undefined, true);
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    fireEvent.change(select, { target: { value: 'ProjA' } });
+    await waitFor(() => expect(setProject).toHaveBeenCalledWith('ProjA'));
   });
 });

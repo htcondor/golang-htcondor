@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -152,8 +153,14 @@ func (e *consentEnv) redeemCode(t *testing.T, rec *httptest.ResponseRecorder) ma
 // consent page for it.
 func (e *consentEnv) devicePage(t *testing.T) (deviceCode, page string) {
 	t.Helper()
+	return e.devicePageFor(t, consentTestScopes)
+}
+
+// devicePageFor is devicePage asking for scopes.
+func (e *consentEnv) devicePageFor(t *testing.T, scopes []string) (deviceCode, page string) {
+	t.Helper()
 	rec := e.browser(t, "/mcp/oauth2/device/authorize", url.Values{
-		"client_id": {"app"}, "client_secret": {e.secret}, "scope": {strings.Join(consentTestScopes, " ")},
+		"client_id": {"app"}, "client_secret": {e.secret}, "scope": {strings.Join(scopes, " ")},
 	})
 	var start struct {
 		DeviceCode string `json:"device_code"`
@@ -507,6 +514,75 @@ func TestConsentProjectInScheddCredentials(t *testing.T) {
 	check("MCP", ctx)
 }
 
+// A grant approved with no project limit names no project in any credential
+// the schedd sees -- the access token, REST and MCP -- though the records
+// account has a default project; the consent page starts at no limit.
+func TestNoProjectLimitNamesNoProject(t *testing.T) {
+	e := newConsentEnv(t)
+	e.s.accountDirectory = AccountDirectoryRecords
+	e.recs.set(mo, "_htc_DefaultProject", `"second"`)
+	page := e.consentPage(t, append(slices.Clone(consentTestScopes), idTokenScope))
+	if !strings.Contains(page, `<option value="" selected>`) || strings.Contains(page, `value="second" selected`) {
+		t.Error("the consent page does not start at no project limit")
+	}
+	tok := e.redeemCode(t, e.browser(t, "/mcp/oauth2/consent", approval(page, "")))
+	bearer := tok["access_token"].(string)
+	if !isAccessIDToken(bearer) {
+		t.Fatal("the access token is not an IDTOKEN")
+	}
+	if got := mintedClaims(t, bearer)["project"]; got != nil {
+		t.Errorf("the access token names %v", got)
+	}
+	check := func(what string, ctx context.Context) {
+		t.Helper()
+		cred, ok := htcondor.CallerCredentialFromContext(ctx)
+		if !ok {
+			t.Fatalf("%s: no credential", what)
+		}
+		if got := mintedClaims(t, cred.Token())["project"]; got != nil {
+			t.Errorf("%s: the credential names %v", what, got)
+		}
+	}
+	if rec := e.bearer(t, bearer, http.MethodPost, "/api/v1/jobs", `{"submit_file":"executable = /bin/true\nqueue"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("REST submit = %d %s", rec.Code, rec.Body.String())
+	}
+	check("REST submit", e.submits[0])
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", nil)
+	req.Header.Set("Accept", mcpserver.AcceptHeader)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	ctx, _, ok := e.s.mcpAuthContext(httptest.NewRecorder(), req)
+	if !ok {
+		t.Fatal("mcpAuthContext refused the bearer")
+	}
+	check("MCP", ctx)
+
+	// Its refresh names none either.
+	code, out := e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok["refresh_token"].(string)}})
+	if code != http.StatusOK || mintedClaims(t, out["access_token"].(string))["project"] != nil {
+		t.Fatalf("refresh = %d %v", code, out)
+	}
+	// Where every token must name a project, the refresh of this grant,
+	// which has no project limit, names the account's default.
+	e.s.tokenRequireProject = true
+	code, out = e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {out["refresh_token"].(string)}})
+	if code != http.StatusOK {
+		t.Fatalf("refresh with a project required = %d %v", code, out)
+	}
+	if got := mintedClaims(t, out["access_token"].(string))["project"]; got != "second" {
+		t.Errorf("the refreshed token names %v, want the default", got)
+	}
+	// With no default and two projects there is none to name: the
+	// refresh is refused as invalid_grant, saying why, not as a
+	// server_error a client retries.
+	e.recs.set(mo, "_htc_DefaultProject", `""`)
+	e.s.requiredProjects.forget()
+	code, out = e.tokenCall(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {out["refresh_token"].(string)}})
+	if code != http.StatusBadRequest || out["error"] != "invalid_grant" ||
+		!strings.Contains(fmt.Sprint(out["error_description"]), "HTTP_API_TOKEN_REQUIRE_PROJECT") {
+		t.Errorf("refresh with no project to name = %d %v", code, out)
+	}
+}
+
 // projectOracle records the project each check's tokens would name.
 type projectOracle struct{ seen []string }
 
@@ -547,4 +623,103 @@ func TestConsentProjectReachesTheACLCheck(t *testing.T) {
 			t.Errorf("device token = %d %v", status, out)
 		}
 	})
+}
+
+// Where every token must name a project and the account has none to name
+// -- two projects, no default -- the device-code poll is refused as
+// access_denied and a token exchange as invalid_grant, saying why, not as a
+// server_error a client retries.
+func TestRequiredProjectRefusals(t *testing.T) {
+	e := newConsentEnv(t)
+	device := func() (code string) {
+		t.Helper()
+		code, page := e.devicePageFor(t, append(slices.Clone(consentTestScopes), idTokenScope))
+		if rec := e.browser(t, "/mcp/oauth2/device/verify", approval(page, "")); rec.Code != http.StatusOK {
+			t.Fatalf("device approval = %d %s", rec.Code, rec.Body.String())
+		}
+		return code
+	}
+	status, tok := e.tokenCall(t, url.Values{"grant_type": {deviceCodeGrant}, "device_code": {device()}})
+	if status != http.StatusOK {
+		t.Fatalf("device token = %d %v", status, tok)
+	}
+	pending := device()
+	e.s.tokenRequireProject = true
+	e.s.requiredProjects.forget()
+	refused := func(what string, status int, out map[string]any, want string) {
+		t.Helper()
+		if status != http.StatusBadRequest || out["error"] != want ||
+			!strings.Contains(fmt.Sprint(out["message"]), "HTTP_API_TOKEN_REQUIRE_PROJECT") {
+			t.Errorf("%s = %d %v, want 400 %s", what, status, out, want)
+		}
+	}
+	status, out := e.tokenCall(t, url.Values{"grant_type": {deviceCodeGrant}, "device_code": {pending}})
+	refused("device poll", status, out, "access_denied")
+
+	secret := insertConfidentialClient(t, e.s, "gateway", []string{tokenExchangeGrantType}, []string{"condor:/READ"})
+	rec := postTokenExchange(t, e.s, url.Values{
+		"grant_type": {tokenExchangeGrantType}, "client_id": {"gateway"}, "client_secret": {secret},
+		"subject_token": {tok["access_token"].(string)}, "subject_token_type": {tokenTypeAccessToken},
+	})
+	out = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("exchange: %d %s", rec.Code, rec.Body.String())
+	}
+	refused("token exchange", rec.Code, out, "invalid_grant")
+
+	// With a default to name, both go through.
+	e.recs.set(mo, "_htc_DefaultProject", `"second"`)
+	e.s.requiredProjects.forget()
+	if status, out := e.tokenCall(t, url.Values{"grant_type": {deviceCodeGrant}, "device_code": {device()}}); status != http.StatusOK ||
+		mintedClaims(t, out["access_token"].(string))["project"] != "second" {
+		t.Errorf("device token with a default = %d %v", status, out)
+	}
+	rec = postTokenExchange(t, e.s, url.Values{
+		"grant_type": {tokenExchangeGrantType}, "client_id": {"gateway"}, "client_secret": {secret},
+		"subject_token": {tok["access_token"].(string)}, "subject_token_type": {tokenTypeAccessToken},
+	})
+	if rec.Code != http.StatusOK {
+		t.Errorf("exchange with a default = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A bearer grant's renewed credential, naming another project than the
+// first where one is required and the default moved, takes its own tag,
+// not the first token's.
+func TestBearerRenewalFollowsTheRequiredProject(t *testing.T) {
+	e := newConsentEnv(t)
+	code, page := e.devicePage(t)
+	if rec := e.browser(t, "/mcp/oauth2/device/verify", approval(page, "")); rec.Code != http.StatusOK {
+		t.Fatalf("device approval = %d %s", rec.Code, rec.Body.String())
+	}
+	status, tok := e.tokenCall(t, url.Values{"grant_type": {deviceCodeGrant}, "device_code": {code}})
+	if status != http.StatusOK {
+		t.Fatalf("device token = %d %v", status, tok)
+	}
+	e.s.tokenRequireProject = true
+	e.recs.set(mo, "_htc_DefaultProject", `"lab"`)
+	e.s.requiredProjects.forget()
+	request := func() context.Context {
+		t.Helper()
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", nil)
+		r.Header.Set("Authorization", "Bearer "+tok["access_token"].(string))
+		ctx, err := e.s.createAuthenticatedContext(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ctx
+	}
+	first := credTestSecConfig(request(), t, "first")
+	if got := mintedClaims(t, first.Token)["project"]; got != "lab" {
+		t.Fatalf("the first credential names %v, want lab", got)
+	}
+	e.recs.set(mo, "_htc_DefaultProject", `"second"`)
+	e.s.requiredProjects.forget()
+	renewed := credTestSecConfig(renewedTo(request(), t, "after the default moved"), t, "renewed")
+	if got := mintedClaims(t, renewed.Token)["project"]; got != "second" {
+		t.Fatalf("the renewed credential names %v, want second", got)
+	}
+	if renewed.SecurityTag == first.SecurityTag || renewed.SecurityTag != sessionTagFor("", renewed.Token) {
+		t.Errorf("the renewal for second is tagged %q; the first credential's is %q", renewed.SecurityTag, first.SecurityTag)
+	}
 }

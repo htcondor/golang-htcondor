@@ -510,7 +510,9 @@ func (h *Handler) placementSubjectBound(ctx context.Context, subject, identity s
 	}
 	if directory == directoryRecords {
 		// The record decides, read now: every mint is checked against it.
-		return h.userrecGrantBound(ctx, subject, identity, project)
+		// The project stored with it is the sign-in's, which its grants
+		// do not carry.
+		return h.userrecGrantBound(ctx, subject, identity)
 	}
 	var grants []string
 	if authz != "" {

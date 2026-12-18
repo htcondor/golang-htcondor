@@ -134,6 +134,7 @@ export default function ConnectorsPage() {
           htcondorTools={session?.client_idtoken}
           projects={session?.placement?.projects}
           defaultProject={session?.placement?.project}
+          projectOptional={!!session?.placement?.project_optional}
         />
 
         {minted && (

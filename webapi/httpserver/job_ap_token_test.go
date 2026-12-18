@@ -447,3 +447,50 @@ func TestJupyterTerminalsUseTheLoginScript(t *testing.T) {
 		}
 	}
 }
+
+// The stored token names no project, or where every token must name one,
+// the account's default, else its only project; with neither it is not
+// stored.
+func TestJobAPTokenProject(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		required bool
+		def      string
+		projects []string
+		want     string
+		refused  bool
+	}{
+		{name: "not required", def: "lab", projects: []string{"lab", "other"}},
+		{name: "default", required: true, def: "other", projects: []string{"lab", "other"}, want: "other"},
+		{name: "only project", required: true, projects: []string{"lab"}, want: "lab"},
+		{name: "neither", required: true, projects: []string{"lab", "other"}, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, credd := apTokenHandler(t)
+			recs := newRecordsFake()
+			recs.add(t, `[User = "`+apTokenAlice+`"; _htc_DefaultProject = "`+tc.def+`"]`)
+			for _, p := range tc.projects {
+				recs.add(t, `[Name = "`+p+`"; _htc_Members = {"`+apTokenAlice+`"}]`)
+			}
+			h.placementOnboard.records = recs
+			h.tokenRequireProject = tc.required
+			err := h.prepareJobAPToken(asUser("alice"), apTokenSubmit)
+			if tc.refused {
+				if !errors.Is(err, errProjectRequired) || credd.puts != 0 {
+					t.Fatalf("stored %d, err %v; want errProjectRequired", credd.puts, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims := jwt.MapClaims{}
+			if _, _, err := jwt.NewParser().ParseUnverified(strings.TrimSpace(credd.raw(apTokenAlice)), claims); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := claims["project"].(string); got != tc.want {
+				t.Errorf("the token names %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

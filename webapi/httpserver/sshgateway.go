@@ -108,9 +108,12 @@ func (h *Handler) withGrantCondorCredential(ctx context.Context, username, ident
 	// every call, and two grants of one user can carry different
 	// authorization -- the session a READ+WRITE grant negotiates must not
 	// carry a READ-only grant's request.
-	tag := mintedCredentialSessionTag("user", htcToken)
-	cache := h.credentialSessions.sessionCacheFor(tag)
+	//
+	// Each token, renewed ones included, takes the tag of what it
+	// authorizes: a renewal may name another project than the first.
 	build := func(tok string) (*security.SecurityConfig, error) {
+		tag := mintedCredentialSessionTag("user", tok)
+		cache := h.credentialSessions.sessionCacheFor(tag)
 		sc, err := htcondor.NewClientSecurityConfigWithConfig(ctx, h.clientConfig, tok, "", 0, "CLIENT", cache)
 		if err != nil {
 			return nil, fmt.Errorf("building a security config for %q: %w", username, err)

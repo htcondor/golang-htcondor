@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/idmap"
 	"github.com/ory/fosite"
@@ -342,6 +343,16 @@ func userrecServer(t *testing.T, claims map[string]any, strategies ...idmap.Stra
 	return s, recs
 }
 
+// selectSessionProject selects project for the session sid, as the web
+// UI's project switcher does; "" selects none.
+func selectSessionProject(t *testing.T, s *onboardingServer, sid, project string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"project": project})
+	return s.do(t, testSessionCookie(sid), http.MethodPost, "/api/v1/me/project", string(body))
+}
+
+// A records sign-in selects no project, whatever the account's default:
+// its tokens carry no project claim until the person selects one.
 func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 	t.Parallel()
 	s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
@@ -349,7 +360,7 @@ func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 	if !sd.IsUserrec() || sd.IsPlacementd() || sd.Username != recAcct || sd.PlacementIdentity != recIdentity {
 		t.Fatalf("session = %+v", sd)
 	}
-	if sd.Placement.Project != "lab" || strings.Join(sd.Placement.Projects, ",") != "lab,other" {
+	if sd.Placement.Project != "" || strings.Join(sd.Placement.Projects, ",") != "lab,other" {
 		t.Errorf("projects = %v, selected %q", sd.Placement.Projects, sd.Placement.Project)
 	}
 	token, subject, err := s.mintPlacementSessionToken(context.Background(), sid, sd)
@@ -357,8 +368,22 @@ func TestUserrecMappingSignsInAsTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := mintedClaims(t, token)
-	if subject != recAcct || c["sub"] != recAcct || c["scope"] != "condor:/READ condor:/WRITE" || c["project"] != "lab" {
+	if subject != recAcct || c["sub"] != recAcct || c["scope"] != "condor:/READ condor:/WRITE" || c["project"] != nil {
 		t.Errorf("claims = %v", c)
+	}
+	// Selecting a project puts it in the session's tokens; selecting none
+	// takes it out again.
+	for _, want := range []string{"other", ""} {
+		if rec := selectSessionProject(t, s, sid, want); rec.Code != http.StatusOK {
+			t.Fatalf("select %q: %d %s", want, rec.Code, rec.Body.String())
+		}
+		token, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := mintedClaims(t, token)["project"].(string); got != want {
+			t.Errorf("after selecting %q the token names %q", want, got)
+		}
 	}
 	// The bound is recorded for OAuth2 grants the session approves, as
 	// coming from the records.
@@ -385,6 +410,9 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	}
 	// Dropped from the selected project: the session ends rather than
 	// minting with no claim or moving to another project.
+	if rec := selectSessionProject(t, s, sid, "lab"); rec.Code != http.StatusOK {
+		t.Fatalf("select lab: %d %s", rec.Code, rec.Body.String())
+	}
 	recs.set("lab", "_htc_Members", `{"x@ap.example"}`)
 	if _, _, err = s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid)); !errors.Is(err, errProjectMembershipChanged) ||
 		!errors.Is(err, errPlacementSessionEnded) {
@@ -393,11 +421,11 @@ func TestUserrecEveryMintReadsTheRecord(t *testing.T) {
 	if s.sessionStore.Get(sid) != nil {
 		t.Fatal("the session outlived its project membership")
 	}
-	// Signing in again selects a project the account is still in; a
-	// disabled project is not offered.
+	// Signing in again selects no project and offers the ones the account
+	// is still in; a disabled project is not offered.
 	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-	if sd.Placement.Project != "other" {
-		t.Errorf("project after signing in again = %q", sd.Placement.Project)
+	if sd.Placement.Project != "" || strings.Join(sd.Placement.Projects, ",") != "other" {
+		t.Errorf("after signing in again: projects %v, selected %q", sd.Placement.Projects, sd.Placement.Project)
 	}
 	recs.set("other", "Enabled", "0")
 	sid2, sd2 := sessionOf(t, s, s.ssoCallback(t, "/"))
@@ -522,18 +550,26 @@ func TestUserrecIdentityComparesExactly(t *testing.T) {
 }
 
 // An OAuth2 grant a userrec session approved is minted within the record as
-// it is at each mint.
+// it is at each mint. It names no project but by its project limit: not the
+// account's default, nor the one the session selected.
 func TestUserrecGrantBoundReadsTheRecord(t *testing.T) {
 	t.Parallel()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
-	sessionOf(t, s, s.ssoCallback(t, "/"))
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+		t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+	}
 	token, err := s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", "mcp:write"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c := mintedClaims(t, token); !strings.Contains(c["scope"].(string), "condor:/READ") ||
-		!strings.Contains(c["scope"].(string), "condor:/WRITE") || c["project"] != "lab" {
+		!strings.Contains(c["scope"].(string), "condor:/WRITE") || c["project"] != nil {
 		t.Errorf("claims = %v", c)
+	}
+	token, err = s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", projectScope("lab")})
+	if err != nil || mintedClaims(t, token)["project"] != "lab" {
+		t.Errorf("a grant limited to lab: %v", err)
 	}
 	recs.set(recAcct, "_htc_TokenLevels", `{"READ"}`)
 	token, err = s.generateGrantHTCondorToken(recAcct, recIdentity, []string{"mcp:read", "mcp:write"})
@@ -761,8 +797,11 @@ func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
 	ctx := context.Background()
 	s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
 	s.placementd = nil
-	sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
-	tok, _, err := s.mintPlacementSessionToken(ctx, sid, sd)
+	sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+	if rec := selectSessionProject(t, s, sid, "lab"); rec.Code != http.StatusOK {
+		t.Fatalf("select lab: %d %s", rec.Code, rec.Body.String())
+	}
+	tok, _, err := s.mintPlacementSessionToken(ctx, sid, s.sessionStore.Get(sid))
 	if err != nil || mintedClaims(t, tok)["project"] != "lab" {
 		t.Fatalf("before: %v", err)
 	}
@@ -773,12 +812,18 @@ func TestR2SessionTokenClaimDroppedOnRemoval(t *testing.T) {
 	if s.sessionStore.Get(sid) != nil {
 		t.Error("the session was not ended")
 	}
-	// The grant this session approved is bound to lab too.
-	if _, _, err := s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity, scopes: []string{"mcp:read"},
-		issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, errProjectMembershipChanged) {
-		t.Errorf("grant token after leaving lab = %v", err)
+	// A grant limited to lab is refused; one with no project limit is
+	// not bound to the session's project and goes on, naming none.
+	if _, _, err := s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity,
+		scopes: []string{"mcp:read", projectScope("lab")}, issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, errProjectRefused) {
+		t.Errorf("grant token limited to lab after leaving lab = %v", err)
 	}
-	if reason, err := s.reauthorizeUserrecIdentity(ctx, recIdentity, recAcct); err != nil || reason == "" {
+	tok, _, err = s.mintGrantIDToken(grantIDTokenRequest{username: recAcct, identity: recIdentity, scopes: []string{"mcp:read"},
+		issuedAt: time.Now(), expiresAt: time.Now().Add(time.Hour)})
+	if err != nil || mintedClaims(t, tok)["project"] != nil {
+		t.Errorf("grant token with no project limit after leaving lab = %v", err)
+	}
+	if reason, err := s.reauthorizeUserrecIdentity(ctx, recIdentity, recAcct); err != nil || reason != "" {
 		t.Errorf("refresh after leaving lab = %q, %v", reason, err)
 	}
 }
@@ -890,4 +935,173 @@ func TestLocalGrantOfAnAccountTheRecordsMap(t *testing.T) {
 	refused("a placementd account")
 	mapWith(s, idmap.StrategyUserrec)
 	refused("directories alone")
+}
+
+// A records sign-in starts with no project, and may return to none --
+// unless every token must name one: then it starts with the account's
+// default, else its only project, and cannot select none.
+func TestUserrecSignInProjectRequired(t *testing.T) {
+	t.Parallel()
+	optional := func(s *onboardingServer, sid string) bool {
+		t.Helper()
+		rec := s.do(t, testSessionCookie(sid), http.MethodGet, "/api/v1/auth/me", "")
+		var me struct {
+			Placement *PlacementSessionInfo `json:"placement"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil || me.Placement == nil {
+			t.Fatalf("auth/me = %d %s", rec.Code, rec.Body.String())
+		}
+		return me.Placement.ProjectOptional
+	}
+	mint := func(s *onboardingServer, sid string) (any, error) {
+		t.Helper()
+		tok, _, err := s.mintPlacementSessionToken(context.Background(), sid, s.sessionStore.Get(sid))
+		if err != nil {
+			return nil, err
+		}
+		return mintedClaims(t, tok)["project"], nil
+	}
+	for _, required := range []bool{false, true} {
+		s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+		want := map[bool]string{false: "", true: "lab"}[required]
+		if sd.Placement.Project != want {
+			t.Errorf("required=%v: the session starts with %q, want %q", required, sd.Placement.Project, want)
+		}
+		if got, err := mint(s, sid); err != nil || (want == "" && got != nil) || (want != "" && got != want) {
+			t.Errorf("required=%v: the session's token names %v, %v", required, got, err)
+		}
+		if optional(s, sid) == required {
+			t.Errorf("required=%v: project_optional = %v", required, !required)
+		}
+		code := selectSessionProject(t, s, sid, "").Code
+		if (code == http.StatusOK) == required {
+			t.Errorf("required=%v: selecting no project = %d", required, code)
+		}
+
+		if !required {
+			continue
+		}
+		// No default: the only project; with two and no default, none to
+		// start with, and the session's tokens are refused.
+		recs.set(recAcct, "_htc_DefaultProject", `""`)
+		recs.set("other", "_htc_Members", `{"x@ap.example"}`)
+		if _, sd := sessionOf(t, s, s.ssoCallback(t, "/")); sd.Placement.Project != "lab" {
+			t.Errorf("the only project: the session starts with %q", sd.Placement.Project)
+		}
+		recs.set("other", "_htc_Members", `{"carol@ap.example", "x@ap.example"}`)
+		sid, sd = sessionOf(t, s, s.ssoCallback(t, "/"))
+		if sd.Placement.Project != "" {
+			t.Errorf("two projects, no default: the session starts with %q", sd.Placement.Project)
+		}
+		if _, err := mint(s, sid); !errors.Is(err, errProjectRequired) {
+			t.Errorf("two projects, no default: the session's token = %v", err)
+		}
+	}
+}
+
+// Switching a session's project, mid-request too, moves its schedd
+// sessions to that project's cache; switching back returns to the first
+// project's, never to the other's.
+func TestSessionProjectSwitchKeepsSessionsApart(t *testing.T) {
+	t.Parallel()
+	for _, required := range []bool{false, true} {
+		s, _ := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		sid, _ := sessionOf(t, s, s.ssoCallback(t, "/"))
+		first := map[bool]string{false: "", true: "lab"}[required]
+		request := func() context.Context {
+			t.Helper()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", nil)
+			req.AddCookie(testSessionCookie(sid))
+			ctx, err := s.createAuthenticatedContext(req)
+			if err != nil {
+				t.Fatalf("required=%v: %v", required, err)
+			}
+			return ctx
+		}
+		cacheOf := func(ctx context.Context) *security.SessionCache {
+			t.Helper()
+			sc, ok := htcondor.GetSecurityConfigFromContext(ctx)
+			if !ok || sc.SessionCache == nil {
+				t.Fatal("no session cache")
+			}
+			return sc.SessionCache
+		}
+		held := request()
+		a := cacheOf(held)
+		if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+			t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+		}
+		b := cacheOf(request())
+		if a == b {
+			t.Errorf("required=%v: projects %q and other share a session cache", required, first)
+		}
+		// A request that began under the first project renews under the
+		// one now selected, and its new sessions go to that project's cache.
+		cred, ok := htcondor.CallerCredentialFromContext(held)
+		if !ok {
+			t.Fatal("no credential")
+		}
+		renewed, err := cred.Renew(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cacheOf(renewed.Attach(context.Background())); got != b {
+			t.Errorf("required=%v: the renewed credential kept the first project's session cache", required)
+		}
+		if rec := selectSessionProject(t, s, sid, first); rec.Code != http.StatusOK {
+			t.Fatalf("select %q: %d %s", first, rec.Code, rec.Body.String())
+		}
+		if got := cacheOf(request()); got != a || got == b {
+			t.Errorf("required=%v: switching back did not return to the first project's sessions", required)
+		}
+	}
+}
+
+// Where every token must name a project, a session with none to name --
+// two projects, no default -- is answered 409 project_required, not the
+// 401 the web UI reads as signed out. It still reads its session and
+// selects a project, after which its requests go through.
+func TestProjectRequiredSessionIsNotSignedOut(t *testing.T) {
+	t.Parallel()
+	for _, required := range []bool{false, true} {
+		s, recs := userrecServer(t, map[string]any{"sub": "x", "eppn": recIdentity}, idmap.StrategyUserrec)
+		s.tokenRequireProject = required
+		recs.set(recAcct, "_htc_DefaultProject", `""`)
+		sid, sd := sessionOf(t, s, s.ssoCallback(t, "/"))
+		if sd.Placement.Project != "" {
+			t.Fatalf("required=%v: the session starts with %q", required, sd.Placement.Project)
+		}
+		c := testSessionCookie(sid)
+		jobs := s.do(t, c, http.MethodGet, "/api/v1/jobs", "")
+		var body ErrorResponse
+		_ = json.Unmarshal(jobs.Body.Bytes(), &body)
+		if required && (jobs.Code != http.StatusConflict || body.Error != projectRequiredErrorCode) {
+			t.Errorf("required: jobs = %d %s, want 409 project_required", jobs.Code, jobs.Body.String())
+		}
+		if !required && (jobs.Code == http.StatusConflict || body.Error == projectRequiredErrorCode) {
+			t.Errorf("not required: jobs = %d %s", jobs.Code, jobs.Body.String())
+		}
+		me := s.do(t, c, http.MethodGet, "/api/v1/auth/me", "")
+		var info struct {
+			Placement *PlacementSessionInfo `json:"placement"`
+		}
+		if err := json.Unmarshal(me.Body.Bytes(), &info); err != nil || me.Code != http.StatusOK || info.Placement == nil {
+			t.Fatalf("required=%v: auth/me = %d %s", required, me.Code, me.Body.String())
+		}
+		if info.Placement.ProjectRequired != required || info.Placement.Project != "" {
+			t.Errorf("required=%v: auth/me placement = %+v", required, info.Placement)
+		}
+		if !required {
+			continue
+		}
+		if rec := selectSessionProject(t, s, sid, "other"); rec.Code != http.StatusOK {
+			t.Fatalf("select other: %d %s", rec.Code, rec.Body.String())
+		}
+		if rec := s.do(t, c, http.MethodGet, "/api/v1/jobs", ""); rec.Code == http.StatusConflict || rec.Code == http.StatusUnauthorized {
+			t.Errorf("after selecting a project: jobs = %d %s", rec.Code, rec.Body.String())
+		}
+	}
 }

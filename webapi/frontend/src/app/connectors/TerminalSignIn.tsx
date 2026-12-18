@@ -24,6 +24,7 @@ export function TerminalSignIn({
   htcondorTools,
   projects,
   defaultProject,
+  projectOptional,
 }: {
   installURL?: string;
   htcondorTools?: boolean;
@@ -31,10 +32,16 @@ export function TerminalSignIn({
   projects?: string[];
   /** The one they name when none is asked for. */
   defaultProject?: string;
+  /** Tokens name no project unless one is asked for (a records account). */
+  projectOptional?: boolean;
 }) {
   const choices = projects ?? [];
   const [project, setProject] = useState(
-    defaultProject && choices.includes(defaultProject) ? defaultProject : (choices[0] ?? ""),
+    projectOptional
+      ? ""
+      : defaultProject && choices.includes(defaultProject)
+        ? defaultProject
+        : (choices[0] ?? ""),
   );
   if (!installURL) return null;
   const origin = typeof window === "undefined" ? "" : window.location.origin;
@@ -48,12 +55,35 @@ export function TerminalSignIn({
         you are signed in, <code>htcondor-api</code> appears in the list above.
       </p>
       <CopyLine text={installCommand(installURL)} />
-      {htcondorTools && choices.length === 1 && (
+      {htcondorTools && !projectOptional && choices.length === 1 && (
         <p className="text-sm text-gray-500" data-testid="token-project">
           Its HTCondor tokens name project <code>{choices[0]}</code>; jobs they submit belong to it.
         </p>
       )}
-      {htcondorTools && choices.length > 1 && (
+      {htcondorTools && projectOptional && choices.length > 0 && (
+        <div className="space-y-1" data-testid="token-project-picker">
+          <p className="text-xs text-gray-500">
+            Its HTCondor tokens name no project. For tokens that name one, pick it and run:
+          </p>
+          <label className="block text-sm text-gray-700">
+            <span className="font-medium">Project for HTCondor tokens</span>{" "}
+            <select
+              className="ml-1 rounded border border-gray-300 px-2 py-1 text-sm"
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+            >
+              <option value="">No project</option>
+              {choices.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+          {project && <CopyLine text={tokenFetchCommand(origin, project)} />}
+        </div>
+      )}
+      {htcondorTools && !projectOptional && choices.length > 1 && (
         <div className="space-y-1" data-testid="token-project-picker">
           <label className="block text-sm text-gray-700">
             <span className="font-medium">Project for HTCondor tokens</span>{" "}

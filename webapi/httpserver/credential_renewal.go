@@ -34,12 +34,18 @@ import (
 // was minted from.
 type reminter func(ctx context.Context) (string, error)
 
+// sessionKeyer is the session cache and tag a token this server minted is
+// used with, derived from what the token authorizes.
+type sessionKeyer func(token string) (*security.SessionCache, string)
+
 // renewWith is the renewer for base, a config built around a token this
 // server minted: remint mints the token again, and the config is rebuilt
-// around it as base was, keeping base's session cache and tag -- they stand
-// for the grant, not for one token. Nil when remint is: a credential the
-// caller presented cannot be renewed here.
-func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminter) htcondor.SecurityConfigRenewer {
+// around it as base was. It keeps base's session cache and tag -- they
+// stand for the grant, not for one token -- unless rekey is set: then the
+// cache and tag are rekey's for the new token, which may authorize
+// something else (a session that selected another project). Nil when
+// remint is: a credential the caller presented cannot be renewed here.
+func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminter, rekey sessionKeyer) htcondor.SecurityConfigRenewer {
 	if remint == nil {
 		return nil
 	}
@@ -49,12 +55,30 @@ func renewWith(cfg *config.Config, base *security.SecurityConfig, remint reminte
 		if err != nil {
 			return nil, err
 		}
+		cache, tag := cache, tag
+		if rekey != nil {
+			cache, tag = rekey(tok)
+		}
 		sc, err := configureSecurityForToken(cfg, tok, cache, false)
 		if err != nil {
 			return nil, err
 		}
 		sc.SecurityTag = tag
 		return sc, nil
+	}
+}
+
+// digestRekey is rekey, or, for a credential tagged by its own digest in a
+// cache that is not one user's (a bearer grant's), a keyer that keeps the
+// cache and tags a renewal by its own new token: the renewal may name
+// another project than the first (a changed default where one is
+// required).
+func digestRekey(rekey sessionKeyer, cache *security.SessionCache, privateUserCache bool, sessionTag string) sessionKeyer {
+	if rekey != nil || privateUserCache || sessionTag != "" {
+		return rekey
+	}
+	return func(tok string) (*security.SessionCache, string) {
+		return cache, sessionTagFor("", tok)
 	}
 }
 
@@ -265,11 +289,11 @@ func (s *Handler) requestReminter(r *http.Request, subject string) reminter {
 			return nil
 		}
 	}
-	return func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
 		if err := live(); err != nil {
 			return "", err
 		}
-		tok, _, err := s.mintRequestToken(subject, "renewal")
+		tok, _, err := s.mintRequestToken(ctx, subject, "renewal")
 		return tok, err
 	}
 }
