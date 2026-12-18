@@ -3,6 +3,8 @@ package htcondor
 import (
 	"strconv"
 	"strings"
+
+	"github.com/htcondor/golang-htcondor/version"
 )
 
 // SubmitBehaviorFor returns the behavior of the HTCondor release named by
@@ -33,6 +35,31 @@ func SubmitBehaviorFor(version string) SubmitBehavior {
 	var b SubmitBehavior
 	for _, r := range submitBehaviorReleases {
 		if releaseCarries(r.since, v) {
+			r.apply(&b)
+		}
+	}
+	return b
+}
+
+// submitBehaviorForSchedd is the behavior Schedd.Submit and SubmitRemote
+// build job ads with: the changes carried by both the schedd's release and
+// version.HTCondorCompat. condor_submit writes the ad of its own release and
+// is installed beside its schedd. A client of this library is not, so a
+// change the schedd's release lacks stays off, and so does one newer than
+// the release this library implements. A schedd that reported no version
+// gets the zero value.
+func submitBehaviorForSchedd(scheddVersion string) SubmitBehavior {
+	schedd, ok := parseCondorVersion(scheddVersion)
+	if !ok {
+		return SubmitBehavior{}
+	}
+	ours, ok := parseCondorVersion(version.HTCondorCompat)
+	if !ok {
+		return SubmitBehavior{}
+	}
+	var b SubmitBehavior
+	for _, r := range submitBehaviorReleases {
+		if releaseCarries(r.since, schedd) && releaseCarries(r.since, ours) {
 			r.apply(&b)
 		}
 	}

@@ -94,11 +94,11 @@ func InstallSecurityLevels(srv *cedarserver.Server, byLevel map[string]*security
 }
 
 // installSecurityLevels gives each per-level policy srv.SecurityConfig's
-// RemoteVersion unless it sets its own: the policies are built from the
-// configuration, which does not carry the daemon's version, and cedar
-// advertises the negotiating policy's (or its built-in default) in the
-// handshake. A C++ peer gates wire features on that version, so every
-// command must advertise the one the daemon does.
+// RemoteVersion unless it sets one other than the library's CondorVersion:
+// the policies are built from the configuration, which carries only that
+// default, and cedar advertises the negotiating policy's in the handshake. A
+// C++ peer gates wire features on that version, so every command must
+// advertise the one the daemon does.
 func installSecurityLevels(srv *cedarserver.Server, byLevel func() map[string]*security.SecurityConfig) {
 	srv.SecurityConfigForCommand = func(command int) *security.SecurityConfig {
 		perms := srv.CommandPerms(command)
@@ -110,7 +110,8 @@ func installSecurityLevels(srv *cedarserver.Server, byLevel func() map[string]*s
 			level = string(authz.PermDaemon)
 		}
 		sc := byLevel()[level]
-		if sc == nil || sc.RemoteVersion != "" || srv.SecurityConfig == nil || srv.SecurityConfig.RemoteVersion == "" {
+		if sc == nil || srv.SecurityConfig == nil || srv.SecurityConfig.RemoteVersion == "" ||
+			(sc.RemoteVersion != "" && sc.RemoteVersion != CondorVersion()) {
 			return sc
 		}
 		c := *sc

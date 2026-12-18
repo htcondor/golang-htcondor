@@ -84,10 +84,11 @@ func SendAlive(ctx context.Context, scheddAddr, claimID string, cache *security.
 	}
 
 	sec := &security.SecurityConfig{
-		Command:      cmdAlive,
-		PeerName:     scheddAddr,
-		SessionCache: cache,
-		SessionID:    sessionID,
+		Command:       cmdAlive,
+		PeerName:      scheddAddr,
+		SessionCache:  cache,
+		SessionID:     sessionID,
+		RemoteVersion: advertisedVersion,
 	}
 	hc, err := tracehook.ConnectAndAuthenticate(ctx, scheddAddr, sec)
 	if err != nil {

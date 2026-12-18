@@ -8,6 +8,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/cedar/stream"
 	"github.com/htcondor/golang-htcondor/config"
 	"github.com/htcondor/golang-htcondor/qmgmt"
@@ -73,6 +74,9 @@ type QmgmtConnection struct {
 	// knows and refuses.
 	allowsLateMat      bool
 	lateMaterializeVer int
+	// scheddVersion is the $CondorVersion$ the schedd reported in the
+	// security handshake, "" when it reported none.
+	scheddVersion string
 
 	// traceCtx is the context the connection's command is traced under
 	// (tracehook.Connect), the parent of its queue operations' traces;
@@ -183,7 +187,8 @@ func newQmgmtConnection(ctx context.Context, cfg *config.Config, address string)
 		htcondorClient:    htcondorClient,
 		stream:            cedarStream,
 		authenticatedUser: negotiation.User, // Store authenticated user
-		inTransaction:     true,             // GetCapabilities implicitly starts a transaction
+		scheddVersion:     peerVersion(negotiation),
+		inTransaction:     true, // GetCapabilities implicitly starts a transaction
 		traceCtx:          traceCtx,
 	}
 	q.readCapabilities(capabilities)
@@ -900,3 +905,12 @@ func (q *QmgmtConnection) sendJobAttributes(ctx context.Context, clusterID, proc
 // - reference/qmgmt_send_stubs.cpp - client-side QMGMT protocol implementation
 // - reference/submit_protocol.cpp - ActualScheddQ implementation
 // - reference/submit.cpp - condor_submit usage of QMGMT protocol
+
+// peerVersion is the $CondorVersion$ the peer reported in the security
+// handshake, "" when it reported none.
+func peerVersion(negotiation *security.SecurityNegotiation) string {
+	if negotiation == nil || negotiation.ServerConfig == nil {
+		return ""
+	}
+	return negotiation.ServerConfig.RemoteVersion
+}

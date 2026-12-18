@@ -208,10 +208,11 @@ func (a *Admin) connect(ctx context.Context, command int) (*client.HTCondorClien
 	var sec *security.SecurityConfig
 	if a.sessionID != "" {
 		sec = &security.SecurityConfig{
-			Command:      command,
-			PeerName:     a.addr,
-			SessionCache: a.cache,
-			SessionID:    a.sessionID,
+			Command:       command,
+			PeerName:      a.addr,
+			SessionCache:  a.cache,
+			SessionID:     a.sessionID,
+			RemoteVersion: advertisedVersion,
 		}
 	} else if a.secConfig != nil {
 		var err error

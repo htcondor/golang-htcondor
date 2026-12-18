@@ -38,6 +38,7 @@ import (
 	"github.com/htcondor/cedar/security"
 	"github.com/htcondor/cedar/stream"
 	"github.com/htcondor/golang-htcondor/tracehook"
+	"github.com/htcondor/golang-htcondor/version"
 )
 
 // HTCondor command integers for the claim protocol. Values are SCHED_VERS(400)
@@ -96,6 +97,10 @@ func (d DeactivateType) command() int {
 		return cmdDeactivateClaim
 	}
 }
+
+// advertisedVersion is the CondorVersion the claim sessions built here send
+// when they resume.
+var advertisedVersion = version.CondorVersionString(version.GetBuild().BuildID())
 
 // Client talks to a single startd slot identified by its claim id. Construct it
 // with New, which imports the claim-derived session into a cedar SessionCache;
@@ -177,10 +182,11 @@ func (c *Client) SessionID() string { return c.sessionID }
 // connect dials the startd and resumes the claim session for the given command.
 func (c *Client) connect(ctx context.Context, command int) (*client.HTCondorClient, error) {
 	sec := &security.SecurityConfig{
-		Command:      command,
-		PeerName:     c.addr,
-		SessionCache: c.cache,
-		SessionID:    c.sessionID,
+		Command:       command,
+		PeerName:      c.addr,
+		SessionCache:  c.cache,
+		SessionID:     c.sessionID,
+		RemoteVersion: advertisedVersion,
 	}
 	hc, err := tracehook.ConnectAndAuthenticate(ctx, c.addr, sec)
 	if err != nil {
