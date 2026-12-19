@@ -2,6 +2,7 @@ package droppriv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -28,11 +29,12 @@ type LookupStrategy interface {
 
 // CachedLookup wraps a lookup strategy with caching.
 //
-// Failures are not cached. Once an answer has expired, a lookup that has
-// not answered within a second of starting is left running and the
-// expired answer is returned meanwhile; the lookup updates the cache when
-// it succeeds. An answer is served this way for at most an hour after the
-// strategy gave it. Only one lookup per user runs at a time.
+// Failures are not cached. Once an answer has expired, a lookup that
+// fails, or has not answered within a second of starting, gets the caller
+// the expired answer; a slow lookup is left running and updates the cache
+// when it succeeds. An answer is served this way for at most an hour
+// after the strategy gave it. ErrUserNotFound is returned, not covered,
+// and drops the cached answer. Only one lookup per user runs at a time.
 type CachedLookup struct {
 	strategy LookupStrategy
 	cache    *staleCache[*UserInfo]
@@ -40,7 +42,13 @@ type CachedLookup struct {
 
 // NewCachedLookup creates a new cached lookup with the given strategy and TTL.
 func NewCachedLookup(strategy LookupStrategy, ttl time.Duration) *CachedLookup {
-	return &CachedLookup{strategy: strategy, cache: newStaleCache[*UserInfo](ttl)}
+	return &CachedLookup{strategy: strategy, cache: newStaleCache[*UserInfo](ttl, userAbsent)}
+}
+
+// userAbsent recognises a strategy's "no such user".
+func userAbsent(err error) bool {
+	var notFound *ErrUserNotFound
+	return errors.As(err, &notFound) || errors.Is(err, ErrUnknownUser)
 }
 
 // LookupUser looks up a user, using cache if available.
@@ -60,7 +68,7 @@ func (c *CachedLookup) Name() string {
 }
 
 // OnStale registers fn to be told when an expired answer is returned
-// because its lookup is slow, and when such a lookup later fails. It is
+// because its lookup is slow or failed, and when that lookup fails. It is
 // called at most once each per lookup. nil removes it.
 func (c *CachedLookup) OnStale(fn func(StaleAnswer)) { c.cache.onStale(fn) }
 

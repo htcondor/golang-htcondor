@@ -17,6 +17,7 @@ package droppriv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -279,7 +280,7 @@ func TestCachedGroupLookupDegradedSlowAnswerKeepsOldEntry(t *testing.T) {
 	})
 }
 
-func TestCachedGroupLookupFastFailureIsReturned(t *testing.T) {
+func TestCachedGroupLookupFastFailureServesStale(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		src := newHeldGroups()
 		c, log := primed(t, src, "a")
@@ -287,13 +288,146 @@ func TestCachedGroupLookupFastFailureIsReturned(t *testing.T) {
 
 		want := errors.New("ldap refused")
 		src.fail(want)
-		if _, err := c.LookupGroups(context.Background(), "alice"); !errors.Is(err, want) {
-			t.Fatalf("err = %v; a lookup that answers in time is returned as is", err)
+		got, err := c.LookupGroups(context.Background(), "alice")
+		if err != nil || !slices.Equal(got, []string{"a"}) {
+			t.Fatalf("got %v, %v; a failed refresh with an expired answer to hand serves it", got, err)
 		}
 		synctest.Wait()
-		if ev := log.all(); len(ev) != 0 {
-			t.Errorf("reported %+v; nothing stale was served", ev)
+		wantAge := testTTL + time.Minute
+		ev := log.all()
+		if len(ev) != 2 || ev[0].Err != nil || !errors.Is(ev[1].Err, want) || ev[0].Age != wantAge || ev[1].Age != wantAge {
+			t.Errorf("reported %+v; want stale-served then the failure, each aged %v", ev, wantAge)
 		}
+
+		// Not stored: the next call asks the source again.
+		src.answer("b")
+		got, _ = c.LookupGroups(context.Background(), "alice")
+		if !slices.Equal(got, []string{"b"}) || src.callCount() != 3 {
+			t.Errorf("got %v after %d calls; want [b] from a third call", got, src.callCount())
+		}
+	})
+}
+
+func TestCachedGroupLookupSharedFastFailureReportedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := newHeldGroups()
+		c, log := primed(t, src, "a")
+		time.Sleep(testTTL + time.Minute)
+
+		var chans []<-chan lookupResult
+		for range 8 {
+			chans = append(chans, startLookup(context.Background(), c))
+		}
+		synctest.Wait()
+		src.fail(errors.New("ldap refused"))
+		for i, ch := range chans {
+			r, done := returned(t, ch)
+			if !done || r.err != nil || !slices.Equal(r.groups, []string{"a"}) {
+				t.Errorf("caller %d: got %+v (done=%v), want [a]", i, r, done)
+			}
+		}
+		if ev := log.all(); len(ev) != 2 {
+			t.Errorf("reported %d events for one failed lookup, want 2: %+v", len(ev), ev)
+		}
+	})
+}
+
+func TestCachedGroupLookupFastDegradedServesStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := newHeldGroups()
+		c, log := primed(t, src, "a", "b")
+		time.Sleep(testTTL + time.Minute)
+
+		src.replies <- groupsReply{groups: []string{"a"}, err: &DegradedError{Groups: []string{"a"}, Source: "sss", Err: errors.New("down")}}
+		got, err := c.LookupGroups(context.Background(), "alice")
+		if err != nil || !slices.Equal(got, []string{"a", "b"}) {
+			t.Fatalf("got %v, %v; want the expired [a b] over a degraded answer", got, err)
+		}
+		if ev := log.all(); len(ev) != 2 {
+			t.Errorf("reported %+v; want stale-served and the failure", ev)
+		}
+	})
+}
+
+func TestCachedGroupLookupFastFailureWithoutUsableEntryIsReturned(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		prime bool
+		after time.Duration
+	}{
+		{"no entry", false, 0},
+		{"beyond max age", true, staleAnswerMaxAge + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				src := newHeldGroups()
+				c := NewCachedGroupLookup(src, testTTL)
+				log := &staleLog{}
+				c.OnStale(log.record)
+				if tc.prime {
+					c, log = primed(t, src, "a")
+				}
+				time.Sleep(tc.after)
+
+				want := errors.New("ldap refused")
+				src.fail(want)
+				if _, err := c.LookupGroups(context.Background(), "alice"); !errors.Is(err, want) {
+					t.Fatalf("err = %v; with nothing usable to serve the error is returned", err)
+				}
+				synctest.Wait()
+				if ev := log.all(); len(ev) != 0 {
+					t.Errorf("reported %+v; nothing stale was served", ev)
+				}
+			})
+		})
+	}
+}
+
+func TestCachedGroupLookupUnknownUserIsReturnedAndDropsEntry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := newHeldGroups()
+		c, log := primed(t, src, "a")
+		time.Sleep(testTTL + time.Minute)
+
+		src.fail(fmt.Errorf("%w: gone", ErrUnknownUser))
+		if _, err := c.LookupGroups(context.Background(), "alice"); !errors.Is(err, ErrUnknownUser) {
+			t.Fatalf("err = %v; an account the sources no longer know is not covered with its old groups", err)
+		}
+		if ev := log.all(); len(ev) != 0 {
+			t.Errorf("reported %+v", ev)
+		}
+		// Dropped: the next slow lookup has nothing to fall back to.
+		ch := startLookup(context.Background(), c)
+		time.Sleep(10 * time.Second)
+		if r, done := returned(t, ch); done {
+			t.Fatalf("returned %+v; the dropped answer was served", r)
+		}
+		src.answer("b")
+	})
+}
+
+func TestCachedGroupLookupSlowUnknownUserDropsEntry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := newHeldGroups()
+		c, log := primed(t, src, "a")
+		time.Sleep(testTTL + time.Minute)
+
+		ch := startLookup(context.Background(), c)
+		time.Sleep(staleAnswerWait)
+		if _, done := returned(t, ch); !done {
+			t.Fatal("not served the expired answer")
+		}
+		src.fail(fmt.Errorf("%w: gone", ErrUnknownUser))
+		synctest.Wait()
+		if ev := log.all(); len(ev) != 1 {
+			t.Errorf("reported %+v; an account that does not exist is not a failed lookup", ev)
+		}
+		ch = startLookup(context.Background(), c)
+		time.Sleep(10 * time.Second)
+		if r, done := returned(t, ch); done {
+			t.Fatalf("returned %+v; the dropped answer was served", r)
+		}
+		src.answer("b")
 	})
 }
 
@@ -595,4 +729,145 @@ func TestCachedLookupServesStaleWhileSlow(t *testing.T) {
 			t.Errorf("got %+v, %v; want the refreshed uid 1001", u, err)
 		}
 	})
+}
+
+// heldGecos stands in for GecosOf.
+type heldGecos struct {
+	replies chan groupsReply
+	mu      sync.Mutex
+	calls   int
+}
+
+func (h *heldGecos) lookup(ctx context.Context, _ string) (string, error) {
+	h.mu.Lock()
+	h.calls++
+	h.mu.Unlock()
+	select {
+	case r := <-h.replies:
+		if r.err != nil {
+			return "", r.err
+		}
+		return r.groups[0], nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (h *heldGecos) callCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.calls
+}
+
+func newTestGecos() (*CachedGecos, *heldGecos, *staleLog) {
+	h := &heldGecos{replies: make(chan groupsReply, 4)}
+	c := NewCachedGecos(testTTL)
+	c.lookup = h.lookup
+	log := &staleLog{}
+	c.OnStale(log.record)
+	return c, h, log
+}
+
+func TestCachedGecosCachesAndServesStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, h, log := newTestGecos()
+		h.replies <- groupsReply{groups: []string{"http://cilogon.org/serverA/users/1"}}
+		if g, err := c.GecosOf(context.Background(), "alice"); err != nil || g != "http://cilogon.org/serverA/users/1" {
+			t.Fatalf("got %q, %v", g, err)
+		}
+		time.Sleep(testTTL - time.Second)
+		if _, err := c.GecosOf(context.Background(), "alice"); err != nil || h.callCount() != 1 {
+			t.Fatalf("fresh answer not reused: %v after %d calls", err, h.callCount())
+		}
+
+		time.Sleep(time.Minute)
+		out := make(chan string, 1)
+		go func() {
+			g, _ := c.GecosOf(context.Background(), "alice")
+			out <- g
+		}()
+		time.Sleep(staleAnswerWait)
+		synctest.Wait()
+		select {
+		case g := <-out:
+			if g != "http://cilogon.org/serverA/users/1" {
+				t.Fatalf("got %q, want the expired answer", g)
+			}
+		default:
+			t.Fatal("still waiting after the wait was up")
+		}
+		if ev := log.all(); len(ev) != 1 || ev[0].Key != "alice" {
+			t.Errorf("reported %+v", ev)
+		}
+		h.replies <- groupsReply{groups: []string{"new"}}
+		synctest.Wait()
+		if g, _ := c.GecosOf(context.Background(), "alice"); g != "new" {
+			t.Errorf("got %q; the finished lookup was not cached", g)
+		}
+	})
+}
+
+func TestCachedGecosDoesNotCacheUnknownAccounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, h, _ := newTestGecos()
+		for range 3 {
+			h.replies <- groupsReply{err: fmt.Errorf("%w: %q", ErrUnknownUser, "nobody")}
+			if _, err := c.GecosOf(context.Background(), "nobody"); !errors.Is(err, ErrUnknownUser) {
+				t.Fatalf("err = %v", err)
+			}
+		}
+		if n := h.callCount(); n != 3 {
+			t.Errorf("lookup called %d times, want 3: an unknown account must not be cached", n)
+		}
+	})
+}
+
+func TestCachedGecosUnknownAccountIsNotCovered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, h, _ := newTestGecos()
+		h.replies <- groupsReply{groups: []string{"alice-subject"}}
+		if _, err := c.GecosOf(context.Background(), "alice"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(testTTL + time.Minute)
+		h.replies <- groupsReply{err: fmt.Errorf("%w: %q", ErrUnknownUser, "alice")}
+		if g, err := c.GecosOf(context.Background(), "alice"); !errors.Is(err, ErrUnknownUser) {
+			t.Fatalf("got %q, %v; a deleted account must not answer with its old GECOS", g, err)
+		}
+	})
+}
+
+func TestCachedGecosEmptyUsername(t *testing.T) {
+	c, h, _ := newTestGecos()
+	if _, err := c.GecosOf(context.Background(), ""); err == nil || h.callCount() != 0 {
+		t.Errorf("err = %v after %d lookups; an empty name is refused without a lookup", err, h.callCount())
+	}
+}
+
+func TestCachedLookupUnknownUserIsNotCovered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &failingUsers{}
+		c := NewCachedLookup(src, time.Minute)
+		src.info = &UserInfo{UID: 1000, Username: "alice"}
+		if _, err := c.LookupUser(context.Background(), "alice"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Minute)
+		src.info, src.err = nil, &ErrUserNotFound{Username: "alice"}
+		var notFound *ErrUserNotFound
+		if u, err := c.LookupUser(context.Background(), "alice"); !errors.As(err, &notFound) {
+			t.Fatalf("got %+v, %v; a deleted user must not answer with its old record", u, err)
+		}
+	})
+}
+
+// failingUsers answers at once with whatever it holds.
+type failingUsers struct {
+	info *UserInfo
+	err  error
+}
+
+func (f *failingUsers) Name() string { return "fixed" }
+func (f *failingUsers) LookupUser(context.Context, string) (*UserInfo, error) {
+	return f.info, f.err
 }

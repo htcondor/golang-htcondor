@@ -934,14 +934,14 @@ start on a non-boolean.
 
 **Duration.** Default `5m`. Changing it needs a restart.
 
-How long the account index and group answers are reused. The index is
-rebuilt lazily on the first login after it expires. When a group
-answer has expired and the lookup replacing it takes longer than one
-second, the expired answer is used while the lookup finishes in the
-background, for up to one hour after it was read. A value that is not
-a positive duration is reported and the default kept, rather than
-refusing to start: a stale index is a performance question, not a
-correctness one.
+How long the account index, group answers and GECOS answers are
+reused. The index is rebuilt lazily on the first login after it
+expires. When a group or GECOS answer has expired and the lookup
+replacing it fails or takes longer than one second, the expired answer
+is used, for up to one hour after it was read; a slow lookup finishes
+in the background. A value that is not a positive duration is reported
+and the default kept, rather than refusing to start: a stale index is
+a performance question, not a correctness one.
 
 ### `HTTP_API_IDLE_TIMEOUT`
 

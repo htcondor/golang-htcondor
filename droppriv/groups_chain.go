@@ -115,11 +115,12 @@ func (u *unsupportedMethod) LookupGroups(context.Context, string) ([]string, err
 // otherwise become minutes of denied access for a user who is in fact a
 // member. Degraded answers are not cached either, for the same reason.
 //
-// Once an answer has expired, a lookup that has not answered within a
-// second of starting is left running and the expired answer is returned
-// meanwhile; the lookup updates the cache when it succeeds. An answer is
-// served this way for at most an hour after the source gave it. Only one
-// lookup per user runs at a time.
+// Once an answer has expired, a lookup that fails, or has not answered
+// within a second of starting, gets the caller the expired answer; a slow
+// lookup is left running and updates the cache when it succeeds. An
+// answer is served this way for at most an hour after the source gave it.
+// ErrUnknownUser is returned, not covered, and drops the cached answer.
+// Only one lookup per user runs at a time.
 type CachedGroupLookup struct {
 	source GroupLookup
 	cache  *staleCache[[]string]
@@ -127,7 +128,14 @@ type CachedGroupLookup struct {
 
 // NewCachedGroupLookup wraps source, reusing answers for ttl.
 func NewCachedGroupLookup(source GroupLookup, ttl time.Duration) *CachedGroupLookup {
-	return &CachedGroupLookup{source: source, cache: newStaleCache[[]string](ttl)}
+	return &CachedGroupLookup{source: source, cache: newStaleCache[[]string](ttl, groupsAbsent)}
+}
+
+// groupsAbsent recognises the chain's "every source answered and none
+// knows this account", as opposed to an outage.
+func groupsAbsent(err error) bool {
+	var degraded *DegradedError
+	return errors.Is(err, ErrUnknownUser) && !errors.As(err, &degraded)
 }
 
 // Name returns the underlying lookup's name.
@@ -143,7 +151,7 @@ func (c *CachedGroupLookup) LookupGroups(ctx context.Context, username string) (
 }
 
 // OnStale registers fn to be told when an expired answer is returned
-// because its lookup is slow, and when such a lookup later fails. It is
+// because its lookup is slow or failed, and when that lookup fails. It is
 // called at most once each per lookup. nil removes it.
 func (c *CachedGroupLookup) OnStale(fn func(StaleAnswer)) { c.cache.onStale(fn) }
 
