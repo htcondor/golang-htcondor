@@ -74,10 +74,16 @@ func (s *SystemAccounts) EnumerateWithProvenance(ctx context.Context) ([]Account
 // is getpwnam_r, so a directory account answers here even though nothing
 // could have listed it. That asymmetry is what makes a mapping derived
 // from an index of local accounts safe to act on.
-type SystemGecos struct{}
+type SystemGecos struct {
+	// Cache, when set, answers instead of a direct lookup.
+	Cache *droppriv.CachedGecos
+}
 
-// GecosOf returns the account's current GECOS name.
-func (SystemGecos) GecosOf(ctx context.Context, username string) (string, error) {
+// GecosOf returns the account's GECOS name.
+func (s SystemGecos) GecosOf(ctx context.Context, username string) (string, error) {
+	if s.Cache != nil {
+		return s.Cache.GecosOf(ctx, username)
+	}
 	return droppriv.GecosOf(ctx, username)
 }
 

@@ -23,6 +23,7 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The directory seam. These are the SSSD-backed implementations, held in
@@ -87,6 +88,45 @@ func GecosOf(_ context.Context, username string) (string, error) {
 	}
 	return "", fmt.Errorf("%w: %q", ErrUnknownUser, username)
 }
+
+// CachedGecos is GecosOf with a positive cache.
+//
+// Errors, including ErrUnknownUser, are not cached. Once an answer has
+// expired, a lookup that fails, or has not answered within a second of
+// starting, gets the caller the expired answer; a slow lookup is left
+// running and updates the cache when it succeeds. An answer is served
+// this way for at most an hour after it was read. ErrUnknownUser is
+// returned, not covered, and drops the cached answer. Only one lookup per
+// account runs at a time.
+type CachedGecos struct {
+	cache *staleCache[string]
+	// lookup is GecosOf, replaceable by a test.
+	lookup func(ctx context.Context, username string) (string, error)
+}
+
+// NewCachedGecos returns a GecosOf that reuses answers for ttl.
+func NewCachedGecos(ttl time.Duration) *CachedGecos {
+	return &CachedGecos{
+		cache:  newStaleCache[string](ttl, func(err error) bool { return errors.Is(err, ErrUnknownUser) }),
+		lookup: GecosOf,
+	}
+}
+
+// GecosOf returns username's GECOS name, as the package-level GecosOf
+// does, using the cache.
+func (c *CachedGecos) GecosOf(ctx context.Context, username string) (string, error) {
+	if username == "" {
+		return "", fmt.Errorf("no username to look up")
+	}
+	return c.cache.get(ctx, username, func(ctx context.Context) (string, error) {
+		return c.lookup(ctx, username)
+	})
+}
+
+// OnStale registers fn to be told when an expired answer is returned
+// because its lookup is slow or failed, and when that lookup fails. It is
+// called at most once each per lookup. nil removes it.
+func (c *CachedGecos) OnStale(fn func(StaleAnswer)) { c.cache.onStale(fn) }
 
 // GecosInFile returns an account's GECOS name from a specific passwd file.
 //

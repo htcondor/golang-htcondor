@@ -165,7 +165,7 @@ func newLocalIdentity(strategies []idmap.Strategy, groupSources []string, passwd
 	}
 	l := &localIdentity{logger: logger, refreshEvery: ttl, explicitPasswdFile: passwdFile != ""}
 	// Several sources are unioned; see buildGroupSources.
-	l.groups = buildGroupSources(groupSources, ttl)
+	l.groups = buildGroupSources(groupSources, ttl, logger)
 	if len(strategies) == 0 {
 		return l
 	}
@@ -179,7 +179,9 @@ func newLocalIdentity(strategies []idmap.Strategy, groupSources []string, passwd
 	// have enumerated. With an operator-supplied file it is that file,
 	// because the system would not know those accounts at all.
 	enum := &idmap.SystemAccounts{Path: passwdFile}
-	var ver idmap.Verifier = idmap.SystemGecos{}
+	gecos := droppriv.NewCachedGecos(ttl)
+	gecos.OnStale(logStaleAnswer(logger, "GECOS"))
+	var ver idmap.Verifier = idmap.SystemGecos{Cache: gecos}
 	if passwdFile != "" {
 		ver = idmap.FileGecos{Path: passwdFile}
 	}

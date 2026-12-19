@@ -3013,6 +3013,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 	if !placementOff {
 		placementdName = loadPlacementdName(cfg, logger)
 	}
+	httpserver.LogStaleAccountLookups(logger)
 
 	server, err := httpserver.NewServer(httpserver.Config{
 		ListenAddr:               listenAddrFromConfig,
