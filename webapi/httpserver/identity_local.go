@@ -165,7 +165,7 @@ func newLocalIdentity(strategies []idmap.Strategy, groupSources []string, passwd
 	}
 	l := &localIdentity{logger: logger, refreshEvery: ttl, explicitPasswdFile: passwdFile != ""}
 	// Several sources are unioned; see buildGroupSources.
-	l.groups = buildGroupSources(groupSources, ttl)
+	l.groups = buildGroupSources(groupSources, ttl, logger)
 	if len(strategies) == 0 {
 		return l
 	}

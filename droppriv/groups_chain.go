@@ -114,22 +114,20 @@ func (u *unsupportedMethod) LookupGroups(context.Context, string) ([]string, err
 // There is deliberately NO negative caching: a directory blip would
 // otherwise become minutes of denied access for a user who is in fact a
 // member. Degraded answers are not cached either, for the same reason.
+//
+// Once an answer has expired, a lookup that has not answered within a
+// second of starting is left running and the expired answer is returned
+// meanwhile; the lookup updates the cache when it succeeds. An answer is
+// served this way for at most an hour after the source gave it. Only one
+// lookup per user runs at a time.
 type CachedGroupLookup struct {
 	source GroupLookup
-	ttl    time.Duration
-
-	mu     sync.RWMutex
-	groups map[string]cachedGroups
-}
-
-type cachedGroups struct {
-	groups    []string
-	expiresAt time.Time
+	cache  *staleCache[[]string]
 }
 
 // NewCachedGroupLookup wraps source, reusing answers for ttl.
 func NewCachedGroupLookup(source GroupLookup, ttl time.Duration) *CachedGroupLookup {
-	return &CachedGroupLookup{source: source, ttl: ttl, groups: make(map[string]cachedGroups)}
+	return &CachedGroupLookup{source: source, cache: newStaleCache[[]string](ttl)}
 }
 
 // Name returns the underlying lookup's name.
@@ -137,32 +135,20 @@ func (c *CachedGroupLookup) Name() string { return "cached(" + c.source.Name() +
 
 // LookupGroups returns the account's groups, using the cache if fresh.
 func (c *CachedGroupLookup) LookupGroups(ctx context.Context, username string) ([]string, error) {
-	c.mu.RLock()
-	if e, ok := c.groups[username]; ok && time.Now().Before(e.expiresAt) {
-		c.mu.RUnlock()
-		return e.groups, nil
-	}
-	c.mu.RUnlock()
-
-	groups, err := c.source.LookupGroups(ctx, username)
-	if err != nil {
-		// Includes the degraded case: not cached, so the next call gets a
-		// fresh chance at the source that was down.
-		return groups, err
-	}
-
-	c.mu.Lock()
-	c.groups[username] = cachedGroups{groups: groups, expiresAt: time.Now().Add(c.ttl)}
-	c.mu.Unlock()
-	return groups, nil
+	// Errors, including the degraded case, are not stored, so the next
+	// call gets a fresh chance at the source that was down.
+	return c.cache.get(ctx, username, func(ctx context.Context) ([]string, error) {
+		return c.source.LookupGroups(ctx, username)
+	})
 }
+
+// OnStale registers fn to be told when an expired answer is returned
+// because its lookup is slow, and when such a lookup later fails. It is
+// called at most once each per lookup. nil removes it.
+func (c *CachedGroupLookup) OnStale(fn func(StaleAnswer)) { c.cache.onStale(fn) }
 
 // Forget drops any cached answer for username.
-func (c *CachedGroupLookup) Forget(username string) {
-	c.mu.Lock()
-	delete(c.groups, username)
-	c.mu.Unlock()
-}
+func (c *CachedGroupLookup) Forget(username string) { c.cache.forget(username) }
 
 var (
 	defaultGroupLookupMu   sync.Mutex

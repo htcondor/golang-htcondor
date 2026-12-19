@@ -26,54 +26,32 @@ type LookupStrategy interface {
 	Name() string
 }
 
-// cacheEntry stores cached lookup results with expiration.
-type cacheEntry struct {
-	info      *UserInfo
-	expiresAt time.Time
-}
-
 // CachedLookup wraps a lookup strategy with caching.
+//
+// Failures are not cached. Once an answer has expired, a lookup that has
+// not answered within a second of starting is left running and the
+// expired answer is returned meanwhile; the lookup updates the cache when
+// it succeeds. An answer is served this way for at most an hour after the
+// strategy gave it. Only one lookup per user runs at a time.
 type CachedLookup struct {
 	strategy LookupStrategy
-	cache    map[string]*cacheEntry
-	cacheTTL time.Duration
-	mu       sync.RWMutex
+	cache    *staleCache[*UserInfo]
 }
 
 // NewCachedLookup creates a new cached lookup with the given strategy and TTL.
 func NewCachedLookup(strategy LookupStrategy, ttl time.Duration) *CachedLookup {
-	return &CachedLookup{
-		strategy: strategy,
-		cache:    make(map[string]*cacheEntry),
-		cacheTTL: ttl,
-	}
+	return &CachedLookup{strategy: strategy, cache: newStaleCache[*UserInfo](ttl)}
 }
 
 // LookupUser looks up a user, using cache if available.
 func (c *CachedLookup) LookupUser(ctx context.Context, username string) (*UserInfo, error) {
-	// Try cache first
-	c.mu.RLock()
-	if entry, ok := c.cache[username]; ok && time.Now().Before(entry.expiresAt) {
-		c.mu.RUnlock()
-		return entry.info, nil
-	}
-	c.mu.RUnlock()
-
-	// Cache miss or expired, do actual lookup
-	info, err := c.strategy.LookupUser(ctx, username)
-	if err != nil {
-		return nil, err
-	}
-
-	// Store in cache
-	c.mu.Lock()
-	c.cache[username] = &cacheEntry{
-		info:      info,
-		expiresAt: time.Now().Add(c.cacheTTL),
-	}
-	c.mu.Unlock()
-
-	return info, nil
+	return c.cache.get(ctx, username, func(ctx context.Context) (*UserInfo, error) {
+		info, err := c.strategy.LookupUser(ctx, username)
+		if err != nil {
+			return nil, err
+		}
+		return info, nil
+	})
 }
 
 // Name returns the name of the underlying strategy.
@@ -81,12 +59,13 @@ func (c *CachedLookup) Name() string {
 	return c.strategy.Name()
 }
 
+// OnStale registers fn to be told when an expired answer is returned
+// because its lookup is slow, and when such a lookup later fails. It is
+// called at most once each per lookup. nil removes it.
+func (c *CachedLookup) OnStale(fn func(StaleAnswer)) { c.cache.onStale(fn) }
+
 // ClearCache clears all cached entries.
-func (c *CachedLookup) ClearCache() {
-	c.mu.Lock()
-	c.cache = make(map[string]*cacheEntry)
-	c.mu.Unlock()
-}
+func (c *CachedLookup) ClearCache() { c.cache.clear() }
 
 // defaultLookup is the global lookup instance, initialized on first use.
 var (

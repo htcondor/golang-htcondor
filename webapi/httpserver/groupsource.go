@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/htcondor/golang-htcondor/droppriv"
+	"github.com/htcondor/golang-htcondor/logging"
 )
 
 // Group source specs, as they appear in HTTP_API_GROUP_SOURCE.
@@ -87,14 +88,18 @@ func ParseGroupSources(raw string) ([]string, error) {
 
 // buildGroupSources turns parsed specs into a single lookup, or nil when
 // membership comes from the token.
-func buildGroupSources(specs []string, ttl time.Duration) droppriv.GroupLookup {
+func buildGroupSources(specs []string, ttl time.Duration, logger *logging.Logger) droppriv.GroupLookup {
 	sources := make([]droppriv.GroupLookup, 0, len(specs))
 	for _, spec := range specs {
 		switch {
 		case spec == groupSourceSystem:
 			// Ordered from nsswitch.conf, so this agrees with the rest of
 			// the machine rather than preferring a source of its own.
-			sources = append(sources, droppriv.NewSystemGroupLookup(ttl))
+			system := droppriv.NewSystemGroupLookup(ttl)
+			if c, ok := system.(*droppriv.CachedGroupLookup); ok {
+				c.OnStale(logStaleAnswer(logger, "group list"))
+			}
+			sources = append(sources, system)
 		case strings.HasPrefix(spec, groupSourceFile):
 			// Not cached here: the file re-reads itself when it changes,
 			// so an edit takes effect without a restart, and wrapping it
@@ -103,4 +108,30 @@ func buildGroupSources(specs []string, ttl time.Duration) droppriv.GroupLookup {
 		}
 	}
 	return droppriv.NewGroupChain(sources...)
+}
+
+// logStaleAnswer logs a droppriv cache serving an expired answer because
+// the directory was slow, and that lookup's later failure.
+func logStaleAnswer(logger *logging.Logger, what string) func(droppriv.StaleAnswer) {
+	return func(a droppriv.StaleAnswer) {
+		age := a.Age.Round(time.Second).String()
+		if a.Err == nil {
+			logger.Warn(logging.DestinationHTTP,
+				"Directory lookup is slow; using the expired cached "+what+" while it finishes",
+				"username", a.Key, "age", age)
+			return
+		}
+		logger.Warn(logging.DestinationHTTP,
+			"Directory lookup failed; the expired cached "+what+" stays in use",
+			"username", a.Key, "age", age, "error", a.Err)
+	}
+}
+
+// LogStaleAccountLookups logs to logger when the process-wide account
+// lookup (droppriv.DefaultLookup) serves an expired answer because the
+// directory was slow, and when that lookup later fails.
+func LogStaleAccountLookups(logger *logging.Logger) {
+	if c, ok := droppriv.DefaultLookup().(*droppriv.CachedLookup); ok {
+		c.OnStale(logStaleAnswer(logger, "account"))
+	}
 }

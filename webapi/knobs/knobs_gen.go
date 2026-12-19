@@ -661,12 +661,15 @@ var IdentityMapStripDomain = config.DefineBool("HTTP_API_IDENTITY_MAP_STRIP_DOMA
 // IdentityMapTTL is HTTP_API_IDENTITY_MAP_TTL.
 //
 // How long the account index and group answers are reused. The index
-// is rebuilt lazily on the first login after it expires. A value that
-// is not a positive duration is reported and the default kept, rather
+// is rebuilt lazily on the first login after it expires. When a group
+// answer has expired and the lookup replacing it takes longer than one
+// second, the expired answer is used while the lookup finishes in the
+// background, for up to one hour after it was read. A value that is
+// not a positive duration is reported and the default kept, rather
 // than refusing to start: a stale index is a performance question, not
 // a correctness one.
 var IdentityMapTTL = config.DefineDuration("HTTP_API_IDENTITY_MAP_TTL", time.Duration(300000000000) /* 5m */, config.Startup,
-	"How long the account index and group answers are reused. The index is rebuilt lazily on the first login after it expires. A value that is not a positive duration is reported and the default kept, rather than refusing to start: a stale index is a performance question, not a correctness one.")
+	"How long the account index and group answers are reused. The index is rebuilt lazily on the first login after it expires. When a group answer has expired and the lookup replacing it takes longer than one second, the expired answer is used while the lookup finishes in the background, for up to one hour after it was read. A value that is not a positive duration is reported and the default kept, rather than refusing to start: a stale index is a performance question, not a correctness one.")
 
 // IdleTimeout is HTTP_API_IDLE_TIMEOUT.
 //
