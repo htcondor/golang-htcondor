@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -173,26 +174,28 @@ func TestResolveFailsWhenTheAccountIsGone(t *testing.T) {
 }
 
 func TestIndexIsRebuiltOnlyAfterTTL(t *testing.T) {
-	enum := &fakeEnum{accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}}}
-	now := time.Unix(1_700_000_000, 0)
-	r := New(enum, nil, WithTTL(time.Minute), WithClock(func() time.Time { return now }))
+	synctest.Test(t, func(t *testing.T) {
+		enum := &gateEnum{accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}}}
+		r := New(enum, nil, WithTTL(time.Minute))
 
-	for i := 0; i < 5; i++ {
-		if _, err := r.Resolve(context.Background(), "tatannen"); err != nil {
+		for i := 0; i < 5; i++ {
+			if _, err := r.Resolve(t.Context(), "tatannen"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls, _ := enum.counts(); calls != 1 {
+			t.Errorf("enumerated %d times within the TTL, want 1", calls)
+		}
+
+		time.Sleep(2 * time.Minute)
+		if _, err := r.Resolve(t.Context(), "tatannen"); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if enum.calls != 1 {
-		t.Errorf("enumerated %d times within the TTL, want 1", enum.calls)
-	}
-
-	now = now.Add(2 * time.Minute)
-	if _, err := r.Resolve(context.Background(), "tatannen"); err != nil {
-		t.Fatal(err)
-	}
-	if enum.calls != 2 {
-		t.Errorf("enumerated %d times after the TTL expired, want 2", enum.calls)
-	}
+		synctest.Wait()
+		if calls, _ := enum.counts(); calls != 2 {
+			t.Errorf("enumerated %d times after the TTL expired, want 2", calls)
+		}
+	})
 }
 
 // An enumeration that fails must not resolve anybody. Returning stale or
@@ -508,41 +511,42 @@ func TestConcurrentResolvesRebuildOnce(t *testing.T) {
 // must not cancel the shared enumeration -- that is how a truncated
 // account list used to get installed and served for the whole TTL.
 func TestRebuildSurvivesTheTriggeringRequestBeingCancelled(t *testing.T) {
-	enum := &slowEnum{
-		accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}},
-		delay:    80 * time.Millisecond,
-	}
-	r := New(enum, nil, WithTTL(time.Hour))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = r.Resolve(ctx, "tatannen") // may fail; the caller gave up
-	}()
-	time.Sleep(20 * time.Millisecond)
-	cancel() // the login is abandoned mid-enumeration
-	<-done
-
-	// While it was running, the enumeration's context must have been
-	// unaffected by the caller giving up.
-	enum.mu.Lock()
-	during := append([]error(nil), enum.errDuring...)
-	enum.mu.Unlock()
-	if len(during) == 0 {
-		t.Fatal("no enumeration was attempted")
-	}
-	for i, err := range during {
-		if err != nil {
-			t.Errorf("enumeration %d was cancelled mid-flight by the abandoned request (%v); "+
-				"a partial account list could be installed this way", i, err)
+	synctest.Test(t, func(t *testing.T) {
+		enum := &slowEnum{
+			accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}},
+			delay:    80 * time.Millisecond,
 		}
-	}
+		r := New(enum, nil, WithTTL(time.Hour))
 
-	// And a later login sees a complete index.
-	if got, err := r.Resolve(context.Background(), "tatannen"); err != nil || got != "tannenba" {
-		t.Errorf("after the abandoned login: got %q, %v; want tannenba", got, err)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = r.Resolve(ctx, "tatannen") // fails; the caller gave up
+		}()
+		synctest.Wait() // the enumeration is under way
+		cancel()        // the login is abandoned mid-enumeration
+		<-done
+
+		// A later login joins the same enumeration and sees a complete
+		// index.
+		if got, err := r.Resolve(t.Context(), "tatannen"); err != nil || got != "tannenba" {
+			t.Errorf("after the abandoned login: got %q, %v; want tannenba", got, err)
+		}
+
+		// While it was running, the enumeration's context must have been
+		// unaffected by the caller giving up.
+		enum.mu.Lock()
+		during := append([]error(nil), enum.errDuring...)
+		enum.mu.Unlock()
+		if len(during) != 1 {
+			t.Fatalf("%d enumerations ran, want 1", len(during))
+		}
+		if during[0] != nil {
+			t.Errorf("the enumeration was cancelled mid-flight by the abandoned request (%v); "+
+				"a partial account list could be installed this way", during[0])
+		}
+	})
 }
 
 // flakyEnum answers, then starts failing.
@@ -568,42 +572,50 @@ func (f *flakyEnum) Enumerate(context.Context) ([]Account, error) {
 // returned, so staleness delays new accounts rather than producing wrong
 // ones.
 func TestAFailedRefreshKeepsServingTheVerifiedIndex(t *testing.T) {
-	enum := &flakyEnum{accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}}}
-	ver := &fakeVerifier{gecos: map[string]string{"tannenba": "tatannen"}}
-	now := time.Unix(1_700_000_000, 0)
-	r := New(enum, ver, WithTTL(time.Minute), WithClock(func() time.Time { return now }))
+	synctest.Test(t, func(t *testing.T) {
+		enum := &gateEnum{accounts: []Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}}}
+		ver := &fakeVerifier{gecos: map[string]string{"tannenba": "tatannen"}}
+		r := New(enum, ver, WithTTL(time.Minute))
 
-	if got, err := r.Resolve(context.Background(), "tatannen"); err != nil || got != "tannenba" {
-		t.Fatalf("first resolve: %q %v", got, err)
-	}
+		if got, err := r.Resolve(t.Context(), "tatannen"); err != nil || got != "tannenba" {
+			t.Fatalf("first resolve: %q %v", got, err)
+		}
 
-	// The directory goes away, and the TTL expires.
-	enum.failing = true
-	now = now.Add(2 * time.Minute)
+		// The directory goes away, and the TTL expires.
+		enum.set(nil, errors.New("directory unreachable"))
+		time.Sleep(2 * time.Minute)
 
-	got, err := r.Resolve(context.Background(), "tatannen")
-	if err != nil {
-		t.Fatalf("a transient enumeration failure denied a login that the existing index could answer: %v", err)
-	}
-	if got != "tannenba" {
-		t.Errorf("got %q, want tannenba from the retained index", got)
-	}
-	if enum.calls < 2 {
-		t.Error("no refresh was attempted")
-	}
+		got, err := r.Resolve(t.Context(), "tatannen")
+		if err != nil {
+			t.Fatalf("a transient enumeration failure denied a login that the existing index could answer: %v", err)
+		}
+		if got != "tannenba" {
+			t.Errorf("got %q, want tannenba from the retained index", got)
+		}
+		synctest.Wait()
+		if calls, _ := enum.counts(); calls < 2 {
+			t.Error("no refresh was attempted")
+		}
 
-	// It is not papered over forever: past the staleness bound, resolution
-	// fails rather than answering from an index nobody can refresh.
-	now = now.Add(20 * time.Minute)
-	if got, err := r.Resolve(context.Background(), "tatannen"); err == nil {
-		t.Errorf("resolved %q from an index stale beyond the bound", got)
-	}
+		// It is not papered over forever: past the staleness bound, resolution
+		// fails rather than answering from an index nobody can refresh.
+		time.Sleep(20 * time.Minute)
+		if got, err := r.Resolve(t.Context(), "tatannen"); err == nil {
+			t.Errorf("resolved %q from an index stale beyond the bound", got)
+		}
 
-	// And when the directory returns, so does normal service.
-	enum.failing = false
-	if got, err := r.Resolve(context.Background(), "tatannen"); err != nil || got != "tannenba" {
-		t.Errorf("after recovery: %q %v", got, err)
-	}
+		// When the directory returns, so does normal service: at once
+		// through Refresh, which refreshLoop calls on every tick, and
+		// otherwise from the first login after the retry interval.
+		enum.set([]Account{{Username: "tannenba", Gecos: "tatannen", UID: 20013}}, nil)
+		if got, err := r.Resolve(t.Context(), "tatannen"); err == nil {
+			t.Errorf("resolved %q within the retry interval of a failed rebuild", got)
+		}
+		time.Sleep(r.retryAfter())
+		if got, err := r.Resolve(t.Context(), "tatannen"); err != nil || got != "tannenba" {
+			t.Errorf("after recovery: %q %v", got, err)
+		}
+	})
 }
 
 // A stale index must still not return an account whose GECOS has since
