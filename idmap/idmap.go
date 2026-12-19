@@ -64,10 +64,14 @@ import (
 	"github.com/htcondor/golang-htcondor/droppriv"
 )
 
-// buildTimeout bounds one enumeration of the account database. A
-// directory that has stopped answering must not wedge every login behind
-// a rebuild that never returns.
+// buildTimeout bounds one enumeration of the account database. The
+// enumeration runs detached from the request that started it, so this is
+// its only deadline.
 const buildTimeout = 30 * time.Second
+
+// rebuildRetryAfter is how long after a failed rebuild a lookup may start
+// another one, or the TTL if that is shorter. Refresh is not held to it.
+const rebuildRetryAfter = time.Minute
 
 // absenceLimit is how many CONSECUTIVE enumerations may fail to mention
 // an account before the index forgets it.
@@ -282,10 +286,19 @@ type Resolver struct {
 	ttl        time.Duration
 	now        func() time.Time
 
-	// buildMu serialises rebuilds. mu guards the index itself and is held
-	// only briefly; buildMu is held across the whole enumeration so that N
-	// concurrent logins at TTL expiry cause ONE of them.
-	buildMu sync.Mutex
+	// onRebuildFailure, when set, is told about a failed rebuild that a
+	// lookup started. See WithRebuildFailureHook.
+	onRebuildFailure func(error)
+
+	// flightMu guards the rebuild state below. flight is the enumeration
+	// in progress, if any: lookups and Refresh all join it rather than
+	// start their own, so there is at most one enumeration at a time.
+	flightMu sync.Mutex
+	flight   *rebuild
+	// lastFailedAt and lastErr record the last rebuild, if it failed.
+	// Cleared by one that succeeds.
+	lastFailedAt time.Time
+	lastErr      error
 
 	mu sync.RWMutex
 	// entries is the index. It is a UNION across rebuilds rather than the
@@ -317,6 +330,13 @@ func WithTTL(d time.Duration) Option { return func(r *Resolver) { r.ttl = d } }
 // The default is GECOS alone.
 func WithStrategies(s ...Strategy) Option {
 	return func(r *Resolver) { r.strategies = append([]Strategy(nil), s...) }
+}
+
+// WithRebuildFailureHook sets a function told about each failed rebuild
+// that a lookup started in the background. Refresh returns its error to
+// its caller instead. fn runs on the rebuild's goroutine.
+func WithRebuildFailureHook(fn func(error)) Option {
+	return func(r *Resolver) { r.onRebuildFailure = fn }
 }
 
 // WithClock replaces the clock, for tests.
@@ -663,44 +683,132 @@ func (r *Resolver) AmbiguousGecos() []string {
 	return out
 }
 
-// Refresh rebuilds the index now, regardless of TTL.
-func (r *Resolver) Refresh(ctx context.Context) error { return r.build(ctx) }
+// Refresh rebuilds the index now, regardless of TTL, and waits for the
+// rebuild until ctx ends. A rebuild already in progress is joined rather
+// than duplicated, and one the caller stops waiting for carries on.
+func (r *Resolver) Refresh(ctx context.Context) error {
+	b, _ := r.startRebuild(ctx, true)
+	return b.wait(ctx)
+}
 
+// ensureFresh makes sure there is an index to answer from.
+//
+//   - One younger than the TTL is used as it is.
+//   - One older than that but younger than maxStale is used as it is, and
+//     a rebuild is started behind it. The lookup does not wait for it.
+//   - With none, or one older than maxStale, the lookup waits for a
+//     rebuild until its own context ends.
+//
+// Answering from an index past its TTL is safe for a reason particular to
+// this design: every hit is confirmed against the live account database
+// before it is returned, so a stale entry cannot promote somebody to an
+// account whose GECOS no longer matches. What staleness costs is that
+// accounts created since the last successful build do not resolve yet --
+// a delay, not a wrong answer. So a directory that is slow or briefly
+// unreachable degrades to "new users must wait" rather than "every login
+// waits for the directory".
+//
+// There is at most one enumeration at a time, shared with Refresh, and a
+// lookup starts none within rebuildRetryAfter of a failed one.
 func (r *Resolver) ensureFresh(ctx context.Context) error {
-	if r.indexIsFresh() {
+	age, ok := r.indexAge()
+	if ok && age < r.ttl {
 		return nil
 	}
-
-	// One rebuild at a time. Without this, every request arriving at TTL
-	// expiry starts its own enumeration of the whole account database --
-	// measured at 50 concurrent logins producing 50 full re-reads.
-	r.buildMu.Lock()
-	defer r.buildMu.Unlock()
-
-	// Re-check: whoever held the lock has probably just rebuilt it.
-	if r.indexIsFresh() {
+	if ok && age < r.maxStale() {
+		_, _ = r.startRebuild(ctx, false)
 		return nil
 	}
-
-	err := r.build(ctx)
-	if err == nil {
-		return nil
+	b, err := r.startRebuild(ctx, false)
+	if b == nil {
+		return err
 	}
+	return b.wait(ctx)
+}
 
-	// The rebuild failed. An index we already hold is still usable, and
-	// using it is safe for a reason particular to this design: every hit
-	// is confirmed against the live account database before it is
-	// returned, so a stale entry cannot promote somebody to an account
-	// whose GECOS no longer matches. What staleness actually costs is
-	// that accounts created since the last successful build do not
-	// resolve yet -- a delay, not a wrong answer.
-	//
-	// So a directory that is briefly unreachable degrades to "new users
-	// must wait" rather than "nobody can log in".
-	if age, ok := r.indexAge(); ok && age < r.maxStale() {
-		return nil
+// rebuild is one enumeration in progress. Any number of callers may wait
+// for it.
+type rebuild struct {
+	done chan struct{}
+	err  error // set before done is closed
+}
+
+// wait returns the rebuild's error once it finishes, or ctx's if that
+// ends first.
+func (b *rebuild) wait(ctx context.Context) error {
+	select {
+	case <-b.done:
+		return b.err
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for the account index to be built: %w", ctx.Err())
 	}
-	return err
+}
+
+// startRebuild returns the rebuild in progress, starting one if there is
+// none. Unless force is set it starts none within retryAfter of a failed
+// one, and returns nil and that failure instead.
+//
+// The rebuild runs detached from ctx, bounded by buildTimeout: the index
+// is process-wide, and a caller that gives up must not cancel an
+// enumeration other callers are waiting for.
+func (r *Resolver) startRebuild(ctx context.Context, force bool) (*rebuild, error) {
+	r.flightMu.Lock()
+	defer r.flightMu.Unlock()
+	if r.flight != nil {
+		return r.flight, nil
+	}
+	if !force && r.lastErr != nil {
+		if since := r.now().Sub(r.lastFailedAt); since < r.retryAfter() {
+			return nil, fmt.Errorf("not rebuilding the account index within %s of a failed rebuild (%s ago): %w",
+				r.retryAfter(), since.Round(time.Second), r.lastErr)
+		}
+	}
+	b := &rebuild{done: make(chan struct{})}
+	r.flight = b
+	go r.runRebuild(context.WithoutCancel(ctx), b, !force)
+	return b, nil
+}
+
+// runRebuild performs one rebuild and records how it went. report says a
+// lookup started it, so nobody is waiting to be told it failed.
+func (r *Resolver) runRebuild(ctx context.Context, b *rebuild, report bool) {
+	err := r.buildSafely(ctx)
+
+	r.flightMu.Lock()
+	if err != nil {
+		r.lastFailedAt, r.lastErr = r.now(), err
+	} else {
+		r.lastFailedAt, r.lastErr = time.Time{}, nil
+	}
+	b.err = err
+	r.flight = nil
+	r.flightMu.Unlock()
+	close(b.done)
+
+	if err != nil && report && r.onRebuildFailure != nil {
+		r.onRebuildFailure(err)
+	}
+}
+
+// buildSafely turns a panic in the enumeration into an error. It runs on
+// its own goroutine, where a panic would end the process rather than one
+// request.
+func (r *Resolver) buildSafely(ctx context.Context) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("enumerating accounts via %s panicked: %v", r.enum.Name(), p)
+		}
+	}()
+	return r.build(ctx)
+}
+
+// retryAfter is how long after a failed rebuild a lookup may start
+// another: rebuildRetryAfter, or the TTL if that is shorter.
+func (r *Resolver) retryAfter() time.Duration {
+	if r.ttl > 0 && r.ttl < rebuildRetryAfter {
+		return r.ttl
+	}
+	return rebuildRetryAfter
 }
 
 // indexAge reports how long ago the index was built, and whether there
@@ -725,24 +833,13 @@ func (r *Resolver) maxStale() time.Duration {
 	return 10 * r.ttl
 }
 
-func (r *Resolver) indexIsFresh() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.builtAt.After(time.Time{}) && r.now().Sub(r.builtAt) < r.ttl
-}
-
 func (r *Resolver) build(ctx context.Context) error {
-	// The index is process-wide, but the context that triggered this
-	// rebuild belongs to ONE request. Enumerating under it means a client
-	// that disconnects mid-rebuild cancels the read part-way through --
-	// and, before the enumerator learned to refuse partial output, that
-	// truncated list was installed and served for the whole TTL. Detach
-	// the deadline while keeping the rebuild bounded by buildTimeout.
-	//
-	// The caller's context still governs how long the CALLER waits: it is
-	// checked on return, so an abandoned request stops waiting without
-	// taking the shared rebuild down with it.
-	buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)
+	// ctx is already detached from the request that started this (see
+	// startRebuild). A client that disconnected mid-rebuild used to cancel
+	// the read part-way through, and, before the enumerator learned to
+	// refuse partial output, that truncated list was installed and served
+	// for the whole TTL.
+	buildCtx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 
 	var (

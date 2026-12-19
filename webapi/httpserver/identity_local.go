@@ -189,7 +189,11 @@ func newLocalIdentity(strategies []idmap.Strategy, groupSources []string, passwd
 	l.resolver = idmap.New(enum, ver,
 		idmap.WithTTL(ttl),
 		idmap.WithStrategies(strategies...),
-		idmap.WithStripDomain(stripDomain))
+		idmap.WithStripDomain(stripDomain),
+		idmap.WithRebuildFailureHook(func(err error) {
+			logger.Warn(logging.DestinationHTTP,
+				"Could not rebuild the account index; any index already held is kept", "error", err)
+		}))
 	return l
 }
 
