@@ -167,10 +167,15 @@ Administrators (`HTTP_API_WEBUI_ADMIN_GROUP`) see the requests on the
 pending beside the tab and beside Users in the sidebar. **Approve** opens the Onboard user
 form pre-filled with the identity, the requested projects that exist in
 the directory (matched ignoring case; the others are listed), and `READ`
-and `WRITE`. The account is suggested only for an identity whose domain is
-listed in `HTTP_API_PLACEMENT_PREFILL_DOMAINS`: the part before the last
-`@`, in `UID_DOMAIN`, as a map file `*` would give it. Otherwise the
-administrator types it.
+and `WRITE`. The account is suggested from the sign-in: the identity's
+part before its last `@` (else the email's), lower-cased, kept to
+letters, digits, `.`, `_` and `-`, at most 32 characters, in
+`UID_DOMAIN`. When an account of that name exists, in any domain, or the
+name is reserved, a number is added (`alice2`, `alice3`, ...). For an
+identity whose domain is listed in `HTTP_API_PLACEMENT_PREFILL_DOMAINS`
+the name is suggested unnumbered, whether or not the account exists. With
+no `UID_DOMAIN`, or no name to take, nothing is suggested. The
+administrator can change the account.
 
 The account must be `user@domain`, with no whitespace, double quotes,
 backslashes or commas, and its user part may not be `root`, `condor`,
@@ -220,7 +225,7 @@ The paths these replaced, `/api/v1/placement/me/request` and
 
 | Knob | Purpose |
 | --- | --- |
-| [`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains) | Identity domains (the part after the last `@`, case-insensitive), separated by commas or whitespace, whose requests get an account suggested. Empty, the default, suggests none. List only domains where the part before the `@` is the person's own login name. Read at startup. |
+| [`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains) | Identity domains (the part after the last `@`, case-insensitive), separated by commas or whitespace, whose identities' part before the `@` is the person's own login name: their requests are suggested that account whether or not it exists, not a free numbered name. Empty, the default, lists none. Read at startup. |
 | [`HTTP_API_PLACEMENT_REQUEST_RETENTION`](config.md#http_api_placement_request_retention) | How long approved, denied and withdrawn requests are kept, as a duration with a unit (`2160h`). Default 90 days. A value without a unit refuses to start. Read at startup. |
 
 

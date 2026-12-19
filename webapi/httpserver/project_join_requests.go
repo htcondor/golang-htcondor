@@ -437,7 +437,7 @@ func (h *Handler) approveJoinRequest(w http.ResponseWriter, r *http.Request, id 
 	h.auditJoinRequest(r, by, req, "approve", audit.OutcomeSuccess, "")
 	h.logger.Info(logging.DestinationSecurity, "Join request approved",
 		"by", by.Name, "role", by.Role, "request", id, "account", account, "project", project, "added", added)
-	j := h.accessRequestJSON(decided)
+	j := h.accessRequestJSON(decided, nil)
 	if !admin {
 		j = j.forLead()
 	}
@@ -486,7 +486,7 @@ func (h *Handler) denyJoinRequest(w http.ResponseWriter, r *http.Request, id int
 	h.auditJoinRequest(r, by, req, "deny", audit.OutcomeSuccess, "")
 	h.logger.Info(logging.DestinationSecurity, "Join request denied",
 		"by", by.Name, "role", by.Role, "request", id, "account", req.Account, "project", joinProject(req))
-	j := h.accessRequestJSON(decided)
+	j := h.accessRequestJSON(decided, nil)
 	if !admin {
 		j = j.forLead()
 	}

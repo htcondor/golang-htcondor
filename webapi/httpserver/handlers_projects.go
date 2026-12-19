@@ -711,7 +711,7 @@ func (h *Handler) projectRequests(w http.ResponseWriter, r *http.Request, projec
 		h.writeError(w, http.StatusForbidden, "Only an administrator or a lead sees requests.")
 		return
 	}
-	reqs, err := h.pendingProjectRequests(r.Context())
+	reqs, err := h.pendingProjectRequests(r.Context(), true)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, "Could not list the requests.")
 		return

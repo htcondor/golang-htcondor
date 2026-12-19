@@ -1878,10 +1878,11 @@ type HandlerConfig struct {
 	// SCHEDD_HOST and COLLECTOR_HOST lines shown with a placement token.
 	PlacementScheddHost    string
 	PlacementCollectorHost string
-	// PlacementPrefillDomains are the identity domains an access request's
-	// account is suggested from (HTTP_API_PLACEMENT_PREFILL_DOMAINS): for
-	// an identity in one of them, the part before its last "@" in
-	// UID_DOMAIN. Empty means no suggestion.
+	// PlacementPrefillDomains are the identity domains whose identities'
+	// part before the last "@" is the same person as that name in
+	// UID_DOMAIN (HTTP_API_PLACEMENT_PREFILL_DOMAINS): their access
+	// requests are suggested that account whether or not it exists
+	// (accountSuggester.suggest).
 	PlacementPrefillDomains []string
 	// PlacementRequestRetention is how long a decided or withdrawn access
 	// request is kept (HTTP_API_PLACEMENT_REQUEST_RETENTION). Zero means

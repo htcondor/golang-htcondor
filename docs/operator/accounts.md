@@ -269,8 +269,9 @@ link** on the project at `/projects`.
 `GET /api/v1/admin/access-requests/{id}/proposal` is what the form
 proposes: the person's own account when the local identity strategies
 (`gecos`, `username`) find one for the sign-in, else an account name
-suggested from the identity
-([`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains))
+suggested from the identity, numbered past the names the owner records
+hold (see [Placement](placement.md) and
+[`HTTP_API_PLACEMENT_PREFILL_DOMAINS`](config.md#http_api_placement_prefill_domains)),
 with a generic OS account, and how many generic accounts are free.
 
 A request keeps what the identity provider said about the person at

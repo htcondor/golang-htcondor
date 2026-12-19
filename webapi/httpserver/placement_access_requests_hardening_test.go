@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -117,12 +118,14 @@ func TestAccessRequestApproveNeverUpdatesTheAccount(t *testing.T) {
 	}
 }
 
-// The account is suggested from the identity only for domains the operator
-// trusts to name people.
-func TestAccessRequestSuggestedAccountNeedsAPrefillDomain(t *testing.T) {
+// An account is suggested for every identity that gives a name, free in
+// the directory; in a prefill domain the same name is the same person, so
+// it is suggested whether or not it exists.
+func TestAccessRequestSuggestedAccountIsFree(t *testing.T) {
 	t.Parallel()
 	list := func(srv *requestsServer) map[string]string {
 		rec := srv.do(t, srv.admin(t), "GET", "/api/v1/placement/admin/requests", "")
+		mustStatus(t, rec, http.StatusOK, "list")
 		var out placementAccessRequestList
 		decodeBody(t, rec, &out)
 		got := map[string]string{}
@@ -131,20 +134,61 @@ func TestAccessRequestSuggestedAccountNeedsAPrefillDomain(t *testing.T) {
 		}
 		return got
 	}
+	accounts := func(srv *requestsServer, names ...string) {
+		srv.fake.mu.Lock()
+		defer srv.fake.mu.Unlock()
+		for _, n := range names {
+			srv.fake.accounts[n] = &htcondor.PlacementAccount{Name: n}
+		}
+	}
 
 	srv := newRequestsServer(t)
 	srv.fileRequest(t, srv.placementSession(t, requesterIdentity))
-	if got := list(srv)[requesterIdentity]; got != "" {
+	if got := list(srv)[requesterIdentity]; got != "newbie@ap.example" {
 		t.Errorf("with no prefill domains the suggestion is %q", got)
+	}
+	// Taken in any domain, whatever the case: numbered.
+	accounts(srv, "newbie@ap.example", "Newbie2@elsewhere.example")
+	if got := list(srv)[requesterIdentity]; got != "newbie3@ap.example" {
+		t.Errorf("with newbie and newbie2 taken the suggestion is %q", got)
 	}
 
 	srv = newRequestsServer(t, func(c *Config) { c.PlacementPrefillDomains = []string{"IdP.example"} })
+	accounts(srv, "newbie@ap.example")
 	srv.fileRequest(t, srv.placementSession(t, requesterIdentity))
+	srv.fileRequest(t, srv.placementSession(t, "root@idp.example"))
 	srv.fileRequest(t, srv.placementSession(t, "root@evil.example"))
 	srv.fileRequest(t, srv.placementSession(t, "opaque-subject-123"))
 	got := list(srv)
-	if got[requesterIdentity] != "newbie@ap.example" || got["root@evil.example"] != "" || got["opaque-subject-123"] != "" {
-		t.Errorf("suggestions = %v", got)
+	want := map[string]string{
+		// The prefill domain's person has that account.
+		requesterIdentity:  "newbie@ap.example",
+		"root@idp.example": "",
+		// A reserved name is numbered like a taken one.
+		"root@evil.example": "root2@ap.example",
+		// No name in the identity: the email's, newbie, is taken.
+		"opaque-subject-123": "newbie2@ap.example",
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("suggestion for %s = %q, want %q", id, got[id], w)
+		}
+	}
+
+	// The directory cannot be read: the name as it is, and the list is
+	// still served.
+	srv.fake.mu.Lock()
+	srv.fake.queryErr = errors.New("placementd down")
+	srv.fake.mu.Unlock()
+	if got := list(srv)["opaque-subject-123"]; got != "newbie@ap.example" {
+		t.Errorf("with the directory unreadable the suggestion is %q", got)
+	}
+
+	// No UID_DOMAIN, no suggestion.
+	srv = newRequestsServer(t, func(c *Config) { c.UIDDomain = "" })
+	srv.fileRequest(t, srv.placementSession(t, requesterIdentity))
+	if got := list(srv)[requesterIdentity]; got != "" {
+		t.Errorf("with no UID_DOMAIN the suggestion is %q", got)
 	}
 }
 

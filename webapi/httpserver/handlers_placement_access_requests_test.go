@@ -30,6 +30,8 @@ type requestsFake struct {
 	// results and editErr, when set, are what Edit returns.
 	results []htcondor.PlacementEditResult
 	editErr error
+	// queryErr, when set, fails every Account query.
+	queryErr error
 
 	// onEdit, when set, runs at the start of every Edit, before the
 	// batch is recorded: what happens while the daemon works.
@@ -62,6 +64,16 @@ func (f *requestsFake) Query(_ context.Context, q htcondor.PlacementQuery) ([]ht
 			return []htcondor.PlacementObject{{Type: q.TargetType, Identity: i}}, nil
 		}
 	case htcondor.PlacementTargetAccount:
+		if f.queryErr != nil {
+			return nil, f.queryErr
+		}
+		if q.Key == "" {
+			out := []htcondor.PlacementObject{}
+			for _, a := range f.accounts {
+				out = append(out, htcondor.PlacementObject{Type: q.TargetType, Account: a})
+			}
+			return out, nil
+		}
 		if a := f.accounts[q.Key]; a != nil {
 			return []htcondor.PlacementObject{{Type: q.TargetType, Account: a}}, nil
 		}

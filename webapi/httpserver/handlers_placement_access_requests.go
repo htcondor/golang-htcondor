@@ -307,8 +307,8 @@ type placementAccessRequestJSON struct {
 	DecisionNote string     `json:"decision_note,omitempty"`
 	Account      string     `json:"account,omitempty"`
 	ChangesetID  int64      `json:"changeset_id,omitempty"`
-	// SuggestedAccount is the account a map file line with "*" would give
-	// this identity: its part before the last "@", in UID_DOMAIN.
+	// SuggestedAccount is, for a pending request for access, the account
+	// suggested for it (accountSuggester.suggest).
 	SuggestedAccount string `json:"suggested_account,omitempty"`
 	// SignIn is what the provider said about the person at sign-in
 	// (signInClaimNames), for deciding the request. The email there is
@@ -444,24 +444,6 @@ type placementApproveResponse struct {
 	Request *placementAccessRequestJSON `json:"request,omitempty"`
 }
 
-// suggestedPlacementAccount is what the map file's "*" gives identity: the
-// part before its last "@", in UID_DOMAIN. It is suggested only for an
-// identity in a domain listed in HTTP_API_PLACEMENT_PREFILL_DOMAINS: the
-// part before the "@" is chosen by whoever controls the identity, and only
-// the operator knows for which domains that is the person's own name.
-func (s *Handler) suggestedPlacementAccount(identity string) string {
-	at := strings.LastIndex(identity, "@")
-	if at <= 0 || s.uidDomain == "" ||
-		!s.placementOnboard.prefillDomains[strings.ToLower(identity[at+1:])] {
-		return ""
-	}
-	account := identity[:at] + "@" + s.uidDomain
-	if s.checkPlacementAccountName(account) != nil {
-		return ""
-	}
-	return account
-}
-
 // reservedPlacementAccounts is the set of account names, lower-cased and
 // without a domain, an approval may never create or attach to: root,
 // condor and condor_pool, and every name in QUEUE_SUPER_USERS (a group's
@@ -505,7 +487,9 @@ func (s *Handler) checkPlacementAccountName(account string) error {
 	return nil
 }
 
-func (s *Handler) accessRequestJSON(req *placementAccessRequest) *placementAccessRequestJSON {
+// accessRequestJSON is req as administrators see it, with the account sg
+// suggests for it; nil sg suggests none.
+func (s *Handler) accessRequestJSON(req *placementAccessRequest, sg *accountSuggester) *placementAccessRequestJSON {
 	if req == nil {
 		return nil
 	}
@@ -526,7 +510,7 @@ func (s *Handler) accessRequestJSON(req *placementAccessRequest) *placementAcces
 		DecisionNote:      req.DecisionNote,
 		Account:           req.Account,
 		ChangesetID:       req.ChangesetID,
-		SuggestedAccount:  s.suggestedPlacementAccount(req.Identity),
+		SuggestedAccount:  sg.forRequest(req),
 		SignIn:            req.SignInClaims,
 		RequestedProjects: nonNilStrings(req.RequestedProjects),
 		Revision:          req.Revision,
@@ -603,7 +587,7 @@ func (s *Handler) handlePlacementAccessRequestsAdmin(w http.ResponseWriter, r *h
 			s.writeError(w, http.StatusNotFound, fmt.Sprintf("No access request #%d.", id))
 			return
 		}
-		out := []placementAccessRequestJSON{*s.accessRequestJSON(req)}
+		out := []placementAccessRequestJSON{*s.accessRequestJSON(req, s.newAccountSuggester(r.Context()))}
 		if err := s.withEdits(r.Context(), out); err != nil {
 			s.writeError(w, http.StatusInternalServerError, "Could not read the request's edits.")
 			return
@@ -658,12 +642,13 @@ func (s *Handler) listPlacementAccessRequests(w http.ResponseWriter, r *http.Req
 	}
 	out := placementAccessRequestList{Requests: make([]placementAccessRequestJSON, 0, len(reqs)), Pending: pending}
 	proposals := 0
+	sg := s.newAccountSuggester(r.Context())
 	for i := range reqs {
-		j := s.accessRequestJSON(&reqs[i])
+		j := s.accessRequestJSON(&reqs[i], sg)
 		if reqs[i].Status == accessRequestPending && reqs[i].Kind != accessRequestKindJoin &&
 			s.recordsOnboardingEnabled() && proposals < accessRequestProposalLimit {
 			proposals++
-			p := s.recordsAccountFor(r.Context(), &reqs[i])
+			p := s.recordsAccountFor(r.Context(), &reqs[i], sg)
 			j.Proposed = &p
 		}
 		out.Requests = append(out.Requests, *j)
@@ -883,7 +868,7 @@ func (s *Handler) approvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 		s.logger.Warn(logging.DestinationHTTP, "Approved an access request the directory now reflects, but could not record it",
 			"request", id, "error", err)
 	}
-	resp.Request = s.accessRequestJSON(decided)
+	resp.Request = s.accessRequestJSON(decided, nil)
 	s.writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1061,7 +1046,7 @@ func (s *Handler) denyPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 	s.logger.Info(logging.DestinationSecurity, "Access request denied",
 		"admin", admin, "request", id, "identity", req.Identity)
 	s.auditAccessRequest(r, admin, id, req.Identity, "", "denied")
-	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(req))
+	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(req, nil))
 }
 
 // resolvePlacementAccessRequest marks a request approved without changing
@@ -1144,7 +1129,7 @@ func (s *Handler) resolvePlacementAccessRequest(w http.ResponseWriter, r *http.R
 	s.logger.Info(logging.DestinationSecurity, "Access request marked resolved",
 		"admin", admin, "request", id, "identity", req.Identity, "account", account)
 	s.auditAccessRequest(r, admin, id, req.Identity, account, "resolved")
-	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(decided))
+	s.writeJSON(w, http.StatusOK, s.accessRequestJSON(decided, nil))
 }
 
 // revisionOf is the revision an approval names, or anyRevision.
@@ -1335,7 +1320,7 @@ func (s *Handler) editPlacementAccessRequest(w http.ResponseWriter, r *http.Requ
 			"changed", e.Before.changedFields(e.After))
 		s.auditAccessRequestEdit(r, admin, edited, e, "")
 	}
-	out := []placementAccessRequestJSON{*s.accessRequestJSON(edited)}
+	out := []placementAccessRequestJSON{*s.accessRequestJSON(edited, s.newAccountSuggester(ctx))}
 	if err := s.withEdits(ctx, out); err != nil {
 		s.logger.Warn(logging.DestinationHTTP, "Could not read an access request's edits", "request", id, "error", err)
 	}
