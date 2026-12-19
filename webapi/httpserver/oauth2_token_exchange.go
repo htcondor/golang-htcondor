@@ -281,7 +281,10 @@ func (h *Handler) resolveSubjectToken(ctx context.Context, token, tokenType stri
 		}
 		// And the same policy: group-gated scopes such as mcp:admin are
 		// decided by the groups just resolved, and the oracles get a say.
-		ceiling, refusal := h.reevaluateSubject(ctx, mapped, mappedGroups, ceiling, "")
+		ceiling, refusal, err := h.reevaluateSubject(ctx, mapped, mappedGroups, ceiling, "")
+		if err != nil {
+			return exchangeSubject{}, fmt.Errorf("external subject %q could not be checked: %w", mapped, err)
+		}
 		if refusal != "" {
 			return exchangeSubject{}, fmt.Errorf("external subject %q refused: %s", mapped, refusal)
 		}

@@ -278,22 +278,34 @@ func (h *Handler) dbAccessGroups(ctx context.Context, actor string) []string {
 // until its access is renewed or promoted. A database that cannot be read
 // counts as ended.
 func (h *Handler) provisionalStanding(ctx context.Context, account string) (until time.Time, ended bool) {
-	if !h.access.enabled || account == "" || h.db == nil {
-		return time.Time{}, false
+	until, ended, err := h.provisionalRead(ctx, account)
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Could not read an account's provisional access; refusing",
+			"account", h.accessAccount(account), "error", err)
+		return time.Time{}, true
 	}
-	account = h.accessAccount(account)
-	m, err := h.accessMembership(ctx, h.access.provisionalGroup, account)
+	return until, ended
+}
+
+// provisionalRead is provisionalStanding with a read that failed reported
+// as err rather than as ended. A caller about to destroy something on
+// ended -- a session, a refresh grant -- uses it, so a database that could
+// not answer (the request's own context canceled, among others) refuses
+// the one request without ending what the account holds.
+func (h *Handler) provisionalRead(ctx context.Context, account string) (until time.Time, ended bool, err error) {
+	if !h.access.enabled || account == "" || h.db == nil {
+		return time.Time{}, false, nil
+	}
+	m, err := h.accessMembership(ctx, h.access.provisionalGroup, h.accessAccount(account))
 	switch {
 	case err != nil:
-		h.logger.Warn(logging.DestinationHTTP, "Could not read an account's provisional access; refusing",
-			"account", account, "error", err)
-		return time.Time{}, true
+		return time.Time{}, false, err
 	case m == nil || m.State == accessPromoted:
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	case m.current(h.access.clock()):
-		return m.ExpiresAt, false
+		return m.ExpiresAt, false, nil
 	}
-	return time.Time{}, true
+	return time.Time{}, true, nil
 }
 
 // provisionalCap is the expiry for a token minted for account that would
@@ -777,14 +789,21 @@ func accessGroupsNamed(required *principalSet, held []string) []string {
 // account's provisional access has ended ends. So does one whose sign-in
 // passed the web interface's access check through database access groups,
 // once the account no longer passes -- its membership expired or was
-// revoked, and its site groups do not admit it.
+// revoked, and its site groups do not admit it. A re-check that cannot
+// read the database refuses the request and leaves the session be.
 func (h *Handler) sessionAccessHolds(ctx context.Context, sessionID string, sd *SessionData) bool {
 	account := sd.Username
 	if account == "" && sd.Placement != nil {
 		account = sd.Placement.Account
 	}
 	reason := ""
-	if _, ended := h.provisionalStanding(ctx, account); ended {
+	_, provisionalEnded, err := h.provisionalRead(ctx, account)
+	if err != nil {
+		h.logger.Warn(logging.DestinationHTTP, "Could not re-check a session's provisional access; refusing the request, keeping the session",
+			"account", account, "session_key", sessionLogID(sessionID), "error", err)
+		return false
+	}
+	if provisionalEnded {
 		reason = "provisional_ended"
 	} else if len(sd.AccessGroups) > 0 && !sd.IsPlacementOnly() && h.validateWebUIAccess(sd.Username, sd.Groups) != nil {
 		reason = "access_ended"
