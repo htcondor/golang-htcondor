@@ -6813,7 +6813,16 @@
         "description": "Every registered OAuth2 client, newest first, with the provenance fields that make the list readable: the name the client registered under, the operator's notes, how it came to exist, when it last obtained a token, and who for. Requires membership in the web UI admin group.",
         "operationId": "listAdminClients",
         "responses": {
-          "200": {"description": "Clients", "content": {"application/json": {"schema": {"type": "object", "properties": {"clients": {"type": "array", "items": {"$ref": "#/components/schemas/AdminClient"}}}}}}},
+          "200": {"description": "Clients", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "clients": {"type": "array", "items": {"$ref": "#/components/schemas/AdminClient"}},
+            "scope_options": {"type": "array", "description": "The scopes the create form offers, defaults first and then sorted. htcondor:idtoken and htcondor:project follow the client's idtoken_allowed setting and are not listed; neither are the older spellings mcp:admin and mcp:superuser, which remain accepted.", "items": {"type": "object", "required": ["scope", "description", "default"], "properties": {
+              "scope": {"type": "string"},
+              "description": {"type": "string"},
+              "default": {"type": "boolean", "description": "Whether a client created without a scope list gets it."},
+              "restriction": {"type": "string", "description": "Who a grant of the scope goes to, when that is narrower than whoever signs in through the client."},
+              "only_with": {"type": "array", "items": {"type": "string"}, "description": "For a scope that must be requested on its own: the scopes a request holding it may also name."}
+            }}}
+          }}}}},
           "401": {"description": "Not authenticated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "403": {"description": "Not an administrator", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
@@ -6839,8 +6848,8 @@
             "client_secret": {"type": "string", "description": "Absent for a public client. Not recoverable later."},
             "secret_shown_once": {"type": "boolean"},
             "redirect_uris": {"type": "array", "items": {"type": "string"}},
-            "grant_types": {"type": "array", "items": {"type": "string"}},
-            "scopes": {"type": "array", "items": {"type": "string"}},
+            "grant_types": {"type": "array", "items": {"type": "string"}, "description": "As stored, with the default applied when none was sent."},
+            "scopes": {"type": "array", "items": {"type": "string"}, "description": "As stored, with the default applied when none was sent."},
             "public": {"type": "boolean"},
             "origin": {"type": "string"},
             "endpoints": {"$ref": "#/components/schemas/IntegrationEndpoints"}

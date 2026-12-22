@@ -1786,6 +1786,17 @@ export interface IntegrationCreated {
   endpoints?: IntegrationEndpoints;
 }
 
+// A scope the admin page's create form offers. only_with is set for a scope
+// that must be requested on its own: the scopes a request holding it may
+// also name.
+export interface ClientScopeOption {
+  scope: string;
+  description: string;
+  default: boolean;
+  restriction?: string;
+  only_with?: string[];
+}
+
 export interface AdminClient {
   id: string;
   redirect_uris?: string[];
@@ -3399,7 +3410,10 @@ export const api = {
   },
 
   admin: {
-    listClients: (): Promise<{ clients: AdminClient[] }> =>
+    listClients: (): Promise<{
+      clients: AdminClient[];
+      scope_options?: ClientScopeOption[];
+    }> =>
       fetchJSON(`${BASE}/admin/oauth2/clients`),
     // createClient provisions a client an app cannot register for itself:
     // client_credentials and token exchange act with no user present, so

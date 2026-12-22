@@ -23,7 +23,12 @@
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type AdminClient, type IntegrationCreated } from "@/lib/api";
+import {
+  api,
+  type AdminClient,
+  type ClientScopeOption,
+  type IntegrationCreated,
+} from "@/lib/api";
 import { ChipList } from "@/components/ChipList";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import {
@@ -99,7 +104,23 @@ export default function AdminClientsPage() {
     },
   });
 
-  const clients = useSortedRows(data?.clients ?? [], sort, clientSortValue);
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const matching = (data?.clients ?? []).filter(
+    (c) =>
+      needle === "" ||
+      [
+        c.id,
+        c.name,
+        c.notes,
+        c.public ? "public" : "confidential",
+        ...(c.scopes ?? []),
+        ...(c.grant_types ?? []),
+      ]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(needle)),
+  );
+  const clients = useSortedRows(matching, sort, clientSortValue);
 
   return (
     <div className="space-y-4 max-w-6xl">
@@ -118,10 +139,21 @@ export default function AdminClientsPage() {
       )}
 
       <CreateClientForm
+        scopeOptions={data?.scope_options ?? []}
         pending={create.isPending}
         error={create.error}
         onCreate={(body) => create.mutate(body)}
       />
+
+      {data && (data.clients?.length ?? 0) > 0 && (
+        <input
+          type="text"
+          placeholder="Filter by name, id, note, type, scope or grant"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="rounded-sm border border-gray-300 px-2 py-1 text-sm w-80"
+        />
+      )}
 
       {isLoading && <p className="text-gray-400">Loading...</p>}
       {error && (
@@ -129,7 +161,9 @@ export default function AdminClientsPage() {
       )}
 
       {data && clients.length === 0 && (
-        <p className="text-gray-500 text-sm">No clients registered.</p>
+        <p className="text-gray-500 text-sm">
+          {needle === "" ? "No clients registered." : "No clients match."}
+        </p>
       )}
 
       {data && clients.length > 0 && (
@@ -657,15 +691,18 @@ const ADMIN_GRANTS: { grant: string; label: string; hint: string }[] = [
 ];
 
 function CreateClientForm({
+  scopeOptions,
   onCreate,
   pending,
   error,
 }: {
+  scopeOptions: ClientScopeOption[];
   onCreate: (body: {
     name: string;
     notes?: string;
     redirect_uris?: string[];
     grant_types?: string[];
+    scopes?: string[];
     service_subject?: string;
     public?: boolean;
   }) => void;
@@ -678,11 +715,35 @@ function CreateClientForm({
   const [redirect, setRedirect] = useState("");
   const [serviceSubject, setServiceSubject] = useState("");
   const [grants, setGrants] = useState<string[]>(["client_credentials"]);
+  const [isPublic, setIsPublic] = useState(false);
+  // null until the operator touches a scope, so the server's defaults apply
+  // even when the options arrive after the form was opened.
+  const [pickedScopes, setPickedScopes] = useState<string[] | null>(null);
 
   const toggle = (g: string) =>
     setGrants((cur) =>
       cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g],
     );
+
+  const scopes =
+    pickedScopes ?? scopeOptions.filter((o) => o.default).map((o) => o.scope);
+  const toggleScope = (scope: string) =>
+    setPickedScopes(
+      scopes.includes(scope)
+        ? scopes.filter((x) => x !== scope)
+        : // Kept in the server's order, so the request reads like the list.
+          scopeOptions
+            .map((o) => o.scope)
+            .filter((x) => x === scope || scopes.includes(x)),
+    );
+  const noScopes = scopeOptions.length > 0 && scopes.length === 0;
+
+  const choosePublic = (pub: boolean) => {
+    setIsPublic(pub);
+    if (pub) {
+      setGrants((cur) => cur.filter((g) => !CONFIDENTIAL_ONLY_GRANTS.has(g)));
+    }
+  };
 
   // Mirrors the server's refusal rather than replacing it: a
   // client_credentials client with no subject authenticates and then asserts
@@ -690,6 +751,7 @@ function CreateClientForm({
   // the request is submitted saves an error nobody can act on.
   const needsSubject = grants.includes("client_credentials");
   const missingSubject = needsSubject && serviceSubject.trim() === "";
+  const noGrants = grants.length === 0;
 
   if (!open) {
     return (
@@ -765,28 +827,122 @@ function CreateClientForm({
 
       <fieldset>
         <legend className="text-xs font-medium text-gray-700">
-          Grant types
+          Client type
         </legend>
         <div className="mt-1 space-y-1">
-          {ADMIN_GRANTS.map((g) => (
-            <label key={g.grant} className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={grants.includes(g.grant)}
-                onChange={() => toggle(g.grant)}
-                className="mt-1"
-              />
-              <span>
-                <span className="font-mono text-xs text-gray-900">
-                  {g.label}
-                </span>{" "}
-                <span className="text-xs text-gray-500">{g.hint}</span>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="client-type"
+              checked={!isPublic}
+              onChange={() => choosePublic(false)}
+              className="mt-1"
+            />
+            <span>
+              <span className="text-gray-900">Confidential</span>{" "}
+              <span className="text-xs text-gray-500">Has a client secret.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="client-type"
+              checked={isPublic}
+              onChange={() => choosePublic(true)}
+              className="mt-1"
+            />
+            <span>
+              <span className="text-gray-900">Public</span>{" "}
+              <span className="text-xs text-gray-500">
+                No client secret. For native and browser apps.
               </span>
-            </label>
-          ))}
+            </span>
+          </label>
         </div>
       </fieldset>
 
+      <fieldset>
+        <legend className="text-xs font-medium text-gray-700">
+          Grant types
+        </legend>
+        <div className="mt-1 space-y-1">
+          {ADMIN_GRANTS.map((g) => {
+            const disabled = isPublic && CONFIDENTIAL_ONLY_GRANTS.has(g.grant);
+            return (
+              <label
+                key={g.grant}
+                className={`flex items-start gap-2 text-sm ${disabled ? "opacity-50" : ""}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={grants.includes(g.grant)}
+                  disabled={disabled}
+                  onChange={() => toggle(g.grant)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="font-mono text-xs text-gray-900">
+                    {g.label}
+                  </span>{" "}
+                  <span className="text-xs text-gray-500">
+                    {disabled ? "Confidential clients only." : g.hint}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {scopeOptions.length > 0 && (
+        <fieldset>
+          <legend className="text-xs font-medium text-gray-700">Scopes</legend>
+          <p className="text-xs text-gray-500">What the client may request.</p>
+          <div className="mt-1 space-y-1">
+            {scopeOptions.map((o) => {
+              const checked = scopes.includes(o.scope);
+              return (
+                <label key={o.scope} className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleScope(o.scope)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="font-mono text-xs text-gray-900">
+                      {o.scope}
+                    </span>{" "}
+                    <span className="text-xs text-gray-500">{o.description}</span>
+                    {o.restriction && (
+                      <span className="block text-[11px] text-gray-500">
+                        {o.restriction}
+                      </span>
+                    )}
+                    {checked && o.only_with && o.only_with.length > 0 && (
+                      <span className="block text-xs text-amber-800">
+                        A login may request {o.scope} only alone or with{" "}
+                        {o.only_with.join(" or ")}.
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
+
+      {noGrants && (
+        <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Choose at least one grant type.
+        </p>
+      )}
+      {noScopes && (
+        <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Choose at least one scope.
+        </p>
+      )}
       {missingSubject && (
         <p className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           A client_credentials client needs a service subject, or its tokens
@@ -808,10 +964,18 @@ function CreateClientForm({
               notes: notes.trim() || undefined,
               redirect_uris: redirect.trim() ? [redirect.trim()] : undefined,
               grant_types: grants,
+              scopes: scopeOptions.length > 0 ? scopes : undefined,
+              public: isPublic,
               service_subject: serviceSubject.trim() || undefined,
             })
           }
-          disabled={pending || name.trim() === "" || missingSubject}
+          disabled={
+            pending ||
+            name.trim() === "" ||
+            missingSubject ||
+            noGrants ||
+            noScopes
+          }
           className="rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >
           {pending ? "Creating..." : "Create"}
@@ -865,6 +1029,22 @@ function MintedClient({
           ? "Copy the secret now. It is never shown again; losing it means replacing the client."
           : "A public client, so no secret was issued."}
       </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-amber-900">
+        <dt className="font-medium">Type</dt>
+        <dd>{minted.public ? "public" : "confidential"}</dd>
+        {minted.grant_types && minted.grant_types.length > 0 && (
+          <>
+            <dt className="font-medium">Grant types</dt>
+            <dd className="font-mono">{minted.grant_types.join(" ")}</dd>
+          </>
+        )}
+        {minted.scopes && minted.scopes.length > 0 && (
+          <>
+            <dt className="font-medium">Scopes</dt>
+            <dd className="font-mono">{minted.scopes.join(" ")}</dd>
+          </>
+        )}
+      </dl>
       {fields.map(([label, value]) => (
         <label key={label} className="block">
           <span className="text-xs font-medium text-amber-900">{label}</span>

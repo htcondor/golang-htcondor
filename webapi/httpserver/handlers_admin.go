@@ -524,7 +524,10 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.oauth2Provider == nil {
-		s.writeJSON(w, http.StatusOK, map[string]any{"clients": []AdminClient{}})
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"clients":       []AdminClient{},
+			"scope_options": clientScopeOptions(),
+		})
 		return
 	}
 
@@ -575,7 +578,12 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 		clients = append(clients, c)
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{"clients": clients})
+	// scope_options rides along so the create form offers the scopes this
+	// server accepts rather than a list of its own.
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"clients":       clients,
+		"scope_options": clientScopeOptions(),
+	})
 }
 
 // adminClientUpdateRequest is the PATCH body for a client. Every field is a
@@ -1653,14 +1661,15 @@ func (s *Handler) handleAdminCreateClient(w http.ResponseWriter, r *http.Request
 
 	s.logger.Info(logging.DestinationHTTP, "Admin created OAuth2 client",
 		"client_id", created.ID, "name", req.Name,
-		"grant_types", strings.Join(req.GrantTypes, ","))
+		"grant_types", strings.Join(created.GrantTypes, ","),
+		"scopes", strings.Join(created.Scopes, ","), "public", req.Public)
 
 	resp := map[string]any{
 		"id":            created.ID,
 		"name":          strings.TrimSpace(req.Name),
 		"redirect_uris": req.RedirectURIs,
-		"grant_types":   req.GrantTypes,
-		"scopes":        req.Scopes,
+		"grant_types":   created.GrantTypes,
+		"scopes":        created.Scopes,
 		"public":        req.Public,
 		"origin":        string(ClientOriginAdmin),
 	}
