@@ -110,6 +110,9 @@ func renderAds(t *testing.T, text string, b SubmitBehavior, afterParse bool) str
 	if afterParse {
 		sf.behavior = b
 	}
+	// QDate and the times derived from it come from the clock; two renders a
+	// second apart would differ on them alone.
+	sf.submitTime = 1_700_000_000
 	cluster, err := sf.MakeClusterAd(1)
 	if err != nil {
 		t.Fatalf("cluster ad for %q: %v", text, err)
