@@ -1163,8 +1163,11 @@ refused everywhere else.
 
 ### Registering the client
 
-Once per htcondor-iri deployment, with an administrator's browser session
-(a member of `HTTP_API_WEBUI_ADMIN_GROUP`):
+Once per htcondor-iri deployment, as a member of
+`HTTP_API_WEBUI_ADMIN_GROUP`. On `/admin/clients`, **Create client** with
+client type **Confidential**, grant type `authorization_code` only, the
+redirect URI, and scope `htcondor:identity` only. Or, with an
+administrator's browser session:
 
 ```http
 POST /api/v1/admin/oauth2/clients
@@ -1179,7 +1182,8 @@ Content-Type: application/json
 ```
 
 The response carries `id` and `client_secret`; the secret is shown once.
-Then turn off [IDTOKEN access tokens](#access-tokens-as-idtokens) for it:
+Then turn off [IDTOKEN access tokens](#access-tokens-as-idtokens) for it,
+with the **HTCondor tool tokens** checkbox in the client's row or:
 
 ```http
 PATCH /api/v1/admin/oauth2/clients/{id}

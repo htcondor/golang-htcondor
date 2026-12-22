@@ -220,6 +220,10 @@ func validateClientScopes(scopes []string) error {
 type createdClient struct {
 	ID     string
 	Secret string
+	// GrantTypes and Scopes are what the client was stored with, after
+	// the defaults for an empty list were applied.
+	GrantTypes []string
+	Scopes     []string
 }
 
 // createOAuth2Client validates a spec, mints the credentials and stores the
@@ -334,7 +338,7 @@ func (h *Handler) createOAuth2Client(ctx context.Context, spec clientCreateSpec)
 			"client_id", clientID, "error", err)
 	}
 
-	return &createdClient{ID: clientID, Secret: secret}, nil
+	return &createdClient{ID: clientID, Secret: secret, GrantTypes: spec.GrantTypes, Scopes: spec.Scopes}, nil
 }
 
 // requireJSONRequest refuses a state-changing request that did not announce a
