@@ -144,15 +144,16 @@ go test -cover ./classadlog/
 
 ## Log File Format
 
-HTCondor's job queue log is a line-oriented transaction log with operations like:
-- `NewClassAd <key> <mytype> <targettype>` - Create a ClassAd
-- `SetAttribute <key> <name> = <value>` - Set an attribute
-- `DeleteAttribute <key> <name>` - Delete an attribute
-- `DestroyClassAd <key>` - Remove a ClassAd
-- `BeginTransaction` / `EndTransaction` - Transaction boundaries
-- `LogHistoricalSequenceNumber` - Metadata
+HTCondor's job queue log has one record per line, a numeric operation code first:
 
-Note: Exact format to be verified from actual log files or HTCondor source.
+- `101 <key> <mytype> <targettype>` - NewClassAd (`(empty)` stands for an empty type)
+- `102 <key>` - DestroyClassAd
+- `103 <key> <name> <value>` - SetAttribute
+- `104 <key> <name>` - DeleteAttribute
+- `105` / `106 [#<comment>]` - BeginTransaction / EndTransaction
+- `107 <seq> CreationTimestamp <time>` - LogHistoricalSequenceNumber
+
+Fields are separated by runs of spaces or tabs. A SetAttribute value is everything after the single separator that follows the name, up to the newline, so white space inside it is kept as written. The parser reads fields the way HTCondor's reader does (`LogRecord::readword` and `LogRecord::readline` in `src/condor_utils/log.cpp`) and rejects a line HTCondor would not read as a complete record.
 
 ### Key Format
 

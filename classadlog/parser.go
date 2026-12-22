@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 )
 
 // Parser reads and parses the job queue log file
@@ -98,7 +97,8 @@ func (p *Parser) ReadEntry() (*LogEntry, error) {
 			// A trailing chunk without a newline is a partial write in progress (the
 			// schedd appends a transaction incrementally). Do NOT consume or parse it:
 			// return EOF and leave the bytes to be re-read, complete, on the next Open.
-			// Any other error is real.
+			// HTCondor's own reader likewise never takes a record from a line that lacks
+			// its newline. Any other error is real.
 			if errors.Is(err, io.EOF) {
 				return nil, io.EOF
 			}
@@ -107,9 +107,11 @@ func (p *Parser) ReadEntry() (*LogEntry, error) {
 		// A complete, newline-terminated line: count its bytes toward the resume offset.
 		p.consumed += int64(len(raw))
 
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue // skip blank lines and comments
+		// Strip only the newline. Any other white space, a carriage return included, is part
+		// of the record exactly as HTCondor reads it (see parseLine).
+		line := raw[:len(raw)-1]
+		if isBlankOrComment(line) {
+			continue
 		}
 
 		entry, perr := p.parseLine(line)
@@ -121,95 +123,281 @@ func (p *Parser) ReadEntry() (*LogEntry, error) {
 	}
 }
 
-// parseLine parses a single line into a LogEntry
-// HTCondor job_queue.log uses numeric operation codes:
-//
-//	1 = New classad
-//	2 = Destroy classad
-//	3 = Set attribute
-//	4 = Delete attribute
-//	5 = Begin transaction
-//	6 = End transaction
-//	7 = Log historical sequence number
-//
-// Real HTCondor logs use codes 101-107 (base + 100)
-//
-// Format: <opcode> <key> [<name> [<value>]]
-func (p *Parser) parseLine(line string) (*LogEntry, error) {
-	parts := strings.Fields(line)
-	if len(parts) == 0 {
-		return nil, fmt.Errorf("empty line")
+// isBlankOrComment reports whether line is empty, all white space, or starts with '#' after
+// any white space. HTCondor never writes such lines and its reader stops at or rejects them;
+// this reader skips them.
+func isBlankOrComment(line string) bool {
+	for i := 0; i < len(line); i++ {
+		if !cIsSpace(line[i]) {
+			return line[i] == '#'
+		}
 	}
+	return true
+}
 
-	entry := &LogEntry{}
-
-	// Check if first field is a number (numeric format)
-	opcode := parts[0]
-
-	// Handle opcodes 101-107 by normalizing to 1-7
-	if len(opcode) == 3 && opcode[0] == '1' && opcode[1] == '0' {
-		// 101-107 -> 1-7
-		opcode = string(opcode[2])
+// cIsSpace reports whether c is white space to C's isspace() in the "C" locale, which is what
+// HTCondor's log reader splits fields on. It works on bytes, so a multibyte UTF-8 character such
+// as U+00A0 is never a separator.
+func cIsSpace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
 	}
+	return false
+}
 
-	switch opcode {
-	case "1", "NewClassAd":
-		// Format: 1 <key> <mytype> <targettype>
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("NewClassAd requires at least key")
+// recordReader reads one log line the way HTCondor reads a record from the log file: word is
+// LogRecord::readword, line is LogRecord::readline, and char is the single fread() that
+// LogBeginTransaction::ReadBody and LogEndTransaction::ReadBody use (src/condor_utils/log.cpp,
+// classad_log.cpp). buf is the line with its newline. A read that would need bytes past buf is
+// one HTCondor would satisfy from the next line, so it fails here instead.
+type recordReader struct {
+	buf string
+	pos int
+}
+
+// word mirrors LogRecord::readword: skip white space other than a newline, then read up to the
+// next white space byte, which is consumed and dropped. A field therefore ends at a single
+// space, tab or carriage return, or at the newline. It fails, having consumed the byte it
+// stopped on, on a newline before any word, a NUL byte, or the end of buf.
+func (r *recordReader) word() (string, bool) {
+	for {
+		if r.pos >= len(r.buf) {
+			return "", false
 		}
-		entry.OpType = OpNewClassAd
-		entry.Key = parts[1]
-		if len(parts) >= 3 {
-			entry.MyType = parts[2]
+		c := r.buf[r.pos]
+		r.pos++
+		if c == 0 || c == '\n' {
+			return "", false
 		}
-		if len(parts) >= 4 {
-			entry.TargetType = parts[3]
+		if !cIsSpace(c) {
+			break
 		}
-
-	case "2", "DestroyClassAd":
-		// Format: 2 <key>
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("DestroyClassAd requires key")
+	}
+	start := r.pos - 1
+	for {
+		if r.pos >= len(r.buf) {
+			return "", false
 		}
-		entry.OpType = OpDestroyClassAd
-		entry.Key = parts[1]
-
-	case "3", "SetAttribute":
-		// Format: 3 <key> <name> <value>
-		if len(parts) < 4 {
-			return nil, fmt.Errorf("SetAttribute requires key, name, and value")
+		c := r.buf[r.pos]
+		r.pos++
+		if c == 0 {
+			return "", false
 		}
-		entry.OpType = OpSetAttribute
-		entry.Key = parts[1]
-		entry.Name = parts[2]
-		// Value is everything from the 4th field onward
-		entry.Value = strings.Join(parts[3:], " ")
-
-	case "4", "DeleteAttribute":
-		// Format: 4 <key> <name>
-		if len(parts) < 3 {
-			return nil, fmt.Errorf("DeleteAttribute requires key and name")
+		if cIsSpace(c) {
+			return r.buf[start : r.pos-1], true
 		}
-		entry.OpType = OpDeleteAttribute
-		entry.Key = parts[1]
-		entry.Name = parts[2]
+	}
+}
 
-	case "5", "BeginTransaction":
-		entry.OpType = OpBeginTransaction
+// line mirrors LogRecord::readline: everything up to the newline, which is consumed and dropped.
+// Nothing else is skipped or trimmed, so leading and trailing white space and a carriage return
+// before the newline are kept. An empty result, a NUL byte, or the end of buf is a failure.
+func (r *recordReader) line() (string, bool) {
+	start := r.pos
+	for {
+		if r.pos >= len(r.buf) {
+			return "", false
+		}
+		c := r.buf[r.pos]
+		r.pos++
+		if c == 0 {
+			return "", false
+		}
+		if c == '\n' {
+			if r.pos-1 == start {
+				return "", false
+			}
+			return r.buf[start : r.pos-1], true
+		}
+	}
+}
 
-	case "6", "EndTransaction":
-		entry.OpType = OpEndTransaction
+// char reads one byte.
+func (r *recordReader) char() (byte, bool) {
+	if r.pos >= len(r.buf) {
+		return 0, false
+	}
+	c := r.buf[r.pos]
+	r.pos++
+	return c, true
+}
 
-	case "7", "LogHistoricalSequenceNumber":
-		entry.OpType = OpLogHistoricalSequenceNumber
+// words reads n words with word.
+func (r *recordReader) words(n int) ([]string, bool) {
+	w := make([]string, n)
+	for i := range w {
+		var ok bool
+		if w[i], ok = r.word(); !ok {
+			return nil, false
+		}
+	}
+	return w, true
+}
 
+// transactionBody mirrors LogBeginTransaction::ReadBody and LogEndTransaction::ReadBody: one
+// byte after the operation word's separator, which must be the newline, or for an
+// EndTransaction '#' followed by a non-empty comment up to the newline.
+func (r *recordReader) transactionBody(op OpType) error {
+	if r.done() {
+		return nil // a bare "105" or "106"
+	}
+	c, ok := r.char()
+	switch {
+	case ok && c == '\n':
+		return nil
+	case ok && c == '#' && op == OpEndTransaction:
+		if _, ok := r.line(); !ok {
+			return errors.New("EndTransaction has an empty comment")
+		}
+		return nil
+	case op == OpEndTransaction:
+		return errors.New("EndTransaction takes only a #comment")
 	default:
-		// Unknown operation - skip it rather than failing
-		// HTCondor may use other operation codes we don't need to parse
-		entry.OpType = OpBeginTransaction // Treat as no-op
+		return errors.New("BeginTransaction takes no arguments")
+	}
+}
+
+// done reports whether the whole line, newline included, has been read. HTCondor's next read
+// starts where a record's body stopped, so a record that leaves anything behind (even white
+// space before the newline) makes HTCondor stop reading the log or reject the next record.
+func (r *recordReader) done() bool {
+	return r.pos == len(r.buf)
+}
+
+// emptyClassAdTypeName is the placeholder HTCondor writes for an empty MyType
+// (EMPTY_CLASSAD_TYPE_NAME); LogNewClassAd::ReadBody turns it back into "".
+const emptyClassAdTypeName = "(empty)"
+
+// parseOpCode reads the operation word the way ReadLogEntry does: a decimal integer prefix
+// (strtoll, so "103abc" is 103) that must be one of the codes 101-107. The names and the
+// single digits 1-7 are also accepted; HTCondor writes neither.
+func parseOpCode(word string) (OpType, error) {
+	switch word {
+	case "1", "NewClassAd":
+		return OpNewClassAd, nil
+	case "2", "DestroyClassAd":
+		return OpDestroyClassAd, nil
+	case "3", "SetAttribute":
+		return OpSetAttribute, nil
+	case "4", "DeleteAttribute":
+		return OpDeleteAttribute, nil
+	case "5", "BeginTransaction":
+		return OpBeginTransaction, nil
+	case "6", "EndTransaction":
+		return OpEndTransaction, nil
+	case "7", "LogHistoricalSequenceNumber":
+		return OpLogHistoricalSequenceNumber, nil
+	}
+	i := 0
+	neg := false
+	if i < len(word) && (word[i] == '+' || word[i] == '-') {
+		neg = word[i] == '-'
+		i++
+	}
+	n, digits := 0, 0
+	for ; i < len(word) && word[i] >= '0' && word[i] <= '9'; i++ {
+		if n < 1000 { // anything this large is invalid already; stop before overflow
+			n = n*10 + int(word[i]-'0')
+		}
+		digits++
+	}
+	if digits == 0 || neg || n < 101 || n > 107 {
+		return OpUnknown, fmt.Errorf("unknown operation %q", word)
+	}
+	return OpNewClassAd + OpType(n-101), nil // OpNewClassAd..OpLogHistoricalSequenceNumber are 101..107 in order
+}
+
+// parseLine parses one log line (without its newline) into a LogEntry, reading the fields as
+// HTCondor's ClassAdLog reader does (ReadLogEntry and each record's ReadBody in
+// src/condor_utils/classad_log.cpp). HTCondor writes, one record per line:
+//
+//	101 <key> <mytype> <targettype>   NewClassAd ("(empty)" for an empty type)
+//	102 <key>                         DestroyClassAd
+//	103 <key> <name> <value>          SetAttribute
+//	104 <key> <name>                  DeleteAttribute
+//	105                               BeginTransaction (written "105 ")
+//	106 [#<comment>]                  EndTransaction   (written "106 " or "106 #comment")
+//	107 <seq> CreationTimestamp <t>   LogHistoricalSequenceNumber
+//
+// Words are separated by any run of spaces, tabs and other C white space short of the newline.
+// A SetAttribute value is different: it is everything after the one white space byte that ends
+// the name, up to the newline, with no trimming. HTCondor writes old-syntax values, which may hold
+// runs of white space inside string literals, so splitting the value into words and joining them
+// again would change it.
+//
+// A line HTCondor would not read as a complete record is an error. Where its reader would go
+// on into the next line this one does not, with two exceptions that HTCondor's own writer never
+// produces: a bare "105" or "106" is accepted, and a NewClassAd without a targettype is accepted
+// (HTCondor treats a missing targettype as no error when the file ends there).
+func (p *Parser) parseLine(line string) (*LogEntry, error) {
+	r := recordReader{buf: line + "\n"}
+	opWord, ok := r.word()
+	if !ok {
+		return nil, errors.New("missing operation code")
+	}
+	op, err := parseOpCode(opWord)
+	if err != nil {
+		return nil, err
+	}
+	entry := &LogEntry{OpType: op}
+
+	switch op {
+	case OpNewClassAd:
+		// LogNewClassAd::ReadBody
+		w, ok := r.words(2)
+		if !ok {
+			return nil, errors.New("NewClassAd requires key and mytype")
+		}
+		entry.Key, entry.MyType = w[0], w[1]
+		if entry.MyType == emptyClassAdTypeName {
+			entry.MyType = ""
+		}
+		// The obsolete targettype; HTCondor ignores a failure to read it.
+		if tt, ok := r.word(); ok {
+			entry.TargetType = tt
+		}
+
+	case OpDestroyClassAd:
+		// LogDestroyClassAd::ReadBody
+		if entry.Key, ok = r.word(); !ok {
+			return nil, errors.New("DestroyClassAd requires key")
+		}
+
+	case OpSetAttribute:
+		// LogSetAttribute::ReadBody
+		w, ok := r.words(2)
+		if ok {
+			entry.Key, entry.Name = w[0], w[1]
+			entry.Value, ok = r.line()
+		}
+		if !ok {
+			return nil, errors.New("SetAttribute requires key, name, and value")
+		}
+
+	case OpDeleteAttribute:
+		// LogDeleteAttribute::ReadBody
+		w, ok := r.words(2)
+		if !ok {
+			return nil, errors.New("DeleteAttribute requires key and name")
+		}
+		entry.Key, entry.Name = w[0], w[1]
+
+	case OpBeginTransaction, OpEndTransaction:
+		if err := r.transactionBody(op); err != nil {
+			return nil, err
+		}
+
+	case OpLogHistoricalSequenceNumber:
+		// LogHistoricalSequenceNumber::ReadBody: sequence number, label, timestamp.
+		if _, ok := r.words(3); !ok {
+			return nil, errors.New("LogHistoricalSequenceNumber requires sequence number, label, and timestamp")
+		}
 	}
 
+	if !r.done() {
+		return nil, fmt.Errorf("unexpected data after %v record", op)
+	}
 	return entry, nil
 }
 
