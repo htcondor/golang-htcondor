@@ -110,6 +110,9 @@ func renderAds(t *testing.T, text string, b SubmitBehavior, afterParse bool) str
 	if afterParse {
 		sf.behavior = b
 	}
+	// The two parses being compared would otherwise read the clock for QDate
+	// separately, and differ when a second boundary falls between them.
+	sf.submitTime = 1700000000
 	cluster, err := sf.MakeClusterAd(1)
 	if err != nil {
 		t.Fatalf("cluster ad for %q: %v", text, err)
