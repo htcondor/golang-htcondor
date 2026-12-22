@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import type { AdminClient, ClientScopeOption } from '@/lib/api';
 import Page from './page';
 
 const listClients = vi.fn();
 const createClient = vi.fn();
+const deleteClient = vi.fn();
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
@@ -17,6 +18,7 @@ vi.mock('@/lib/api', async () => {
         ...actual.api.admin,
         listClients: () => listClients(),
         createClient: (body: unknown) => createClient(body),
+        deleteClient: (id: string) => deleteClient(id),
       },
     },
   };
@@ -72,10 +74,31 @@ async function openForm() {
   fireEvent.click(screen.getByRole('button', { name: 'Create client' }));
 }
 
+// fillValid fills the open form with the minimum the default (confidential,
+// client_credentials) choice needs.
+function fillValid(name = 'svc') {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+    target: { value: name },
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: /^Service subject/ }), {
+    target: { value: 'ops@example.org' },
+  });
+}
+
+const scrollIntoView = vi.fn();
+const realScrollIntoView = Element.prototype.scrollIntoView;
+
 beforeEach(() => {
   listClients.mockReset();
   createClient.mockReset();
+  deleteClient.mockReset();
+  scrollIntoView.mockReset();
+  Element.prototype.scrollIntoView = scrollIntoView;
   listClients.mockResolvedValue({ clients: [client()], scope_options: SCOPE_OPTIONS });
+});
+
+afterEach(() => {
+  Element.prototype.scrollIntoView = realScrollIntoView;
 });
 
 describe('admin clients create form', () => {
@@ -195,6 +218,96 @@ describe('admin clients create form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(await screen.findByText('unsupported scope "nope"')).toBeInTheDocument();
   });
+
+  it('replaces the form with the credentials and moves focus to them', async () => {
+    createClient.mockResolvedValue({
+      id: 'client_new',
+      name: 'svc',
+      client_secret: 'very-secret',
+      public: false,
+    });
+    await openForm();
+    fillValid();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    const heading = await screen.findByRole('heading', { name: 'Created "svc"' });
+    expect(heading).toHaveFocus();
+    const panel = screen.getByRole('region', { name: 'Created "svc"' });
+    expect(scrollIntoView.mock.contexts).toContain(panel);
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create client' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Copy Client ID' })).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Copy Client secret' })).toBeInTheDocument();
+  });
+
+  it('disables Create and Cancel while the request is in flight', async () => {
+    let resolve: (v: unknown) => void = () => {};
+    createClient.mockReturnValue(new Promise((r) => (resolve = r)));
+    await openForm();
+    fillValid();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    const creating = await screen.findByRole('button', { name: 'Creating...' });
+    expect(creating).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(creating);
+    expect(createClient).toHaveBeenCalledTimes(1);
+
+    resolve({ id: 'client_new', name: 'svc', client_secret: 's', public: false });
+    expect(await screen.findByRole('heading', { name: 'Created "svc"' })).toBeInTheDocument();
+  });
+
+  it('closes everything on Done and points at the new client in the list', async () => {
+    createClient.mockResolvedValue({ id: 'client_new', name: 'svc', client_secret: 's' });
+    await openForm();
+    fillValid();
+    listClients.mockResolvedValue({
+      clients: [client(), client({ id: 'client_new', name: 'svc' })],
+      scope_options: SCOPE_OPTIONS,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await screen.findByRole('heading', { name: 'Created "svc"' });
+    await screen.findByText('client_new');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(screen.queryByRole('region', { name: 'Created "svc"' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create client' })).toBeInTheDocument();
+
+    const row = screen.getByText('client_new').closest('tr');
+    expect(row).toHaveFocus();
+    expect(row).toHaveClass('bg-amber-50');
+    expect(scrollIntoView.mock.contexts).toContain(row);
+
+    // A fresh form starts empty.
+    fireEvent.click(screen.getByRole('button', { name: 'Create client' }));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+  });
+
+  it('keeps the form and its values on a refusal, with the error by the buttons', async () => {
+    createClient.mockRejectedValue(new Error('name already in use'));
+    await openForm();
+    fillValid('dup');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('name already in use');
+    expect(scrollIntoView.mock.contexts).toContain(alert.parentElement);
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('dup');
+    expect(screen.getByRole('textbox', { name: /^Service subject/ })).toHaveValue('ops@example.org');
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+
+    // Cancelling and reopening does not bring the old error back.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create client' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
 
 describe('admin clients list', () => {
@@ -214,5 +327,16 @@ describe('admin clients list', () => {
     });
     expect(screen.queryByText('Existing app')).not.toBeInTheDocument();
     expect(screen.getByText('IRI login')).toBeInTheDocument();
+  });
+
+  it('shows a failed delete in the row', async () => {
+    deleteClient.mockRejectedValue(new Error('client is in use'));
+    renderPage();
+    const row = (await screen.findByText('Existing app')).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: /^Delete client/ }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    expect(await within(row).findByRole('alert')).toHaveTextContent(
+      'Failed to delete: client is in use',
+    );
   });
 });

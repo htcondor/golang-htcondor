@@ -21,7 +21,7 @@
 // readable now that the server hands back real arrays rather than
 // comma-split JSON fragments.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   api,
@@ -92,14 +92,23 @@ export default function AdminClientsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'clients'] }),
   });
 
+  // The create area is in one of three states: the "Create client" button,
+  // the form, or the one-time result that replaces the form. Closing the
+  // form unmounts it, which is what resets its fields.
+  const [formOpen, setFormOpen] = useState(false);
   const [minted, setMinted] = useState<
     (IntegrationCreated & { origin?: string }) | null
   >(null);
+  // The client created last stays highlighted in the list; reveal is the
+  // one-time scroll to it once its credentials are dismissed.
+  const [created, setCreated] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<string | null>(null);
 
   const create = useMutation({
     mutationFn: api.admin.createClient,
     onSuccess: (c) => {
       setMinted(c);
+      setFormOpen(false);
       qc.invalidateQueries({ queryKey: ["admin", "clients"] });
     },
   });
@@ -134,16 +143,41 @@ export default function AdminClientsPage() {
         </p>
       </div>
 
-      {minted && (
-        <MintedClient minted={minted} onDismiss={() => setMinted(null)} />
+      {minted ? (
+        <MintedClient
+          minted={minted}
+          onDismiss={() => {
+            setCreated(minted.id);
+            setReveal(minted.id);
+            setFilter("");
+            setMinted(null);
+          }}
+        />
+      ) : formOpen ? (
+        <CreateClientForm
+          scopeOptions={data?.scope_options ?? []}
+          pending={create.isPending}
+          error={create.error}
+          onCreate={(body) => {
+            if (!create.isPending) create.mutate(body);
+          }}
+          onCancel={() => {
+            create.reset();
+            setFormOpen(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            create.reset();
+            setFormOpen(true);
+          }}
+          className="rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Create client
+        </button>
       )}
-
-      <CreateClientForm
-        scopeOptions={data?.scope_options ?? []}
-        pending={create.isPending}
-        error={create.error}
-        onCreate={(body) => create.mutate(body)}
-      />
 
       {data && (data.clients?.length ?? 0) > 0 && (
         <input
@@ -186,10 +220,23 @@ export default function AdminClientsPage() {
                 <ClientRow
                   key={c.id}
                   client={c}
+                  highlighted={c.id === created}
+                  reveal={c.id === reveal}
+                  onRevealed={() => setReveal(null)}
                   onDelete={() => remove.mutate(c.id)}
+                  deleteError={
+                    remove.isError && remove.variables === c.id
+                      ? (remove.error as Error).message
+                      : undefined
+                  }
                   onSaveNotes={(notes) => annotate.mutate({ id: c.id, notes })}
                   savingNotes={
                     annotate.isPending && annotate.variables?.id === c.id
+                  }
+                  notesError={
+                    annotate.isError && annotate.variables?.id === c.id
+                      ? (annotate.error as Error).message
+                      : undefined
                   }
                   onSavePolicy={(grant_types, service_subject) =>
                     editPolicy.mutate({ id: c.id, grant_types, service_subject })
@@ -204,23 +251,17 @@ export default function AdminClientsPage() {
                   }
                   onSetIDToken={(allowed) => setIDToken.mutate({ id: c.id, allowed })}
                   savingIDToken={setIDToken.isPending && setIDToken.variables?.id === c.id}
+                  idTokenError={
+                    setIDToken.isError && setIDToken.variables?.id === c.id
+                      ? (setIDToken.error as Error).message
+                      : undefined
+                  }
                   busy={remove.isPending && remove.variables === c.id}
                 />
               ))}
             </tbody>
           </table>
         </ScrollableTable>
-      )}
-
-      {remove.isError && (
-        <p className="text-red-600 text-sm">
-          Failed to delete: {(remove.error as Error).message}
-        </p>
-      )}
-      {annotate.isError && (
-        <p className="text-red-600 text-sm">
-          Failed to save notes: {(annotate.error as Error).message}
-        </p>
       )}
     </div>
   );
@@ -234,30 +275,55 @@ function clientLabel(client: AdminClient): string {
 
 function ClientRow({
   client,
+  highlighted,
+  reveal,
+  onRevealed,
   onDelete,
+  deleteError,
   onSaveNotes,
   savingNotes,
+  notesError,
   onSavePolicy,
   savingPolicy,
   policyError,
   onSetIDToken,
   savingIDToken,
+  idTokenError,
   busy,
 }: {
   client: AdminClient;
+  highlighted: boolean;
+  reveal: boolean;
+  onRevealed: () => void;
   onDelete: () => void;
+  deleteError?: string;
   onSaveNotes: (notes: string) => void;
   savingNotes: boolean;
+  notesError?: string;
   onSavePolicy: (grantTypes: string[], serviceSubject: string) => void;
   savingPolicy: boolean;
   policyError?: string;
   onSetIDToken: (allowed: boolean) => void;
   savingIDToken: boolean;
+  idTokenError?: string;
   busy: boolean;
 }) {
   const named = !!client.name?.trim();
+  // The row may first render after the credentials panel is dismissed, if
+  // the list refetch was still in flight, so the scroll waits for it here.
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    rowRef.current?.scrollIntoView?.({ block: "center" });
+    rowRef.current?.focus({ preventScroll: true });
+    onRevealed();
+  }, [reveal, onRevealed]);
   return (
-    <tr className="align-top hover:bg-gray-50">
+    <tr
+      ref={rowRef}
+      tabIndex={highlighted ? -1 : undefined}
+      className={`align-top focus:outline-hidden ${highlighted ? "bg-amber-50" : "hover:bg-gray-50"}`}
+    >
       <td className="px-3 py-2">
         {named ? (
           <>
@@ -272,6 +338,11 @@ function ClientRow({
           saving={savingNotes}
           onSave={onSaveNotes}
         />
+        {notesError && (
+          <p role="alert" className="mt-1 max-w-xs text-[11px] text-red-600">
+            Failed to save notes: {notesError}
+          </p>
+        )}
       </td>
       <td className="px-3 py-2">
         <div className="flex flex-col items-start gap-1">
@@ -348,6 +419,11 @@ function ClientRow({
           />
           HTCondor tool tokens
         </label>
+        {idTokenError && (
+          <p role="alert" className="mt-1 text-[11px] text-red-600">
+            Failed to save: {idTokenError}
+          </p>
+        )}
       </td>
       <td className="px-3 py-2 text-xs text-gray-500">
         {new Date(client.created_at).toLocaleString()}
@@ -361,6 +437,11 @@ function ClientRow({
           pending={busy}
           title={`Delete client "${clientLabel(client)}" — this revokes all of its tokens`}
         />
+        {deleteError && (
+          <p role="alert" className="mt-1 text-[11px] text-red-600">
+            Failed to delete: {deleteError}
+          </p>
+        )}
       </td>
     </tr>
   );
@@ -693,6 +774,7 @@ const ADMIN_GRANTS: { grant: string; label: string; hint: string }[] = [
 function CreateClientForm({
   scopeOptions,
   onCreate,
+  onCancel,
   pending,
   error,
 }: {
@@ -706,10 +788,10 @@ function CreateClientForm({
     service_subject?: string;
     public?: boolean;
   }) => void;
+  onCancel: () => void;
   pending: boolean;
   error: unknown;
 }) {
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [notes, setNotes] = useState("");
   const [redirect, setRedirect] = useState("");
@@ -753,17 +835,14 @@ function CreateClientForm({
   const missingSubject = needsSubject && serviceSubject.trim() === "";
   const noGrants = grants.length === 0;
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
-      >
-        Create client
-      </button>
-    );
-  }
+  // A refusal is shown beside the buttons, which may be below the fold of a
+  // long form; each new error scrolls them back into view.
+  const actionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error != null) {
+      actionsRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [error]);
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
@@ -949,52 +1028,61 @@ function CreateClientForm({
           assert nobody and are refused downstream.
         </p>
       )}
-      {error != null && (
-        <p className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {(error as Error).message}
-        </p>
-      )}
+      <div ref={actionsRef} className="scroll-mb-4 space-y-3">
+        {error != null && (
+          <p
+            role="alert"
+            className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+          >
+            {(error as Error).message}
+          </p>
+        )}
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            onCreate({
-              name: name.trim(),
-              notes: notes.trim() || undefined,
-              redirect_uris: redirect.trim() ? [redirect.trim()] : undefined,
-              grant_types: grants,
-              scopes: scopeOptions.length > 0 ? scopes : undefined,
-              public: isPublic,
-              service_subject: serviceSubject.trim() || undefined,
-            })
-          }
-          disabled={
-            pending ||
-            name.trim() === "" ||
-            missingSubject ||
-            noGrants ||
-            noScopes
-          }
-          className="rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-        >
-          {pending ? "Creating..." : "Create"}
-        </button>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="rounded-sm border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-        >
-          Cancel
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            aria-busy={pending}
+            onClick={() =>
+              onCreate({
+                name: name.trim(),
+                notes: notes.trim() || undefined,
+                redirect_uris: redirect.trim() ? [redirect.trim()] : undefined,
+                grant_types: grants,
+                scopes: scopeOptions.length > 0 ? scopes : undefined,
+                public: isPublic,
+                service_subject: serviceSubject.trim() || undefined,
+              })
+            }
+            disabled={
+              pending ||
+              name.trim() === "" ||
+              missingSubject ||
+              noGrants ||
+              noScopes
+            }
+            className="rounded-sm bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {pending ? "Creating..." : "Create"}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={pending}
+            className="rounded-sm border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
-// MintedClient shows the credentials once. Same reasoning as the API key
-// page: dismissed by hand, so a fumbled copy is recoverable until the
-// operator says they are done.
+// MintedClient shows the credentials once, in place of the form. Same
+// reasoning as the API key page: dismissed by hand, so a fumbled copy is
+// recoverable until the operator says they are done. It takes focus when it
+// appears, because the Create button that was pressed is gone and the panel
+// may start above the fold.
 function MintedClient({
   minted,
   onDismiss,
@@ -1012,6 +1100,12 @@ function MintedClient({
       // Refused on an insecure origin; the fields stay selectable.
     }
   };
+  const sectionRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    sectionRef.current?.scrollIntoView?.({ block: "start" });
+    headingRef.current?.focus({ preventScroll: true });
+  }, []);
   const fields: [string, string][] = [["Client ID", minted.id]];
   if (minted.client_secret) fields.push(["Client secret", minted.client_secret]);
   if (minted.endpoints) {
@@ -1020,8 +1114,17 @@ function MintedClient({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4">
-      <h2 className="text-sm font-semibold text-amber-900">
+    <section
+      ref={sectionRef}
+      aria-labelledby="minted-client-heading"
+      className="scroll-mt-16 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4"
+    >
+      <h2
+        id="minted-client-heading"
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-sm font-semibold text-amber-900 focus:outline-hidden"
+      >
         Created {minted.name ? `"${minted.name}"` : "client"}
       </h2>
       <p className="text-xs text-amber-800">
@@ -1058,6 +1161,7 @@ function MintedClient({
             />
             <button
               type="button"
+              aria-label={`Copy ${label}`}
               onClick={() => copy(label, value)}
               className="rounded-sm border border-amber-400 bg-white px-3 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
             >
@@ -1071,8 +1175,8 @@ function MintedClient({
         onClick={onDismiss}
         className="rounded-sm bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-700"
       >
-        I&apos;ve saved it
+        Done
       </button>
-    </div>
+    </section>
   );
 }
