@@ -7,6 +7,7 @@ import Page from './page';
 const listClients = vi.fn();
 const createClient = vi.fn();
 const deleteClient = vi.fn();
+const updateClient = vi.fn();
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
@@ -19,6 +20,7 @@ vi.mock('@/lib/api', async () => {
         listClients: () => listClients(),
         createClient: (body: unknown) => createClient(body),
         deleteClient: (id: string) => deleteClient(id),
+        updateClient: (id: string, body: unknown) => updateClient(id, body),
       },
     },
   };
@@ -92,6 +94,7 @@ beforeEach(() => {
   listClients.mockReset();
   createClient.mockReset();
   deleteClient.mockReset();
+  updateClient.mockReset();
   scrollIntoView.mockReset();
   Element.prototype.scrollIntoView = scrollIntoView;
   listClients.mockResolvedValue({ clients: [client()], scope_options: SCOPE_OPTIONS });
@@ -338,5 +341,108 @@ describe('admin clients list', () => {
     expect(await within(row).findByRole('alert')).toHaveTextContent(
       'Failed to delete: client is in use',
     );
+  });
+
+  it('shows htcondor:idtoken as a scope, with no separate checkbox', async () => {
+    renderPage();
+    const row = (await screen.findByText('Existing app')).closest('tr')!;
+    const chip = within(row).getByText('htcondor:idtoken');
+    expect(chip).toHaveAttribute('title', expect.stringMatching(/^HTCondor tool tokens/));
+    expect(within(row).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(row).queryByText('HTCondor tool tokens')).not.toBeInTheDocument();
+  });
+
+  it('leaves htcondor:idtoken out for a client with it off', async () => {
+    listClients.mockResolvedValue({
+      clients: [client({ idtoken_allowed: false })],
+      scope_options: SCOPE_OPTIONS,
+    });
+    renderPage();
+    const row = (await screen.findByText('Existing app')).closest('tr')!;
+    expect(within(row).queryByText('htcondor:idtoken')).not.toBeInTheDocument();
+  });
+});
+
+describe('admin clients scope editor', () => {
+  const OPTIONS: ClientScopeOption[] = [
+    ...SCOPE_OPTIONS,
+    { scope: 'offline_access', description: 'Keeps access going.', default: true },
+    { scope: 'condor:/READ', description: 'HTCondor READ.', default: false },
+    { scope: 'condor:/WRITE', description: 'HTCondor WRITE.', default: false },
+  ];
+  const iri = client({
+    id: 'client_iri',
+    name: 'IRI web',
+    scopes: ['openid', 'htcondor:identity', 'mcp:admin'],
+    idtoken_allowed: false,
+    refresh_blocked_by: ['the offline_access scope'],
+  });
+
+  async function openEditor() {
+    listClients.mockResolvedValue({ clients: [iri], scope_options: OPTIONS });
+    renderPage();
+    const row = (await screen.findByText('IRI web')).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: /edit scopes/ }));
+    return row;
+  }
+
+  it('turns scopes on and off, htcondor:idtoken among them', async () => {
+    updateClient.mockResolvedValue({ ok: true });
+    const row = await openEditor();
+
+    expect(within(row).getByRole('checkbox', { name: /^openid/ })).toBeChecked();
+    expect(within(row).getByRole('checkbox', { name: /^htcondor:identity/ })).toBeChecked();
+    expect(
+      within(row).getByRole('checkbox', { name: 'htcondor:idtoken HTCondor tool tokens' }),
+    ).not.toBeChecked();
+    // A held scope that is no longer offered is listed so it can go.
+    expect(within(row).getByRole('checkbox', { name: /^mcp:admin/ })).toBeChecked();
+    expect(within(row).getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    for (const s of ['htcondor:identity', 'mcp:admin', 'offline_access', 'condor:/READ', 'condor:/WRITE']) {
+      fireEvent.click(within(row).getByRole('checkbox', { name: new RegExp(`^${s}`) }));
+    }
+    fireEvent.click(within(row).getByRole('checkbox', { name: /^htcondor:idtoken/ }));
+
+    expect(within(row).getByText(/Users get offline_access, condor:\/READ/)).toBeInTheDocument();
+    expect(
+      within(row).getByText(/Grants holding htcondor:identity, mcp:admin stop refreshing/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateClient).toHaveBeenCalled());
+    expect(updateClient.mock.calls[0]).toEqual([
+      'client_iri',
+      {
+        scopes: ['openid', 'offline_access', 'condor:/READ', 'condor:/WRITE', 'htcondor:idtoken'],
+      },
+    ]);
+    await waitFor(() =>
+      expect(within(row).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('keeps the editor open with the refusal', async () => {
+    updateClient.mockRejectedValue(new Error('Unsupported scope: nope'));
+    const row = await openEditor();
+    fireEvent.click(within(row).getByRole('checkbox', { name: /^offline_access/ }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+
+    expect(await within(row).findByRole('alert')).toHaveTextContent(
+      'Failed to save: Unsupported scope: nope',
+    );
+    expect(within(row).getByRole('checkbox', { name: /^offline_access/ })).toBeChecked();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(row).getByRole('button', { name: /edit scopes/ }));
+    await waitFor(() => expect(within(row).queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('refuses to save an empty list', async () => {
+    const row = await openEditor();
+    for (const s of ['openid', 'htcondor:identity', 'mcp:admin']) {
+      fireEvent.click(within(row).getByRole('checkbox', { name: new RegExp(`^${s}`) }));
+    }
+    expect(within(row).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });

@@ -564,9 +564,11 @@ func (s *Handler) handleAdminListClients(w http.ResponseWriter, r *http.Request)
 		c.RedirectURIs = decodeStringList(redirectURIs)
 		c.GrantTypes = decodeStringList(grantTypes)
 		c.ResponseTypes = decodeStringList(responseTypes)
-		c.Scopes = decodeStringList(scopes)
 		c.Public = public != 0
 		c.IDTokenAllowed = allowIDToken != 0
+		// As the client may request them: htcondor:idtoken is listed
+		// exactly when idtoken_allowed is on, whatever was registered.
+		c.Scopes = effectiveClientScopes(decodeStringList(scopes), c.IDTokenAllowed)
 
 		c.RefreshBlockedBy = refreshBlockedBy(c.GrantTypes, c.Scopes)
 
@@ -593,10 +595,15 @@ type adminClientUpdateRequest struct {
 	Notes          *string  `json:"notes"`
 	GrantTypes     []string `json:"grant_types"`
 	ServiceSubject *string  `json:"service_subject"`
+	// Scopes replaces the scopes the client may request, htcondor:idtoken
+	// included (it sets allow_idtoken). See oauth2_client_scope_edit.go
+	// for what the change does to existing grants.
+	Scopes []string `json:"scopes"`
 	// IDTokenAllowed turns the htcondor:idtoken scope on or off for the
 	// client. Off, a grant that holds it fails its next refresh, since
 	// fosite re-checks every granted scope against the client's; an
-	// access token already issued stays valid until it expires.
+	// access token already issued stays valid until it expires. Sent
+	// with Scopes, it has to agree with it.
 	IDTokenAllowed *bool `json:"idtoken_allowed"`
 }
 
@@ -611,12 +618,14 @@ const maxServiceSubjectLen = 256
 // handleAdminUpdateClient handles PATCH /api/v1/admin/oauth2/clients/{id}.
 //
 // Editable fields are the operator's note, the permitted grant types, the
-// client_credentials service identity, and whether the client may hold the
-// htcondor:idtoken scope. These are things an operator legitimately
-// SETS: policy, not provenance. The provenance columns (origin, last_used,
-// recent_users) and the client's own registration assertions (redirect_uris,
-// scopes, public) remain read-only -- letting an admin rewrite those would turn
-// a record of fact into a record of belief.
+// client_credentials service identity, and the scopes the client may
+// request, htcondor:idtoken among them. These are things an operator
+// legitimately SETS: policy, not provenance. The provenance columns (origin,
+// last_used, recent_users) and the client's other registration assertions
+// (redirect_uris, public) remain read-only -- letting an admin rewrite those
+// would turn a record of fact into a record of belief.
+//
+// Everything sent is validated before anything is written.
 func (s *Handler) handleAdminUpdateClient(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
@@ -652,17 +661,64 @@ func (s *Handler) handleAdminUpdateClient(w http.ResponseWriter, r *http.Request
 	}
 
 	storage := s.oauth2Provider.GetStorage()
+	db := storage.GetDB()
 
+	// A scope change is planned against the stored row before the grant
+	// types are written, so a refused list leaves the client untouched.
+	// The legacy idtoken_allowed field alone is a scope change too.
+	var scopeEdit *clientScopeEdit
+	if req.Scopes != nil || req.IDTokenAllowed != nil {
+		current, found, err := readClientScopePolicy(r.Context(), db, clientID)
+		if err != nil {
+			s.logger.Error(logging.DestinationHTTP, "Failed to read client scopes",
+				"client_id", clientID, "error", err)
+			s.writeError(w, http.StatusInternalServerError, "Failed to load client")
+			return
+		}
+		if !found {
+			s.writeError(w, http.StatusNotFound, "Client not found")
+			return
+		}
+		if req.Scopes != nil {
+			scopeEdit, err = planClientScopeEdit(clientID, current, req.Scopes, req.IDTokenAllowed)
+			if err != nil {
+				var refused *errClientScopeEdit
+				if errors.As(err, &refused) {
+					s.writeError(w, refused.status, refused.msg)
+				} else {
+					s.writeError(w, http.StatusBadRequest, err.Error())
+				}
+				return
+			}
+		} else {
+			scopeEdit = &clientScopeEdit{
+				Stored:       current.Stored,
+				AllowIDToken: *req.IDTokenAllowed,
+				Was:          current.Effective(),
+				Now:          effectiveClientScopes(current.Stored, *req.IDTokenAllowed),
+			}
+		}
+	}
+
+	var wasGrants, nowGrants []string
 	if req.GrantTypes != nil || req.ServiceSubject != nil {
-		if err := s.updateClientPolicy(w, r, storage, clientID, req); err != nil {
+		var err error
+		wasGrants, nowGrants, err = s.updateClientPolicy(w, r, storage, clientID, req)
+		if err != nil {
 			return // updateClientPolicy already wrote the error
 		}
 	}
 
-	if req.IDTokenAllowed != nil {
-		found, err := setClientIDTokenAllowed(r.Context(), storage.GetDB(), clientID, *req.IDTokenAllowed)
+	if scopeEdit != nil {
+		var found bool
+		var err error
+		if req.Scopes != nil {
+			found, err = storeClientScopes(r.Context(), db, clientID, scopeEdit)
+		} else {
+			found, err = setClientIDTokenAllowed(r.Context(), db, clientID, scopeEdit.AllowIDToken)
+		}
 		if err != nil {
-			s.logger.Error(logging.DestinationHTTP, "Failed to update client IDTOKEN policy",
+			s.logger.Error(logging.DestinationHTTP, "Failed to update client scopes",
 				"client_id", clientID, "error", err)
 			s.writeError(w, http.StatusInternalServerError, "Failed to update client")
 			return
@@ -671,9 +727,15 @@ func (s *Handler) handleAdminUpdateClient(w http.ResponseWriter, r *http.Request
 			s.writeError(w, http.StatusNotFound, "Client not found")
 			return
 		}
-		s.logger.Info(logging.DestinationSecurity, "Client IDTOKEN access tokens set",
-			"client_id", clientID, "allowed", *req.IDTokenAllowed)
+		if scopeEdit.Changed() {
+			s.logger.Info(logging.DestinationSecurity, "Administrator changed an OAuth2 client's scopes",
+				"client_id", clientID, "was", scopeEdit.Was, "now", scopeEdit.Now,
+				"added", subtractScopes(scopeEdit.Now, scopeEdit.Was),
+				"removed", subtractScopes(scopeEdit.Was, scopeEdit.Now))
+		}
 	}
+
+	s.recordClientChange(r, clientID, scopeEdit, wasGrants, nowGrants)
 
 	if req.Notes != nil {
 		found, err := setClientNotes(r.Context(), storage.GetDB(), clientID, *req.Notes)
@@ -695,8 +757,9 @@ func (s *Handler) handleAdminUpdateClient(w http.ResponseWriter, r *http.Request
 // updateClientPolicy applies a grant-types / service-subject change, enforcing
 // the guardrails: only supported grants, no client_credentials on a public
 // client, and a non-empty service identity whenever client_credentials is in
-// the resulting set. It writes an HTTP error and returns non-nil on failure.
-func (s *Handler) updateClientPolicy(w http.ResponseWriter, r *http.Request, storage *OAuth2Storage, clientID string, req adminClientUpdateRequest) error {
+// the resulting set. It writes an HTTP error and returns non-nil on failure,
+// and otherwise the grant types before and after.
+func (s *Handler) updateClientPolicy(w http.ResponseWriter, r *http.Request, storage *OAuth2Storage, clientID string, req adminClientUpdateRequest) (was, now []string, err error) {
 	ctx := r.Context()
 	client, err := storage.GetClient(ctx, clientID)
 	if err != nil {
@@ -705,16 +768,17 @@ func (s *Handler) updateClientPolicy(w http.ResponseWriter, r *http.Request, sto
 		} else {
 			s.writeError(w, http.StatusInternalServerError, "Failed to load client")
 		}
-		return err
+		return nil, nil, err
 	}
 
+	was = slices.Clone(client.GetGrantTypes())
 	grants := req.GrantTypes
 	if grants == nil {
 		grants = client.GetGrantTypes() // subject-only change keeps existing grants
 	}
 	if err := validateGrantTypes(grants, client.IsPublic()); err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
-		return err
+		return nil, nil, err
 	}
 
 	// client_credentials is unusable without a service identity, so refuse to
@@ -730,7 +794,7 @@ func (s *Handler) updateClientPolicy(w http.ResponseWriter, r *http.Request, sto
 		if strings.TrimSpace(subject) == "" {
 			s.writeError(w, http.StatusBadRequest,
 				"client_credentials requires a non-empty service_subject")
-			return fmt.Errorf("service_subject required")
+			return nil, nil, fmt.Errorf("service_subject required")
 		}
 	}
 
@@ -739,13 +803,35 @@ func (s *Handler) updateClientPolicy(w http.ResponseWriter, r *http.Request, sto
 		s.logger.Error(logging.DestinationHTTP, "Failed to update client grants",
 			"client_id", clientID, "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Failed to update client")
-		return err
+		return nil, nil, err
 	}
 	if !found {
 		s.writeError(w, http.StatusNotFound, "Client not found")
-		return fmt.Errorf("client not found")
+		return nil, nil, fmt.Errorf("client not found")
 	}
-	return nil
+	return was, slices.Clone(grants), nil
+}
+
+// recordClientChange audits an administrator's change to a client's scopes
+// or grant types. Nothing is recorded when neither changed.
+func (s *Handler) recordClientChange(r *http.Request, clientID string, scopes *clientScopeEdit, wasGrants, nowGrants []string) {
+	details := map[string]any{}
+	if scopes != nil && scopes.Changed() {
+		details["WasScopes"] = slices.Clone(scopes.Was)
+		details["NowScopes"] = slices.Clone(scopes.Now)
+	}
+	if !slices.Equal(wasGrants, nowGrants) {
+		details["WasGrantTypes"] = slices.Clone(wasGrants)
+		details["NowGrantTypes"] = slices.Clone(nowGrants)
+	}
+	if len(details) == 0 {
+		return
+	}
+	changed := s.appEvent(r, audit.AppClientChanged, s.adminUsername(r), audit.OutcomeSuccess)
+	changed.Reason = "admin"
+	changed.Subject = clientID
+	changed.Details = details
+	s.recordApp(r.Context(), changed)
 }
 
 // containsString reports whether s is in list.

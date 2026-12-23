@@ -144,6 +144,10 @@
 //     ("user"), or by the server's re-authorization policy ("policy", with
 //     no Actor). app.oauth.grant_changed: an administrator changed a
 //     grant's scopes.
+//   - app.oauth.client_changed: an administrator changed an OAuth2
+//     client's scopes or grant types; Subject is the client id, Details
+//     carry WasScopes and NowScopes, or WasGrantTypes and NowGrantTypes,
+//     for what changed.
 //   - app.token.issued, app.token.revoked: Details.Kind is "job_idtoken"
 //     or "job_ap_token" (with their Jti), "placement_token", "ssh_certificate" or
 //     "connector_token" (at most once an hour per user and connector).

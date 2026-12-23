@@ -110,3 +110,64 @@ test('admin client create shows a refusal beside the buttons and keeps the form'
   await expect(page.getByRole('button', { name: 'Create', exact: true })).toBeInViewport();
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('IRI web');
 });
+
+// The IRI web client, registered for the identity scope alone, is given what
+// it needs to act for its users with HTCondor tools. htcondor:idtoken is
+// switched on and off with the other scopes, and the "cannot refresh" badge
+// clears once offline_access is added.
+test('admin client scopes are edited in place, htcondor:idtoken among them', async ({ page }) => {
+  await installApiFixtures(page);
+  const iri = {
+    id: 'client_iri',
+    name: 'IRI web',
+    grant_types: ['authorization_code', 'refresh_token'],
+    scopes: ['openid', 'htcondor:identity'],
+    idtoken_allowed: false,
+    refresh_blocked_by: ['the offline_access scope'] as string[],
+    public: false,
+    created_at: new Date(Date.UTC(2026, 11, 1)).toISOString(),
+  };
+  const options = [
+    ...SCOPE_OPTIONS,
+    { scope: 'offline_access', description: 'Keeps access going with refresh tokens.', default: true },
+    { scope: 'condor:/READ', description: 'HTCondor READ authorization.', default: false },
+    { scope: 'condor:/WRITE', description: 'HTCondor WRITE authorization.', default: false },
+  ];
+  const patches: unknown[] = [];
+  await page.route('**/api/v1/admin/oauth2/clients', (route) =>
+    route.fulfill({ json: { clients: [iri], scope_options: options } }),
+  );
+  await page.route('**/api/v1/admin/oauth2/clients/client_iri', async (route) => {
+    const body = route.request().postDataJSON() as { scopes: string[] };
+    patches.push(body);
+    iri.scopes = body.scopes;
+    iri.idtoken_allowed = body.scopes.includes('htcondor:idtoken');
+    iri.refresh_blocked_by = [];
+    await route.fulfill({ json: { ok: true } });
+  });
+
+  await page.goto('/admin/clients');
+  const row = page.locator('tr', { hasText: 'client_iri' });
+  await expect(row.getByText('cannot refresh')).toBeVisible();
+  await expect(row.getByText('htcondor:idtoken')).toHaveCount(0);
+  await expect(row.getByRole('checkbox')).toHaveCount(0);
+
+  await row.getByRole('button', { name: /edit scopes/ }).click();
+  await row.getByRole('checkbox', { name: /^htcondor:identity/ }).uncheck();
+  for (const s of ['offline_access', 'condor:/READ', 'condor:/WRITE']) {
+    await row.getByRole('checkbox', { name: s, exact: true }).check();
+  }
+  await row.getByRole('checkbox', { name: 'htcondor:idtoken HTCondor tool tokens' }).check();
+  await expect(row.getByText(/Grants holding htcondor:identity stop refreshing/)).toBeVisible();
+  await row.getByRole('button', { name: 'Save' }).click();
+
+  await expect(row.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  expect(patches).toEqual([
+    { scopes: ['openid', 'offline_access', 'condor:/READ', 'condor:/WRITE', 'htcondor:idtoken'] },
+  ]);
+  const chip = row.getByText('htcondor:idtoken', { exact: true });
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveAttribute('title', /^HTCondor tool tokens/);
+  await expect(row.getByText('htcondor:identity')).toHaveCount(0);
+  await expect(row.getByText('cannot refresh')).toHaveCount(0);
+});

@@ -1813,7 +1813,7 @@ export interface AdminClient {
 
   // Whether the client may hold the htcondor:idtoken scope, which makes
   // its grants' access tokens HTCondor IDTOKENs. True unless an admin
-  // turned it off.
+  // turned it off. scopes lists htcondor:idtoken exactly when this is true.
   idtoken_allowed?: boolean;
 
   // What the client called itself at registration (RFC 7591
@@ -3450,13 +3450,19 @@ export const api = {
       }),
     // updateClient edits the admin-settable policy on a client: its permitted
     // grant types, (for client_credentials) the service identity its tokens
-    // assert, and whether it may hold htcondor:idtoken. Only the provided
-    // fields are touched. The server enforces the
-    // guardrails (supported grants only, no client_credentials on a public
-    // client, a non-empty service_subject whenever client_credentials is set).
+    // assert, and the scopes it may request. htcondor:idtoken in scopes is the
+    // same switch as idtoken_allowed. Only the provided fields are touched.
+    // The server enforces the guardrails (supported grants and scopes only, no
+    // client_credentials on a public client, a non-empty service_subject
+    // whenever client_credentials is set).
     updateClient: (
       id: string,
-      body: { grant_types?: string[]; service_subject?: string; idtoken_allowed?: boolean },
+      body: {
+        grant_types?: string[];
+        service_subject?: string;
+        scopes?: string[];
+        idtoken_allowed?: boolean;
+      },
     ): Promise<{ ok: boolean }> =>
       fetchJSON(`${BASE}/admin/oauth2/clients/${encodeURIComponent(id)}`, {
         method: "PATCH",

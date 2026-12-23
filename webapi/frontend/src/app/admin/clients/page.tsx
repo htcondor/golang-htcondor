@@ -86,9 +86,9 @@ export default function AdminClientsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'clients'] }),
   });
 
-  const setIDToken = useMutation({
-    mutationFn: ({ id, allowed }: { id: string; allowed: boolean }) =>
-      api.admin.updateClient(id, { idtoken_allowed: allowed }),
+  const editScopes = useMutation({
+    mutationFn: ({ id, scopes }: { id: string; scopes: string[] }) =>
+      api.admin.updateClient(id, { scopes }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'clients'] }),
   });
 
@@ -123,7 +123,7 @@ export default function AdminClientsPage() {
         c.name,
         c.notes,
         c.public ? "public" : "confidential",
-        ...(c.scopes ?? []),
+        ...clientScopes(c),
         ...(c.grant_types ?? []),
       ]
         .filter(Boolean)
@@ -249,11 +249,17 @@ export default function AdminClientsPage() {
                       ? (editPolicy.error as Error).message
                       : undefined
                   }
-                  onSetIDToken={(allowed) => setIDToken.mutate({ id: c.id, allowed })}
-                  savingIDToken={setIDToken.isPending && setIDToken.variables?.id === c.id}
-                  idTokenError={
-                    setIDToken.isError && setIDToken.variables?.id === c.id
-                      ? (setIDToken.error as Error).message
+                  scopeOptions={data?.scope_options ?? []}
+                  onSaveScopes={(scopes, done) =>
+                    editScopes.mutate({ id: c.id, scopes }, { onSuccess: done })
+                  }
+                  onEditScopes={() => editScopes.reset()}
+                  savingScopes={
+                    editScopes.isPending && editScopes.variables?.id === c.id
+                  }
+                  scopesError={
+                    editScopes.isError && editScopes.variables?.id === c.id
+                      ? (editScopes.error as Error).message
                       : undefined
                   }
                   busy={remove.isPending && remove.variables === c.id}
@@ -286,9 +292,11 @@ function ClientRow({
   onSavePolicy,
   savingPolicy,
   policyError,
-  onSetIDToken,
-  savingIDToken,
-  idTokenError,
+  scopeOptions,
+  onSaveScopes,
+  onEditScopes,
+  savingScopes,
+  scopesError,
   busy,
 }: {
   client: AdminClient;
@@ -303,9 +311,11 @@ function ClientRow({
   onSavePolicy: (grantTypes: string[], serviceSubject: string) => void;
   savingPolicy: boolean;
   policyError?: string;
-  onSetIDToken: (allowed: boolean) => void;
-  savingIDToken: boolean;
-  idTokenError?: string;
+  scopeOptions: ClientScopeOption[];
+  onSaveScopes: (scopes: string[], done: () => void) => void;
+  onEditScopes: () => void;
+  savingScopes: boolean;
+  scopesError?: string;
   busy: boolean;
 }) {
   const named = !!client.name?.trim();
@@ -406,24 +416,14 @@ function ClientRow({
         )}
       </td>
       <td className="px-3 py-2 text-xs text-gray-700">
-        <ChipList items={client.scopes} tone="blue" />
-        <label
-          className="mt-1 flex items-center gap-1.5 text-[11px] text-gray-600"
-          title="Lets this client's users get tokens that HTCondor command-line tools accept. Turned off, users who hold one must sign in again when it expires."
-        >
-          <input
-            type="checkbox"
-            checked={client.idtoken_allowed ?? true}
-            disabled={savingIDToken}
-            onChange={(e) => onSetIDToken(e.target.checked)}
-          />
-          HTCondor tool tokens
-        </label>
-        {idTokenError && (
-          <p role="alert" className="mt-1 text-[11px] text-red-600">
-            Failed to save: {idTokenError}
-          </p>
-        )}
+        <ScopesEditor
+          client={client}
+          options={scopeOptions}
+          saving={savingScopes}
+          error={scopesError}
+          onSave={onSaveScopes}
+          onOpen={onEditScopes}
+        />
       </td>
       <td className="px-3 py-2 text-xs text-gray-500">
         {new Date(client.created_at).toLocaleString()}
@@ -638,6 +638,175 @@ function GrantsEditor({
         </button>
         <button
           type="button"
+          onClick={() => setEditing(false)}
+          className="text-xs text-gray-500 hover:text-gray-800"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// IDTOKEN_SCOPE is held according to the client's idtoken_allowed setting;
+// the server lists it in scopes exactly when that is on, and takes it in an
+// edited scope list as the same switch. scope_options leaves it out, so the
+// editor adds it here. htcondor:project follows it and is not shown.
+const IDTOKEN_SCOPE = 'htcondor:idtoken';
+const PROJECT_SCOPE = 'htcondor:project';
+const IDTOKEN_OPTION: ClientScopeOption = {
+  scope: IDTOKEN_SCOPE,
+  description:
+    "HTCondor tool tokens: users get access tokens that condor_q, condor_submit and the other HTCondor tools accept.",
+  default: true,
+};
+
+// clientScopes is what a client may request, htcondor:idtoken included
+// when it may hold it.
+function clientScopes(client: AdminClient): string[] {
+  const rest = (client.scopes ?? []).filter(
+    (s) => s !== IDTOKEN_SCOPE && s !== PROJECT_SCOPE,
+  );
+  return (client.idtoken_allowed ?? true) ? [...rest, IDTOKEN_SCOPE] : rest;
+}
+
+// ScopesEditor shows the scopes a client may request and, on expand, lets an
+// admin change them: the scopes the create form offers, htcondor:idtoken, and
+// any scope the client holds that is no longer offered, so it can be removed.
+// The editor stays open until the server accepts the change.
+function ScopesEditor({
+  client,
+  options,
+  saving,
+  error,
+  onSave,
+  onOpen,
+}: {
+  client: AdminClient;
+  options: ClientScopeOption[];
+  saving: boolean;
+  error?: string;
+  onSave: (scopes: string[], done: () => void) => void;
+  // Called on opening the editor, to clear an earlier refusal.
+  onOpen: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string[]>([]);
+  const current = clientScopes(client);
+
+  const offered = [...options, IDTOKEN_OPTION];
+  const titles = Object.fromEntries(offered.map((o) => [o.scope, o.description]));
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          onOpen();
+          setDraft(current);
+          setEditing(true);
+        }}
+        className="block text-left"
+        title="Edit scopes"
+      >
+        <ChipList items={current} max={current.length} tone="blue" titles={titles} />
+        <span className="mt-0.5 block text-[11px] text-gray-400 hover:text-gray-600">
+          edit scopes
+        </span>
+      </button>
+    );
+  }
+
+  const all: ClientScopeOption[] = [
+    ...offered,
+    ...current
+      .filter((s) => !offered.some((o) => o.scope === s))
+      .map((s) => ({
+        scope: s,
+        description: 'No longer offered. Removing it cannot be undone here.',
+        default: false,
+      })),
+  ];
+  const order = all.map((o) => o.scope);
+  const toggle = (scope: string) =>
+    setDraft((prev) =>
+      prev.includes(scope)
+        ? prev.filter((x) => x !== scope)
+        : // Kept in the list's order, so the request reads like the list.
+          order.filter((x) => x === scope || prev.includes(x)),
+    );
+  const added = draft.filter((s) => !current.includes(s));
+  const removed = current.filter((s) => !draft.includes(s));
+  const unchanged = added.length === 0 && removed.length === 0;
+
+  return (
+    <div className="mt-1 max-w-xs space-y-1">
+      {all.map((o) => {
+        const checked = draft.includes(o.scope);
+        return (
+          <label
+            key={o.scope}
+            className="flex items-start gap-1.5 text-xs text-gray-700"
+            title={o.description}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={saving}
+              onChange={() => toggle(o.scope)}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-mono">{o.scope}</span>
+              {o.scope === IDTOKEN_SCOPE && (
+                <>
+                  {" "}
+                  <span className="text-gray-500">HTCondor tool tokens</span>
+                </>
+              )}
+              {checked && o.only_with && o.only_with.length > 0 && (
+                <span className="block text-[11px] text-amber-800">
+                  A login may request {o.scope} only alone or with{" "}
+                  {o.only_with.join(" or ")}.
+                </span>
+              )}
+            </span>
+          </label>
+        );
+      })}
+
+      {added.length > 0 && (
+        <p className="text-[11px] text-gray-600">
+          Existing grants keep their scopes. Users get {added.join(", ")} when
+          they next authorize this client.
+        </p>
+      )}
+      {removed.length > 0 && (
+        <p className="text-[11px] text-amber-800">
+          Grants holding {removed.join(", ")} stop refreshing, and their users
+          must authorize again. Access tokens already issued work until they
+          expire.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-[11px] text-red-600">
+          Failed to save: {error}
+        </p>
+      )}
+
+      <div className="flex gap-2 pt-0.5">
+        <button
+          type="button"
+          disabled={saving || draft.length === 0 || unchanged}
+          onClick={() => onSave(draft, () => setEditing(false))}
+          className="rounded-sm bg-brand-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+          title={draft.length === 0 ? 'A client needs at least one scope' : undefined}
+        >
+          {saving ? 'Saving...' : 'Save'}
+        </button>
+        <button
+          type="button"
+          disabled={saving}
           onClick={() => setEditing(false)}
           className="text-xs text-gray-500 hover:text-gray-800"
         >
