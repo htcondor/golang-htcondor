@@ -1007,9 +1007,9 @@ take.
 Clients of the MCP OAuth2 endpoint can register and authenticate several ways.
 The admin UI at `/admin/clients` lists every client, creates one, and lets an
 operator edit its permitted grant types (and, for `client_credentials`, its
-service identity) and whether it may issue
-[IDTOKEN access tokens](#access-tokens-as-idtokens); other fields are
-read-only.
+service identity) and its scopes, among them `htcondor:idtoken`, which
+gives it [IDTOKEN access tokens](#access-tokens-as-idtokens); other fields
+are read-only.
 
 Every client records how it came to exist, in its `origin`: `dynamic`
 registered itself, `seeded` was created by the server at startup, `admin` was
@@ -1059,6 +1059,27 @@ up but not yet signed in to.
   refused a `client_credentials` token rather than minting one for an ambiguous
   subject. Not available to public clients.
 
+### Editing a client's scopes
+
+**edit scopes** in a client's row on `/admin/clients`, or
+`PATCH /api/v1/admin/oauth2/clients/{id}` with `scopes`, replaces the
+scopes the client may request. The editor offers the scopes the create
+form offers, `htcondor:idtoken` (shown as **HTCondor tool tokens**), and
+any scope the client holds that is no longer offered; such a scope can be
+removed but not added back. A scope that client creation refuses is
+refused with 400, and the message names it. The placement client's scopes
+cannot be changed.
+
+- Adding a scope changes no existing grant. A refresh grants the scopes
+  the grant was authorized with, and a user gets the added scope only by
+  authorizing the client again, on the consent page.
+- Removing a scope ends the refreshes of every grant that holds it: the
+  refresh fails with `invalid_scope` and the user authorizes again. An
+  access token already issued works until it expires.
+- A change to a client's scopes or grant types is recorded as an
+  `app.oauth.client_changed` audit event, with the values before and
+  after.
+
 ## Access tokens as IDTOKENs
 
 A grant holding the `htcondor:idtoken` scope gets HTCondor IDTOKENs as
@@ -1083,8 +1104,8 @@ token. The schedd does not consult this server, so it accepts the token
 until it expires whatever happened to the grant.
 
 The scope is not in the discovery document's `scopes_supported`. Every
-client may request it unless an operator turns it off for that client on
-`/admin/clients` (`idtoken_allowed` on
+client may request it unless an operator removes it from that client's
+scopes on `/admin/clients` (`scopes`, or `idtoken_allowed: false`, on
 `PATCH /api/v1/admin/oauth2/clients/{id}`). Turning it off takes effect
 at each grant's next refresh, which then fails, and the user signs in
 again; an IDTOKEN already issued stays valid until it expires. The
@@ -1182,8 +1203,9 @@ Content-Type: application/json
 ```
 
 The response carries `id` and `client_secret`; the secret is shown once.
-Then turn off [IDTOKEN access tokens](#access-tokens-as-idtokens) for it,
-with the **HTCondor tool tokens** checkbox in the client's row or:
+Then turn off [IDTOKEN access tokens](#access-tokens-as-idtokens) for it:
+under **edit scopes** in the client's row, uncheck `htcondor:idtoken`
+(**HTCondor tool tokens**), or:
 
 ```http
 PATCH /api/v1/admin/oauth2/clients/{id}
