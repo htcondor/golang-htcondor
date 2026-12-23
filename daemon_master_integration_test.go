@@ -122,3 +122,60 @@ func dumpDaemonLog(t *testing.T, path string) {
 		t.Logf("could not read %s: %v", path, err)
 	}
 }
+
+// TestGoDaemonReachesForwardedMasterPrivately runs the test daemon under a
+// condor_master that advertises an unreachable address through
+// TCP_FORWARDING_HOST, with PRIVATE_NETWORK_INTERFACE and PRIVATE_NETWORK_NAME
+// naming the address it can actually be reached at -- a central manager pod
+// behind a LoadBalancer, which cannot reach itself through it. The daemon must
+// send DC_SET_READY and DC_CHILDALIVE to the private address, as a C++ daemon
+// does.
+func TestGoDaemonReachesForwardedMasterPrivately(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping condor_master integration test in -short mode")
+	}
+	bin := buildTestDaemon(t)
+
+	// Nothing listens on 127.0.0.2: the harness binds 127.0.0.1 only, and on
+	// hosts where 127.0.0.2 is not even configured the connect fails outright.
+	extra := fmt.Sprintf(`
+TESTGODAEMON = %s
+TESTGODAEMON_LOG = $(LOG)/TestGoDaemonLog
+TESTGODAEMON_ARGS =
+DAEMON_LIST = MASTER, COLLECTOR, TESTGODAEMON
+DC_DAEMON_LIST = +TESTGODAEMON
+TCP_FORWARDING_HOST = 127.0.0.2
+PRIVATE_NETWORK_INTERFACE = 127.0.0.1
+PRIVATE_NETWORK_NAME = harness-net
+`, bin)
+
+	h := SetupCondorHarnessWithConfig(t, extra)
+	defer h.Shutdown()
+
+	daemonLog := filepath.Join(h.GetLogDir(), "TestGoDaemonLog")
+	if !waitForLog(t, daemonLog, "detected condor_master parent", 30*time.Second) {
+		dumpDaemonLog(t, daemonLog)
+		t.Fatal("test daemon did not detect condor_master")
+	}
+	// The master really did advertise the forwarded address with a private one;
+	// otherwise this test proves nothing.
+	if !waitForLog(t, daemonLog, "PrivNet=harness-net", time.Second) {
+		dumpDaemonLog(t, daemonLog)
+		t.Fatal("condor_master did not advertise PrivNet; the forwarded setup did not take")
+	}
+	if !waitForLog(t, daemonLog, "DC_SET_READY sent", 60*time.Second) {
+		dumpDaemonLog(t, daemonLog)
+		t.Fatal("test daemon did not reach condor_master with DC_SET_READY")
+	}
+	b, err := os.ReadFile(daemonLog) //nolint:gosec // G304: test reads its own log file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"DC_SET_READY failed", "initial DC_CHILDALIVE failed"} {
+		if strings.Contains(string(b), bad) {
+			dumpDaemonLog(t, daemonLog)
+			t.Fatalf("test daemon logged %q", bad)
+		}
+	}
+}
