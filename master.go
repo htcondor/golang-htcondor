@@ -364,15 +364,38 @@ func secConfigForMasterCommand(ctx context.Context, cfg *config.Config, command 
 	return secConfig, nil
 }
 
+// dialAddress is the address to connect to for a command to the master at
+// address: its private address when it advertises our PRIVATE_NETWORK_NAME,
+// as C++ Daemon::Set_addr picks it. A master that advertises a public address
+// through TCP_FORWARDING_HOST is often unreachable at that address from
+// inside its own pod or NAT, which is what PrivAddr/PrivNet are for.
+//
+// Only the connection goes to the rewritten address. The security config
+// keeps address as its PeerName, because that is what the sessions inherited
+// from the master are keyed under.
+func (s *cedarMasterSender) dialAddress(address string) string {
+	cfg := s.cfg
+	if cfg == nil {
+		cfg = getDefaultConfig()
+	}
+	if cfg == nil {
+		return address
+	}
+	ourNet, _ := cfg.Get("PRIVATE_NETWORK_NAME")
+	dial, _ := rewriteForPrivateNetwork(address, ourNet)
+	return dial
+}
+
 func (s *cedarMasterSender) sendKeepAlive(ctx context.Context, req keepAliveRequest) error {
 	secConfig, err := secConfigForMasterCommand(ctx, s.cfg, DCChildAlive, req.Address)
 	if err != nil {
 		return err
 	}
 
-	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, req.Address, secConfig)
+	dial := s.dialAddress(req.Address)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, dial, secConfig)
 	if err != nil {
-		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", req.Address, err)
+		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", dial, err)
 	}
 	defer func() { _ = htcondorClient.Close() }()
 
@@ -399,9 +422,10 @@ func (s *cedarMasterSender) sendReady(ctx context.Context, req readyRequest) err
 		return err
 	}
 
-	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, req.Address, secConfig)
+	dial := s.dialAddress(req.Address)
+	htcondorClient, err := tracehook.ConnectAndAuthenticate(ctx, dial, secConfig)
 	if err != nil {
-		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", req.Address, err)
+		return fmt.Errorf("failed to connect/authenticate to master at %s: %w", dial, err)
 	}
 	defer func() { _ = htcondorClient.Close() }()
 

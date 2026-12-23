@@ -582,6 +582,11 @@ func deWildcard(addr string, cfg *config.Config) string {
 // inheriting the parameters is also what C++ does: SharedPortEndpoint derives a
 // daemon's address from the shared-port server's own, adding only the sock id.
 //
+// A PrivAddr gets our sock id too, as SharedPortEndpoint::InitRemoteAddress
+// sets it on the private address. Inheriting the server's PrivAddr unchanged
+// advertised the master's (or no) sock there, so a peer on our private network,
+// which dials PrivAddr, reached the master instead of us.
+//
 // The address comes back unbracketed, as it always has: callers write it into ad
 // attributes and address files that bracket it themselves.
 func deriveAdvertisedSinful(serverAddr, sock string) (string, bool) {
@@ -592,7 +597,14 @@ func deriveAdvertisedSinful(serverAddr, sock string) (string, bool) {
 	if err != nil || info.Host == "" || info.Port == "" {
 		return "", false
 	}
-	return trimAngle(addresses.WithParam(serverAddr, "sock", sock)), true
+	advertised := addresses.WithParam(serverAddr, "sock", sock)
+	if priv := strings.TrimSpace(info.PrivateAddr); priv != "" {
+		if !strings.HasPrefix(priv, "<") {
+			priv = "<" + priv + ">"
+		}
+		advertised = addresses.WithParam(advertised, "PrivAddr", addresses.WithParam(priv, "sock", sock))
+	}
+	return trimAngle(advertised), true
 }
 
 // WithHostAlias attaches the sinful "alias" parameter -- the host an SSL client checks

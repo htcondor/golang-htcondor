@@ -37,6 +37,23 @@ func TestDeriveAdvertisedSinful(t *testing.T) {
 			true,
 		},
 		{
+			// A master behind TCP_FORWARDING_HOST with PRIVATE_NETWORK_INTERFACE:
+			// the PrivAddr is how a peer on the private network reaches us, so it
+			// must name our sock, not the master's.
+			"puts our sock on the PrivAddr",
+			"<128.105.83.239:9618?PrivAddr=%3c10.129.173.3:9618%3fsock%3dmaster_1_ab%3e&PrivNet=cm-pod&addrs=128.105.83.239-9618&alias=cm.example.org&noUDP&sock=master_1_ab>",
+			"collector",
+			"128.105.83.239:9618?PrivNet=cm-pod&addrs=128.105.83.239-9618&alias=cm.example.org&noUDP&sock=collector&PrivAddr=%3c10.129.173.3:9618%3fsock%3dcollector%3e",
+			true,
+		},
+		{
+			"adds our sock to a PrivAddr without one",
+			"<192.0.2.9:9618?PrivAddr=10.0.0.9:9618&sock=master>",
+			"ccb",
+			"192.0.2.9:9618?sock=ccb&PrivAddr=%3c10.0.0.9:9618%3fsock%3dccb%3e",
+			true,
+		},
+		{
 			// The sock key is matched the way the address is read, not literally.
 			"replaces an oddly-cased sock",
 			"<10.0.0.5:9618?alias=host.example&SOCK=master>",
