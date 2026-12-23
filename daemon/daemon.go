@@ -426,6 +426,16 @@ func (d *Daemon) ServerSecurityConfig(command int, secContext string) (*security
 		return nil, err
 	}
 	sc.SharedPortID = d.SharedPortName()
+	// FS channel binding accepts a client that dialed the address we advertise,
+	// as C++ does through its own command sinful: behind TCP_FORWARDING_HOST or
+	// a private network the client names that address, not our local socket.
+	// Empty until Listener has run, which leaves the local-address check alone.
+	if addr := d.AdvertisedAddress(); addr != "" {
+		sc.CommandSinful = "<" + addr + ">"
+	}
+	if id, ok := d.Config().Get("SHARED_PORT_DEFAULT_ID"); ok {
+		sc.SharedPortDefaultID = strings.TrimSpace(id)
+	}
 	// Map SciTokens through the CERTIFICATE_MAPFILE of the daemon's current
 	// config, so a reconfig that sets or moves it applies to configs built
 	// before it.
