@@ -2624,7 +2624,7 @@
           "redirect_uris": {"type": "array", "items": {"type": "string"}},
           "grant_types": {"type": "array", "items": {"type": "string"}},
           "response_types": {"type": "array", "items": {"type": "string"}},
-          "scopes": {"type": "array", "items": {"type": "string"}},
+          "scopes": {"type": "array", "items": {"type": "string"}, "description": "The scopes the client may request. htcondor:idtoken is listed exactly when idtoken_allowed is true."},
           "public": {"type": "boolean"},
           "created_at": {"type": "string", "format": "date-time"},
           "service_subject": {"type": "string", "description": "The identity a client_credentials token from this client asserts. Absent unless an admin set it."},
@@ -6863,7 +6863,7 @@
     "/admin/oauth2/clients/{id}": {
       "patch": {
         "summary": "Update an OAuth2 client",
-        "description": "Set the operator's policy for a client: its note, its permitted grant types, the identity a client_credentials token from it asserts, and whether it may hold the htcondor:idtoken scope. Only the fields sent change. The client's own registration (redirect URIs, scopes, public) and the provenance columns are not editable. Requires membership in the web UI admin group.",
+        "description": "Set the operator's policy for a client: its note, its permitted grant types, the identity a client_credentials token from it asserts, and the scopes it may request, htcondor:idtoken among them. Only the fields sent change, and nothing is changed when any field is refused. Redirect URIs, the client type and the provenance columns are not editable. A changed scope or grant-type set is recorded as an app.oauth.client_changed audit event. Requires membership in the web UI admin group.",
         "operationId": "updateAdminClient",
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -6872,13 +6872,15 @@
           "notes": {"type": "string", "maxLength": 4096},
           "grant_types": {"type": "array", "items": {"type": "string"}, "description": "Replaces the permitted grant types. client_credentials needs a service_subject and a confidential client."},
           "service_subject": {"type": "string", "maxLength": 256, "description": "The identity a client_credentials token from this client asserts."},
-          "idtoken_allowed": {"type": "boolean", "description": "Whether the client may hold the htcondor:idtoken scope, which makes a grant's access token an HTCondor IDTOKEN. Turned off, the client's grants that hold the scope fail their next refresh; an access token already issued stays valid until it expires."}
+          "scopes": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Replaces the scopes the client may request. Each must be one client creation accepts, or one the client already holds. Naming htcondor:idtoken turns idtoken_allowed on; leaving it out turns it off. htcondor:project follows htcondor:idtoken and need not be named. Existing grants keep the scopes they were authorized with: a user gets an added scope only by authorizing the client again, and a grant holding a removed scope fails its next refresh with invalid_scope. The placement client's scopes cannot be changed (409)."},
+          "idtoken_allowed": {"type": "boolean", "description": "Whether the client may hold the htcondor:idtoken scope, which makes a grant's access token an HTCondor IDTOKEN. Turned off, the client's grants that hold the scope fail their next refresh; an access token already issued stays valid until it expires. Sent with scopes, it must agree with whether scopes names htcondor:idtoken."}
         }}}}},
         "responses": {
           "200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}}},
-          "400": {"description": "Malformed body, notes over the length limit, or a grant set the client cannot hold", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "400": {"description": "Malformed body, notes over the length limit, a grant set the client cannot hold, or a scope list that is empty, repeats a scope, or names a scope the client cannot hold (the message names each one)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "403": {"description": "Not an administrator", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "404": {"description": "No such client", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "404": {"description": "No such client", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "409": {"description": "A scope change for the placement client", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       },
       "delete": {

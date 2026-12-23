@@ -192,7 +192,9 @@ func TestAdminCreateIdentityClient(t *testing.T) {
 		t.Fatalf("decode list: %v", err)
 	}
 	listed := findClient(t, list.Clients, body.ID)
-	if !slices.Equal(listed.Scopes, []string{identityScope}) || listed.Public {
+	// The list names htcondor:idtoken while idtoken_allowed is on, which
+	// it is for a new client.
+	if !slices.Equal(listed.Scopes, []string{identityScope, idTokenScope}) || listed.Public {
 		t.Errorf("listed as scopes %v public %v", listed.Scopes, listed.Public)
 	}
 }

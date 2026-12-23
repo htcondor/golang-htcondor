@@ -31,11 +31,12 @@ const (
 	AppAPIKeyUsed        = "app.apikey.used"
 	AppAPIKeyEntitlement = "app.apikey.entitlement"
 
-	AppConsent      = "app.consent"
-	AppGrantRevoked = "app.oauth.grant_revoked"
-	AppGrantChanged = "app.oauth.grant_changed"
-	AppTokenIssued  = "app.token.issued"
-	AppTokenRevoked = "app.token.revoked"
+	AppConsent       = "app.consent"
+	AppGrantRevoked  = "app.oauth.grant_revoked"
+	AppGrantChanged  = "app.oauth.grant_changed"
+	AppClientChanged = "app.oauth.client_changed"
+	AppTokenIssued   = "app.token.issued"
+	AppTokenRevoked  = "app.token.revoked"
 
 	AppIdentityMapped  = "app.identity.mapped"
 	AppSessionSignIn   = "app.session.signin"
