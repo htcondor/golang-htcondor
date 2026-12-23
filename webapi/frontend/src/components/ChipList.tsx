@@ -12,6 +12,9 @@
 // `max` caps how many render, with the remainder collapsed into a "+N" chip
 // that reveals the rest on click. Clients requesting a dozen scopes would
 // otherwise set the row height for the whole table.
+//
+// `titles` gives an item a tooltip, for a value whose name does not say
+// what it is.
 import { useState } from "react";
 
 export function ChipList({
@@ -19,11 +22,13 @@ export function ChipList({
   max = 6,
   tone = "gray",
   empty = "—",
+  titles,
 }: {
   items: string[] | undefined | null;
   max?: number;
   tone?: "gray" | "blue";
   empty?: string;
+  titles?: Record<string, string>;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -44,6 +49,7 @@ export function ChipList({
       {shown.map((item) => (
         <span
           key={item}
+          title={titles?.[item]}
           className={`inline-flex rounded-sm px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-inset ${toneClass}`}
         >
           {item}
