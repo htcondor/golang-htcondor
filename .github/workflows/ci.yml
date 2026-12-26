@@ -142,6 +142,43 @@ jobs:
         GOWORK: off
       run: go test -count=1 -v ./droppriv/...
 
+  # -tags condor_nosqlite leaves the SQLite session store out of daemon. No
+  # default build compiles the tagged files, so this job builds, vets and
+  # tests them, and checks that the SQLite packages are really gone.
+  test-nosqlite:
+    name: Test (no session store)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        check-latest: true
+        go-version-file: .go-version
+        cache: true
+        cache-dependency-path: go.sum
+
+    - name: Build, vet and test with no session store linked
+      env:
+        GOWORK: off
+      run: |
+        go build -tags condor_nosqlite ./...
+        go vet -tags condor_nosqlite ./...
+        go test -tags condor_nosqlite -count=1 ./daemon/... ./sessioncache/...
+
+    - name: Check that daemon links no SQLite packages
+      # A build that still links them passes every test above and saves
+      # nothing.
+      env:
+        GOWORK: off
+      run: |
+        n=$(go list -tags condor_nosqlite -deps ./daemon | grep -cE 'modernc.org|glebarez|goose' || true)
+        echo "SQLite packages linked into daemon: $n"
+        test "$n" -eq 0
+
   # The site agent's Slurm code against a real slurmctld and slurmd,
   # started by the test itself as the job's user with no munge and no
   # slurmdbd (siteagent/agent/minislurm_test.go). In Debian bookworm's
