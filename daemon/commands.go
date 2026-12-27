@@ -15,11 +15,13 @@ import (
 //
 //   - DC_NOP / DC_NOP_*   -> liveness check at each level; succeeds.
 //   - DC_RECONFIG[_FULL]  -> Reconfigure (reload config + OnReconfig callbacks).
-//   - DC_OFF_GRACEFUL / DC_OFF_PEACEFUL / DC_OFF_FAST -> Shutdown.
+//   - DC_OFF_GRACEFUL / DC_OFF_PEACEFUL -> Shutdown.
+//   - DC_OFF_FAST -> ShutdownFast.
 //
 // Pool-wide condor_reconfig / condor_off go through condor_master, which signals
-// children (SIGHUP / SIGTERM) — handled by Serve directly; these handlers cover
-// the case where a tool targets this daemon's command port.
+// children (SIGHUP / SIGTERM, or SIGQUIT for condor_off -fast) — handled by
+// Serve directly; these handlers cover the case where a tool targets this
+// daemon's command port.
 //
 // Each command is registered with the authorization level HTCondor's DaemonCore
 // uses for it (see daemon_core_main.cpp), so the server advertises correct
@@ -60,5 +62,9 @@ func (d *Daemon) RegisterDefaultCommands(srv *cedarserver.Server) {
 	}
 	srv.Handle(commands.DC_OFF_GRACEFUL, off, "ADMINISTRATOR")
 	srv.Handle(commands.DC_OFF_PEACEFUL, off, "ADMINISTRATOR")
-	srv.Handle(commands.DC_OFF_FAST, off, "ADMINISTRATOR")
+	srv.Handle(commands.DC_OFF_FAST, func(_ context.Context, c *cedarserver.Conn) error {
+		d.log.Info(logging.DestinationGeneral, "DC_OFF_FAST received; shutting down fast", "remote", c.RemoteAddr)
+		d.ShutdownFast()
+		return nil
+	}, "ADMINISTRATOR")
 }

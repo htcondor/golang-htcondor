@@ -1,8 +1,8 @@
 // Package daemon provides the common bootstrap for an HTCondor daemon written
 // in Go: configuration + HTCondor-compatible logging, condor_master integration
 // (DC_SET_READY readiness and the DC_CHILDALIVE keepalive loop), shared-port
-// listener adoption from CONDOR_INHERIT, and a graceful run loop driven by
-// SIGTERM/SIGINT (terminate) and SIGHUP (reconfigure).
+// listener adoption from CONDOR_INHERIT, and a run loop driven by
+// SIGTERM/SIGINT (graceful stop), SIGQUIT (fast stop) and SIGHUP (reconfigure).
 //
 // It is the reusable extraction of the daemon glue first written for
 // htcondor-api. Build a Daemon with New, obtain a command-socket listener with
@@ -74,7 +74,17 @@ type Options struct {
 	// ShutdownGrace bounds how long Serve waits for the served handler to stop
 	// after a termination signal before returning anyway (default 15s).
 	ShutdownGrace time.Duration
+
+	// FastShutdownGrace is the same bound for a fast shutdown: SIGQUIT, which
+	// condor_master sends for condor_off -fast, DC_OFF_FAST, or ShutdownFast
+	// (default 5s, and never more than ShutdownGrace).
+	FastShutdownGrace time.Duration
 }
+
+// ErrFastShutdown is the cause of the handler's context, as context.Cause
+// reports it, when the daemon stops fast. A handler can check it to skip work
+// it would otherwise finish before returning.
+var ErrFastShutdown = errors.New("daemon: fast shutdown")
 
 // Daemon is an HTCondor daemon bootstrap. It is safe to construct once and use
 // from a single Run/Serve call.
@@ -84,9 +94,10 @@ type Daemon struct {
 	sock      string // Options.Sock
 	// cfg is swapped atomically on SIGHUP reconfigure; readers (Config) load it
 	// without locking, so a reconfigure never races a concurrent reader.
-	cfg   atomic.Pointer[config.Config]
-	log   *logging.Logger
-	grace time.Duration
+	cfg       atomic.Pointer[config.Config]
+	log       *logging.Logger
+	grace     time.Duration
+	fastGrace time.Duration
 
 	master *htcondor.Master // nil when running standalone
 
@@ -97,6 +108,8 @@ type Daemon struct {
 
 	shutdownCh   chan struct{} // closed by Shutdown to request a graceful stop
 	shutdownOnce sync.Once
+	fastCh       chan struct{} // closed by ShutdownFast to request a fast stop
+	fastOnce     sync.Once
 
 	mu                   sync.Mutex
 	sharedPortName       string       // shared-port "sock" id, set by Listener when adopted or self-registered
@@ -167,6 +180,11 @@ func New(opts Options) (*Daemon, error) {
 	if grace == 0 {
 		grace = 15 * time.Second
 	}
+	fastGrace := opts.FastShutdownGrace
+	if fastGrace == 0 {
+		fastGrace = 5 * time.Second
+	}
+	fastGrace = min(fastGrace, grace)
 
 	d := &Daemon{
 		subsys:     opts.Subsys,
@@ -174,7 +192,9 @@ func New(opts Options) (*Daemon, error) {
 		sock:       opts.Sock,
 		log:        logger,
 		grace:      grace,
+		fastGrace:  fastGrace,
 		shutdownCh: make(chan struct{}),
+		fastCh:     make(chan struct{}),
 		startTime:  time.Now(),
 	}
 	d.cfg.Store(cfg)
@@ -673,7 +693,10 @@ func trimAngle(addr string) string {
 //   - serve returns (its error is returned), or
 //   - ctx is cancelled, or
 //   - a termination signal (SIGTERM/SIGINT) arrives — Serve cancels the served
-//     handler, waits up to ShutdownGrace for it to stop, and returns nil.
+//     handler, waits up to ShutdownGrace for it to stop, and returns nil, or
+//   - SIGQUIT arrives — the same, but the handler's context has the cause
+//     ErrFastShutdown and Serve waits at most FastShutdownGrace. SIGQUIT during
+//     a graceful stop shortens the wait to FastShutdownGrace.
 //
 // SIGHUP reloads the configuration and invokes any OnReconfig callbacks.
 //
@@ -711,12 +734,19 @@ func (d *Daemon) ServeListeners(ctx context.Context, serve func(context.Context,
 	// reverse), so no event arrives after the journal closes.
 	defer d.closeAudit()
 
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancelCause := context.WithCancelCause(ctx)
+	cancel := func() { cancelCause(nil) }
 	defer cancel()
 
 	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer signal.Stop(sigCh)
+	// SIGQUIT is the fast stop. Unhandled, Go's runtime answers it by printing
+	// every goroutine's stack and exiting with status 2. It has its own channel
+	// so a graceful wait can watch for it.
+	quitCh := make(chan os.Signal, 1)
+	signal.Notify(quitCh, syscall.SIGQUIT)
+	defer signal.Stop(quitCh)
 
 	serveErr := make(chan error, len(lns))
 	for _, ln := range lns {
@@ -777,25 +807,38 @@ func (d *Daemon) ServeListeners(ctx context.Context, serve func(context.Context,
 			// One serve loop exited (a listener failed). Cancel the rest, wait for them
 			// within grace, and surface the first error.
 			cancel()
-			d.waitServe(serveErr, len(lns)-1)
+			d.waitServe(serveErr, len(lns)-1, false, quitCh)
 			return err
 		case <-ctx.Done():
-			d.waitServe(serveErr, len(lns))
+			d.waitServe(serveErr, len(lns), false, quitCh)
 			return ctx.Err()
 		case <-d.shutdownCh:
 			// Shutdown() was called (e.g. by a DC_OFF command handler); treat it
 			// like a termination signal: graceful, returns nil.
 			d.log.Info(logging.DestinationGeneral, "shutdown requested; shutting down")
 			cancel()
-			d.waitServe(serveErr, len(lns))
+			d.waitServe(serveErr, len(lns), false, quitCh)
 			d.logStopped("shutdown requested")
+			return nil
+		case <-d.fastCh:
+			// ShutdownFast() was called (e.g. by DC_OFF_FAST).
+			d.log.Info(logging.DestinationGeneral, "fast shutdown requested; shutting down fast")
+			cancelCause(ErrFastShutdown)
+			d.waitServe(serveErr, len(lns), true, nil)
+			d.logStopped("fast shutdown requested")
+			return nil
+		case sig := <-quitCh:
+			d.log.Info(logging.DestinationGeneral, "received fast shutdown signal; shutting down fast", "signal", sig.String())
+			cancelCause(ErrFastShutdown)
+			d.waitServe(serveErr, len(lns), true, nil)
+			d.logStopped("signal " + sig.String())
 			return nil
 		case <-masterGoneCh:
 			// The condor_master parent died without signaling us. Treat it like a
 			// termination signal: graceful, returns nil. (The monitor already
 			// logged the specifics.)
 			cancel()
-			d.waitServe(serveErr, len(lns))
+			d.waitServe(serveErr, len(lns), false, quitCh)
 			return nil
 		case sig := <-sigCh:
 			switch sig {
@@ -804,7 +847,7 @@ func (d *Daemon) ServeListeners(ctx context.Context, serve func(context.Context,
 			default: // SIGTERM / SIGINT
 				d.log.Info(logging.DestinationGeneral, "received termination signal; shutting down", "signal", sig.String())
 				cancel()
-				d.waitServe(serveErr, len(lns))
+				d.waitServe(serveErr, len(lns), false, quitCh)
 				d.logStopped("signal " + sig.String())
 				return nil
 			}
@@ -820,30 +863,64 @@ func (d *Daemon) Shutdown() {
 	d.shutdownOnce.Do(func() { close(d.shutdownCh) })
 }
 
+// ShutdownFast requests a fast stop of a running Serve, as SIGQUIT does: it
+// cancels the served handler with the cause ErrFastShutdown, waits up to
+// FastShutdownGrace, and makes Serve return nil. During a graceful stop it
+// shortens the wait to FastShutdownGrace. Like Shutdown, it is safe from any
+// goroutine, idempotent, and latched until Serve runs.
+func (d *Daemon) ShutdownFast() {
+	d.fastOnce.Do(func() { close(d.fastCh) })
+}
+
 // Reconfigure reloads the configuration and runs OnReconfig callbacks, the same
 // work SIGHUP triggers. Safe to call from a command handler (e.g. DC_RECONFIG).
 func (d *Daemon) Reconfigure() {
 	d.reconfigure()
 }
 
-// waitServe waits for n serve loops to finish, bounded (in total) by ShutdownGrace, so a
-// hung handler cannot delay shutdown past the grace period regardless of listener count.
-func (d *Daemon) waitServe(serveErr <-chan error, n int) {
+// waitServe waits for n serve loops to finish, bounded (in total) by ShutdownGrace, or by
+// FastShutdownGrace when fast, so a hung handler cannot delay shutdown past the grace
+// period regardless of listener count. A graceful wait watches for a fast stop
+// (ShutdownFast, or SIGQUIT on quit) and then waits at most FastShutdownGrace more.
+func (d *Daemon) waitServe(serveErr <-chan error, n int, fast bool, quit <-chan os.Signal) {
 	// Announce the drain so the (possibly long, possibly noisy) shutdown window has
 	// context in the log: a daemon draining active work -- e.g. a collector flushing
 	// ads to a database that may itself be down -- otherwise looks like an unexplained
 	// burst of errors after a silent stop.
+	grace := d.grace
+	fastReq := d.fastCh
+	if fast {
+		grace = d.fastGrace
+		fastReq, quit = nil, nil
+	}
 	if n > 0 {
 		d.log.Info(logging.DestinationGeneral, "draining active work before shutdown",
-			"grace", d.grace.String(), "pending", n)
+			"grace", grace.String(), "pending", n)
 	}
-	deadline := time.After(d.grace)
-	for i := 0; i < n; i++ {
+	deadline := time.Now().Add(grace)
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	shorten := func(why string) {
+		fastReq, quit = nil, nil
+		if time.Until(deadline) <= d.fastGrace {
+			return
+		}
+		d.log.Info(logging.DestinationGeneral, why+"; shortening the drain",
+			"grace", d.fastGrace.String())
+		grace, deadline = d.fastGrace, time.Now().Add(d.fastGrace)
+		timer.Reset(d.fastGrace)
+	}
+	for i := 0; i < n; {
 		select {
 		case <-serveErr:
-		case <-deadline:
+			i++
+		case <-fastReq:
+			shorten("fast shutdown requested")
+		case sig := <-quit:
+			shorten("received fast shutdown signal " + sig.String())
+		case <-timer.C:
 			d.log.Warn(logging.DestinationGeneral, "served handler(s) did not stop within grace period",
-				"grace", d.grace.String(), "pending", n-i)
+				"grace", grace.String(), "pending", n-i)
 			return
 		}
 	}
