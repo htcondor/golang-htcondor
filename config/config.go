@@ -165,7 +165,24 @@ type ConfigOptions struct {
 	// symlink out of its directory, and the FS of an os.Root (os.OpenRoot)
 	// does not.
 	FS fs.FS
+
+	// MaxNestingDepth, when positive, is how deep includes and metaknobs
+	// may nest, counted together as HTCondor counts them; the root text is
+	// depth 0. Zero means HTCondor's CONFIG_MAX_NESTING_DEPTH, 20. A larger
+	// value than 20 reads what HTCondor refuses.
+	MaxNestingDepth int
+
+	// MaxSourceBytes, when positive, is the most configuration text the
+	// Config reads, summed over the root text, every file and command
+	// output it includes, ReadSource text and the local configuration
+	// chain. A file included by two others counts each time it is read.
+	// Reading past it fails with ErrMaxSourceBytes. Zero means no limit.
+	MaxSourceBytes int64
 }
+
+// ErrMaxSourceBytes is the error of reading more configuration text than
+// ConfigOptions.MaxSourceBytes.
+var ErrMaxSourceBytes = errors.New("config: more configuration text than MaxSourceBytes")
 
 // Config represents an HTCondor configuration with key-value pairs
 type Config struct {
@@ -175,6 +192,11 @@ type Config struct {
 	folded map[string]string
 	// Track included files to prevent cycles
 	includedFiles map[string]bool
+	// includeDepth is the nesting depth of the text being read: 0 for the
+	// root, one more for each include around it.
+	includeDepth int
+	// sourceBytes is the configuration text read so far, for MaxSourceBytes.
+	sourceBytes int64
 	// Configuration options
 	options ConfigOptions
 	// builtinDefaults is a snapshot of values as they stood once the

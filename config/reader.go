@@ -113,11 +113,46 @@ func blankLine(s string) bool {
 
 // parseAndExecute reads configuration text and applies it.
 func (c *Config) parseAndExecute(r io.Reader) error {
-	data, err := io.ReadAll(r)
+	data, err := c.readSourceText(r)
 	if err != nil {
 		return err
 	}
-	return c.parseMacros(string(data), 0)
+	return c.parseMacros(string(data), c.includeDepth)
+}
+
+// readSourceText reads one source's text, counting it against
+// MaxSourceBytes.
+func (c *Config) readSourceText(r io.Reader) ([]byte, error) {
+	limit := c.options.MaxSourceBytes
+	if limit <= 0 {
+		return io.ReadAll(r)
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit-c.sourceBytes+1))
+	c.sourceBytes += int64(len(data))
+	if err != nil {
+		return nil, err
+	}
+	if c.sourceBytes > limit {
+		return nil, ErrMaxSourceBytes
+	}
+	return data, nil
+}
+
+// maxNestingDepth is ConfigOptions.MaxNestingDepth, or HTCondor's.
+func (c *Config) maxNestingDepth() int {
+	if c.options.MaxNestingDepth > 0 {
+		return c.options.MaxNestingDepth
+	}
+	return configMaxNestingDepth
+}
+
+// enterInclude reads what follows at depth, as HTCondor's Parse_macros
+// reads an include at one more than the text that names it, until the
+// returned function restores the depth before it.
+func (c *Config) enterInclude(depth int) func() {
+	before := c.includeDepth
+	c.includeDepth = depth
+	return func() { c.includeDepth = before }
 }
 
 // parseMacros is Parse_macros for a config source (no submit callback).
@@ -421,9 +456,10 @@ func (c *Config) applyInclude(line string, nameEnd, pop, depth int) error {
 	if !c.options.HTCondorCompat {
 		source = strings.Trim(source, `"`)
 	}
-	if depth+1 >= configMaxNestingDepth {
+	if depth+1 >= c.maxNestingDepth() {
 		return fmt.Errorf("config: includes nested too deep")
 	}
+	defer c.enterInclude(depth + 1)()
 	if !isCommand {
 		if t := strings.TrimRight(source, " |"); t != source && strings.HasSuffix(strings.TrimRight(source, " "), "|") {
 			source, isCommand = t, true

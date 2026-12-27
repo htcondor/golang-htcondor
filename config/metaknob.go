@@ -446,7 +446,7 @@ func (c *Config) parseConfigString(config string, depth int) error {
 		_ = pop
 
 		if isMeta {
-			if depth >= configMaxNestingDepth {
+			if depth >= c.maxNestingDepth() {
 				return errors.New("metaknob nesting too deep")
 			}
 			if err := c.readMetaConfig(depth+1, name, rhs); err != nil {
