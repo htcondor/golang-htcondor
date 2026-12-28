@@ -13,6 +13,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // auditRESTEnv is a server with a session store and a recorder.
@@ -278,7 +279,7 @@ func auditSSOServer(t *testing.T, claims map[string]any) (*Server, *fakeAuditRec
 	srv, err := NewServer(Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
-		ScheddAddr:     "127.0.0.1:1",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		EnableMCP:      true,
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",
 		OAuth2Issuer:   "http://localhost:8080",

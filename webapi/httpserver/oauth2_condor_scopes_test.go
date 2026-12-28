@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -184,7 +185,7 @@ func TestGenerateHTCondorTokenWithCondorScopes(t *testing.T) {
 		UIDDomain:      "test.htcondor.org",
 		Logger:         logger,
 		ScheddName:     "test-schedd",
-		ScheddAddr:     "127.0.0.1:9618",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		OAuth2DBPath:   filepath.Join(t.TempDir(), "sessions.db"),
 	})
 	if err != nil {
@@ -276,7 +277,7 @@ func TestGenerateHTCondorTokenRefusesGrantWithNoLevel(t *testing.T) {
 		UIDDomain:      "test.htcondor.org",
 		Logger:         logger,
 		ScheddName:     "test-schedd",
-		ScheddAddr:     "127.0.0.1:9618",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		OAuth2DBPath:   filepath.Join(t.TempDir(), "sessions.db"),
 	})
 	if err != nil {

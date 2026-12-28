@@ -91,8 +91,8 @@ func TestStreamingChannelBuffering(t *testing.T) {
 
 // TestStreamingContextCancellation verifies context cancellation is respected
 func TestStreamingContextCancellation(t *testing.T) {
-	// Create a collector with an invalid address (won't connect)
-	collector := NewCollector("invalid-address:12345")
+	// Create a collector with a name that never resolves (RFC 6761 .invalid)
+	collector := NewCollector("nohost.invalid:9618")
 
 	// Create a context that's already cancelled
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,8 +124,8 @@ func TestStreamingContextCancellation(t *testing.T) {
 
 // TestStreamingScheddContextCancellation verifies context cancellation for schedd queries
 func TestStreamingScheddContextCancellation(t *testing.T) {
-	// Create a schedd with an invalid address (won't connect)
-	schedd := NewSchedd("test-schedd", "invalid-address:12345")
+	// Create a schedd with a name that never resolves (RFC 6761 .invalid)
+	schedd := NewSchedd("test-schedd", "nohost.invalid:9618")
 
 	// Create a context that's already cancelled
 	ctx, cancel := context.WithCancel(context.Background())
@@ -158,7 +158,7 @@ func TestStreamingScheddContextCancellation(t *testing.T) {
 // TestStreamingChannelClosed verifies channels are properly closed
 func TestStreamingChannelClosed(t *testing.T) {
 	// Create a collector with an invalid address
-	collector := NewCollector("invalid-address:12345")
+	collector := NewCollector("nohost.invalid:9618")
 
 	ctx := context.Background()
 	streamOpts := &StreamOptions{
@@ -201,7 +201,7 @@ func TestStreamingChannelClosed(t *testing.T) {
 // TestStreamingScheddChannelClosed verifies schedd streaming channels are properly closed
 func TestStreamingScheddChannelClosed(t *testing.T) {
 	// Create a schedd with an invalid address
-	schedd := NewSchedd("test-schedd", "invalid-address:12345")
+	schedd := NewSchedd("test-schedd", "nohost.invalid:9618")
 
 	ctx := context.Background()
 	streamOpts := &StreamOptions{

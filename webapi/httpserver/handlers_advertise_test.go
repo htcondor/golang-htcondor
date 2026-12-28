@@ -14,6 +14,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -102,7 +103,7 @@ func TestHandleCollectorAdvertise_NoCollector(t *testing.T) {
 		Logger:       testLogger(t),
 		Collector:    nil, // No collector configured
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -122,9 +123,9 @@ func TestHandleCollectorAdvertise_NoCollector(t *testing.T) {
 func TestHandleCollectorAdvertise_MethodNotAllowed(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -146,9 +147,9 @@ func TestHandleCollectorAdvertise_JSON_SingleAd(t *testing.T) {
 	// since there's no real collector
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -197,9 +198,9 @@ func TestHandleCollectorAdvertise_JSON_SingleAd(t *testing.T) {
 func TestHandleCollectorAdvertise_JSON_MissingAd(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -231,9 +232,9 @@ func TestHandleCollectorAdvertise_JSON_MissingAd(t *testing.T) {
 func TestHandleCollectorAdvertise_PlainText(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -272,9 +273,9 @@ TestAttr = 123
 func TestHandleCollectorAdvertise_Multipart(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -332,9 +333,9 @@ Name = "test-ad-2"
 func TestHandleCollectorAdvertise_UnsupportedMediaType(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -356,9 +357,9 @@ func TestHandleCollectorAdvertise_UnsupportedMediaType(t *testing.T) {
 func TestHandleCollectorAdvertise_InvalidCommand(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -400,7 +401,7 @@ func TestParseAdvertiseMultipart_SizeLimit(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -441,9 +442,9 @@ func TestHandleCollectorPath_Advertise(t *testing.T) {
 	// Test that the routing works correctly
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

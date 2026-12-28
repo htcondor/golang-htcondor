@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -16,7 +17,7 @@ func confirmServer(t *testing.T, submitOver, removeOver int) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:        "test",
-		ScheddAddr:        "127.0.0.1:9618",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		ConfirmSubmitOver: submitOver,
 		ConfirmRemoveOver: removeOver,
 	})
@@ -399,7 +400,7 @@ func TestTheSkipIsLogged(t *testing.T) {
 	}
 	s, err := NewServer(Config{
 		ScheddName:        "test",
-		ScheddAddr:        "127.0.0.1:9618",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		ConfirmRemoveOver: 50,
 		Logger:            logger,
 	})

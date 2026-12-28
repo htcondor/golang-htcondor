@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestGetInputFilesFromJobAd covers the per-job file-set extraction
@@ -128,7 +129,7 @@ func TestSpoolJobFilesFromFS_ValidationRejectsEmpty(t *testing.T) {
 	_ = ad.Set("TransferExecutable", false)
 	// No TransferInput, no Cmd, no transferable executable → empty file set.
 
-	schedd := NewSchedd("test", "127.0.0.1:1") // unreachable on purpose
+	schedd := NewSchedd("test", testnet.HangUpAddr(t)) // unreachable on purpose
 
 	err := schedd.SpoolJobFilesFromFS(
 		context.Background(),
@@ -164,7 +165,7 @@ func TestSpoolJobFilesFromFS_AcceptsExecutableOnly(t *testing.T) {
 	// TransferExecutable defaults to true.
 	// No TransferInput.
 
-	schedd := NewSchedd("test", "127.0.0.1:1") // unreachable on purpose
+	schedd := NewSchedd("test", testnet.HangUpAddr(t)) // unreachable on purpose
 
 	err := schedd.SpoolJobFilesFromFS(
 		context.Background(),

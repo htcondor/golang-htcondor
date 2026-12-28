@@ -4,15 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // collectorReadRoutes are the routes that read the collector. Each must send
@@ -27,23 +26,16 @@ var collectorReadRoutes = []string{
 	"/api/v1/collector/pool-summary",
 }
 
-// newCollectorReadServer returns a server whose collector is an address
-// nothing listens on, so a query that gets past the credential gate fails at
+// newCollectorReadServer returns a server whose collector hangs up on every
+// connection, so a query that gets past the credential gate fails just after
 // the dial. Which of the two failures a route produces is what the tests
-// below tell apart: the security config is built before the dial, so
-// "connection refused" means a credential was present.
-func newCollectorReadServer(t *testing.T) *Server {
+// below tell apart: the security config is built before the dial, so a
+// connection reaching the collector means a credential was present.
+func newCollectorReadServer(t *testing.T) (*Server, *testnet.HangUp) {
 	t.Helper()
 
-	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserving a port: %v", err)
-	}
-	collectorAddr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatalf("releasing the reserved port: %v", err)
-	}
+	collector := testnet.NewHangUp(t)
+	collectorAddr := collector.Addr()
 
 	signingKeyPath := filepath.Join(t.TempDir(), "POOL")
 	key := make([]byte, 32)
@@ -72,17 +64,18 @@ func newCollectorReadServer(t *testing.T) *Server {
 	// Start() would bind a listener and spawn background work; the routes
 	// are all this needs.
 	server.setupRoutes()
-	return server
+	return server, collector
 }
 
 func TestCollectorReadsCarryTheCallersCredential(t *testing.T) {
-	server := newCollectorReadServer(t)
+	server, collector := newCollectorReadServer(t)
 
 	for _, route := range collectorReadRoutes {
 		t.Run(route, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, route, nil)
 			req.Header.Set("X-Test-User", "alice")
 			rec := httptest.NewRecorder()
+			before := collector.Accepted()
 			server.ServeHTTP(rec, req)
 
 			body, _ := io.ReadAll(rec.Body)
@@ -90,9 +83,9 @@ func TestCollectorReadsCarryTheCallersCredential(t *testing.T) {
 			// failure in the body's "error" field, so the status alone
 			// cannot tell a refusal from success. The integration test
 			// checked only the status, which is how this shipped.
-			if rec.Code == http.StatusUnauthorized || !strings.Contains(string(body), "connection refused") {
+			if rec.Code == http.StatusUnauthorized || collector.Accepted() == before {
 				t.Fatalf("an authenticated read did not reach the collector with a credential: "+
-					"got %d, want the dial to the (closed) collector port to fail. Body: %s",
+					"got %d, want a connection to the collector. Body: %s",
 					rec.Code, body)
 			}
 		})
@@ -103,7 +96,7 @@ func TestCollectorReadsCarryTheCallersCredential(t *testing.T) {
 // who cannot be authenticated is told so up front, rather than having the
 // query refused deeper down with a message about this server's internals.
 func TestCollectorReadsRequireAnAuthenticatedCaller(t *testing.T) {
-	server := newCollectorReadServer(t)
+	server, _ := newCollectorReadServer(t)
 
 	for _, route := range collectorReadRoutes {
 		t.Run(route, func(t *testing.T) {

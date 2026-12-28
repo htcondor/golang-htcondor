@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -27,7 +28,7 @@ func footgunServer(t *testing.T) *Server {
 	return &Server{
 		// Unreachable on purpose: reaching the schedd at all would mean
 		// the check did not fire.
-		schedd:    htcondor.NewSchedd("test_schedd", "127.0.0.1:1"),
+		schedd:    htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger:    logger,
 		delegated: false,
 	}

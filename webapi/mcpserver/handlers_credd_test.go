@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -18,7 +19,7 @@ func newTestServerWithCredd(t *testing.T) *Server {
 		t.Fatalf("Failed to create logger: %v", err)
 	}
 	return &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		credd:  htcondor.NewInMemoryCredd(),
 		logger: logger,
 	}
@@ -239,7 +240,7 @@ func TestToolDeleteServiceCredential_NotFound(t *testing.T) {
 func TestCredentialToolsNilCredd(t *testing.T) {
 	logger, _ := logging.New(&logging.Config{OutputPath: "stderr"})
 	s := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		credd:  nil,
 		logger: logger,
 	}
@@ -292,7 +293,7 @@ func TestHandleListTools_IncludesCredentialTools(t *testing.T) {
 func TestHandleListTools_ExcludesCredentialToolsWithoutCredd(t *testing.T) {
 	logger, _ := logging.New(&logging.Config{OutputPath: "stderr"})
 	s := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		credd:  nil,
 		logger: logger,
 	}

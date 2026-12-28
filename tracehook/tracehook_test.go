@@ -2,27 +2,23 @@ package tracehook
 
 import (
 	"context"
-	"net"
+	"errors"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/htcondor/cedar/client"
 	"github.com/htcondor/cedar/rpctrace"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 type ctxKey struct{}
 
-// refusingAddr is a loopback address nothing listens on.
-func refusingAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+// refuseDial fails every dial before it connects, so a test of a dial
+// failure depends on no port of the machine running it.
+func refuseDial(string, string, syscall.RawConn) error {
+	return errors.New("dial refused by the test")
 }
 
 func TestSetEmptyUninstalls(t *testing.T) {
@@ -60,7 +56,7 @@ func TestNoHooksAllocatesNothing(t *testing.T) {
 // trace-context hook is installed on a COPY of the security config, and the
 // completion is reported once with the outcome.
 func TestConnectTracesThroughTheHooks(t *testing.T) {
-	addr := refusingAddr(t)
+	addr := testnet.HangUpAddr(t)
 	var (
 		seen    client.TracedCommand
 		results []client.TraceResult
@@ -75,10 +71,10 @@ func TestConnectTracesThroughTheHooks(t *testing.T) {
 	defer restore()
 
 	sec := &security.SecurityConfig{Command: 1112}
-	cfg := &client.ClientConfig{Address: addr, Security: sec, Timeout: 2 * time.Second}
+	cfg := &client.ClientConfig{Address: addr, Security: sec, Timeout: 2 * time.Second, DialControl: refuseDial}
 	_, cmdCtx, err := Connect(context.Background(), cfg, Options{})
 	if err == nil {
-		t.Fatal("connected to a closed port")
+		t.Fatal("connected although the dial was refused")
 	}
 	if seen.Command != 1112 || seen.Address != addr {
 		t.Errorf("hook saw %+v, want command 1112 at %s", seen, addr)
@@ -105,7 +101,7 @@ func TestConnectLeavesAnOwnedTraceAlone(t *testing.T) {
 	}})
 	defer restore()
 	owned := 0
-	cfg := &client.ClientConfig{Address: refusingAddr(t), Timeout: 2 * time.Second,
+	cfg := &client.ClientConfig{Address: testnet.HangUpAddr(t), Timeout: 2 * time.Second, DialControl: refuseDial,
 		TraceCommand: func(ctx context.Context, _ client.TracedCommand) (context.Context, func(client.TraceResult)) {
 			owned++
 			return ctx, nil
@@ -124,9 +120,9 @@ func TestConnectHookMayDecline(t *testing.T) {
 	}})
 	defer restore()
 	ctx := context.WithValue(context.Background(), ctxKey{}, "caller")
-	_, got, err := Connect(ctx, &client.ClientConfig{Address: refusingAddr(t), Timeout: 2 * time.Second}, Options{})
+	_, got, err := Connect(ctx, &client.ClientConfig{Address: testnet.HangUpAddr(t), Timeout: 2 * time.Second, DialControl: refuseDial}, Options{})
 	if err == nil {
-		t.Fatal("connected to a closed port")
+		t.Fatal("connected although the dial was refused")
 	}
 	if got.Value(ctxKey{}) != "caller" {
 		t.Error("a declining hook did not leave the caller's context")

@@ -8,6 +8,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // The access points sharing one collector in these tests: this one, and
@@ -203,7 +204,7 @@ func TestPlacementdReResolveNeverPicksAnotherAccessPoints(t *testing.T) {
 		t.Errorf("Resolve found %q, another access point's placementd", got)
 	}
 
-	const stale = "<127.0.0.1:1>"
+	stale := testnet.HangUpSinful(t)
 	moved := htcondor.NewPlacementd(stale).WithResolver(newTestLocator(t, cfg, coll, thisAPHost).discover)
 	if _, err := moved.QueryUsers(ctx, ""); err == nil {
 		t.Fatal("QueryUsers against a closed port succeeded")

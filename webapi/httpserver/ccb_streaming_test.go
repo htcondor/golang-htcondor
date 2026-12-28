@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -22,7 +23,7 @@ func TestCCBStreamingReachesTheHandler(t *testing.T) {
 		s, err := NewServer(Config{
 			Logger:       logger,
 			ScheddName:   "test-schedd",
-			ScheddAddr:   "127.0.0.1:9618",
+			ScheddAddr:   testnet.HangUpAddr(t),
 			OAuth2DBPath: t.TempDir() + "/oauth2.db",
 			CCB:          dialer,
 		})

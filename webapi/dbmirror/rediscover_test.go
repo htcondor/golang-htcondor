@@ -9,6 +9,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // deadLocator is a Locator whose collector refuses, so discovery falls
@@ -16,7 +17,7 @@ import (
 // too: port 1 on loopback.
 func deadLocator(t *testing.T) *Locator {
 	t.Helper()
-	return NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), testConfig(t, ""), Options{Address: "<127.0.0.1:1>"})
+	return NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), testConfig(t, ""), Options{Address: testnet.HangUpSinful(t)})
 }
 
 // A database that restarts comes back on a new address. The cached ad

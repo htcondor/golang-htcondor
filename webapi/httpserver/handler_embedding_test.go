@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -21,12 +22,12 @@ func TestHandlerEmbedding(t *testing.T) {
 	}
 
 	// Create a mock schedd for testing
-	schedd := htcondor.NewSchedd("test-schedd", "127.0.0.1:9618")
+	schedd := htcondor.NewSchedd("test-schedd", testnet.HangUpAddr(t))
 
 	// Create handler config
 	cfg := HandlerConfig{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	}
@@ -98,7 +99,7 @@ func TestServerStillWorks(t *testing.T) {
 	cfg := Config{
 		ListenAddr:   "127.0.0.1:0", // Use dynamic port
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	}

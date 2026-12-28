@@ -48,15 +48,11 @@ func TestSubmitFromInsideASession(t *testing.T) {
 	if err := os.Mkdir(credDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The harness's collector picks its port when it starts, so what the
-	// schedd advertises as CollectorHost would be no address.
-	collectorHost, _ := reserveAddr(t)
 	creddAddressFile := filepath.Join(t.TempDir(), "credd_address")
 	harness := htcondor.SetupCondorHarnessWithConfig(t, extraConfig+fmt.Sprintf(`
 NUM_CPUS = 4
 MEMORY = 8192
 UID_DOMAIN = %s
-COLLECTOR_HOST = %s
 DAEMON_LIST = $(DAEMON_LIST), CREDD
 CREDD_ADDRESS_FILE = %s
 SEC_CREDENTIAL_DIRECTORY_OAUTH = %s
@@ -64,7 +60,7 @@ TRUST_CREDENTIAL_DIRECTORY = True
 SEC_CREDD_ENCRYPTION = REQUIRED
 # How often the starter asks for the credential again.
 SEC_CREDENTIAL_REFRESH = 5
-`, htcondor.HarnessTrustDomain, collectorHost, creddAddressFile, credDir))
+`, htcondor.HarnessTrustDomain, creddAddressFile, credDir))
 	if err := harness.WaitForDaemons(); err != nil {
 		t.Fatalf("daemons: %v", err)
 	}
@@ -75,6 +71,7 @@ SEC_CREDENTIAL_REFRESH = 5
 	defer cancel()
 
 	collector := htcondor.NewCollector(harness.GetCollectorAddr())
+	pinCollectorHost(ctx, t, harness, collector)
 	location, err := collector.LocateDaemon(ctx, "Schedd", "")
 	if err != nil {
 		t.Fatalf("locate schedd: %v", err)
@@ -88,7 +85,7 @@ SEC_CREDENTIAL_REFRESH = 5
 		return err == nil && strings.HasPrefix(creddAddr, "<")
 	})
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -112,7 +109,7 @@ SEC_CREDENTIAL_REFRESH = 5
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -363,4 +360,40 @@ func typeInBrowser(ctx context.Context, t *testing.T, url, until, input string) 
 		}
 	}
 	return out.String()
+}
+
+// pinCollectorHost names the collector's own address as COLLECTOR_HOST.
+//
+// The harness's collector binds port 0 and writes the port it got to its
+// address file, so the schedd would advertise CollectorHost as
+// 127.0.0.1:0, which a session cannot use. Once the collector is up, its
+// address is written into the configuration and the pool reconfigured,
+// so the schedd advertises the address the collector is really on.
+func pinCollectorHost(ctx context.Context, t *testing.T, h *htcondor.CondorTestHarness, collector *htcondor.Collector) {
+	t.Helper()
+	addr := strings.TrimPrefix(h.GetCollectorAddr(), "<")
+	if i := strings.IndexAny(addr, "?>"); i >= 0 {
+		addr = addr[:i]
+	}
+	f, err := os.OpenFile(h.GetConfigFile(), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open the harness configuration: %v", err)
+	}
+	_, werr := fmt.Fprintf(f, "\nCOLLECTOR_HOST = %s\n", addr)
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		t.Fatalf("write COLLECTOR_HOST: %v %v", werr, cerr)
+	}
+	cmd := exec.CommandContext(ctx, "condor_reconfig") //nolint:gosec // G204: a fixed condor admin tool
+	cmd.Env = append(os.Environ(), "CONDOR_CONFIG="+h.GetConfigFile())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("condor_reconfig: %v\n%s", err, out)
+	}
+	waitForAPSession(ctx, t, time.Minute, "the schedd to advertise CollectorHost "+addr, func() bool {
+		ads, err := collector.QueryAdsWithProjection(ctx, "ScheddAd", "true", []string{"CollectorHost"})
+		if err != nil || len(ads) == 0 {
+			return false
+		}
+		got, _ := ads[0].EvaluateAttrString("CollectorHost")
+		return got == addr
+	})
 }

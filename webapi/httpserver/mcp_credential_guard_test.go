@@ -12,6 +12,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
 
@@ -118,7 +119,7 @@ func newMCPServer(t *testing.T, signingKey, trustDomain string) *Server {
 	s, err := NewServer(Config{
 		Logger:         testLogger(t),
 		ScheddName:     "test-schedd",
-		ScheddAddr:     "127.0.0.1:9618",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",
 		EnableMCP:      true,
 		SigningKeyPath: signingKey,

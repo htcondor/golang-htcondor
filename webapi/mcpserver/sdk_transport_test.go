@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func sdkTestServer(t *testing.T) *Server {
 	t.Helper()
-	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: "127.0.0.1:9618"})
+	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: testnet.HangUpAddr(t)})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
@@ -76,7 +77,7 @@ func TestMultiAPCatalogIsAnAllowlist(t *testing.T) {
 		}
 	}
 	// Every single-AP tool outside the allowlist is refused when called.
-	single, err := NewServer(Config{ScheddName: "x", ScheddAddr: "127.0.0.1:9618"})
+	single, err := NewServer(Config{ScheddName: "x", ScheddAddr: testnet.HangUpAddr(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

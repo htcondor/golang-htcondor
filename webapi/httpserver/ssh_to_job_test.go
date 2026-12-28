@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func noSSHHandler(t *testing.T) *Handler {
@@ -93,7 +95,7 @@ func TestTheGatewaysOwnEndpointsRefuseToo(t *testing.T) {
 func TestForbiddingSSHWithdrawsTheApplicationsBuiltOnIt(t *testing.T) {
 	h, err := NewHandler(HandlerConfig{
 		SSHToJobDisabled: true,
-		ScheddAddr:       "127.0.0.1:9618",
+		ScheddAddr:       testnet.HangUpAddr(t),
 		OAuth2DBPath:     migratedAppDB(t),
 		Logger:           newTestLogger(t),
 	})

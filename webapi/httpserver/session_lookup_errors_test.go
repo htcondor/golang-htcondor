@@ -1,12 +1,11 @@
 package httpserver
 
 import (
-	"fmt"
-	"net"
 	"net/http"
 	"path/filepath"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
 	"github.com/htcondor/golang-htcondor/webapi/vscode"
 )
@@ -20,12 +19,7 @@ import (
 func unreachableScheddServer(t *testing.T) *twoOwnerFixture {
 	t.Helper()
 	f := twoOwnerScheddServer(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead := fmt.Sprintf("<%s>", ln.Addr().String())
-	_ = ln.Close()
+	dead := testnet.HangUpSinful(t)
 	cfg := newTestConfig(t)
 	cfg.ScheddAddr = dead
 	cfg.SigningKeyPath = f.keyFile

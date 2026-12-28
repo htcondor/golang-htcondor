@@ -15,6 +15,7 @@ import (
 
 	"github.com/htcondor/golang-htcondor/audit"
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 	"github.com/htcondor/golang-htcondor/webapi/scim"
 )
@@ -51,7 +52,7 @@ func newAccessEnv(t *testing.T) *accessEnv {
 	srv, err := NewServer(Config{
 		Logger:               newTestLogger(t),
 		ScheddName:           "ap.example",
-		ScheddAddr:           "127.0.0.1:1",
+		ScheddAddr:           testnet.HangUpAddr(t),
 		OAuth2DBPath:         t.TempDir() + "/oauth2.db",
 		SigningKeyPath:       writeTestSigningKey(t),
 		TrustDomain:          "test.domain",

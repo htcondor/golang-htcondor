@@ -13,6 +13,7 @@ import (
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // fsOnlyConfig authenticates with FS alone, which the fake daemon below
@@ -214,7 +215,7 @@ func TestScheddWithConfigRateLimit(t *testing.T) {
 	cfg := mustConfig(t, "SCHEDD_QUERY_RATE_LIMIT = 0.001\n")
 	// An address nothing listens on: an allowed query fails to connect, a
 	// refused one fails on the limiter before dialling.
-	s := NewSchedd("fake", "<127.0.0.1:1>").WithConfig(cfg)
+	s := NewSchedd("fake", testnet.HangUpSinful(t)).WithConfig(cfg)
 	ctx := daemonContext(t)
 
 	sawLimit := false
@@ -232,7 +233,7 @@ func TestScheddWithConfigRateLimit(t *testing.T) {
 
 func TestMasterWithConfigReachesSender(t *testing.T) {
 	cfg := mustConfig(t, "")
-	m := NewMaster("<127.0.0.1:1>").WithConfig(cfg)
+	m := NewMaster(testnet.HangUpSinful(t)).WithConfig(cfg)
 	cs, ok := m.sender.(*cedarMasterSender)
 	if !ok || cs.cfg != cfg {
 		t.Error("Master.WithConfig did not reach the CEDAR sender")

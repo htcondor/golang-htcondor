@@ -13,10 +13,11 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func TestConfigValRejectsBadNames(t *testing.T) {
-	s := NewSchedd("test", "127.0.0.1:9618")
+	s := NewSchedd("test", testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	t.Run("empty name", func(t *testing.T) {

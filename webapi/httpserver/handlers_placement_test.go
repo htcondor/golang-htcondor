@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // fakePlacementd stands in for the daemon so the handler tests exercise
@@ -58,7 +59,7 @@ func newPlacementTestServer(t *testing.T, fake htcondor.PlacementdClient) (*Serv
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   time.Hour,
 		OAuth2DBPath: t.TempDir() + "/t.db",
 		Placementd:   fake,
@@ -389,7 +390,7 @@ func TestPlacementLoginDaemonRefusal(t *testing.T) {
 // caller credential and never reached the placementd.
 func TestPlacementCallsUseTheDaemonCredential(t *testing.T) {
 	t.Parallel()
-	server, admin, _ := newPlacementTestServer(t, htcondor.NewPlacementd("<127.0.0.1:1>"))
+	server, admin, _ := newPlacementTestServer(t, htcondor.NewPlacementd(testnet.HangUpSinful(t)))
 	server.placementdAvailable.Store(true)
 	server.setupRoutes()
 

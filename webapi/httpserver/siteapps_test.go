@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/siteapps"
 )
 
@@ -96,7 +97,7 @@ func siteAppServer(t *testing.T, dir string) *Handler {
 	t.Helper()
 	h, err := NewHandler(HandlerConfig{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       testLogger(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 		SiteAppsDir:  dir,

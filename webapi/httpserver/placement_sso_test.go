@@ -15,6 +15,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -38,7 +39,7 @@ func placementSSOServer(t *testing.T, claims map[string]any) *onboardingServer {
 	srv, err := NewServer(Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
-		ScheddAddr:     "127.0.0.1:1",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		EnableMCP:      true,
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",
 		OAuth2Issuer:   "http://localhost:8080",

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -19,7 +20,7 @@ func oauth2TestServer(t *testing.T, logger *logging.Logger) *Server {
 	t.Helper()
 	server, err := NewServer(Config{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "localhost:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		EnableMCP:    true,
 		OAuth2DBPath: t.TempDir() + "/oauth2-test.db",
@@ -45,7 +46,7 @@ func TestAPIRoutesWWWAuthenticateHeader(t *testing.T) {
 		// Create server WITHOUT OAuth2 provider
 		server, err := NewServer(Config{
 			ScheddName:   "test-schedd",
-			ScheddAddr:   "localhost:9618",
+			ScheddAddr:   testnet.HangUpAddr(t),
 			Logger:       logger,
 			EnableMCP:    false,
 			OAuth2DBPath: t.TempDir() + "/sessions.db",
@@ -103,7 +104,7 @@ func TestAPIRoutesWWWAuthenticateHeader(t *testing.T) {
 		// Create server WITH OAuth2 provider
 		server, err := NewServer(Config{
 			ScheddName:   "test-schedd",
-			ScheddAddr:   "localhost:9618",
+			ScheddAddr:   testnet.HangUpAddr(t),
 			Logger:       logger,
 			EnableMCP:    true,
 			OAuth2DBPath: t.TempDir() + "/oauth2-test.db",
@@ -237,7 +238,7 @@ func TestAPIRoutesWWWAuthenticateHeader(t *testing.T) {
 		// Create server with OAuth2
 		server, err := NewServer(Config{
 			ScheddName:   "test-schedd",
-			ScheddAddr:   "localhost:9618",
+			ScheddAddr:   testnet.HangUpAddr(t),
 			Logger:       logger,
 			EnableMCP:    true,
 			OAuth2DBPath: t.TempDir() + "/oauth2-test.db",

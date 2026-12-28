@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func disabledToolsServer(t *testing.T, spec string) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:    "test",
-		ScheddAddr:    "127.0.0.1:9618",
+		ScheddAddr:    testnet.HangUpAddr(t),
 		DisabledTools: spec,
 	})
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // An AR_LONG answer gives each job its own result, and the counts are the
@@ -39,10 +40,10 @@ func TestParseJobActionResultsPerJob(t *testing.T) {
 }
 
 func TestActOnJobsByIDRefusesOtherActions(t *testing.T) {
-	if _, err := NewSchedd("s", "127.0.0.1:1").ActOnJobsByID(t.Context(), JA_VACATE_JOBS, []string{"1.0"}, ""); err == nil {
+	if _, err := NewSchedd("s", testnet.HangUpAddr(t)).ActOnJobsByID(t.Context(), JA_VACATE_JOBS, []string{"1.0"}, ""); err == nil {
 		t.Fatal("vacate accepted")
 	}
-	if _, err := NewSchedd("s", "127.0.0.1:1").ActOnJobsByID(t.Context(), JA_HOLD_JOBS, nil, ""); err == nil {
+	if _, err := NewSchedd("s", testnet.HangUpAddr(t)).ActOnJobsByID(t.Context(), JA_HOLD_JOBS, nil, ""); err == nil {
 		t.Fatal("no ids accepted")
 	}
 }

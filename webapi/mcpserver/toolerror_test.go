@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -207,7 +208,7 @@ func newTestServerForErrors(t *testing.T) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName: "test",
-		ScheddAddr: "127.0.0.1:9618",
+		ScheddAddr: testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -228,7 +229,7 @@ func TestFailingToolCallIsLogged(t *testing.T) {
 
 	s, err := NewServer(Config{
 		ScheddName: "test",
-		ScheddAddr: "127.0.0.1:9618",
+		ScheddAddr: testnet.HangUpAddr(t),
 		Logger:     logger,
 	})
 	if err != nil {

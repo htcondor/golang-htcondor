@@ -13,6 +13,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // fakePlacementd is a stand-in for condor_placementd on the wire. It reproduces
@@ -226,7 +227,7 @@ func TestPlacementdLoginRejectsEmptyReply(t *testing.T) {
 
 func TestPlacementdLoginRequiresUserName(t *testing.T) {
 	// No server needed: the client rejects this before dialing.
-	if _, err := NewPlacementd("<127.0.0.1:1>").Login(context.Background(), PlacementLoginRequest{
+	if _, err := NewPlacementd(testnet.HangUpSinful(t)).Login(context.Background(), PlacementLoginRequest{
 		UserName: "   ",
 	}); err == nil {
 		t.Fatal("expected an error for a blank UserName")

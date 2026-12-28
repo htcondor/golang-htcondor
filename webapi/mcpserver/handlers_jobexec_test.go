@@ -8,6 +8,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 )
@@ -21,7 +22,7 @@ func newExecTestServer(t *testing.T) *Server {
 	s := &Server{
 		// Goes nowhere on purpose: every case here is decided before any
 		// schedd round trip.
-		schedd:    htcondor.NewSchedd("nowhere", "127.0.0.1:1"),
+		schedd:    htcondor.NewSchedd("nowhere", testnet.HangUpAddr(t)),
 		logger:    logger,
 		delegated: true,
 	}
@@ -159,7 +160,7 @@ func TestLiveJobToolsFollowScheddRediscovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	first := htcondor.NewSchedd("first", "127.0.0.1:1")
+	first := htcondor.NewSchedd("first", testnet.HangUpAddr(t))
 	current := first
 	s, err := NewServer(Config{
 		ScheddProvider: func() *htcondor.Schedd { return current },
@@ -172,7 +173,7 @@ func TestLiveJobToolsFollowScheddRediscovery(t *testing.T) {
 	t.Cleanup(s.Close)
 
 	// Rediscovery: the collector reported a new address.
-	second := htcondor.NewSchedd("second", "127.0.0.1:2")
+	second := htcondor.NewSchedd("second", testnet.HangUpAddr(t))
 	current = second
 
 	if got := s.getSchedd(); got != second {

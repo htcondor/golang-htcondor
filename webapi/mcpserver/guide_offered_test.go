@@ -5,13 +5,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func guideServer(t *testing.T, disabled string) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:    "test",
-		ScheddAddr:    "127.0.0.1:9618",
+		ScheddAddr:    testnet.HangUpAddr(t),
 		DisabledTools: disabled,
 	})
 	if err != nil {

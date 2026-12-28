@@ -9,6 +9,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/commands"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // adWithoutMyAddress is the case that matters: normalising an ad that
@@ -94,7 +95,7 @@ func TestAdvertiseMultipleDoesNotRaceOnSharedAds(t *testing.T) {
 	}
 
 	// Several addresses, all refusing immediately.
-	c := NewCollector("127.0.0.1:1,127.0.0.1:2,127.0.0.1:3,127.0.0.1:4")
+	c := NewCollector(strings.Join([]string{testnet.HangUpAddr(t), testnet.HangUpAddr(t), testnet.HangUpAddr(t), testnet.HangUpAddr(t)}, ","))
 	_ = c.AdvertiseMultiple(context.Background(), ads, &AdvertiseOptions{})
 
 	for i, ad := range ads {
@@ -116,7 +117,7 @@ func TestAdvertiseMultipleDoesNotRaceOnSharedAds(t *testing.T) {
 func TestAdvertiseMultipleReportsANilAdWithoutContactingCollectors(t *testing.T) {
 	ads := []*classad.ClassAd{adWithoutMyAddress(t, "good@host"), nil}
 
-	c := NewCollector("127.0.0.1:1,127.0.0.1:2")
+	c := NewCollector(testnet.HangUpAddr(t) + "," + testnet.HangUpAddr(t))
 	errs := c.AdvertiseMultiple(context.Background(), ads, &AdvertiseOptions{})
 	if len(errs) != 2 {
 		t.Fatalf("got %d results, want 2", len(errs))

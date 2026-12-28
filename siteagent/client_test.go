@@ -25,6 +25,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -459,7 +461,7 @@ func TestSessionConflict(t *testing.T) {
 }
 
 func TestRequestLimits(t *testing.T) {
-	c := NewClient("http://127.0.0.1:1", nil)
+	c := NewClient(testnet.HangUpURL(t), nil)
 	c.Tokens = NewTokenSource(c, &Metadata{}, Token{AccessToken: "at"}, nil)
 	big := json.RawMessage(`"` + strings.Repeat("x", MaxTaskResultBytes) + `"`)
 	err := c.PostResult(context.Background(), "t1", TaskResult{OK: true, Data: big})

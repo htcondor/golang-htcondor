@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 )
 
@@ -20,10 +21,10 @@ func (o fixedOracle) Check(context.Context, string, []string) (ReauthDecision, e
 	return o.d, o.err
 }
 
-func oracleOver(answers map[string]fixedOracle, extra ...apregistry.Member) *multiAPOracle {
+func oracleOver(t *testing.T, answers map[string]fixedOracle, extra ...apregistry.Member) *multiAPOracle {
 	var members []apregistry.Member
 	for name := range answers {
-		members = append(members, apregistry.Member{Name: name, Present: true, Schedd: htcondor.NewSchedd(name, "<127.0.0.1:1>")})
+		members = append(members, apregistry.Member{Name: name, Present: true, Schedd: htcondor.NewSchedd(name, testnet.HangUpSinful(t))})
 	}
 	members = append(members, extra...)
 	return &multiAPOracle{name: "fixed",
@@ -52,7 +53,7 @@ func TestMultiAPOracleMerge(t *testing.T) {
 			UserStatusActive, []string{"condor:/WRITE", "mcp:write"}},
 		{"nobody answered", map[string]fixedOracle{"ap1": unknown}, UserStatusUnknown, nil},
 	} {
-		d, err := oracleOver(c.answers).Check(context.Background(), "alice", nil)
+		d, err := oracleOver(t, c.answers).Check(context.Background(), "alice", nil)
 		if err != nil || d.Status != c.status || !reflect.DeepEqual(d.DeniedScopes, c.denied) {
 			t.Errorf("%s: %+v (%v), want %v denying %v", c.name, d, err, c.status, c.denied)
 		}
@@ -60,7 +61,7 @@ func TestMultiAPOracleMerge(t *testing.T) {
 
 	// An untrusted or absent member is not asked.
 	asked := 0
-	o := oracleOver(map[string]fixedOracle{"ap1": active},
+	o := oracleOver(t, map[string]fixedOracle{"ap1": active},
 		apregistry.Member{Name: "bad", Present: true, Schedd: htcondor.NewSchedd("bad", "x"),
 			Trust: apregistry.Trust{State: apregistry.TrustUntrusted}},
 		apregistry.Member{Name: "gone", Schedd: htcondor.NewSchedd("gone", "x")})

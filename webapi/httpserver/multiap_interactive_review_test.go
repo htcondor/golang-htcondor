@@ -13,6 +13,7 @@ import (
 	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
 )
@@ -153,7 +154,7 @@ func TestSingleAPJupyterRowOfAnotherAPIsNotQueried(t *testing.T) {
 	stubJupyterHelper(t)
 	fake := newJupyterFakeSchedd()
 	h := newJupyterRestartHandler(t, migratedAppDB(t), fake)
-	h.schedd = htcondor.NewSchedd("ap-own.example.org", "<127.0.0.1:1>")
+	h.schedd = htcondor.NewSchedd("ap-own.example.org", testnet.HangUpSinful(t))
 	for _, row := range []struct{ id, schedd string }{{"foreign", "ap-other.example.org"}, {"own", "AP-OWN.example.org"}, {"legacy", ""}} {
 		if _, err := h.db.ExecContext(context.Background(), `
 			INSERT INTO jupyter_sessions (instance_id, owner, cluster_id, proc_id, image, schedd, next_nonce, created_at, expires_at)

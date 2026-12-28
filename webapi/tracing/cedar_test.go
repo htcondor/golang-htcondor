@@ -185,9 +185,10 @@ func TestCEDARCommandFailureIsClassified(t *testing.T) {
 	ctx, root := otel.Tracer("test").Start(context.Background(), "request")
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	// Port 1 on loopback refuses.
-	if _, err := tracehook.ConnectAndAuthenticate(dctx, "<127.0.0.1:1>", tokenConfig("tok", commands.QMGMT_WRITE_CMD)); err == nil {
-		t.Fatal("connected to a port nothing listens on")
+	// A host under the reserved .invalid TLD (RFC 6761): the lookup fails, so
+	// the dial does.
+	if _, err := tracehook.ConnectAndAuthenticate(dctx, "<nohost.invalid:9618>", tokenConfig("tok", commands.QMGMT_WRITE_CMD)); err == nil {
+		t.Fatal("connected to a host that does not exist")
 	}
 	root.End()
 	cmds := childrenNamed(rec.Ended(), root.SpanContext())["cedar.command QMGMT_WRITE_CMD"]

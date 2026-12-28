@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/compose"
 	"github.com/ory/fosite/handler/openid"
@@ -655,7 +656,7 @@ func setupTestServerWithSSOAndGroups(t *testing.T, ssoBaseURL, accessGroup, read
 		ClientConfig:       htcCfg,
 		ListenAddr:         serverAddr,
 		ScheddName:         "local",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		SigningKeyPath:     poolKeyPath,
 		TrustDomain:        "test.local",
 		UIDDomain:          "test.local",
@@ -785,7 +786,7 @@ func setupTestServerWithSSO(t *testing.T, ssoBaseURL string) (string, *Server, s
 		ClientConfig:       htcCfg,
 		ListenAddr:         serverAddr,
 		ScheddName:         "local",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		SigningKeyPath:     poolKeyPath,
 		TrustDomain:        "test.local",
 		UIDDomain:          "test.local",
@@ -913,7 +914,7 @@ func setupTestServer(t *testing.T) (string, *Server, string) {
 		ClientConfig:             htcCfg,
 		ListenAddr:               serverAddr,
 		ScheddName:               "local",
-		ScheddAddr:               "127.0.0.1:9618",
+		ScheddAddr:               testnet.HangUpAddr(t),
 		UserHeader:               "X-Test-User",
 		UserHeaderTrustAnyUnsafe: true, // demo opt-in: tests run on a single host with no proxy
 		SigningKeyPath:           poolKeyPath,

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -29,7 +30,7 @@ func TestMCPServerInitialize(t *testing.T) {
 
 	// Create server with mock I/O
 	server := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger: logger,
 		stdin:  stdin,
 		stdout: stdout,
@@ -75,7 +76,7 @@ func TestMCPServerInitializeWithInstructions(t *testing.T) {
 	}
 
 	server := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger: logger,
 		stdin:  stdin,
 		stdout: stdout,
@@ -129,7 +130,7 @@ func TestMCPServerInitializeWithoutInstructions(t *testing.T) {
 	}
 
 	server := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger: logger,
 		stdin:  stdin,
 		stdout: stdout,
@@ -173,7 +174,7 @@ func TestMCPServerListTools(t *testing.T) {
 
 	// Create server with mock I/O
 	server := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger: logger,
 		stdin:  stdin,
 		stdout: stdout,
@@ -345,7 +346,7 @@ func TestTokenArgumentIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
-	s := &Server{schedd: htcondor.NewSchedd("test", "127.0.0.1:1"), logger: logger}
+	s := &Server{schedd: htcondor.NewSchedd("test", testnet.HangUpAddr(t)), logger: logger}
 
 	// A syntactically valid JWT whose sub claims to be someone.
 	const forged = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +

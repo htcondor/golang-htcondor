@@ -15,6 +15,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakemirror"
 )
@@ -89,7 +90,7 @@ func epochFixture(t *testing.T, mirror bool, opts fakemirror.Options) *twoOwnerF
 	for _, ad := range recs {
 		m.Append(t, epochTable, ad.MarshalOld())
 	}
-	loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
+	loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
 	loc.SetTokenSource(f.s.mirrorTokenSource())
 	f.s.dbMirror = loc
 	warmMirrorPool(t, loc, 1)

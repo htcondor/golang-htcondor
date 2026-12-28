@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
 	"github.com/htcondor/golang-htcondor/webapi/runtimeest"
@@ -285,8 +286,8 @@ func TestRuntimeRefresherEvicts(t *testing.T) {
 // history from. Either way nothing is started.
 func TestRuntimeEstimatesDisabled(t *testing.T) {
 	cfg := config.NewEmpty()
-	cfg.Set("COLLECTOR_HOST", "127.0.0.1:1")
-	withMirror := dbmirror.NewLocatorWithOptions(nil, cfg, dbmirror.Options{Address: "<127.0.0.1:1>"})
+	cfg.Set("COLLECTOR_HOST", testnet.HangUpAddr(t))
+	withMirror := dbmirror.NewLocatorWithOptions(nil, cfg, dbmirror.Options{Address: testnet.HangUpSinful(t)})
 	if !withMirror.Enabled() {
 		t.Fatal("test locator is not enabled")
 	}

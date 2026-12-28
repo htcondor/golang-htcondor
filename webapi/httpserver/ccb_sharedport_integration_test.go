@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,10 +61,10 @@ func TestCCBSharedPortSSHToJobIntegration(t *testing.T) {
 		t.Skip("condor_ssh_to_job_sshd_config_template not found; skipping")
 	}
 
-	// A fixed collector port: CCB_ADDRESS has to name the broker statically,
-	// and the harness default (port 0) cannot be named.
-	collectorPort := freeTCPPort(t)
-	collectorAddr := fmt.Sprintf("127.0.0.1:%d", collectorPort)
+	// Port 0, as the harness uses: the collector binds its own port and
+	// writes it to its address file, and a daemon that names a collector at
+	// port 0 -- CCB_ADDRESS included -- reads that file to find it.
+	collectorAddr := "127.0.0.1:0"
 
 	// USE_SHARED_PORT = False is load-bearing. Forcing CCB routing on a single
 	// loopback host requires each daemon to have its own port; behind a shared
@@ -355,17 +354,6 @@ func findSSHD() string {
 		}
 	}
 	return ""
-}
-
-// freeTCPPort returns a currently-free loopback port.
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("finding a free port: %v", err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
 }
 
 // waitForServerAddr polls until the server reports its bound address, instead

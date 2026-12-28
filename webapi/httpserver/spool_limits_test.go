@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/spool"
 )
@@ -16,7 +17,7 @@ func newSpoolLimitHandler(t *testing.T, maxUpload int64) *Handler {
 	}
 	h, err := NewHandler(HandlerConfig{
 		ScheddName:          "test-schedd",
-		ScheddAddr:          "127.0.0.1:9618",
+		ScheddAddr:          testnet.HangUpAddr(t),
 		Logger:              logger,
 		OAuth2DBPath:        filepath.Join(t.TempDir(), "oauth2.db"),
 		SpoolMaxUploadBytes: maxUpload,

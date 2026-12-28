@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 )
 
@@ -125,10 +126,10 @@ HTCONDORDB_DIR = %[1]s
 HTCONDORDB_ADDRESS_FILE = %[1]s/addr
 HTCONDORDB_ADVERTISE = false
 HTCONDORDB_FEDERATE_SPOKES = probe
-HTCONDORDB_FEDERATE_SPOKE_PROBE_ADDRESS = <127.0.0.1:1>
+HTCONDORDB_FEDERATE_SPOKE_PROBE_ADDRESS = %[2]s
 HTCONDORDB_FEDERATE_SPOKE_PROBE_SCHEDD = probe@127.0.0.1
 HTCONDORDB_FEDERATE_TABLES = jobs syncstatus job_metrics
-`, dir)
+`, dir, testnet.HangUpSinful(t))
 	cfgPath := filepath.Join(dir, "condor_config")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)

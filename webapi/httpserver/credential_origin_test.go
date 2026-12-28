@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // Every request, on every route, is marked as acting for somebody other than
@@ -22,7 +23,7 @@ func TestServeHTTPMarksEveryRequestAsTheCallers(t *testing.T) {
 	server, err := NewServer(Config{
 		Logger:       testLogger(t),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

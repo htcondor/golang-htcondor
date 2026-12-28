@@ -210,7 +210,7 @@ func requireFullSession(t *testing.T, s *onboardingServer, c *http.Cookie) {
 		t.Errorf("the new session's /api/v1/auth/me = %+v", r)
 	}
 	// Admitted, a token is minted for it and the schedd is called.
-	if code, body := s.jobsCode(t, c); !strings.Contains(body, "schedd at 127.0.0.1:1") {
+	if code, body := s.jobsCode(t, c); !strings.Contains(body, "schedd at "+s.GetSchedd().Address()) {
 		t.Errorf("the upgraded session did not reach the schedd from /api/v1/jobs: %d %s", code, body)
 	}
 	if rec := s.do(t, c, http.MethodGet, "/api/v1/placement/me", ""); rec.Code != http.StatusOK {

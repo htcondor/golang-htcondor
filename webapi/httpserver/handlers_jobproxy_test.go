@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/htcondor/cedar/security"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
 )
@@ -640,7 +641,7 @@ func (u *unixJobConn) Close() error { u.once.Do(func() { close(u.done) }); retur
 // in a slash. Without the redirect the page loads and every asset
 // 404s, one path component too high.
 func TestJobProxyRedirectsToTrailingSlash(t *testing.T) {
-	h := newProxyTestHandler(t, "127.0.0.1:1") // never dialled
+	h := newProxyTestHandler(t, testnet.HangUpAddr(t)) // never dialled
 
 	for _, tc := range []struct {
 		name     string
@@ -696,7 +697,7 @@ func TestJobProxyRedirectsToTrailingSlash(t *testing.T) {
 // moves, so the target is built from the job id and the parsed target
 // instead.
 func TestJobProxyRedirectCannotLeaveTheSite(t *testing.T) {
-	h := newProxyTestHandler(t, "127.0.0.1:1") // never dialled
+	h := newProxyTestHandler(t, testnet.HangUpAddr(t)) // never dialled
 
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 		"/api/v1/jobs/12.0/proxy/8080", nil)

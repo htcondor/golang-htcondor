@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func TestRenewNeverPrompts(t *testing.T) {
@@ -96,7 +98,7 @@ func TestTokenRefreshQuietSaysNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.put(&TokenInfo{TrustDomain: "down.example", ClientID: "c", RefreshToken: "rt",
-		ExpiresAt: time.Now().Add(-time.Hour), IssuerURL: "http://127.0.0.1:1"})
+		ExpiresAt: time.Now().Add(-time.Hour), IssuerURL: testnet.HangUpURL(t)})
 	if err := s.save(); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/ory/fosite"
 	"golang.org/x/crypto/bcrypt"
@@ -62,7 +63,7 @@ func setupTestOAuth2Server(t *testing.T) (*Server, *OAuth2Provider, string, cont
 	// Create server with OAuth2 provider
 	server, err := NewServer(Config{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "localhost:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		EnableMCP:    true,
 		OAuth2DBPath: t.TempDir() + "/oauth2-test2.db", // Use different path to avoid conflict

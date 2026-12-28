@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -127,7 +128,7 @@ func TestToolDescriptionsCarryTheirDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	s := &Server{schedd: htcondor.NewSchedd("test_schedd", "127.0.0.1:1"), logger: logger}
+	s := &Server{schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)), logger: logger}
 
 	listed, ok := s.handleListTools(context.Background(), nil).(map[string]interface{})
 	if !ok {

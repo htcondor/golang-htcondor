@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func TestParseAdvertiseCommand(t *testing.T) {
@@ -64,7 +65,7 @@ func TestToolAdvertiseToCollector_NoCollector(t *testing.T) {
 
 func TestToolAdvertiseToCollector_InvalidAd(t *testing.T) {
 	server := &Server{
-		collector: htcondor.NewCollector("localhost:9618"),
+		collector: htcondor.NewCollector(testnet.HangUpAddr(t)),
 	}
 
 	tests := []struct {
@@ -97,7 +98,7 @@ func TestToolAdvertiseToCollector_InvalidAd(t *testing.T) {
 func TestToolAdvertiseToCollector_ValidAd(t *testing.T) {
 	// This test verifies argument parsing but will fail to connect
 	server := &Server{
-		collector: htcondor.NewCollector("localhost:9618"),
+		collector: htcondor.NewCollector(testnet.HangUpAddr(t)),
 	}
 
 	args := map[string]interface{}{
@@ -158,7 +159,7 @@ func TestHandleListTools_IncludesAdvertise(t *testing.T) {
 
 func TestToolAdvertiseToCollector_WithCommand(t *testing.T) {
 	server := &Server{
-		collector: htcondor.NewCollector("localhost:9618"),
+		collector: htcondor.NewCollector(testnet.HangUpAddr(t)),
 	}
 
 	args := map[string]interface{}{
@@ -186,7 +187,7 @@ func TestToolAdvertiseToCollector_WithCommand(t *testing.T) {
 
 func TestToolAdvertiseToCollector_InvalidCommand(t *testing.T) {
 	server := &Server{
-		collector: htcondor.NewCollector("localhost:9618"),
+		collector: htcondor.NewCollector(testnet.HangUpAddr(t)),
 	}
 
 	args := map[string]interface{}{

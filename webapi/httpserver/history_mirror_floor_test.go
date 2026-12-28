@@ -13,6 +13,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestArchiveMirrorReadRestatesTheWindow drives /api/v1/jobs/archive
@@ -54,7 +55,7 @@ func TestArchiveMirrorReadRestatesTheWindow(t *testing.T) {
 		UIDDomain:       mirrorAuthzTrustDomain,
 		SessionTTL:      time.Hour,
 		OAuth2DBPath:    filepath.Join(t.TempDir(), "oauth2.db"),
-		Collector:       htcondor.NewCollector("<127.0.0.1:1>"),
+		Collector:       htcondor.NewCollector(testnet.HangUpSinful(t)),
 		DBMirrorAddress: mirror.addr,
 	})
 	if err != nil {

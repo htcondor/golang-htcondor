@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -23,7 +24,7 @@ func newTestConfig(t *testing.T) Config {
 	t.Helper()
 	return Config{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       newTestLogger(t),
 		OAuth2DBPath: filepath.Join(t.TempDir(), "sessions.db"),
 	}

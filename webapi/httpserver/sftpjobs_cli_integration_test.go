@@ -108,7 +108,7 @@ func TestSFTPCLIDrivesTheJobsService(t *testing.T) {
 		t.Fatalf("buffer dir: %v", err)
 	}
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -140,7 +140,7 @@ func TestSFTPCLIDrivesTheJobsService(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -608,7 +608,7 @@ func TestSFTPCLIReadsTheOutputsNotice(t *testing.T) {
 	account := currentUser(t)
 	workDir := t.TempDir()
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -633,7 +633,7 @@ func TestSFTPCLIReadsTheOutputsNotice(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

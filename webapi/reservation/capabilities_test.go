@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/startd"
 )
 
@@ -16,10 +17,11 @@ import (
 // seen is here, where the access point knows which it sent.
 
 // noCapAd is capAd without the capability attribute.
-func noCapAd() string {
+func noCapAd(t testing.TB) string {
+	t.Helper()
 	return `Name = "slot1@wn09"
 Machine = "wn09"
-MyAddress = "<127.0.0.1:19619>"
+MyAddress = "` + testnet.HangUpSinful(t) + `"
 PartitionableSlot = true`
 }
 
@@ -38,7 +40,7 @@ func reloadWith(t *testing.T, require bool, adText ...string) Capabilities {
 }
 
 func TestCapabilitiesCountsWhoPublishedOne(t *testing.T) {
-	c := reloadWith(t, false, capAd(), noCapAd())
+	c := reloadWith(t, false, capAd(t), noCapAd(t))
 	if c.Machines != 2 {
 		t.Fatalf("Machines = %d, want 2", c.Machines)
 	}
@@ -57,7 +59,7 @@ func TestCapabilitiesCountsWhoPublishedOne(t *testing.T) {
 }
 
 func TestCapabilitiesWhenEveryMachinePublishedOne(t *testing.T) {
-	c := reloadWith(t, false, capAd())
+	c := reloadWith(t, false, capAd(t))
 	if c.Machines != 1 || c.WithCapability != 1 {
 		t.Fatalf("got %+v, want one machine with a capability", c)
 	}
@@ -67,7 +69,7 @@ func TestCapabilitiesWhenEveryMachinePublishedOne(t *testing.T) {
 }
 
 func TestCapabilitiesWhenNobodyPublishedOne(t *testing.T) {
-	c := reloadWith(t, false, noCapAd())
+	c := reloadWith(t, false, noCapAd(t))
 	if c.Machines != 1 {
 		t.Fatalf("Machines = %d, want 1", c.Machines)
 	}
@@ -82,7 +84,7 @@ func TestCapabilitiesWhenNobodyPublishedOne(t *testing.T) {
 // With RequireCapability the machine is dropped rather than commanded
 // as this process, so Usable and WithCapability agree.
 func TestRequireCapabilityDropsTheMachineInstead(t *testing.T) {
-	c := reloadWith(t, true, capAd(), noCapAd())
+	c := reloadWith(t, true, capAd(t), noCapAd(t))
 	if c.Machines != 2 {
 		t.Fatalf("Machines = %d, want both counted", c.Machines)
 	}
@@ -110,12 +112,12 @@ func TestCapabilitiesReportsAFailedRead(t *testing.T) {
 }
 
 func TestCredentialUsedNamesWhatWasSent(t *testing.T) {
-	withCap := reloadWithAdmin(t, capAd())
+	withCap := reloadWithAdmin(t, capAd(t))
 	if got := credentialUsed(withCap); !strings.Contains(got, "administrative capability") ||
 		strings.Contains(got, "own credentials") {
 		t.Fatalf("credentialUsed with a capability = %q", got)
 	}
-	without := reloadWithAdmin(t, noCapAd())
+	without := reloadWithAdmin(t, noCapAd(t))
 	if got := credentialUsed(without); !strings.Contains(got, "own credentials") {
 		t.Fatalf("credentialUsed with no capability = %q", got)
 	}
@@ -140,8 +142,8 @@ func reloadWithAdmin(t *testing.T, adText string) *startd.Admin {
 // authentication closes the connection without a reply, so the usual
 // shape of this failure is a read error.
 func TestEveryFailureSaysWhichCredentialsItUsed(t *testing.T) {
-	withCap := reloadWithAdmin(t, capAd())
-	without := reloadWithAdmin(t, noCapAd())
+	withCap := reloadWithAdmin(t, capAd(t))
+	without := reloadWithAdmin(t, noCapAd(t))
 	// The shape the pool actually fails in -- not a CAError, so a
 	// check for a denial would miss it.
 	eof := errors.New("reading the CA_UPDATE_MACHINE_AD reply: failed to read frame header: EOF")

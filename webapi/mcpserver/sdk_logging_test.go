@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -27,7 +28,7 @@ func TestEveryMCPRequestIsLogged(t *testing.T) {
 		t.Fatalf("logging.New: %v", err)
 	}
 	logging.AttachBuffer(logger, buf)
-	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: "127.0.0.1:9618", Logger: logger})
+	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: testnet.HangUpAddr(t), Logger: logger})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

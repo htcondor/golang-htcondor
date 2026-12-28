@@ -14,6 +14,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 )
 
@@ -55,6 +56,10 @@ func fakeProbedSchedd(t *testing.T, cfg *config.Config, uidDomain, mapTo string)
 // reports the probe identity, and marks untrusted one that refuses the
 // token, maps it to someone else, or qualifies users with another
 // UID_DOMAIN. An unreachable member is inconclusive, never untrusted.
+// unresolvableSinful names a host under the reserved .invalid TLD (RFC 6761):
+// no lookup of it succeeds, so nothing is ever dialed.
+const unresolvableSinful = "<nohost.invalid:9618>"
+
 func TestProbeMemberTrust(t *testing.T) {
 	signingKey := writeSigningKey(t)
 	cfg := tokenPoolConfig(filepath.Dir(signingKey))
@@ -85,10 +90,10 @@ func TestProbeMemberTrust(t *testing.T) {
 			t.Errorf("%s: %v, want untrusted mentioning %q", c.name, err, c.want)
 		}
 	}
-	if err := probe("<127.0.0.1:1>"); !errors.Is(err, apregistry.ErrInconclusive) {
+	if err := probe(unresolvableSinful); !errors.Is(err, apregistry.ErrInconclusive) {
 		t.Errorf("an unreachable member: %v, want inconclusive", err)
 	}
-	if err := (&Handler{logger: newTestLogger(t)}).probeMemberTrust(context.Background(), member("<127.0.0.1:1>")); !errors.Is(err, apregistry.ErrInconclusive) {
+	if err := (&Handler{logger: newTestLogger(t)}).probeMemberTrust(context.Background(), member(testnet.HangUpSinful(t))); !errors.Is(err, apregistry.ErrInconclusive) {
 		t.Errorf("a server with no signing key: %v, want inconclusive", err)
 	}
 }
@@ -139,7 +144,7 @@ func TestVerifyRoutedCaller(t *testing.T) {
 	if err := h.verifyRoutedCaller(ctx, member(fakeProbedSchedd(t, cfg, mirrorAuthzTrustDomain, "bob@"+mirrorAuthzTrustDomain)), alice); err == nil {
 		t.Error("an AP that identifies alice's credential as bob was accepted")
 	}
-	if err := h.verifyRoutedCaller(context.Background(), member("<127.0.0.1:1>"), alice); err == nil {
+	if err := h.verifyRoutedCaller(context.Background(), member(testnet.HangUpSinful(t)), alice); err == nil {
 		t.Error("a call with no credential was verified")
 	}
 }

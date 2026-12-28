@@ -17,6 +17,7 @@ import (
 	"github.com/ory/fosite"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // placementOAuthServer is an onboarding server with this server's own OAuth2
@@ -33,7 +34,7 @@ func placementOAuthServerWith(t *testing.T, fake *onboardFake, webUI, mcp bool) 
 	srv, err := NewServer(Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
-		ScheddAddr:     "127.0.0.1:1",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		EnableMCP:      mcp,
 		WebUIEnabled:   webUI,
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",

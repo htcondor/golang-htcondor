@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // thisAPSchedd is the address of thisAPHost's schedd in sharedCollector.
@@ -67,7 +68,7 @@ func whoami(t *testing.T, s *Server, authed bool) map[string]any {
 
 func TestWhoAmIReportsTheSchedd(t *testing.T) {
 	t.Run("configured name without a collector", func(t *testing.T) {
-		s := whoamiServer(t, thisAPHost, "127.0.0.1:9618", nil)
+		s := whoamiServer(t, thisAPHost, testnet.HangUpAddr(t), nil)
 		if got := whoami(t, s, true)["schedd"]; got != thisAPHost {
 			t.Errorf("schedd = %v, want %s", got, thisAPHost)
 		}
@@ -150,7 +151,7 @@ func TestWhoAmIReportsTheSchedd(t *testing.T) {
 	})
 
 	t.Run("unauthenticated: absent", func(t *testing.T) {
-		s := whoamiServer(t, thisAPHost, "127.0.0.1:9618", nil)
+		s := whoamiServer(t, thisAPHost, testnet.HangUpAddr(t), nil)
 		body := whoami(t, s, false)
 		if got, ok := body["schedd"]; ok {
 			t.Errorf("schedd = %v, want it absent", got)

@@ -23,6 +23,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
@@ -299,7 +300,7 @@ func TestMirrorReadRequiresScheddReadAcceptance(t *testing.T) {
 	server.setupRoutes()
 	// The pool has no collector to advertise to, so the mirror is pinned
 	// by address, which discovery then asks directly for its status.
-	server.dbMirror = dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), cfg,
+	server.dbMirror = dbmirror.NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), cfg,
 		dbmirror.Options{Address: mirror.addr})
 	server.dbMirror.SetTokenSource(server.mirrorTokenSource())
 

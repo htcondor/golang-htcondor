@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // echoHandler answers 200 for anything, so a 404 in these tests can only
@@ -96,7 +98,7 @@ func TestCombinedByDefault(t *testing.T) {
 	s, err := NewServer(Config{
 		Logger:       logger,
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/oauth2.db",
 	})
 	if err != nil {
@@ -109,9 +111,9 @@ func TestCombinedByDefault(t *testing.T) {
 	s2, err := NewServer(Config{
 		Logger:        logger,
 		ScheddName:    "test-schedd",
-		ScheddAddr:    "127.0.0.1:9618",
+		ScheddAddr:    testnet.HangUpAddr(t),
 		OAuth2DBPath:  t.TempDir() + "/oauth2b.db",
-		MCPListenAddr: "127.0.0.1:9443",
+		MCPListenAddr: testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("failed to create server: %v", err)
@@ -163,7 +165,7 @@ func mcpOriginTestServer(t *testing.T, base, mcpBase string) *Server {
 	s, err := NewServer(Config{
 		Logger:       testLogger(t),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/oauth2.db",
 		EnableMCP:    true,
 		HTTPBaseURL:  base,

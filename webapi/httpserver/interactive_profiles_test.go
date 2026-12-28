@@ -18,6 +18,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/desktop"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
@@ -280,7 +281,7 @@ func newProfileServer(t *testing.T) *profileServer {
 	srv, err := NewServer(Config{
 		Logger:                   testLogger(t),
 		ScheddName:               "test-schedd",
-		ScheddAddr:               "127.0.0.1:1",
+		ScheddAddr:               testnet.HangUpAddr(t),
 		UserHeader:               "X-Test-User",
 		UserHeaderTrustAnyUnsafe: true,
 		SigningKeyPath:           keyPath,

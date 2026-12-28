@@ -24,6 +24,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // aliveFields holds what the fake schedd's ALIVE handler decoded off the wire.
@@ -189,7 +190,7 @@ func TestSendAliveNetworkErrorIsError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	claimID := "<127.0.0.1:1>#1700000000#7#" + testSessionInfo + testSecret
-	_, err := SendAlive(ctx, "<127.0.0.1:1>", claimID, security.NewSessionCache())
+	_, err := SendAlive(ctx, testnet.HangUpSinful(t), claimID, security.NewSessionCache())
 	if err == nil {
 		t.Fatal("expected a network error dialing a dead address")
 	}
@@ -198,7 +199,7 @@ func TestSendAliveNetworkErrorIsError(t *testing.T) {
 func TestSendAliveRequiresCache(t *testing.T) {
 	ctx := context.Background()
 	claimID := "<127.0.0.1:1>#1700000000#7#" + testSessionInfo + testSecret
-	if _, err := SendAlive(ctx, "<127.0.0.1:1>", claimID, nil); err == nil {
+	if _, err := SendAlive(ctx, testnet.HangUpSinful(t), claimID, nil); err == nil {
 		t.Fatal("expected an error for a nil cache")
 	}
 }

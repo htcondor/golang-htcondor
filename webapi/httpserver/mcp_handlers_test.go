@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -34,7 +35,7 @@ func TestDynamicClientRegistrationScopes(t *testing.T) {
 		OAuth2DBPath: dbPath,
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
@@ -170,7 +171,7 @@ func TestDynamicClientRegistrationScopeFormats(t *testing.T) {
 		OAuth2DBPath: dbPath,
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
@@ -264,7 +265,7 @@ func TestDynamicClientRegistrationGrantsOfflineAccess(t *testing.T) {
 		OAuth2DBPath: filepath.Join(t.TempDir(), "reg.db"),
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -338,7 +339,7 @@ func TestOAuth2MetadataScopes(t *testing.T) {
 		OAuth2DBPath: dbPath,
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
@@ -425,7 +426,7 @@ func TestOAuth2ProtectedResourceMetadata(t *testing.T) {
 		OAuth2DBPath: dbPath,
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
@@ -518,7 +519,7 @@ func TestWWWAuthenticateHeader(t *testing.T) {
 		OAuth2DBPath: dbPath,
 		OAuth2Issuer: "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
