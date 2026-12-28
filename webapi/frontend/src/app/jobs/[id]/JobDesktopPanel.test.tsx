@@ -64,7 +64,7 @@ vi.mock('@/app/interactive/desktop/[id]/DesktopViewer', () => ({
 }));
 
 import { ApiError } from '@/lib/api';
-import { JobDesktopPanel, MAX_PROBES, probeDelay } from './JobDesktopPanel';
+import { JobDesktopPanel, MAX_PROBES, MAX_VM_PROBES, probeDelay } from './JobDesktopPanel';
 
 const declared: ClassAd = { ClusterId: 1, ProcId: 0, JobStatus: 2, Owner: 'alice', VNCSocket: 'vnc.sock' } as ClassAd;
 const waiting: JobVNC = { declared: true, socket: 'vnc.sock', state: 'waiting', detail: 'nothing is listening on the socket yet' };
@@ -274,6 +274,31 @@ describe('JobDesktopPanel', () => {
     await show('Try again');
     expect(probe.calls.length).toBe(MAX_PROBES + 1);
     expect(screen.getByText('Waiting for the desktop…')).toBeTruthy();
+  });
+
+  it('offers the display of a virtual machine job that declares no socket', async () => {
+    probe.answers = [ready];
+    const vm = { ClusterId: 1, ProcId: 0, JobStatus: 2, Owner: 'alice', JobUniverse: 13, JobVMVNCConsole: true } as ClassAd;
+    renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={vm} remote />);
+    await show();
+    expect(viewer.props?.wsURL).toBe(wsURL);
+  });
+
+  it('shows nothing for a virtual machine job with no display', async () => {
+    const vm = { ClusterId: 1, ProcId: 0, JobStatus: 2, JobUniverse: 13, JobVMVNCConsole: false } as ClassAd;
+    const { container } = renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={vm} remote />);
+    await advance(1_000);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it(`waits for a virtual machine up to ${MAX_VM_PROBES} asks`, async () => {
+    probe.answers = [waiting];
+    const vm = { ...declared, JobUniverse: 13, JobVMVNCConsole: true } as ClassAd;
+    renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={vm} remote />);
+    await show();
+    for (let i = 0; i < MAX_VM_PROBES + 5; i++) await advance(30_000);
+    expect(probe.calls.length).toBe(MAX_VM_PROBES);
+    expect(screen.getByText('The desktop has not answered.')).toBeTruthy();
   });
 
   it('pauses while the tab is hidden', async () => {

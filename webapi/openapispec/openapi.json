@@ -1819,7 +1819,8 @@
           "detail":    {"type": "string", "description": "Why, for a state that would otherwise have to be guessed at: what it waits for, or the HoldReason"},
           "url":       {"type": "string", "description": "Where to open it. Present only when there is something to open. The trailing slash matters: the app is served by stripping this prefix and emits relative URLs."},
           "submitted": {"type": "integer", "description": "QDate, so a caller can say how long a wait has been going on"},
-          "display_name": {"type": "string", "description": "The name the app was given, read off its job ad (SessionDisplayName). Absent when it was given none."}
+          "display_name": {"type": "string", "description": "The name the app was given, read off its job ad (SessionDisplayName). Absent when it was given none."},
+          "image_type": {"type": "string", "enum": ["container", "vm"], "description": "desktop only: what it runs from. A vm desktop's url is the RFB bridge (/jobs/{id}/proxy/rfb/{socket}), opened as a WebSocket as it is."}
         }
       },
       "SessionDisplayName": {
@@ -16017,6 +16018,7 @@
                   "memory_mb":    {"type": "integer", "description": "Memory in MiB. Default 4096. With profile, leave it out or 0.", "minimum": 256},
                   "disk_mb":      {"type": "integer", "description": "Scratch disk in MiB. Default 10240. With profile, leave it out or 0.", "minimum": 256},
                   "image":        {"type": "string", "description": "Container image. code-server: ignored when the operator has set HTTP_API_VSCODE_IMAGE, which wins outright. desktop: used when given, else HTTP_API_DESKTOP_IMAGE; with neither the request is refused. A desktop image needs TurboVNC, a desktop environment and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With profile, leave it out or empty."},
+                  "image_type":   {"type": "string", "enum": ["container", "vm"], "description": "desktop only: container (default) runs image as a container image; vm boots image as a VM disk image in the VM universe. A vm image is a URL the execute point downloads (osdf://, pelican://, https://) whose file name ends in .qcow2, .img or .raw, and it must start straight into a logged-in desktop; with none given, HTTP_API_DESKTOP_VM_IMAGE. Not with profile."},
                   "workdir":      {"type": "string", "description": "code-server only: folder the editor opens. Defaults to the job's scratch directory."},
                   "submit_lines": {"type": "string", "description": "Extra submit commands. The ones that would redefine what the job is are refused. With profile, leave it out or empty."},
                   "profile":      {"type": "string", "description": "An interactive profile's id (GET /interactive/profiles). The app gets the profile's image and resources, and the server's defaults for those the profile leaves unset; a profile's image wins over HTTP_API_VSCODE_IMAGE and HTTP_API_DESKTOP_IMAGE. A request with profile must leave image, cpus, memory_mb, disk_mb and submit_lines out, or at zero or empty; workdir is still taken."},

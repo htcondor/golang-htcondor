@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing/fstest"
@@ -49,6 +50,7 @@ import (
 	"github.com/htcondor/golang-htcondor/webapi/desktop"
 	"github.com/htcondor/golang-htcondor/webapi/displayname"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
+	"github.com/htcondor/golang-htcondor/webapi/jobvnc"
 	"github.com/htcondor/golang-htcondor/webapi/knobs"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/vscode"
@@ -185,15 +187,32 @@ type AppSummary struct {
 	// DisplayName is the name the caller gave the app, read off its
 	// job ad. Absent when it was given none.
 	DisplayName string `json:"display_name,omitempty"`
+	// ImageType is, for a desktop, what it runs from: "container" or
+	// "vm". A "vm" desktop's URL is the RFB bridge, which the viewer
+	// opens as it is.
+	ImageType string `json:"image_type,omitempty"`
+
+	// vnc is how a running desktop is reached, for the probe.
+	vnc jobVNCTarget
 }
+
+// What a desktop runs from.
+const (
+	appImageContainer = "container"
+	appImageVM        = "vm"
+)
 
 // AppCreateRequest is the body of POST /api/v1/apps.
 type AppCreateRequest struct {
-	Type        string `json:"type,omitempty"`
-	Cpus        int    `json:"cpus,omitempty"`
-	MemoryMB    int    `json:"memory_mb,omitempty"`
-	DiskMB      int    `json:"disk_mb,omitempty"`
-	Image       string `json:"image,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Cpus     int    `json:"cpus,omitempty"`
+	MemoryMB int    `json:"memory_mb,omitempty"`
+	DiskMB   int    `json:"disk_mb,omitempty"`
+	Image    string `json:"image,omitempty"`
+	// ImageType is what a desktop runs from: "container" (the default),
+	// with Image a container image, or "vm", with Image a VM disk
+	// image's URL.
+	ImageType   string `json:"image_type,omitempty"`
 	Workdir     string `json:"workdir,omitempty"`
 	SubmitLines string `json:"submit_lines,omitempty"`
 	// Profile names an interactive profile whose image and resources
@@ -231,6 +250,18 @@ func (r *AppCreateRequest) validate() error {
 	}
 	if r.Type != AppTypeCodeServer && strings.TrimSpace(r.Workdir) != "" {
 		return fmt.Errorf("workdir applies only to %q apps", AppTypeCodeServer)
+	}
+	switch strings.TrimSpace(r.ImageType) {
+	case "", appImageContainer:
+	case appImageVM:
+		if r.Type != AppTypeDesktop {
+			return fmt.Errorf("image_type %q applies only to %q apps", appImageVM, AppTypeDesktop)
+		}
+		if strings.TrimSpace(r.Profile) != "" {
+			return fmt.Errorf("a profile's desktop runs from a container image; image_type %q cannot be used with a profile", appImageVM)
+		}
+	default:
+		return fmt.Errorf("image_type %q is neither %q nor %q", r.ImageType, appImageContainer, appImageVM)
 	}
 	if r.Cpus > 64 {
 		return fmt.Errorf("cpus %d is more than an interactive app has any use for", r.Cpus)
@@ -368,6 +399,20 @@ func (s *Handler) pickDesktopImage(requested string) (string, error) {
 		knobs.DesktopImage.Name())
 }
 
+// pickDesktopVMImage picks the disk image a desktop from a VM image
+// boots: the caller's, else HTTP_API_DESKTOP_VM_IMAGE, for the reasons
+// pickDesktopImage gives.
+func (s *Handler) pickDesktopVMImage(requested string) (string, error) {
+	if img := strings.TrimSpace(requested); img != "" {
+		return img, nil
+	}
+	if img := strings.TrimSpace(s.desktopVMImage); img != "" {
+		return img, nil
+	}
+	return "", fmt.Errorf("a desktop from a VM image needs a disk image: name one in the request, or set %s for this access point",
+		knobs.DesktopVMImage.Name())
+}
+
 // appImageFor is appImage, except that a profile's image wins over
 // HTTP_API_VSCODE_IMAGE: both are the operator's, and the profile is the
 // narrower decision.
@@ -381,8 +426,26 @@ func (s *Handler) appImageFor(requested string, p *InteractiveProfile) string {
 // appJob renders the submit file and the launcher for one app, launched
 // with profile, which may be nil.
 func (s *Handler) appJob(k *appKind, id string, req AppCreateRequest, profile *InteractiveProfile) (submitFile, executable, script string, err error) {
-	switch k {
-	case desktopApp:
+	switch {
+	case k == desktopApp && strings.TrimSpace(req.ImageType) == appImageVM:
+		image, err := s.pickDesktopVMImage(req.Image)
+		if err != nil {
+			return "", "", "", err
+		}
+		submitFile, err = desktop.BuildVMSubmitFile(desktop.VMSubmitArgs{
+			SessionID:         id,
+			Image:             image,
+			Cpus:              req.Cpus,
+			MemoryMB:          req.MemoryMB,
+			DiskMB:            req.DiskMB,
+			MaxLifetime:       s.appMaxLifetime(),
+			ExtraRequirements: s.interactiveRequirements,
+			CallerSubmitLines: req.SubmitLines,
+			ExtraSubmitLines:  s.launchExtraSubmit(profile),
+			DisplayName:       req.DisplayName,
+		})
+		return submitFile, desktop.VMSessionFile, desktop.VMSessionNote(id, image), err
+	case k == desktopApp:
 		image, err := s.pickDesktopImage(req.Image)
 		if err != nil {
 			return "", "", "", err
@@ -475,7 +538,10 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 		defer s.multi.svc.NoteWrite(m.Name)
 	}
 
-	if settings, ok := s.jobAPSession(ctx); ok {
+	// A VM runs nothing of ours, so there is no script to give the
+	// access point's directory to.
+	vm := kind == desktopApp && strings.TrimSpace(req.ImageType) == appImageVM
+	if settings, ok := s.jobAPSession(ctx); ok && !vm {
 		submitFile = apaccess.AddToSubmit(submitFile)
 		script = apaccess.AddToScript(script, settings, true)
 	}
@@ -490,8 +556,12 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 
 	// Remote-submit then spool from an in-memory FS: no on-disk state
 	// to clean up if the request fails partway through.
+	mode := fs.FileMode(0o755)
+	if vm {
+		mode = 0o644
+	}
 	stage := fstest.MapFS{
-		executable: &fstest.MapFile{Data: []byte(script), Mode: 0o755},
+		executable: &fstest.MapFile{Data: []byte(script), Mode: mode},
 	}
 	if err := s.scheddFor(ctx).SpoolJobFilesFromFS(ctx, procAds, stage); err != nil {
 		// The submit succeeded, so the job is sitting held with
@@ -518,7 +588,20 @@ func (s *Handler) handleAppCreate(w http.ResponseWriter, r *http.Request, req Ap
 		Detail:      "submitted; waiting for a slot",
 		Submitted:   time.Now().Unix(),
 		DisplayName: req.DisplayName,
+		ImageType:   createdImageType(kind, vm),
 	})
+}
+
+// createdImageType is AppSummary.ImageType for an app just created.
+func createdImageType(k *appKind, vm bool) string {
+	switch {
+	case k != desktopApp:
+		return ""
+	case vm:
+		return appImageVM
+	default:
+		return appImageContainer
+	}
 }
 
 // appMaxLifetime is the ceiling the sandbox cannot talk its way out of.
@@ -624,6 +707,8 @@ var appAdAttrs = []string{
 	"ClusterId", "ProcId", "JobStatus", "JobBatchName",
 	"HoldReason", "HoldReasonCode", "QDate", "StageInStart", "Owner", appjob.AppAttr,
 	displayname.Attr,
+	// What a desktop runs from, and how it is reached.
+	"JobUniverse", "User", jobvnc.Attr, jobvnc.VMConsoleAttr,
 }
 
 // appBatchConstraint matches the one app whose id is id, of any type.
@@ -706,7 +791,7 @@ func (s *Handler) handleAppGet(w http.ResponseWriter, r *http.Request, id string
 	// it is where the distinction is worth paying for. The list would
 	// pay it once per app.
 	if sum.State == appStateRunning {
-		sum.State, sum.Detail = s.probeApp(ctx, r, sum.JobID, appKindFor(sum.Type))
+		sum.State, sum.Detail = s.probeApp(ctx, r, sum)
 		if sum.State != appStateRunning {
 			sum.URL = ""
 		}
@@ -720,11 +805,12 @@ func (s *Handler) handleAppGet(w http.ResponseWriter, r *http.Request, id string
 // reported as still starting rather than probed: the transport cache
 // refuses such a key, and the caller has already been refused unless
 // it has an identity.
-func (s *Handler) probeApp(ctx context.Context, r *http.Request, jobID string, k *appKind) (state, detail string) {
+func (s *Handler) probeApp(ctx context.Context, r *http.Request, sum AppSummary) (state, detail string) {
+	k := appKindFor(sum.Type)
 	if k == nil {
 		k = codeServerApp
 	}
-	cluster, proc, err := s.disconnectJobID(jobID)
+	cluster, proc, err := s.disconnectJobID(sum.JobID)
 	if err != nil {
 		return appStateRunning, ""
 	}
@@ -739,6 +825,21 @@ func (s *Handler) probeApp(ctx context.Context, r *http.Request, jobID string, k
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, appReadyProbeTimeout)
 	defer cancel()
+	if sum.ImageType == appImageVM {
+		// The VM's display answers from the moment the VM starts, so
+		// a session reads as running while its guest is still booting:
+		// the boot is what the person then sees.
+		route, err := resolveJobVNC(probeCtx, cache, key, sum.vnc)
+		if err != nil {
+			return appStateStarting, "the job is running; " + vmDisplayWaitDetail(err)
+		}
+		conn, err := route.dial(probeCtx)
+		if err != nil {
+			return appStateStarting, "the job is running; the virtual machine is still starting up"
+		}
+		_ = conn.Close()
+		return appStateRunning, ""
+	}
 	conn, err := cache.DialJobUnix(probeCtx, key, k.socket)
 	if err != nil {
 		return appStateStarting, starting
@@ -838,13 +939,23 @@ func (s *Handler) appSummary(ad *classad.ClassAd, owner, schedd string) (AppSumm
 	sum.JobID = full
 	sum.Schedd = schedd
 	if sum.URL != "" {
-		k := appKindFor(sum.Type)
-		if k == nil {
-			k = codeServerApp
-		}
-		sum.URL = k.proxyPath(full)
+		sum.URL = appURL(sum, full)
 	}
 	return sum, true
+}
+
+// appURL is where a browser opens a running app whose job id, in text
+// form, is jobID. A desktop from a VM image is opened on the RFB
+// bridge; anything else on its socket through the job proxy.
+func appURL(sum AppSummary, jobID string) string {
+	if sum.ImageType == appImageVM {
+		return rfbBridgePath(jobID, sum.vnc.socket)
+	}
+	k := appKindFor(sum.Type)
+	if k == nil {
+		k = codeServerApp
+	}
+	return k.proxyPath(jobID)
 }
 
 // findApp locates one of the caller's apps by id.
@@ -889,6 +1000,17 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 		Submitted:   qdate,
 		DisplayName: displayname.FromAd(ad),
 	}
+	if kind == desktopApp {
+		sum.ImageType = appImageContainer
+		if universe, _ := ad.EvaluateAttrInt("JobUniverse"); universe == jobvnc.VMUniverse {
+			sum.ImageType = appImageVM
+			target, _, _ := jobVNCTargetFromAd(ad)
+			if target.socket == "" {
+				target.socket = jobvnc.VMSocketName
+			}
+			sum.vnc = target
+		}
+	}
 
 	switch status {
 	case 1:
@@ -896,7 +1018,7 @@ func appSummaryFromAd(ad *classad.ClassAd, owner string) (AppSummary, bool) {
 		sum.Detail = "waiting for a slot"
 	case 2:
 		sum.State = appStateRunning
-		sum.URL = kind.proxyPath(fmt.Sprintf("%d.%d", cluster, proc))
+		sum.URL = appURL(sum, fmt.Sprintf("%d.%d", cluster, proc))
 	case 5:
 		// Every app is submitted held on SpoolingInput until its
 		// launcher is spooled: that is still submitting, not a hold

@@ -3187,6 +3187,7 @@ func runNormalMode(earlyBuf *logging.EarlyBuffer) (rerr error) {
 		InteractiveTerminalDisabled: !featureOffered(cfg, knobs.InteractiveTerminal.Name()),
 		VSCodeImage:                 knobs.VSCodeImage.Get(cfg),
 		DesktopImage:                knobs.DesktopImage.Get(cfg),
+		DesktopVMImage:              knobs.DesktopVMImage.Get(cfg),
 		Build:                       loadBuildConfig(cfg, logger),
 		DBMirrorTokenSubject:        firstConfigValue(cfg, knobs.DBMirrorTokenSubject.Name()),
 		ScheddAdminIdentity:         firstConfigValue(cfg, knobs.ScheddAdminIdentity.Name()),

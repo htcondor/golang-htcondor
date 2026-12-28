@@ -242,6 +242,9 @@ type Handler struct {
 	// caller's choice wins: a desktop's applications come from its
 	// image, so picking the image is the point of picking a desktop.
 	desktopImage string
+	// desktopVMImage is the VM disk image a desktop from a VM image
+	// boots when the caller names none, from HTTP_API_DESKTOP_VM_IMAGE.
+	desktopVMImage string
 	// build is the site's container-build configuration; see
 	// HandlerConfig.Build.
 	build mcpserver.BuildConfig
@@ -1061,6 +1064,11 @@ type HandlerConfig struct {
 	// caller names none (HTTP_API_DESKTOP_IMAGE). Empty means the
 	// caller must name one.
 	DesktopImage string
+
+	// DesktopVMImage is the VM disk image a desktop from a VM image
+	// boots when the caller names none (HTTP_API_DESKTOP_VM_IMAGE).
+	// Empty means the caller must name one.
+	DesktopVMImage string
 
 	// Build is the site's container-build configuration, handed to the
 	// MCP server's build_container tool. See mcpserver.BuildConfig.
@@ -2236,6 +2244,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.interactiveRequirements = strings.TrimSpace(cfg.InteractiveRequirements)
 	h.vscodeImage = strings.TrimSpace(cfg.VSCodeImage)
 	h.desktopImage = strings.TrimSpace(cfg.DesktopImage)
+	h.desktopVMImage = strings.TrimSpace(cfg.DesktopVMImage)
 	if h.interactiveRequirements != "" {
 		// Checked here rather than trusted, because the failure is
 		// silent: a discarded requirement yields a job that runs and

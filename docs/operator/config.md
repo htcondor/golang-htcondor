@@ -704,6 +704,19 @@ sessions launched with that profile.
 
 See [Desktop sessions](interactive.md#desktop-sessions).
 
+### `HTTP_API_DESKTOP_VM_IMAGE`
+
+**String.** Unset, a desktop from a VM image needs the caller to name one. Changing it needs a restart.
+
+The VM disk image a desktop session boots when the caller chooses a VM
+image and names none. It is a URL the execute point downloads
+(osdf://, pelican://, https://), and its file name ends in .qcow2,
+.img or .raw. The image must start straight into a logged-in desktop.
+A caller's image is honoured, as for `HTTP_API_DESKTOP_IMAGE`. The
+session runs in the VM universe, on execute points that offer it.
+
+See [Desktop sessions](interactive.md#desktop-sessions).
+
 ### `HTTP_API_ENABLE_IDP`
 
 **Boolean.** Default `false`. Changing it needs a restart.

@@ -241,4 +241,30 @@ describe('the Interactive page', () => {
     await waitFor(() => expect(createTerminal).toHaveBeenCalledTimes(1));
     expect(createTerminal.mock.calls[0][0].display_name).toBeUndefined();
   });
+
+  it('launches a desktop from a virtual machine image, keeping each choice\'s image', async () => {
+    createApp.mockReset().mockResolvedValue({ id: 'vm1', type: 'desktop', job_id: '9.0', state: 'waiting', image_type: 'vm' });
+    await renderPage(['desktop']);
+    await waitFor(() => expect(screen.getByText('Launch desktop')).toBeTruthy());
+    const card = screen.getByRole('heading', { name: 'Desktop' }).closest('section')!;
+
+    fireEvent.change(within(card).getByRole('textbox', { name: /^Container image/ }), { target: { value: 'example/desktop:1' } });
+    fireEvent.click(within(card).getByRole('radio', { name: /Virtual machine image/ }));
+    expect(within(card).queryByRole('textbox', { name: /^Container image/ })).toBeNull();
+    fireEvent.change(within(card).getByRole('textbox', { name: /^Disk image/ }), { target: { value: ' osdf:///a/desktop.qcow2 ' } });
+    fireEvent.click(within(card).getByText('Launch desktop'));
+    await waitFor(() => expect(createApp).toHaveBeenCalledTimes(1));
+    expect(createApp.mock.calls[0][0]).toMatchObject({
+      type: 'desktop',
+      image_type: 'vm',
+      image: 'osdf:///a/desktop.qcow2',
+    });
+
+    fireEvent.click(within(card).getByRole('radio', { name: /Container image/ }));
+    expect((within(card).getByRole('textbox', { name: /^Container image/ }) as HTMLInputElement).value).toBe('example/desktop:1');
+    fireEvent.click(within(card).getByText('Launch desktop'));
+    await waitFor(() => expect(createApp).toHaveBeenCalledTimes(2));
+    expect(createApp.mock.calls[1][0]).toMatchObject({ type: 'desktop', image: 'example/desktop:1' });
+    expect(createApp.mock.calls[1][0].image_type).toBeUndefined();
+  });
 });

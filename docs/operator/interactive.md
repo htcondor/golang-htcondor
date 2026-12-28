@@ -342,6 +342,7 @@ launch one from **Interactive**, or with `POST /api/v1/apps` and
 | --- | --- | --- |
 | `HTTP_API_INTERACTIVE_DESKTOP` | `true` | Whether desktop sessions are offered. Applied on reconfigure. |
 | `HTTP_API_DESKTOP_IMAGE` | unset | The image for a user who does not name one. A user's own image is used when given. With neither, the request is refused with a message naming this setting. Read at startup. |
+| `HTTP_API_DESKTOP_VM_IMAGE` | unset | The VM disk image for a user who chooses a VM image and names none, as a URL the execute point downloads. Read at startup. |
 
 ### The image
 
@@ -382,6 +383,31 @@ The job proxy refuses a WebSocket opened by a page from another site.
 Several desktops can run on one execute node, including in a shared
 network namespace. A desktop that fails within its first 30 seconds,
 before anyone has connected, is started again, up to three attempts.
+
+### From a VM image
+
+A user can choose a VM image instead (`"image_type": "vm"`). The session
+is then a VM-universe job (`vm_type = kvm`, `vm_vnc = true`,
+`vm_networking = false`, `vm_no_output_vm = true`) that boots the disk
+image and shows the VM's own display. Its requirements include
+`TARGET.HasVM =?= True`, so it matches only execute points that offer
+the VM universe.
+
+- The image is a URL in `transfer_input_files`, downloaded by the
+  execute point; its file name, ending in `.qcow2`, `.img` or `.raw`,
+  becomes the `vm_disk`. A small `desktop-session.txt` is spooled with
+  it, since a remote submission spools at least one file.
+- The image must boot straight into a logged-in desktop. Nothing of
+  this project runs inside the VM.
+- The job declares `+VNCSocket = "vnc.sock"`. Where the execute point
+  publishes the VM's display on that socket, the session is reached
+  like a container desktop. Elsewhere the server finds the display of
+  the job's own VM through the job's ssh-to-job connection. The same
+  submit file works on both.
+- `"image_type": "vm"` cannot be combined with a profile.
+
+A VM desktop has no idle timeout. It ends when the guest powers off, at
+`HTTP_API_JUPYTER_MAX_LIFETIME_SEC`, or when the user ends it.
 
 ### Idle and lifetime
 

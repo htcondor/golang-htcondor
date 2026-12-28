@@ -160,7 +160,10 @@ function describe(app: AppSummary): { title: string; detail?: string } {
     case 'waiting':
       return { title: 'Waiting for a slot…', detail: app.detail };
     case 'starting':
-      return { title: 'Starting the desktop…', detail: app.detail };
+      return {
+        title: app.image_type === 'vm' ? 'Starting the virtual machine…' : 'Starting the desktop…',
+        detail: app.detail,
+      };
     case 'held':
       return { title: 'This session is held.', detail: app.detail };
     case 'ended':

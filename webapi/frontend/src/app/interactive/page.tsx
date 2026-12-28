@@ -27,6 +27,7 @@ import {
   ApiError,
   submitTargets,
   type AppSummary,
+  type DesktopImageType,
   type InteractiveProfile,
   type InteractiveTerminalSummary,
   type JupyterInstanceSummary,
@@ -416,11 +417,16 @@ function DesktopSection() {
     memoryMB: 4096,
     diskMB: 10240,
   });
+  const [imageType, setImageType] = useState<DesktopImageType>('container');
+  // One field per choice, so switching back and forth keeps what was
+  // typed in each.
   const [image, setImage] = useState('');
+  const [vmImage, setVMImage] = useState('');
   const [submitLines, setSubmitLines] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const target = useLaunchTarget('interactive');
+  const vm = imageType === 'vm';
 
   const submit = useMutation({
     mutationFn: () =>
@@ -428,7 +434,8 @@ function DesktopSection() {
         {
           type: 'desktop',
           ...resourceRequestToApi(resources),
-          image: image.trim() || undefined,
+          image: (vm ? vmImage : image).trim() || undefined,
+          image_type: vm ? 'vm' : undefined,
           submit_lines: submitLines.trim() || undefined,
           display_name: displayName.trim() || undefined,
         },
@@ -452,7 +459,7 @@ function DesktopSection() {
   return (
     <SectionCard
       title="Desktop"
-      hint="Run a Linux desktop inside the pool and use it in this browser, for graphical applications such as QGIS. The container image decides which applications are there."
+      hint="Run a desktop inside the pool and use it in this browser, for graphical applications such as QGIS. The container or virtual machine image decides which applications are there."
     >
       {isLoading && <p className="text-gray-400 text-sm">Loading sessions…</p>}
       {error && <SessionsLoadError error={error} />}
@@ -470,19 +477,61 @@ function DesktopSection() {
         <div className="rounded-sm border border-gray-200 bg-white p-4 space-y-4 mt-3">
           <div className="text-sm font-medium text-gray-700">Launch new</div>
           <DisplayNameField value={displayName} onChange={setDisplayName} />
-          <Field label="Container image">
-            <input
-              type="text"
-              value={image}
-              onChange={(e) => setImage(e.target.value)}
-              className="w-full rounded-sm border border-gray-300 px-3 py-1.5 font-mono text-sm"
-              placeholder="leave blank for this pool's default desktop, if it has one"
-            />
-            <p className="mt-1 text-xs text-gray-500">
-              The image needs TurboVNC and a desktop environment such as
-              Xfce.
-            </p>
-          </Field>
+          <fieldset className="space-y-1">
+            <legend className="text-sm font-medium text-gray-700">Runs from</legend>
+            {(
+              [
+                ['container', 'Container image', 'A Linux desktop and its applications, from a container image.'],
+                ['vm', 'Virtual machine image', 'A whole computer, from a disk image: any operating system that starts straight into a desktop.'],
+              ] as const
+            ).map(([value, title, help]) => (
+              <label key={value} className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="desktop-image-type"
+                  checked={imageType === value}
+                  onChange={() => setImageType(value)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="text-gray-900">{title}</span>{' '}
+                  <span className="text-xs text-gray-500">{help}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          {vm ? (
+            <Field label="Disk image">
+              <input
+                type="text"
+                value={vmImage}
+                onChange={(e) => setVMImage(e.target.value)}
+                className="w-full rounded-sm border border-gray-300 px-3 py-1.5 font-mono text-sm"
+                placeholder="leave blank for this pool's default, if it has one"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                The address of a .qcow2, .img or .raw disk image, such as
+                osdf:///path/to/desktop.qcow2. It must start straight into a
+                desktop, already signed in. Changes made inside it are not
+                kept when the session ends. Ask for enough disk below to
+                hold the image.
+              </p>
+            </Field>
+          ) : (
+            <Field label="Container image">
+              <input
+                type="text"
+                value={image}
+                onChange={(e) => setImage(e.target.value)}
+                className="w-full rounded-sm border border-gray-300 px-3 py-1.5 font-mono text-sm"
+                placeholder="leave blank for this pool's default desktop, if it has one"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                The image needs TurboVNC and a desktop environment such as
+                Xfce.
+              </p>
+            </Field>
+          )}
           <ResourceRequestPanel value={resources} onChange={setResources} />
           <SubmitLinesField value={submitLines} onChange={setSubmitLines} />
           <LaunchTarget target={target} label="Access point for the desktop" />
