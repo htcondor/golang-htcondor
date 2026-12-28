@@ -4,10 +4,11 @@ The `sandbox` package provides utilities for creating and extracting HTCondor jo
 
 ## Overview
 
-The sandbox package implements two complementary operations:
+The sandbox package implements three operations:
 
 1. **Input Sandbox Creation**: Creates a tarball containing all input files specified in a job ad
 2. **Output Sandbox Extraction**: Extracts output files from a tarball to their proper locations
+3. **Output Sandbox Reading**: Creates a tarball of a finished job's output files from where they were written back
 
 These operations mimic the logic that the HTCondor shadow uses when interacting with the starter, but operate at the filesystem level without requiring network communication.
 
@@ -94,6 +95,29 @@ if err != nil {
 
 // Files are now extracted to their proper locations
 ```
+
+### CreateOutputSandboxTar
+
+```go
+func CreateOutputSandboxTar(ctx context.Context, jobAd *classad.ClassAd, w io.Writer) error
+```
+
+Writes a tarball of a finished job's output files as they now sit on disk. It serves jobs whose output went back to the submit directory instead of the schedd's spool.
+
+**Job Ad Attributes:**
+- `Iwd`: Where output files were written back (must be absolute)
+- `TransferOutput`: The output files; each is read under its transferred name (the base name, or the relative path when `PreserveRelativePaths` is true). A directory is included with its contents.
+- `TransferOutputRemaps` (or `SUBMIT_TransferOutputRemaps`): Where a renamed file went. Files remapped to a URL are left out.
+- `Out`, `Err`: Included unless they are the null file or `TransferOut` / `TransferErr` is false
+- `OsUser` or `Owner`: The account the files are read as
+
+- `SpooledOutputFiles`: With no `TransferOutput`, the files named here (handled the same way). The starter records what its final output transfer sent, for every job, not only spooled ones.
+
+With neither `TransferOutput` nor `SpooledOutputFiles`, only `Out`, `Err` and the remap targets are included, since the ad does not name the other files.
+
+Files that do not exist are skipped. Inside a listed directory, symbolic links and special files are skipped. Files under `Iwd` are named by their path relative to `Iwd`; files outside it by their base name.
+
+Files are read only as the job's owner: through an enabled droppriv manager, or by a process running as that account. Otherwise the call returns `ErrNotOwner` before reading anything. The caller decides whether the requester may see the job's output.
 
 ## Features
 
