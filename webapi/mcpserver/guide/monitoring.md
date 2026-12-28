@@ -30,7 +30,8 @@ event="held" and event="failed", on the same constraint.
 - While the job RUNS: tail_job_output reads the end of stdout/stderr from the
   execute node; exec_in_job runs one command inside the job (ls the sandbox,
   check a process, read a file mid-run); create_job_file_download_url hands
-  back a URL for one file in the job's directory -- use it rather than
+  back a URL for one file in the job's directory, and exec_in_job with
+  stdout='url' does the same for a command's output -- use them rather than
   printing an image or a large file through exec_in_job.
 - After it FINISHES: get_job_stdout, get_job_stderr, get_job_output.
 

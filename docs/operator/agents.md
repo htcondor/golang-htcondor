@@ -469,7 +469,9 @@ Two things are deliberately left alone. `create_output_download_url`,
 `create_input_upload_url`, `create_watch_url`,
 `create_data_download_url` and `create_job_file_download_url` return URLs this server has just minted for the
 caller; masking those would hand back a link that
-cannot be redeemed. And a credential the job transformed before printing
+cannot be redeemed. The same goes for the URL in an `exec_in_job` or
+`interactive_session_exec` result with `stdout=url`; the output behind it
+never enters the conversation, so it is not masked either. And a credential the job transformed before printing
 it is not recognised, by construction.
 
 ### Turning off a rule

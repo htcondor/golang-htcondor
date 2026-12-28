@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
+	"github.com/htcondor/golang-htcondor/webapi/jobfile"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 )
@@ -319,5 +320,54 @@ func TestJobFileShareMintRefusals(t *testing.T) {
 				t.Fatalf("status %d (want %d), body %s (want it to mention %q)", w.Code, c.status, w.Body.String(), c.mention)
 			}
 		})
+	}
+}
+
+// A capture made by an exec call with stdout='url' is redeemed under the
+// type signed into its URL, as stdout.<ext>, and a type outside the
+// served set is refused even though it verifies.
+func TestSharedJobFileServesACapturedStdout(t *testing.T) {
+	f := jobFileServer(t)
+	name, err := jobfile.NewStdoutName(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", //nolint:gosec // stands in for the job's sshd
+		jobfile.StdoutCommand(`printf '<b>hi</b>'`, name, f.s.jobFileLimit()))
+	c.Dir = f.scratch
+	c.Env = []string{"_CONDOR_SCRATCH_DIR=" + f.scratch, "PATH=" + os.Getenv("PATH")}
+	if out, err := c.Output(); err != nil {
+		t.Fatalf("capture: %v (%s)", err, out)
+	}
+	typed := func(ct string) string {
+		tok, err := f.s.signShareToken(shareurl.Payload{
+			Cluster: 5, Owner: "alice", Exp: time.Now().Add(time.Hour).Unix(),
+			Kind: shareurl.KindJobFile, File: jobfile.StdoutPath(name), Type: ct, Authz: readWrite,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+
+	for ct, want := range map[string][2]string{
+		"text/plain; charset=utf-8": {"text/plain; charset=utf-8", "inline; filename=stdout.txt"},
+		"application/octet-stream":  {"application/octet-stream", "attachment; filename=stdout.bin"},
+	} {
+		w := f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+typed(ct), "", noAuth)
+		if w.Code != http.StatusOK || w.Body.String() != "<b>hi</b>" {
+			t.Fatalf("%s: status %d, body %q", ct, w.Code, w.Body.String())
+		}
+		h := w.Header()
+		if h.Get("Content-Type") != want[0] || h.Get("Content-Disposition") != want[1] ||
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-store" ||
+			!strings.Contains(h.Get("Content-Security-Policy"), "sandbox") {
+			t.Errorf("%s: headers %v", ct, h)
+		}
+	}
+	for _, ct := range []string{"text/html", "image/svg+xml"} {
+		if w := f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+typed(ct), "", noAuth); w.Code != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403", ct, w.Code)
+		}
 	}
 }

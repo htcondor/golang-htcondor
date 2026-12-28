@@ -232,6 +232,19 @@ func (s *Handler) handleSharedJobFile(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusForbidden, "This URL names a path that is not served: "+err.Error())
 		return
 	}
+	// A captured command output has no telling name, so its token
+	// carries the type it was minted as -- one of the passive types or
+	// a download, never anything a browser would run.
+	ct, inline := jobfile.ContentType(rel)
+	filename := rel
+	if payload.Type != "" {
+		var ok bool
+		if inline, ok = jobfile.ServedType(payload.Type); !ok {
+			s.writeError(w, http.StatusForbidden, "This URL names a content type that is not served")
+			return
+		}
+		ct, filename = payload.Type, jobfile.StdoutFilename(payload.Type)
+	}
 	authz, err := shareurl.RedeemAuthz(payload)
 	if err != nil {
 		s.logger.Info(logging.DestinationHTTP, "Share token refused", "job_id", payload.JobID(), "error", err)
@@ -262,10 +275,9 @@ func (s *Handler) handleSharedJobFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	ct, inline := jobfile.ContentType(rel)
 	h := w.Header()
 	h.Set("Content-Type", ct)
-	h.Set("Content-Disposition", jobfile.Disposition(rel, inline))
+	h.Set("Content-Disposition", jobfile.Disposition(filename, inline))
 	h.Set("Content-Length", strconv.FormatInt(file.size, 10))
 	// The content is whatever the job wrote. A browser must neither
 	// sniff it into something that runs nor run anything in it with

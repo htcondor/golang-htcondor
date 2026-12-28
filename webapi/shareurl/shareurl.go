@@ -164,6 +164,11 @@ type Payload struct {
 	// scratch directory, as it was checked when the token was minted.
 	// Empty for every other kind.
 	File string `json:"jf,omitempty"`
+	// Type is the content type a KindJobFile token's file is served as,
+	// decided when it was minted, for a file whose name says nothing --
+	// a command's captured output. Empty serves it by its extension. The
+	// redeemer serves only the types it allows, whatever this says.
+	Type string `json:"jt,omitempty"`
 }
 
 // Expired reports whether the payload's expiry has passed.
@@ -284,7 +289,7 @@ func (s *Signer) Verify(tok string, want Kind) (*Payload, error) {
 	if isData != (p.Source != "") || isData != (p.Path != "") || (!isData && p.Archive != "") {
 		return nil, fmt.Errorf("token does not name a subject for its kind")
 	}
-	if (p.Kind == KindJobFile) != (p.File != "") {
+	if (p.Kind == KindJobFile) != (p.File != "") || (p.Kind != KindJobFile && p.Type != "") {
 		return nil, fmt.Errorf("token does not name a subject for its kind")
 	}
 	return &p, nil

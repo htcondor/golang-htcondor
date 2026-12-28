@@ -494,6 +494,14 @@ func TestJobFileTokenRequiresItsSubject(t *testing.T) {
 	if _, err := s.Verify(tok, KindOutput); err == nil {
 		t.Fatal("a job-file token redeemed as an output token")
 	}
+	typed := good
+	typed.Type = "image/png"
+	if tok, err = s.Sign(typed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.Verify(tok, KindJobFile); err != nil || got.Type != "image/png" {
+		t.Fatalf("a typed job-file token: %+v, %v", got, err)
+	}
 
 	bad := map[string]struct {
 		p    Payload
@@ -501,6 +509,7 @@ func TestJobFileTokenRequiresItsSubject(t *testing.T) {
 	}{
 		"job file without a file": {Payload{Owner: "alice", Exp: exp, Kind: KindJobFile}, KindJobFile},
 		"output with a file":      {Payload{Owner: "alice", Exp: exp, File: "x"}, KindOutput},
+		"output with a type":      {Payload{Owner: "alice", Exp: exp, Type: "image/png"}, KindOutput},
 	}
 	for name, c := range bad {
 		tok, err := s.Sign(c.p)

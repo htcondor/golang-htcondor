@@ -716,6 +716,14 @@ var outputSchemas = map[string]map[string]interface{}{
 		"stdout":    strSchema,
 		"stderr":    strSchema,
 		"exit_code": intSchema,
+		// stdout='url' returns these in place of stdout.
+		"stdout_url":          strSchema,
+		"stdout_bytes":        intSchema,
+		"stdout_content_type": strSchema,
+		"stdout_path":         strSchema,
+		"stdout_overflow":     boolSchema,
+		"expires_at":          strSchema,
+		"ttl_seconds":         intSchema,
 	}, "job_id"),
 	"interactive_session_list": obj(map[string]interface{}{
 		"sessions": arr(adSchema),
@@ -741,6 +749,14 @@ var outputSchemas = map[string]map[string]interface{}{
 		"stdout":    strSchema,
 		"stderr":    strSchema,
 		"exit_code": intSchema,
+		// stdout='url' returns these in place of stdout.
+		"stdout_url":          strSchema,
+		"stdout_bytes":        intSchema,
+		"stdout_content_type": strSchema,
+		"stdout_path":         strSchema,
+		"stdout_overflow":     boolSchema,
+		"expires_at":          strSchema,
+		"ttl_seconds":         intSchema,
 	}, "job_id"),
 	"tail_job_output": obj(map[string]interface{}{
 		"job_id":        strSchema,

@@ -368,7 +368,13 @@ type ExecRequest struct {
 
 // ExecResult is what the command did.
 type ExecResult struct {
-	JobID           string        `json:"job_id"`
+	JobID string `json:"job_id"`
+	// Schedd, Cluster and Proc are the job the command ran in, for a
+	// caller that has to name it again -- a URL minted for the
+	// command's output. Schedd is set only in multi-AP mode.
+	Schedd          string        `json:"schedd,omitempty"`
+	Cluster         int           `json:"-"`
+	Proc            int           `json:"-"`
 	ExitCode        int           `json:"exit_code"`
 	Stdout          string        `json:"stdout"`
 	Stderr          string        `json:"stderr"`
@@ -906,6 +912,9 @@ func (m *Manager) Exec(ctx context.Context, caller Caller, name string, req Exec
 
 	result := &ExecResult{
 		JobID:           info.JobID,
+		Schedd:          info.Schedd,
+		Cluster:         info.ClusterID,
+		Proc:            info.ProcID,
 		ExitCode:        code,
 		Stdout:          stdout.String(),
 		Stderr:          stderr.String(),

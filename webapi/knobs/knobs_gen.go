@@ -795,12 +795,14 @@ var JobAPTokenLifetime = config.DefineDuration("HTTP_API_JOB_AP_TOKEN_LIFETIME",
 // create_job_file_download_url and POST
 // /api/v1/jobs/{id}/jobfile/share mint them. A bigger file is refused
 // with 413 when the URL is fetched, and the tool refuses to mint a URL
-// for one. Written as a byte count or a size -- 64M, 1G -- in powers
-// of 1024. The file is streamed from the job and never stored here, so
-// this bounds how long one download holds a connection into the job,
-// not disk.
+// for one. It also bounds the output an exec_in_job or
+// interactive_session_exec call with stdout=url keeps: past it the
+// output is discarded and the call reports the overflow. Written as a
+// byte count or a size -- 64M, 1G -- in powers of 1024. The file is
+// streamed from the job and never stored here, so this bounds how long
+// one download holds a connection into the job, not disk.
 var JobFileShareMaxBytes = config.DefineBytes("HTTP_API_JOB_FILE_SHARE_MAX_BYTES", 268435456 /* 256M */, config.Startup,
-	"The largest file a job-file download URL serves: one file read out of a running job's scratch directory over condor_ssh_to_job, as create_job_file_download_url and POST /api/v1/jobs/{id}/jobfile/share mint them. A bigger file is refused with 413 when the URL is fetched, and the tool refuses to mint a URL for one. Written as a byte count or a size -- 64M, 1G -- in powers of 1024. The file is streamed from the job and never stored here, so this bounds how long one download holds a connection into the job, not disk.")
+	"The largest file a job-file download URL serves: one file read out of a running job's scratch directory over condor_ssh_to_job, as create_job_file_download_url and POST /api/v1/jobs/{id}/jobfile/share mint them. A bigger file is refused with 413 when the URL is fetched, and the tool refuses to mint a URL for one. It also bounds the output an exec_in_job or interactive_session_exec call with stdout=url keeps: past it the output is discarded and the call reports the overflow. Written as a byte count or a size -- 64M, 1G -- in powers of 1024. The file is streamed from the job and never stored here, so this bounds how long one download holds a connection into the job, not disk.")
 
 // JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS.
 //

@@ -32,6 +32,8 @@ func (l *localShell) Run(ctx context.Context, cmd string, stdout, stderr io.Writ
 	l.ran = append(l.ran, cmd)
 	l.mu.Unlock()
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd) //nolint:gosec // stands in for the job's sshd
+	// The job's sshd starts in the scratch directory.
+	c.Dir = l.scratch
 	c.Env = []string{"_CONDOR_SCRATCH_DIR=" + l.scratch, "PATH=" + os.Getenv("PATH")}
 	c.Stdout, c.Stderr = stdout, stderr
 	if err := c.Run(); err != nil {
@@ -112,6 +114,7 @@ func TestCreateJobFileDownloadURLMintsAfterChecking(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := parsed.Structured
+	validateStructured(t, "create_job_file_download_url", st)
 	if st["path"] != "out/shot.png" || st["size_bytes"] != float64(11) || st["content_type"] != "image/png" ||
 		st["owner"] != "alice" || st["ttl_seconds"] != float64(120) {
 		t.Errorf("structured %v", st)

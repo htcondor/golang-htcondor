@@ -531,6 +531,9 @@ func emptyCases(t *testing.T) []emptyCase {
 		{"create_data_download_url", map[string]interface{}{
 			"url": "", "source": "", "path": "", "archive": false, "size": 0,
 			"owner": "", "expires_at": "", "ttl_seconds": 0}},
+		{"create_job_file_download_url", map[string]interface{}{
+			"job_id": "1.0", "path": "", "url": "", "size_bytes": 0, "content_type": "",
+			"owner": "", "expires_at": "", "ttl_seconds": 0}},
 
 		{"list_service_credentials", map[string]interface{}{
 			"credentials": []map[string]interface{}(nil), "count": 0}},

@@ -391,6 +391,42 @@ stderr. Waits for the job to start running if it has not yet.
 - `command` (string, required): run by `/bin/sh` inside the job's sandbox
 - `timeout_seconds` (integer, optional): default 300, max 1800
 - `wait_seconds` (integer, optional): how long to wait for a slot, default 120
+- `stdout` (string, optional): `inline` (the default) or `url`; see below
+- `content_type` (string, optional): with `stdout=url`, what the output is
+- `ttl_seconds` (integer, optional): with `stdout=url`, default 600, max 3600
+
+#### stdout=url
+
+`exec_in_job` and `interactive_session_exec` both take `stdout`. With
+`url`, the command's standard output is written to a file in the job's
+scratch directory, `.htcondor-stdout/<time>-<random>.out`, and the result
+carries a job-file download URL for it (the one `create_job_file_download_url`
+mints) in place of the bytes. Stderr and the exit code still come back
+inline, with the output's size and content type, the URL's expiry and a
+`curl` line. Nothing is stored on this server: the URL streams the file out
+of the job when it is fetched.
+
+- **Content type.** `content_type` may name png, jpeg, gif, webp, text,
+  json or binary. Without it, the first 512 bytes are matched against the
+  same list; anything else is `application/octet-stream` and downloads
+  rather than displaying. The served response keeps `nosniff`, the sandbox
+  CSP and `no-store`.
+- **Size.** No more than `HTTP_API_JOB_FILE_SHARE_MAX_BYTES` plus one byte
+  is ever written. Past that the rest of the output is read and thrown
+  away, the partial capture is deleted when the command finishes, and the
+  result reports `stdout_overflow`. The command itself is not cut short.
+- **Cleanup.** Each url-mode call first deletes all but the newest four
+  captures in that job, so a job holds at most five, and they count
+  against its disk. The rest go with the sandbox when the job ends. A URL
+  stops working when it expires, when the job ends, or when its file is
+  pruned.
+- **Refusals.** The call is refused before the command runs if the server
+  has no signing key or no `HTTP_API_BASE_URL`, or `content_type` names
+  anything outside the list. Ownership, scopes and the multi-AP routing are
+  the inline call's.
+
+A job that transfers its whole scratch directory back as output takes the
+captures with it.
 
 ### interactive_session_list / interactive_session_stop
 

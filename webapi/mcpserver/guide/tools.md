@@ -28,7 +28,8 @@ manager, a job history database, site skills, embedded documentation).
 
 ## Output
 - tail_job_output -- the end of a RUNNING job's stdout/stderr.
-- exec_in_job -- run one command inside a running job.
+- exec_in_job -- run one command inside a running job. stdout='url' returns
+  a download URL for the command's output instead of the bytes.
 - create_job_file_download_url -- a URL that GETs one file from a RUNNING
   job's scratch directory (a screenshot, a log), to curl or hand to a person.
 - get_job_stdout / get_job_stderr / get_job_output -- a FINISHED job's output.

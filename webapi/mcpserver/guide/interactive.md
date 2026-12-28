@@ -37,3 +37,18 @@ the command, and disconnects, which makes it the tool for inspecting a running
 job (ls the sandbox, check a process, read a file mid-run) without starting a
 session or disturbing the job. Use a session instead when several commands
 need the same shell.
+
+## Binary or large output
+
+Both exec tools take stdout='url'. The command's stdout is kept in the job
+and the call returns a short-lived download URL instead of the bytes; stderr
+and the exit code still come back inline. Use it for a screenshot or plot
+('cat plot.png', or a script that writes the PNG to stdout), a tarball
+('tar czf - results'), or a long log. Pass content_type (png, jpeg, gif,
+webp, text, json, binary) when you know what the output is. Fetch the URL
+with curl, or give it to the person you are working for; images, text and
+JSON open in a browser. Never base64 a file into the result to look at it.
+
+A job keeps its five newest captures; older ones, and their URLs, go away.
+Output over the server's size limit is discarded (the command still runs to
+the end) and the result says so.

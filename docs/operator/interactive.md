@@ -36,7 +36,7 @@ It withdraws:
   **job-file download URLs**, which read a file over the same transport;
 - `exec_in_job`, `create_job_file_download_url`,
   `interactive_session_start` and `interactive_session_exec` over
-  **MCP**. `interactive_session_list`
+  **MCP**, and with them `stdout=url` on the two exec tools. `interactive_session_list`
   and `_stop` stay: they read the queue and remove a job, touching no
   sandbox, and withdrawing them would leave an agent holding sessions it
   could not clean up.
