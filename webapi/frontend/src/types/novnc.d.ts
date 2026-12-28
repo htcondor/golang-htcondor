@@ -23,6 +23,9 @@ declare module '@novnc/novnc' {
     readonly capabilities: { power: boolean };
     disconnect(): void;
     sendCtrlAltDel(): void;
+    // A key event; down omitted sends a press and a release. code is
+    // a DOM KeyboardEvent.code, or null to send the keysym alone.
+    sendKey(keysym: number, code: string | null, down?: boolean): void;
     focus(options?: FocusOptions): void;
     blur(): void;
     clipboardPasteFrom(text: string): void;
