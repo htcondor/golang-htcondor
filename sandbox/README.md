@@ -111,7 +111,9 @@ Writes a tarball of a finished job's output files as they now sit on disk. It se
 - `Out`, `Err`: Included unless they are the null file or `TransferOut` / `TransferErr` is false
 - `OsUser` or `Owner`: The account the files are read as
 
-With no `TransferOutput`, only `Out`, `Err` and the remap targets are included, since the ad does not name the other files.
+- `SpooledOutputFiles`: With no `TransferOutput`, the files named here (handled the same way). The starter records what its final output transfer sent, for every job, not only spooled ones.
+
+With neither `TransferOutput` nor `SpooledOutputFiles`, only `Out`, `Err` and the remap targets are included, since the ad does not name the other files.
 
 Files that do not exist are skipped. Inside a listed directory, symbolic links and special files are skipped. Files under `Iwd` are named by their path relative to `Iwd`; files outside it by their base name.
 

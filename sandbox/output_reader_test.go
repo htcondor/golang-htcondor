@@ -240,3 +240,66 @@ func TestOutputSandboxStopsWhenCancelled(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
+
+func TestOutputSandboxReadsSpooledOutputFilesWithoutTransferOutput(t *testing.T) {
+	ad, iwd := ownedJobAd(t)
+	_ = ad.Set("Out", "job.out")
+	_ = ad.Set("SpooledOutputFiles", "a.txt,outdir,b.txt")
+	_ = ad.Set("TransferOutputRemaps", "b.txt=renamed/b.txt")
+	writeFiles(t, iwd, map[string]string{
+		"job.out":       "stdout",
+		"a.txt":         "a",
+		"outdir/c.txt":  "c",
+		"renamed/b.txt": "b",
+		"unlisted.txt":  "not sent back by the job",
+		"script.sh":     "the job's input",
+		"renamed/x.txt": "next to a remap target",
+	})
+
+	wantEntries(t, outputTar(t, ad), map[string]string{
+		"job.out":       "stdout",
+		"a.txt":         "a",
+		"outdir/c.txt":  "c",
+		"renamed/b.txt": "b",
+	})
+}
+
+// An empty SpooledOutputFiles says only stdout and stderr came back, so
+// a remap target on disk is not this job's output.
+func TestOutputSandboxTrustsAnEmptySpooledOutputFiles(t *testing.T) {
+	ad, iwd := ownedJobAd(t)
+	_ = ad.Set("Out", "job.out")
+	_ = ad.Set("SpooledOutputFiles", "")
+	_ = ad.Set("TransferOutputRemaps", "r.dat=results/r.dat")
+	writeFiles(t, iwd, map[string]string{
+		"job.out":       "stdout",
+		"results/r.dat": "from some other run",
+	})
+
+	wantEntries(t, outputTar(t, ad), map[string]string{"job.out": "stdout"})
+}
+
+func TestOutputSandboxPrefersTransferOutputToSpooledOutputFiles(t *testing.T) {
+	ad, iwd := ownedJobAd(t)
+	_ = ad.Set("TransferOutput", "results/data.json")
+	_ = ad.Set("PreserveRelativePaths", true)
+	_ = ad.Set("SpooledOutputFiles", "other.txt")
+	writeFiles(t, iwd, map[string]string{
+		"results/data.json": "nested",
+		"other.txt":         "other",
+	})
+
+	wantEntries(t, outputTar(t, ad), map[string]string{"results/data.json": "nested"})
+}
+
+func TestOutputSandboxIgnoresSpooledNamesOutsideIwd(t *testing.T) {
+	ad, iwd := ownedJobAd(t)
+	outside := filepath.Join(t.TempDir(), "abs.txt")
+	createTestFile(t, outside, "absolute", 0o600)
+	writeFiles(t, filepath.Dir(iwd), map[string]string{"up.txt": "parent"})
+	t.Cleanup(func() { _ = os.Remove(filepath.Join(filepath.Dir(iwd), "up.txt")) })
+	writeFiles(t, iwd, map[string]string{"ok.txt": "ok"})
+	_ = ad.Set("SpooledOutputFiles", "../up.txt,"+outside+",ok.txt")
+
+	wantEntries(t, outputTar(t, ad), map[string]string{"ok.txt": "ok"})
+}

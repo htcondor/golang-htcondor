@@ -33,8 +33,11 @@ var ErrNotOwner = errors.New("sandbox: cannot read files as the job's owner")
 //     an entry that is a directory is included with its contents
 //   - Out and Err, unless they are the null file or TransferOut /
 //     TransferErr is false
-//   - with no TransferOutput, the remap targets that exist, since the
-//     names of the other files the job wrote back are not in the ad
+//   - with no TransferOutput, the files named in SpooledOutputFiles,
+//     handled the same way: the starter records there what its final
+//     output transfer sent, for every job and not only spooled ones
+//   - with neither, the remap targets that exist, since the names of the
+//     other files the job wrote back are not in the ad
 //
 // Entries remapped to a URL went elsewhere and are left out, as are
 // files that do not exist (a job may finish without writing an output
@@ -126,22 +129,39 @@ func outputPaths(jobAd *classad.ClassAd, iwd string) []string {
 		place(p)
 	}
 
-	transferOutput, _ := classad.GetAs[string](jobAd, "TransferOutput")
-	entries := parseFileList(transferOutput)
-	if len(entries) == 0 {
+	// The transferred names: what the starter sent, before the shadow
+	// applied any remap.
+	var names []string
+	if transferOutput, _ := classad.GetAs[string](jobAd, "TransferOutput"); transferOutput != "" {
+		for _, entry := range parseFileList(transferOutput) {
+			if isURL(entry) {
+				continue
+			}
+			name := path.Base(filepath.ToSlash(entry))
+			if preserve && !filepath.IsAbs(entry) {
+				name = path.Clean(filepath.ToSlash(entry))
+			}
+			names = append(names, name)
+		}
+	} else if spooled, ok := classad.GetAs[string](jobAd, "SpooledOutputFiles"); ok {
+		// The starter lists the top-level names its final transfer
+		// sent -- a directory by its own name, stdout, stderr and URL
+		// uploads left out -- and the shadow commits the list at
+		// termination. Empty means nothing else came back.
+		for _, entry := range parseFileList(spooled) {
+			if filepath.IsAbs(entry) || isURL(entry) {
+				continue
+			}
+			names = append(names, path.Clean(filepath.ToSlash(entry)))
+		}
+	} else {
 		for _, rm := range remaps {
 			place(rm.Dest)
 		}
 		return paths
 	}
-	for _, entry := range entries {
-		if isURL(entry) {
-			continue
-		}
-		name := path.Base(filepath.ToSlash(entry))
-		if preserve && !filepath.IsAbs(entry) {
-			name = path.Clean(filepath.ToSlash(entry))
-		}
+
+	for _, name := range names {
 		if dest, ok := remapOutputName(name, remaps); ok {
 			place(dest)
 			continue
