@@ -49,6 +49,7 @@ var redactionExemptTools = []string{
 	"create_input_upload_url",
 	"create_watch_url",
 	"create_data_download_url",
+	"create_job_file_download_url",
 }
 
 // redactionState is what a reconfigure swaps in.

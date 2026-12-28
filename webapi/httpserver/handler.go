@@ -825,6 +825,9 @@ type Handler struct {
 	// spoolMaxUploadBytes is HTTP_API_SPOOL_MAX_UPLOAD_BYTES; zero means
 	// the default. Read through spoolLimits, never directly.
 	spoolMaxUploadBytes int64
+	// jobFileMaxBytes is HTTP_API_JOB_FILE_SHARE_MAX_BYTES; zero means
+	// jobfile.DefaultMaxBytes. Read through jobFileLimit.
+	jobFileMaxBytes int64
 	// jobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES: the authorization
 	// levels an IDTOKEN minted into a job's sandbox may carry. Empty
 	// disables the feature.
@@ -1207,6 +1210,10 @@ type HandlerConfig struct {
 	// fan-out as the tar times the procs it serves. Zero means the
 	// default; see spool.LimitsFor.
 	SpoolMaxUploadBytes int64
+	// JobFileShareMaxBytes is HTTP_API_JOB_FILE_SHARE_MAX_BYTES: the
+	// largest file one job-file download URL serves. Zero means
+	// jobfile.DefaultMaxBytes.
+	JobFileShareMaxBytes int64
 	// JobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES, as
 	// ParseJobIDTokenScopes reads it: the authorization levels an IDTOKEN
 	// minted into a job's input sandbox may carry. Empty disables it.
@@ -2406,6 +2413,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.usageStatsOmitUser = cfg.UsageStatsOmitUser
 	h.utilizationMaxJobs = cfg.UtilizationMaxJobs
 	h.spoolMaxUploadBytes = cfg.SpoolMaxUploadBytes
+	h.jobFileMaxBytes = cfg.JobFileShareMaxBytes
 	h.jobIDTokenScopes = append([]string(nil), cfg.JobIDTokenScopes...)
 	h.jobIDTokenGroups = parseGroupList(cfg.JobIDTokenGroups)
 	h.jobIDTokenMaxLifetime = cfg.JobIDTokenMaxLifetime
@@ -3296,8 +3304,10 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		UtilizationMaxJobs: h.utilizationMaxJobs,
 		// upload_job_input is bounded exactly as the REST upload is.
 		SpoolMaxUploadBytes: h.spoolMaxUploadBytes,
-		UIDDomain:           h.uidDomain,
-		HTTPBaseURL:         h.httpBaseURL,
+		// create_job_file_download_url refuses what the URL would.
+		JobFileMaxBytes: h.jobFileMaxBytes,
+		UIDDomain:       h.uidDomain,
+		HTTPBaseURL:     h.httpBaseURL,
 		// get_access_point_info and doc_page: this server's addresses
 		// and what it offers, read per call so a reconfigure shows.
 		AccessPointInfo: h.mcpAccessPointInfo,

@@ -726,6 +726,16 @@ var outputSchemas = map[string]map[string]interface{}{
 		"job_id":  strSchema,
 		"stopped": boolSchema,
 	}, "stopped"),
+	"create_job_file_download_url": obj(map[string]interface{}{
+		"job_id":       strSchema,
+		"path":         strSchema,
+		"size_bytes":   intSchema,
+		"content_type": strSchema,
+		"url":          strSchema,
+		"owner":        strSchema,
+		"expires_at":   strSchema,
+		"ttl_seconds":  intSchema,
+	}, "job_id", "path", "url"),
 	"exec_in_job": obj(map[string]interface{}{
 		"job_id":    strSchema,
 		"stdout":    strSchema,

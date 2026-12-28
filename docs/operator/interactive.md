@@ -32,8 +32,11 @@ It withdraws:
   transport — and with it the **VS Code** and **Desktop** applications,
   which are reached through it;
 - the **Terminal** application;
-- `exec_in_job`, `interactive_session_start` and
-  `interactive_session_exec` over **MCP**. `interactive_session_list`
+- `/api/v1/share/jobfile` and `/api/v1/jobs/{id}/jobfile/share`, the
+  **job-file download URLs**, which read a file over the same transport;
+- `exec_in_job`, `create_job_file_download_url`,
+  `interactive_session_start` and `interactive_session_exec` over
+  **MCP**. `interactive_session_list`
   and `_stop` stay: they read the queue and remove a job, touching no
   sandbox, and withdrawing them would leave an agent holding sessions it
   could not clean up.

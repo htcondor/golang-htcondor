@@ -150,6 +150,8 @@ func multiAPJobActionAllowed(method, rest string) bool {
 		return false
 	case "files":
 		return tail != "" && get
+	case "jobfile":
+		return tail == "share" && method == http.MethodPost
 	case "proxy":
 		// Whatever the job's server speaks; the proxy handler decides.
 		return true

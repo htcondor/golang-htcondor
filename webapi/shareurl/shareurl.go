@@ -50,6 +50,10 @@ const (
 	// one collection, from a data source, read with its owner's own
 	// access to that source.
 	KindData Kind = "data"
+	// KindJobFile authorizes downloading one file from a running job's
+	// scratch directory, read through condor_ssh_to_job as its owner.
+	// The file is named by File, relative to the scratch directory.
+	KindJobFile Kind = "jobfile"
 )
 
 // Lifetimes. Downloads default short -- the URL is meant for "drop this
@@ -79,6 +83,11 @@ const (
 	// how long it can be used to start one, not how long one may run.
 	DefaultDataTTL = 10 * time.Minute
 	MaxDataTTL     = 1 * time.Hour
+	// A job-file URL is checked only when a download starts, like a data
+	// URL. It is the output URL's lifetime for the same reason: it is
+	// for handing a file to somebody now, not for sharing it.
+	DefaultJobFileTTL = 10 * time.Minute
+	MaxJobFileTTL     = 1 * time.Hour
 )
 
 // Defaults returns the default and maximum lifetime for a kind.
@@ -90,6 +99,8 @@ func Defaults(k Kind) (defaultTTL, maxTTL time.Duration) {
 		return DefaultWatchTTL, MaxWatchTTL
 	case KindData:
 		return DefaultDataTTL, MaxDataTTL
+	case KindJobFile:
+		return DefaultJobFileTTL, MaxJobFileTTL
 	}
 	return DefaultOutputTTL, MaxOutputTTL
 }
@@ -149,6 +160,10 @@ type Payload struct {
 	// Archive is the format a KindData token downloads a collection in;
 	// empty downloads Path as one object.
 	Archive string `json:"df,omitempty"`
+	// File is the path a KindJobFile token names, relative to the job's
+	// scratch directory, as it was checked when the token was minted.
+	// Empty for every other kind.
+	File string `json:"jf,omitempty"`
 }
 
 // Expired reports whether the payload's expiry has passed.
@@ -269,17 +284,21 @@ func (s *Signer) Verify(tok string, want Kind) (*Payload, error) {
 	if isData != (p.Source != "") || isData != (p.Path != "") || (!isData && p.Archive != "") {
 		return nil, fmt.Errorf("token does not name a subject for its kind")
 	}
+	if (p.Kind == KindJobFile) != (p.File != "") {
+		return nil, fmt.Errorf("token does not name a subject for its kind")
+	}
 	return &p, nil
 }
 
 // NeededAuthz is the HTCondor authorization a share of kind k needs at the
-// schedd. Both job kinds need WRITE: the schedd registers the sandbox
-// download (TRANSFER_DATA_WITH_PERMS) and the input spool
-// (SPOOL_JOB_FILES_WITH_PERMS) at WRITE. READ covers the job lookups around
-// them. KindWatch and KindData reach no daemon and need nothing.
+// schedd. The job kinds need WRITE: the schedd registers the sandbox
+// download (TRANSFER_DATA_WITH_PERMS), the input spool
+// (SPOOL_JOB_FILES_WITH_PERMS) and condor_ssh_to_job's
+// GET_JOB_CONNECT_INFO at WRITE. READ covers the job lookups around them.
+// KindWatch and KindData reach no daemon and need nothing.
 func NeededAuthz(k Kind) []string {
 	switch k {
-	case KindOutput, KindInput:
+	case KindOutput, KindInput, KindJobFile:
 		return []string{"READ", "WRITE"}
 	}
 	return nil

@@ -159,6 +159,9 @@ type Server struct {
 	// may transfer; zero means the package default. Read through
 	// spoolLimits, never directly.
 	spoolMaxUploadBytes int64
+	// jobFileMaxBytes is Config.JobFileMaxBytes; read through
+	// jobFileLimit.
+	jobFileMaxBytes int64
 	// utilMachines is the pool's machine shapes for analyze_utilization's
 	// throughput estimate, shared by every caller and refreshed every
 	// utilizationMachinesTTL.
@@ -507,6 +510,12 @@ type Config struct {
 	// it, so zero has to mean the cap rather than none.
 	SpoolMaxUploadBytes int64
 
+	// JobFileMaxBytes is the largest file create_job_file_download_url
+	// mints a URL for (HTTP_API_JOB_FILE_SHARE_MAX_BYTES, the limit the
+	// REST server applies when the URL is fetched). Zero means
+	// jobfile.DefaultMaxBytes.
+	JobFileMaxBytes int64
+
 	// htcondordb mirror routing, mirroring the REST handler's config of
 	// the same name so one daemon routes both surfaces identically. See
 	// dbmirror.Options.
@@ -733,6 +742,7 @@ func NewServer(cfg Config) (*Server, error) {
 		delegated:           cfg.Delegated,
 		utilizationMaxJobs:  cfg.UtilizationMaxJobs,
 		spoolMaxUploadBytes: cfg.SpoolMaxUploadBytes,
+		jobFileMaxBytes:     cfg.JobFileMaxBytes,
 		submitPolicy:        cfg.SubmitPolicy,
 		idempotency:         cfg.Idempotency,
 		ensureCreds:         cfg.EnsureCredentials,

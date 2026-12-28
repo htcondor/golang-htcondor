@@ -56,6 +56,8 @@ var projectTools = map[string]projectTool{
 	"interactive_session_exec":   projectToolLimited,
 	"interactive_session_stop":   projectToolLimited,
 
+	"create_job_file_download_url": projectToolLimited,
+
 	"whoami":                  projectToolOpen,
 	"get_version":             projectToolOpen,
 	"get_access_point_info":   projectToolOpen,

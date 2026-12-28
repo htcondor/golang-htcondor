@@ -962,8 +962,8 @@ func (s *Server) toolsFor(ctx context.Context) []Tool {
 	// tool as long as the caller names a destination.
 	tools = append(tools, buildContainerTool())
 
-	// The two tools that reach into a live job.
-	tools = append(tools, tailTool(), execInJobTool())
+	// The tools that reach into a live job.
+	tools = append(tools, tailTool(), execInJobTool(), jobFileURLTool())
 
 	// "Why are my jobs failing" as one call, grouped, rather than a
 	// listing the caller has to read and summarize itself.
@@ -1280,6 +1280,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (interfac
 		result, err = s.toolTailJobOutput(ctx, request.Arguments)
 	case "exec_in_job":
 		result, err = s.toolExecInJob(ctx, request.Arguments)
+	case "create_job_file_download_url":
+		result, err = s.toolCreateJobFileDownloadURL(ctx, request.Arguments)
 	case "build_container":
 		result, err = s.toolBuildContainer(ctx, request.Arguments)
 	case "interactive_session_start":

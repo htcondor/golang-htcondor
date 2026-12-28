@@ -29,7 +29,9 @@ event="held" and event="failed", on the same constraint.
 
 - While the job RUNS: tail_job_output reads the end of stdout/stderr from the
   execute node; exec_in_job runs one command inside the job (ls the sandbox,
-  check a process, read a file mid-run).
+  check a process, read a file mid-run); create_job_file_download_url hands
+  back a URL for one file in the job's directory -- use it rather than
+  printing an image or a large file through exec_in_job.
 - After it FINISHES: get_job_stdout, get_job_stderr, get_job_output.
 
 The after-it-finishes tools read the job's sandbox, which exists only while

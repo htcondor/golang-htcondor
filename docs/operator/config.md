@@ -1163,6 +1163,19 @@ is raised to 30m.
 See [Submitting from inside a
 job](interactive.md#submitting-from-inside-a-job).
 
+### `HTTP_API_JOB_FILE_SHARE_MAX_BYTES`
+
+**Size.** Default `256M`. Changing it needs a restart.
+
+The largest file a job-file download URL serves: one file read out of
+a running job's scratch directory over condor_ssh_to_job, as
+create_job_file_download_url and POST /api/v1/jobs/{id}/jobfile/share
+mint them. A bigger file is refused with 413 when the URL is fetched,
+and the tool refuses to mint a URL for one. Written as a byte count or
+a size -- 64M, 1G -- in powers of 1024. The file is streamed from the
+job and never stored here, so this bounds how long one download holds
+a connection into the job, not disk.
+
 ### `HTTP_API_JOB_IDTOKEN_GROUPS`
 
 **String.** Unset lets nobody have a token minted, whatever HTTP_API_JOB_IDTOKEN_SCOPES says. Changing it needs a restart.

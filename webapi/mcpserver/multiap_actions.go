@@ -35,6 +35,8 @@ var multiAPActionTools = map[string]bool{
 	"tail_job_output":            true,
 	"exec_in_job":                true,
 	"analyze_job_match":          true,
+
+	"create_job_file_download_url": true,
 }
 
 // multiAPReadOnlyActionTools change nothing on the AP; the rest of
@@ -48,6 +50,8 @@ var multiAPReadOnlyActionTools = map[string]bool{
 	"create_output_download_url": true,
 	"create_input_upload_url":    true,
 	"analyze_job_match":          true,
+
+	"create_job_file_download_url": true,
 }
 
 // multiAPClusterTools take a bare cluster ("123") to mean every proc of
@@ -104,6 +108,8 @@ func (s *Server) singleJobTool(name string) func(context.Context, map[string]int
 		return s.toolTailJobOutput
 	case "exec_in_job":
 		return s.toolExecInJob
+	case "create_job_file_download_url":
+		return s.toolCreateJobFileDownloadURL
 	case "analyze_job_match":
 		return s.toolAnalyzeJobMatch
 	}

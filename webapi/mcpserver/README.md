@@ -124,6 +124,7 @@ model treats them as reads.
 | `build_container` | Build a container image |
 | `create_data_download_url` | Create a data download link |
 | `create_input_upload_url` | Create an input upload link |
+| `create_job_file_download_url` | Create a job file download link |
 | `create_output_download_url` | Create an output download link |
 | `create_watch_url` | Create a watch link |
 | `delete_service_credential` | Delete a credential |
