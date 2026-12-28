@@ -6,6 +6,7 @@
 // Key Operations:
 //   - CreateInputSandboxTar: Creates a tarball from files specified in a job ad
 //   - ExtractOutputSandbox: Extracts a tarball to the appropriate filesystem locations
+//   - CreateOutputSandboxTar: Creates a tarball of a finished job's output files from where they were written back
 //
 // See design_notes/SANDBOX_API.md for detailed design and examples.
 package sandbox
