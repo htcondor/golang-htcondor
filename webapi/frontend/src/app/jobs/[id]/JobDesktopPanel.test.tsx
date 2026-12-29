@@ -176,19 +176,62 @@ describe('JobDesktopPanel', () => {
     expect(probe.calls.length).toBe(n);
   });
 
-  it('goes back to waiting when the viewer disconnects, and asks again', async () => {
-    probe.answers = [ready, waiting];
+  // Each ask reaches into the job over ssh-to-job, which holds up a job
+  // that is ending, as a VM whose desktop just closed often is.
+  it('does not ask again after a desktop that was showing goes away, and offers to reconnect', async () => {
+    probe.answers = [ready, waiting, ready];
     renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={declared} remote />);
     await show();
     expect(screen.getByTestId('viewer')).toBeTruthy();
     act(() => viewer.props?.onStateChange?.('connected'));
     act(() => viewer.props?.onStateChange?.('disconnected'));
     expect(screen.queryByTestId('viewer')).toBeNull();
-    expect(screen.getByText('Waiting for the desktop…')).toBeTruthy();
+    expect(screen.getByText('The desktop closed the connection.')).toBeTruthy();
+    await advance(10 * 60_000);
     expect(probe.calls.length).toBe(1);
+
+    await show('Reconnect');
+    expect(probe.calls.length).toBe(2);
+    expect(screen.getByText('Waiting for the desktop…')).toBeTruthy();
+    await advance(2_000);
+    expect(probe.calls.length).toBe(3);
+    expect(screen.getByTestId('viewer')).toBeTruthy();
+  });
+
+  it('keeps asking, backing off, when a viewer drops before it connected', async () => {
+    probe.answers = [ready, waiting];
+    renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={declared} remote />);
+    await show();
+    act(() => viewer.props?.onStateChange?.('disconnected'));
+    expect(screen.getByText('Waiting for the desktop…')).toBeTruthy();
+    await advance(1_999);
+    expect(probe.calls.length).toBe(1);
+    await advance(1);
+    expect(probe.calls.length).toBe(2);
+    await advance(4_000);
+    expect(probe.calls.length).toBe(3);
+  });
+
+  it('stops asking when the server says the job is not running', async () => {
+    probe.answers = [waiting, { declared: true, socket: 'vnc.sock', state: 'not_running' }];
+    renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={declared} remote />);
+    await show();
     await advance(2_000);
     expect(probe.calls.length).toBe(2);
-    expect(screen.getByText(/nothing is listening/)).toBeTruthy();
+    expect(screen.getByText('The job is not running.')).toBeTruthy();
+    await advance(10 * 60_000);
+    expect(probe.calls.length).toBe(2);
+  });
+
+  it('stops asking when the job stops running while it waits', async () => {
+    probe.answers = [waiting];
+    const { rerender } = renderPanel(<JobDesktopPanel jobID="1.0" status={2} job={declared} remote />);
+    await show();
+    await advance(2_000);
+    expect(probe.calls.length).toBe(2);
+    rerender(<JobDesktopPanel jobID="1.0" status={4} job={{ ...declared, JobStatus: 4 }} remote />);
+    await advance(10 * 60_000);
+    expect(probe.calls.length).toBe(2);
   });
 
   it('hides the desktop on request and asks nothing more', async () => {
