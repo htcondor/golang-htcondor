@@ -164,6 +164,9 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	// back a capability to read from it, as create_output_download_url
 	// does for a sandbox.
 	"create_data_download_url": writeAnn("Create a data download link", false, true),
+	// create_job_file_download_url reads one file in a running job to
+	// check it, and hands back a capability to read it again.
+	"create_job_file_download_url": writeAnn("Create a job file download link", false, true),
 	// storing a credential overwrites any prior one for the service/handle;
 	// deleting one removes it. Both are idempotent on a repeat.
 	"store_service_credential":  writeAnn("Store a credential", true, true),

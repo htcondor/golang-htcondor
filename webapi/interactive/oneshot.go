@@ -71,6 +71,8 @@ func (m *Manager) RunInJob(ctx context.Context, cluster, proc int, req ExecReque
 
 	result := &ExecResult{
 		JobID:           jobIDOf(cluster, proc),
+		Cluster:         cluster,
+		Proc:            proc,
 		ExitCode:        code,
 		Stdout:          stdout.String(),
 		Stderr:          stderr.String(),

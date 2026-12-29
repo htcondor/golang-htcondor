@@ -63,6 +63,7 @@ func TestProjectRouteOf(t *testing.T) {
 		{"/api/v1/jobs/", "GET", "/api/v1/jobs/1.0", projectRouteLimited},
 		{"/api/v1/jobs/", "POST", "/api/v1/jobs/hold", projectRouteLimited},
 		{"/api/v1/jobs/", "GET", "/api/v1/jobs/1.0/output/share", projectRouteLimited},
+		{"/api/v1/jobs/", "POST", "/api/v1/jobs/1.0/jobfile/share", projectRouteLimited},
 		{"/api/v1/jobs/", "GET", "/api/v1/jobs/1.0/dag", projectRouteRefused},
 		{"/api/v1/jobs/", "GET", "/api/v1/jobs/1.0/something-new", projectRouteRefused},
 		{"/api/v1/collector/", "GET", "/api/v1/collector/ads", projectRouteOpen},
@@ -303,9 +304,14 @@ func TestProjectLimitOnShareURLs(t *testing.T) {
 	e := newLimitEnv(t)
 	tok := e.token(t, projectScope("lab"))
 	for id, want := range map[string]int{"1.0": http.StatusOK, "2.0": http.StatusNotFound, "3.0": http.StatusNotFound} {
-		rec := e.bearer(t, tok, http.MethodPost, "/api/v1/jobs/"+id+"/output/share", "{}")
-		if (rec.Code == http.StatusNotFound) != (want == http.StatusNotFound) || (want == http.StatusOK && rec.Code/100 != 2) {
-			t.Errorf("share of %s = %d %s", id, rec.Code, rec.Body.String())
+		for _, share := range []struct{ route, body string }{
+			{"output/share", "{}"},
+			{"jobfile/share", `{"path": "out.png"}`},
+		} {
+			rec := e.bearer(t, tok, http.MethodPost, "/api/v1/jobs/"+id+"/"+share.route, share.body)
+			if (rec.Code == http.StatusNotFound) != (want == http.StatusNotFound) || (want == http.StatusOK && rec.Code/100 != 2) {
+				t.Errorf("%s of %s = %d %s", share.route, id, rec.Code, rec.Body.String())
+			}
 		}
 	}
 }

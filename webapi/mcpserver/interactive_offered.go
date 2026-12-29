@@ -78,6 +78,9 @@ var sshToJobTools = map[string]bool{
 	"exec_in_job":               true,
 	"interactive_session_start": true,
 	"interactive_session_exec":  true,
+	// Mints nothing that could work: the URL is redeemed over
+	// condor_ssh_to_job, and the mint itself checks the file that way.
+	"create_job_file_download_url": true,
 }
 
 // toolWithheldBySite reports whether the ACCESS POINT (rather than this

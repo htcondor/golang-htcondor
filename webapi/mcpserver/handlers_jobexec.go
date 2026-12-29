@@ -59,8 +59,11 @@ func execInJobTool() Tool {
 			"Each call is a FRESH shell: the working directory is the job's own, and environment changes do not carry " +
 			"over. Chain dependent steps in one command with '&&'. The command runs as the job's user, and anything it " +
 			"writes lands in the job's sandbox, which is deleted when the job ends.\n" +
+			"For binary or large output -- a screenshot, a plot, a tarball, a long log -- pass stdout='url': the output " +
+			"is kept in the job and you get a download URL for it instead of the bytes (e.g. command='cat shot.png', " +
+			"stdout='url'). Never base64 a file into the result to look at it.\n" +
 			"Not for scheduler- or grid-universe jobs, which have no starter.",
-		InputSchema: map[string]interface{}{
+		InputSchema: withExecStdoutProperties(map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"job_id": map[string]interface{}{
@@ -77,7 +80,7 @@ func execInJobTool() Tool {
 				},
 			},
 			"required": []string{"job_id", "command"},
-		},
+		}),
 	}
 }
 
@@ -97,9 +100,28 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 		s.auditExec(ctx, jobID, command, audit.OutcomeDenied, "job_not_reachable", err, nil)
 		return nil, err
 	}
+	// stdout='url' is checked before the command runs: a URL that
+	// cannot be minted should stop the command, not strand its output.
+	plan, err := s.planStdoutURL(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	run := command
+	var owner string
+	if plan != nil {
+		// Redeemed as the caller's bare name, like every share URL.
+		caller, cerr := s.localJobCaller(ctx)
+		if cerr != nil {
+			return nil, cerr
+		}
+		owner = caller.Owner
+		if run, err = plan.command(command); err != nil {
+			return nil, err
+		}
+	}
 
 	result, err := mgr.RunInJob(ctx, cluster, proc, interactive.ExecRequest{
-		Command: command,
+		Command: run,
 		Timeout: time.Duration(intArg(args, "timeout_seconds", 0)) * time.Second,
 	})
 	if err != nil {
@@ -107,6 +129,12 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 		return nil, err
 	}
 	s.auditExec(ctx, jobID, command, audit.OutcomeSuccess, "", nil, result)
+	if plan != nil {
+		cleanup := func(cctx context.Context, cmd string) {
+			_, _ = mgr.RunInJob(cctx, cluster, proc, interactive.ExecRequest{Command: cmd, Timeout: stdoutCleanupTimeout})
+		}
+		return s.stdoutURLResult(ctx, plan, result, s.execResultSchedd(ctx, result), owner, cleanup)
+	}
 
 	structured := map[string]interface{}{
 		"job_id":           result.JobID,

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -468,5 +469,68 @@ func TestDataTTLs(t *testing.T) {
 	}
 	if NeededAuthz(KindData) != nil {
 		t.Fatalf("a data token needs %v; it reaches no daemon", NeededAuthz(KindData))
+	}
+}
+
+// A job-file token names its file, and nothing else does: without the
+// file it would redeem as an empty path, and a file on another kind
+// would mean nothing to its redeemer.
+func TestJobFileTokenRequiresItsSubject(t *testing.T) {
+	s := testSigner(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	good := Payload{Cluster: 7, Owner: "alice", Exp: exp, Kind: KindJobFile, File: "shot.png",
+		Authz: []string{"READ", "WRITE"}}
+	tok, err := s.Sign(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Verify(tok, KindJobFile)
+	if err != nil {
+		t.Fatalf("a job-file token did not verify: %v", err)
+	}
+	if got.File != "shot.png" || got.Cluster != 7 {
+		t.Fatalf("round trip lost the subject: %+v", got)
+	}
+	if _, err := s.Verify(tok, KindOutput); err == nil {
+		t.Fatal("a job-file token redeemed as an output token")
+	}
+	typed := good
+	typed.Type = "image/png"
+	if tok, err = s.Sign(typed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.Verify(tok, KindJobFile); err != nil || got.Type != "image/png" {
+		t.Fatalf("a typed job-file token: %+v, %v", got, err)
+	}
+
+	bad := map[string]struct {
+		p    Payload
+		kind Kind
+	}{
+		"job file without a file": {Payload{Owner: "alice", Exp: exp, Kind: KindJobFile}, KindJobFile},
+		"output with a file":      {Payload{Owner: "alice", Exp: exp, File: "x"}, KindOutput},
+		"output with a type":      {Payload{Owner: "alice", Exp: exp, Type: "image/png"}, KindOutput},
+	}
+	for name, c := range bad {
+		tok, err := s.Sign(c.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Verify(tok, c.kind); err == nil {
+			t.Errorf("%s: verified", name)
+		}
+	}
+}
+
+func TestJobFileTTLsAndAuthz(t *testing.T) {
+	if got := ClampTTL(KindJobFile, 0); got != DefaultJobFileTTL {
+		t.Fatalf("default job-file TTL = %v", got)
+	}
+	if got := ClampTTL(KindJobFile, 24*time.Hour); got != MaxJobFileTTL {
+		t.Fatalf("an over-long job-file TTL clamped to %v", got)
+	}
+	// condor_ssh_to_job's GET_JOB_CONNECT_INFO is a WRITE command.
+	if got := NeededAuthz(KindJobFile); !slices.Equal(got, []string{"READ", "WRITE"}) {
+		t.Fatalf("a job-file token needs %v", got)
 	}
 }

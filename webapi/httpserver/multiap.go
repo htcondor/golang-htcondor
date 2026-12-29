@@ -404,8 +404,9 @@ var multiAPJobSubroutes = map[string]bool{"archive": true, "epochs": true, "tran
 // multiAPSharePaths are the share-URL redemption routes multi-AP mode
 // serves for one job. /api/v1/share/watch is in multiAPWatchAllowed.
 var multiAPSharePaths = map[string]bool{
-	"/api/v1/share/output": true,
-	"/api/v1/share/input":  true,
+	"/api/v1/share/output":  true,
+	"/api/v1/share/input":   true,
+	"/api/v1/share/jobfile": true,
 }
 
 // multiAPSSHPaths serve the SSH gateway's device-flow approval screen

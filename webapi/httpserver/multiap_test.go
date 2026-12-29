@@ -427,6 +427,7 @@ func TestMultiAPMCPCatalogue(t *testing.T) {
 			n == "remove_job", n == "remove_jobs", n == "hold_job", n == "release_job", n == "edit_job",
 			n == "get_job_stdout", n == "get_job_stderr", n == "get_job_output", n == "upload_job_input",
 			n == "create_input_upload_url", n == "create_output_download_url", n == "tail_job_output", n == "exec_in_job",
+			n == "create_job_file_download_url",
 			n == "submit_job", n == "submit_dag", n == "build_container",
 			n == "list_service_credentials", n == "get_credential_status", n == "store_service_credential",
 			n == "delete_service_credential",

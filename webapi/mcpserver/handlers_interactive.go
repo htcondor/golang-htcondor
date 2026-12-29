@@ -91,8 +91,11 @@ func interactiveTools() []Tool {
 				"Each call is a FRESH shell: the working directory resets to the job's scratch directory and environment changes do not carry over. " +
 				"Chain dependent steps in one call with '&&' (e.g. \"cd data && ls\") rather than across calls. Files written to the scratch directory DO persist for the life of the session.\n" +
 				"The command runs on the execute machine as the job's user, not on the access point. " +
-				"To get code into a session, write it with a heredoc (\"cat > run.py <<'EOF' ... EOF\") or fetch it from a URL with curl inside the job.",
-			InputSchema: map[string]interface{}{
+				"To get code into a session, write it with a heredoc (\"cat > run.py <<'EOF' ... EOF\") or fetch it from a URL with curl inside the job.\n" +
+				"For binary or large output -- a screenshot, a plot, a tarball, a long log -- pass stdout='url': the output is kept in the " +
+				"session's job and you get a download URL for it instead of the bytes (e.g. command='cat shot.png', stdout='url'). " +
+				"Never base64 a file into the result to look at it.",
+			InputSchema: withExecStdoutProperties(map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
 					"session": sessionArg,
@@ -110,7 +113,7 @@ func interactiveTools() []Tool {
 					},
 				},
 				"required": []string{"session", "command"},
-			},
+			}),
 		},
 		{
 			Name:        "interactive_session_list",
@@ -252,6 +255,20 @@ func (s *Server) toolInteractiveSessionExec(ctx context.Context, args map[string
 	}
 	name, _ := args["session"].(string)
 	command, _ := args["command"].(string)
+	plan, err := s.planStdoutURL(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if plan != nil {
+		// Checked here because the wrapper would make an empty command
+		// look like one.
+		if strings.TrimSpace(command) == "" {
+			return nil, fmt.Errorf("command is required")
+		}
+		if command, err = plan.command(command); err != nil {
+			return nil, err
+		}
+	}
 
 	result, err := mgr.Exec(ctx, caller, strings.TrimSpace(name), interactive.ExecRequest{
 		Command:      command,
@@ -260,6 +277,14 @@ func (s *Server) toolInteractiveSessionExec(ctx context.Context, args map[string
 	})
 	if err != nil {
 		return nil, err
+	}
+	if plan != nil {
+		cleanup := func(cctx context.Context, cmd string) {
+			_, _ = mgr.Exec(cctx, caller, strings.TrimSpace(name), interactive.ExecRequest{
+				Command: cmd, Timeout: stdoutCleanupTimeout, WaitForReady: time.Second,
+			})
+		}
+		return s.stdoutURLResult(ctx, plan, result, s.execResultSchedd(ctx, result), caller.Owner, cleanup)
 	}
 
 	return map[string]interface{}{

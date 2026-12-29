@@ -724,6 +724,10 @@ var reconfigParams = []reconfigParam{
 	// into the MCP server it builds, both at startup.
 	fromKnob(knobs.SpoolMaxUploadBytes.Knob),
 
+	// The largest file a job-file download URL serves, copied into the
+	// handler and into the MCP server it builds, both at startup.
+	fromKnob(knobs.JobFileShareMaxBytes.Knob),
+
 	// IDTOKENs minted into a job's input sandbox: which levels, and for
 	// how long at most. Copied into the handler at startup.
 	fromKnob(knobs.JobIDTokenScopes.Knob),

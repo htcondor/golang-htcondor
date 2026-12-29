@@ -1002,6 +1002,13 @@ func (s *Handler) serveJobByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// POST /api/v1/jobs/{id}/jobfile/share — mint a short-lived signed
+	// URL for one file in a running job's scratch directory.
+	if len(parts) == 3 && parts[1] == "jobfile" && parts[2] == "share" {
+		s.handleJobFileShare(w, r, jobID)
+		return
+	}
+
 	// GET /api/v1/jobs/{id}/watch — SSE for one job's state, so a page
 	// waiting on a job does not have to poll it.
 	if len(parts) == 2 && parts[1] == "watch" {

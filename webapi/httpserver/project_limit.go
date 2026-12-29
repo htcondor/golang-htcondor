@@ -188,10 +188,11 @@ var projectRoutes = map[string]projectRoute{
 	"/api/v1/whoami":          projectRouteOpen,
 
 	// A share URL carries its own authority, over the one thing it names.
-	"/api/v1/share/data":   projectRouteOpen,
-	"/api/v1/share/input":  projectRouteOpen,
-	"/api/v1/share/output": projectRouteOpen,
-	"/api/v1/share/watch":  projectRouteOpen,
+	"/api/v1/share/data":    projectRouteOpen,
+	"/api/v1/share/input":   projectRouteOpen,
+	"/api/v1/share/jobfile": projectRouteOpen,
+	"/api/v1/share/output":  projectRouteOpen,
+	"/api/v1/share/watch":   projectRouteOpen,
 
 	"/api/v1/utilization":          projectRouteLimited,
 	"/api/v1/utilization/apply":    projectRouteLimited,
@@ -266,6 +267,7 @@ var projectJobRoutes = map[string]projectRoute{
 	"files":            projectRouteLimited,
 	"hold":             projectRouteLimited,
 	"input":            projectRouteLimited,
+	"jobfile":          projectRouteLimited,
 	"log":              projectRouteLimited,
 	"match-analysis":   projectRouteLimited,
 	"output":           projectRouteLimited,

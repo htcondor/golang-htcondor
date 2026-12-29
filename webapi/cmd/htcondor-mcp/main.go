@@ -102,12 +102,15 @@ func runNormalMode() error {
 		TrustDomain:    trustDomain,
 		UIDDomain:      uidDomain,
 		HTTPBaseURL:    httpBaseURL,
-		Collector:      collector,
-		Credd:          credd,
-		Instructions:   mcpInstructions,
-		Logger:         logger,
-		Stdin:          os.Stdin,
-		Stdout:         os.Stdout,
+		// The limit the REST daemon applies when a job-file URL is
+		// fetched, so this server does not mint one it would refuse.
+		JobFileMaxBytes: knobs.JobFileShareMaxBytes.Get(cfg),
+		Collector:       collector,
+		Credd:           credd,
+		Instructions:    mcpInstructions,
+		Logger:          logger,
+		Stdin:           os.Stdin,
+		Stdout:          os.Stdout,
 		// Enables the htcondordb-backed tools: with a collector for discovery and this config
 		// for authentication, the server can find and query the database.
 		HTCondorConfig: cfg,

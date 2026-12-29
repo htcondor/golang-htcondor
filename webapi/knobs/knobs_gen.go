@@ -788,6 +788,26 @@ var JobAPToken = config.DefineBool("HTTP_API_JOB_AP_TOKEN", false, config.Startu
 var JobAPTokenLifetime = config.DefineDuration("HTTP_API_JOB_AP_TOKEN_LIFETIME", time.Duration(7200000000000) /* 2h */, config.Startup,
 	"How long such a token is valid, as a Go duration. It is replaced at half of that, so a job always holds one with time left. Less than 30m is raised to 30m. See \"Submitting from inside a job\" in the operator guide.")
 
+// JobFileShareMaxBytes is HTTP_API_JOB_FILE_SHARE_MAX_BYTES.
+//
+// The largest file a job-file download URL serves: one file read out
+// of a running job's scratch directory over condor_ssh_to_job, as
+// create_job_file_download_url and POST
+// /api/v1/jobs/{id}/jobfile/share mint them. A bigger file is refused
+// with 413 when the URL is fetched, and the tool refuses to mint a URL
+// for one. It also bounds the output an exec_in_job or
+// interactive_session_exec call with stdout=url keeps: past it the
+// output is discarded and the call reports the overflow. The earlier
+// outputs a job keeps come to no more than this between them, so url
+// mode holds at most twice it in a job. Written as a byte count or a
+// size -- 64M, 1G -- in powers of 1024. The file is streamed from the
+// job and never stored here. At most 2 downloads of one URL and 4 from
+// one job run at once (more get 429); each download may take 2 minutes
+// plus a second per 256 KiB of the file, and is ended if the job sends
+// nothing for a minute.
+var JobFileShareMaxBytes = config.DefineBytes("HTTP_API_JOB_FILE_SHARE_MAX_BYTES", 268435456 /* 256M */, config.Startup,
+	"The largest file a job-file download URL serves: one file read out of a running job's scratch directory over condor_ssh_to_job, as create_job_file_download_url and POST /api/v1/jobs/{id}/jobfile/share mint them. A bigger file is refused with 413 when the URL is fetched, and the tool refuses to mint a URL for one. It also bounds the output an exec_in_job or interactive_session_exec call with stdout=url keeps: past it the output is discarded and the call reports the overflow. The earlier outputs a job keeps come to no more than this between them, so url mode holds at most twice it in a job. Written as a byte count or a size -- 64M, 1G -- in powers of 1024. The file is streamed from the job and never stored here. At most 2 downloads of one URL and 4 from one job run at once (more get 429); each download may take 2 minutes plus a second per 256 KiB of the file, and is ended if the job sends nothing for a minute.")
+
 // JobIDTokenGroups is HTTP_API_JOB_IDTOKEN_GROUPS.
 //
 // Group(s) whose members may have an IDTOKEN minted into their job's
@@ -3368,6 +3388,7 @@ var All = []config.Knob{
 	InteractiveVSCode.Knob,
 	JobAPToken.Knob,
 	JobAPTokenLifetime.Knob,
+	JobFileShareMaxBytes.Knob,
 	JobIDTokenGroups.Knob,
 	JobIDTokenMaxLifetime.Knob,
 	JobIDTokenScopes.Knob,

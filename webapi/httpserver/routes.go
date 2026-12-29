@@ -386,6 +386,10 @@ func (h *Handler) setupRoutes() {
 	// Public data-source download via the same kind of URL, minted by
 	// create_data_download_url and read as the URL's owner.
 	mux.Handle("/api/v1/share/data", cors(http.HandlerFunc(h.handleSharedData)))
+	// Public download of one file from a running job's scratch
+	// directory, minted by create_job_file_download_url and read over
+	// condor_ssh_to_job as the URL's owner.
+	mux.Handle("/api/v1/share/jobfile", cors(http.HandlerFunc(h.handleSharedJobFile)))
 
 	// Admin endpoints (gated on WebUIAdminGroup membership). The
 	// gating is enforced inside each handler via requireAdmin so we
