@@ -11,6 +11,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func okReply(t *testing.T) *classad.ClassAd {
@@ -142,7 +143,7 @@ func TestEditAndDeleteUserRecordWireFormat(t *testing.T) {
 // An attribute that would change what the command does, rather than what
 // the record holds, is refused before dialing.
 func TestUserRecordAttrsRefuseControlAttributes(t *testing.T) {
-	s := NewSchedd("test", "<127.0.0.1:1>")
+	s := NewSchedd("test", testnet.HangUpSinful(t))
 	for _, attr := range []string{"User", "name", "TargetType", "Requirements", "Enabled", "_userrec_opt_create"} {
 		if _, err := s.EditUserRecord(placementTestContext(t), UserRecordOwner, "a@b", UserRecordAttrs{attr: "x"}); err == nil {
 			t.Errorf("attribute %s accepted", attr)

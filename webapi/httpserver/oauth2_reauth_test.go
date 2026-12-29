@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/handler/openid"
@@ -128,7 +129,7 @@ func newReauthFixture(t *testing.T, cfg Config) *reauthFixture {
 		t.Fatalf("logger: %v", err)
 	}
 	cfg.ScheddName = "test-schedd"
-	cfg.ScheddAddr = "localhost:9618"
+	cfg.ScheddAddr = testnet.HangUpAddr(t)
 	cfg.Logger = logger
 	cfg.EnableMCP = true
 	cfg.OAuth2Issuer = "http://localhost:8080"

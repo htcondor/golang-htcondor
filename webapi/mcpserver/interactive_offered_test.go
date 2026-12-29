@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func sessionServer(t *testing.T, offered bool) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:                    "test",
-		ScheddAddr:                    "127.0.0.1:9618",
+		ScheddAddr:                    testnet.HangUpAddr(t),
 		InteractiveSessionsNotOffered: !offered,
 	})
 	if err != nil {
@@ -109,7 +111,7 @@ func noSSHServer(t *testing.T) *Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:         "test",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		SSHToJobNotOffered: true,
 	})
 	if err != nil {

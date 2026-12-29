@@ -18,6 +18,7 @@ import (
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
 	"github.com/htcondor/cedar/stream"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // --- the tar writer's Close error ---
@@ -101,16 +102,9 @@ func TestASandboxDownloadReportsAFailedWrite(t *testing.T) {
 // the process -- one goroutine, one pipe and one tar writer per failed
 // submission, in a server that submits all day.
 func TestAFailedEmptySpoolLeavesNoGoroutine(t *testing.T) {
-	// An address nothing is listening on: the connect fails long before
+	// An address that hangs up at once: the connect fails long before
 	// the tar would be read.
-	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-
-	s := NewSchedd("fake", fmt.Sprintf("<%s>", addr)).WithConfig(mustConfig(t, fsOnlyConfig))
+	s := NewSchedd("fake", testnet.HangUpSinful(t)).WithConfig(mustConfig(t, fsOnlyConfig))
 	ad := classad.New()
 	_ = ad.Set("ClusterId", int64(1))
 	_ = ad.Set("ProcId", int64(0))

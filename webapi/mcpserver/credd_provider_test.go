@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // An access point commonly discovers its credd after this server is
@@ -14,8 +15,9 @@ import (
 // when a credd is present, that silently withholds all four of them.
 func TestCreddProviderIsConsultedPerCall(t *testing.T) {
 	var current htcondor.CreddClient
+	closed := testnet.HangUpAddr(t)
 	s, err := NewServer(Config{
-		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", "127.0.0.1:1") },
+		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", closed) },
 		CreddProvider:  func() htcondor.CreddClient { return current },
 	})
 	if err != nil {
@@ -43,8 +45,9 @@ func TestCreddProviderIsConsultedPerCall(t *testing.T) {
 
 // A snapshot still works for callers that have a credd up front.
 func TestCreddSnapshotStillWorks(t *testing.T) {
+	closed := testnet.HangUpAddr(t)
 	s, err := NewServer(Config{
-		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", "127.0.0.1:1") },
+		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", closed) },
 		Credd:          htcondor.NewInMemoryCredd(),
 	})
 	if err != nil {
@@ -63,8 +66,9 @@ func TestCreddSnapshotStillWorks(t *testing.T) {
 // A provider that answers nil falls back to the snapshot rather than
 // reporting no credd, so supplying both is not a way to lose one.
 func TestCreddProviderFallsBackToTheSnapshot(t *testing.T) {
+	closed := testnet.HangUpAddr(t)
 	s, err := NewServer(Config{
-		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", "127.0.0.1:1") },
+		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("nowhere", closed) },
 		Credd:          htcondor.NewInMemoryCredd(),
 		CreddProvider:  func() htcondor.CreddClient { return nil },
 	})

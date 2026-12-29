@@ -23,6 +23,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 const wiscIDP = "https://login.wisc.edu/idp/shibboleth"
@@ -32,7 +33,7 @@ func newClaimTestHandler(t *testing.T, cfg HandlerConfig) *Handler {
 	cfg.Logger = testLogger(t)
 	if cfg.ScheddName == "" {
 		cfg.ScheddName = "test-schedd"
-		cfg.ScheddAddr = "127.0.0.1:9618"
+		cfg.ScheddAddr = testnet.HangUpAddr(t)
 	}
 	cfg.OAuth2DBPath = t.TempDir() + "/sessions.db"
 	h, err := NewHandler(cfg)
@@ -156,7 +157,7 @@ func TestLoginRequirements(t *testing.T) {
 func TestMalformedRequirementsRefuseToStart(t *testing.T) {
 	_, err := NewHandler(HandlerConfig{
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		Logger:             testLogger(t),
 		OAuth2DBPath:       t.TempDir() + "/sessions.db",
 		OAuth2Requirements: `idp == `,

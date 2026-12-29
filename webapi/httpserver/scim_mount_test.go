@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 )
 
@@ -19,7 +20,7 @@ func scimServer(t *testing.T, groups *fakeGroups) *Server {
 	srv, err := NewServer(Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
-		ScheddAddr:     "127.0.0.1:1",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		EnableMCP:      true,
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",
 		OAuth2Issuer:   "http://localhost:8080",

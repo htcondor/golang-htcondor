@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -138,7 +139,7 @@ func newOracleTestHandler(t *testing.T) *Handler {
 	return &Handler{
 		logger:    logger,
 		uidDomain: "example.org",
-		schedd:    htcondor.NewSchedd("test", "127.0.0.1:9618"),
+		schedd:    htcondor.NewSchedd("test", testnet.HangUpAddr(t)),
 	}
 }
 

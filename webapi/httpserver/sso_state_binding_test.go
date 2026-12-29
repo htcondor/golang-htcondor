@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/ory/fosite"
 	"golang.org/x/crypto/bcrypt"
@@ -54,7 +55,7 @@ func newSSOBindingServer(t *testing.T) *Server {
 		Logger:             logger,
 		EnableMCP:          true,
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		OAuth2DBPath:       t.TempDir() + "/oauth2.db",
 		OAuth2Issuer:       "https://ap.example.org",
 		OAuth2ClientID:     "ap-client",

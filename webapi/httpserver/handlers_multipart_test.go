@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -130,7 +131,7 @@ func newMultipartTestServer(t *testing.T) *Server {
 
 	server, err := NewServer(Config{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})

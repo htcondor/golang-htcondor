@@ -10,6 +10,7 @@ import (
 
 	"github.com/ory/fosite"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -26,7 +27,7 @@ func idpWithPublicClient(t *testing.T, redirectURI string) (*Server, *http.Cooki
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: dbPath,
 		EnableIDP:    true,

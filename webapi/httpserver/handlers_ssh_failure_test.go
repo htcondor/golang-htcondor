@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -151,7 +152,7 @@ func sshFailureTestServer(t *testing.T) *Server {
 	s, err := NewServer(Config{
 		Logger:       logger,
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/oauth2.db",
 	})
 	if err != nil {

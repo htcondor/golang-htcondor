@@ -11,6 +11,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
@@ -37,7 +38,7 @@ func newForwardOnlyMCPServer(t *testing.T, logger *logging.Logger) *Server {
 	s, err := NewServer(Config{
 		Logger:            logger,
 		ScheddName:        "test-schedd",
-		ScheddAddr:        "127.0.0.1:9618",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		OAuth2DBPath:      t.TempDir() + "/oauth2.db",
 		EnableMCP:         true,
 		MCPOAuth2Disabled: true,
@@ -277,7 +278,7 @@ func TestWebUIOAuth2DoesNotOpenAWithdrawnMCP(t *testing.T) {
 	s, err := NewServer(Config{
 		Logger:            testLogger(t),
 		ScheddName:        "test-schedd",
-		ScheddAddr:        "127.0.0.1:9618",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		OAuth2DBPath:      t.TempDir() + "/oauth2.db",
 		EnableMCP:         true,
 		MCPOAuth2Disabled: true,

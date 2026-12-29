@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/ory/fosite"
 )
@@ -31,7 +32,7 @@ func TestIDPAuthorizationCodeFlow(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableIDP:    true,
@@ -222,7 +223,7 @@ func TestIDPRefreshTokenFlow(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableIDP:    true,
@@ -328,7 +329,7 @@ func TestIDPLoginForm(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableIDP:    true,
@@ -376,7 +377,7 @@ func TestIDPMetadata(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableIDP:    true,
@@ -427,7 +428,7 @@ func TestIDPUserAuthentication(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableIDP:    true,

@@ -131,7 +131,7 @@ queue
 	}
 	t.Logf("job %s is running", jobID)
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -156,7 +156,7 @@ queue
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -295,7 +295,7 @@ MEMORY = 8192
 		t.Fatalf("locate schedd: %v", err)
 	}
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -320,7 +320,7 @@ MEMORY = 8192
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -458,7 +458,7 @@ func TestSSHGatewayRefusesSomeoneElsesJob(t *testing.T) {
 		t.Fatalf("locate schedd: %v", err)
 	}
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -483,7 +483,7 @@ func TestSSHGatewayRefusesSomeoneElsesJob(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -533,28 +533,26 @@ func TestSSHGatewayRefusesSomeoneElsesJob(t *testing.T) {
 	}
 }
 
-// reserveAddr picks a free loopback port and hands back both the
-// listen address and the issuer URL naming it.
+// listenLoopback binds the API server's loopback listener and hands back
+// the listener, its address and the issuer URL naming it. The test serves
+// on the listener (Server.ServeListener) rather than releasing the port
+// for Start to bind again.
 //
 // The gateway drives the device flow against the OAuth2 issuer, and the
 // issuer has to be settled before the server starts, because the
-// gateway starts with it. A ":0" listen address cannot work here: the
-// issuer would have to be written after the port is known, and by then
-// the gateway has already read it. This is also why an unconfigured
-// deployment points at the hardcoded http://localhost:8080 default --
-// see probeSSHGatewayIssuer.
-func reserveAddr(t *testing.T) (listenAddr, issuer string) {
+// gateway starts with it. This is also why an unconfigured deployment
+// points at the hardcoded http://localhost:8080 default -- see
+// probeSSHGatewayIssuer.
+func listenLoopback(t *testing.T) (ln net.Listener, listenAddr, issuer string) {
 	t.Helper()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
+		t.Fatalf("listen on loopback: %v", err)
 	}
+	t.Cleanup(func() { _ = ln.Close() })
 	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("release the reserved port: %v", err)
-	}
-	return addr, "http://" + addr
+	return ln, addr, "http://" + addr
 }
 
 // waitForGateway blocks until the gateway has bound its port, or the
@@ -729,7 +727,7 @@ queue
 		t.Fatalf("job %s never ran: %v", jobID, err)
 	}
 
-	listenAddr, issuerURL := reserveAddr(t)
+	ln, listenAddr, issuerURL := listenLoopback(t)
 	server, err := NewServer(Config{
 		ListenAddr:               listenAddr,
 		OAuth2Issuer:             issuerURL,
@@ -754,7 +752,7 @@ queue
 		t.Fatalf("NewServer: %v", err)
 	}
 	startErr := make(chan error, 1)
-	go func() { startErr <- server.Start() }()
+	go func() { startErr <- server.ServeListener(ln, "http") }()
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

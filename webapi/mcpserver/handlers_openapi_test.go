@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/openapispec"
 )
 
@@ -151,7 +152,7 @@ func TestOpenAPIResourcesBuiltinTransport(t *testing.T) {
 // they do on /openapi.json.
 func TestOpenAPIGroupUsesConfiguredOAuth2URLs(t *testing.T) {
 	s, err := NewServer(Config{
-		ScheddName: "test", ScheddAddr: "127.0.0.1:9618",
+		ScheddName: "test", ScheddAddr: testnet.HangUpAddr(t),
 		OpenAPIOAuth2: &openapispec.OAuth2URLs{Authorize: "/oauth2/authorize", Token: "/oauth2/token"}, //nolint:gosec // G101: endpoint paths, not credentials
 	})
 	if err != nil {

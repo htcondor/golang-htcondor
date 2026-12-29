@@ -11,6 +11,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/appolicy"
 )
 
@@ -313,7 +314,7 @@ func TestSubmitDefaultsFallBackToLocalConfig(t *testing.T) {
 
 // The interactive sessions this server starts take the same defaults.
 func TestInteractiveSessionsTakeSubmitDefaults(t *testing.T) {
-	srv, err := NewServer(Config{Schedd: htcondor.NewSchedd("ap.example.org", "<127.0.0.1:1>")})
+	srv, err := NewServer(Config{Schedd: htcondor.NewSchedd("ap.example.org", testnet.HangUpSinful(t))})
 	if err != nil {
 		t.Fatal(err)
 	}

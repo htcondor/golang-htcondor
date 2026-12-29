@@ -31,6 +31,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // POST /api/v1/annexes on an agent cluster, end to end: the server
@@ -142,7 +143,7 @@ GRIDMANAGER_RESOURCE_PROBE_INTERVAL = 5
 		t.Fatalf("anvil: %+v", anvil)
 	}
 
-	const tarball = "http://127.0.0.1:1/condor.tar.gz"
+	tarball := testnet.HangUpURL(t) + "/condor.tar.gz"
 	status, raw := f.asUser(t, owner, http.MethodPost, annexPath, AnnexLaunchRequest{
 		Cluster: "agent:anvil", Hours: 2, IdleMinutes: 5, TarballURL: tarball,
 	})

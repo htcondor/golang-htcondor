@@ -3,7 +3,6 @@ package apassign
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // A 404 or 403 means "no answer" or "denied" only when the service says
@@ -256,13 +257,7 @@ func TestRESTPlainHTTPOnlyToLiteralLoopback(t *testing.T) {
 // A transport error names the service, not the user it asked about: it
 // goes to a log an administrator reads.
 func TestRESTErrorsOmitTheQuery(t *testing.T) {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	r, err := NewREST("http://"+addr, "", RESTOptions{})
+	r, err := NewREST(testnet.HangUpURL(t), "", RESTOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/PelicanPlatform/classad/db"
 	"github.com/PelicanPlatform/classad/dbrpc"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/tracing"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -152,8 +153,8 @@ func (m *fakeMirror) servedNth(t *testing.T, n int) string {
 // pooledLocator is a Locator whose discovered mirror is m.
 func pooledLocator(t *testing.T, m *fakeMirror) *Locator {
 	t.Helper()
-	l := NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), testConfig(t, ""), Options{})
-	l.info, l.infoAt = &Info{Name: "db@test", Address: "<127.0.0.1:9618>"}, time.Now()
+	l := NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), testConfig(t, ""), Options{})
+	l.info, l.infoAt = &Info{Name: "db@test", Address: testnet.HangUpSinful(t)}, time.Now()
 	l.dialHook = m.dial
 	t.Cleanup(l.Close)
 	return l

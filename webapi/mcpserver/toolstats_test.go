@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -105,7 +106,7 @@ func TestDispatcherRecordsARefusalSeparatelyFromAnError(t *testing.T) {
 	// assertion here vacuous.
 	s, err := NewServer(Config{
 		ScheddName:    "test",
-		ScheddAddr:    "127.0.0.1:9618",
+		ScheddAddr:    testnet.HangUpAddr(t),
 		DisabledTools: "exec_in_job",
 		ToolStats:     rec,
 	})

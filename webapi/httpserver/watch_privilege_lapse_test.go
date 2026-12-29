@@ -16,7 +16,7 @@ import (
 // plus the session id so a test can take the arm away.
 func armedWatchCaller(t *testing.T, p *poolpolicy.Policy) (*Server, *http.Request, string) {
 	t.Helper()
-	server := newPoolPolicyServer(t, p)
+	server, _ := newPoolPolicyServer(t, p)
 	h := server.Handler
 	h.initSuperuserMode(HandlerConfig{SuperuserGroup: "condor-su"}, h.logger)
 	if !h.superuserModeAvailable() {

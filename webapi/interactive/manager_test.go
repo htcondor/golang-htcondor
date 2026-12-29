@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/apaccess"
 )
 
@@ -691,8 +692,9 @@ func TestCCBStreamingReachesTheDial(t *testing.T) {
 				// Force the real dialer: the point is what IT asks for.
 				Dial: nil,
 			})
+			closed := testnet.HangUpAddr(t)
 			mgr.opts.Dial = sshDialer(func(context.Context) ScheddClient {
-				return htcondor.NewSchedd("test", "127.0.0.1:1")
+				return htcondor.NewSchedd("test", closed)
 			}, dialer)
 
 			_, _ = mgr.opts.Dial(context.Background(), 1, 0)
@@ -721,8 +723,9 @@ func TestNewManagerHandsStreamingToTheDialer(t *testing.T) {
 	}
 	defer func() { openJobShell = restore }()
 
+	closed := testnet.HangUpAddr(t)
 	mgr, err := NewManager(Options{
-		Schedd: func() ScheddClient { return htcondor.NewSchedd("test", "127.0.0.1:1") },
+		Schedd: func() ScheddClient { return htcondor.NewSchedd("test", closed) },
 		CCB:    htcondor.NewCCBDialer(htcondor.CCBDialerConfig{Streaming: true}),
 	})
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // Routes that reach HTCondor must be behind requireCondorScope, and the
@@ -96,9 +97,9 @@ func scopeGateRoutesServer(t *testing.T) *Handler {
 		// A collector, because handleCollectorAdvertise answers 501
 		// without one and this is about what an unauthenticated caller
 		// may do to a configured collector.
-		Collector:    htcondor.NewCollector("localhost:9618"),
+		Collector:    htcondor.NewCollector(testnet.HangUpAddr(t)),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/oauth2.db",
 	})
 	if err != nil {

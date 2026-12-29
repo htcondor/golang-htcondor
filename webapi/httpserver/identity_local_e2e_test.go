@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/ory/fosite"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -214,7 +215,7 @@ func startIdentityMappedServer(t *testing.T, ssoBaseURL, passwdPath, accessGroup
 	server, err := NewServer(Config{
 		ListenAddr:          "127.0.0.1:0",
 		ScheddName:          "local",
-		ScheddAddr:          "127.0.0.1:9618",
+		ScheddAddr:          testnet.HangUpAddr(t),
 		SigningKeyPath:      poolKeyPath,
 		TrustDomain:         "test.local",
 		UIDDomain:           "test.local",

@@ -10,6 +10,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/startd"
 )
 
@@ -35,7 +36,7 @@ func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 // actuator would fall back to this process's own credentials on every
 // machine in a pool that was publishing capabilities the whole time.
 func TestActuatorAsksForPrivateAttributes(t *testing.T) {
-	q := &fakeQuerier{ads: ads(t, capAd())}
+	q := &fakeQuerier{ads: ads(t, capAd(t))}
 	a := &PoolActuator{Query: q}
 
 	if err := a.Hold(context.Background(), HoldRequest{
@@ -66,7 +67,7 @@ func TestActuatorAsksForPrivateAttributes(t *testing.T) {
 // seats from the execute points the site named, and administering one
 // outside that set is beyond what the operator agreed to.
 func TestActuatorHonoursTheExecutePointConstraint(t *testing.T) {
-	q := &fakeQuerier{ads: ads(t, capAd())}
+	q := &fakeQuerier{ads: ads(t, capAd(t))}
 	a := &PoolActuator{Query: q, Only: `HasTeachingNodes =?= true`}
 	_ = a.Release(context.Background(), "wn01")
 	if q.constraint == SlotConstraint {
@@ -82,7 +83,7 @@ func TestActuatorHonoursTheExecutePointConstraint(t *testing.T) {
 // count a machine as held that nothing was ever pushed to, and the
 // class would start on a pool that was never drained.
 func TestActuatorReportsAnUnknownMachine(t *testing.T) {
-	q := &fakeQuerier{ads: ads(t, capAd())}
+	q := &fakeQuerier{ads: ads(t, capAd(t))}
 	a := &PoolActuator{Query: q}
 	err := a.Release(context.Background(), "wn99")
 	if err == nil {
@@ -99,7 +100,7 @@ func TestActuatorReportsAnUnknownMachine(t *testing.T) {
 func TestActuatorRequiresACapabilityWhenAsked(t *testing.T) {
 	q := &fakeQuerier{ads: ads(t, `Name = "slot1@wn02"
 Machine = "wn02"
-MyAddress = "<127.0.0.1:19618>"
+MyAddress = "`+testnet.HangUpSinful(t)+`"
 PartitionableSlot = true`)}
 
 	a := &PoolActuator{Query: q, RequireCapability: true}
@@ -120,7 +121,7 @@ PartitionableSlot = true`)}
 // is re-minted on every collector update, so one read cannot serve a
 // controller that runs for days.
 func TestActuatorRereadsCapabilities(t *testing.T) {
-	q := &countingQuerier{fakeQuerier: fakeQuerier{ads: ads(t, capAd())}}
+	q := &countingQuerier{fakeQuerier: fakeQuerier{ads: ads(t, capAd(t))}}
 	now := time.Unix(1_762_600_000, 0)
 	a := &PoolActuator{Query: q, Refresh: 5 * time.Minute, Now: func() time.Time { return now }}
 
@@ -189,13 +190,15 @@ Machine = "` + machine + `"
 // machine name is fixed: these tests are about what the actuator asks
 // for and what it does with the answer, not about which machine
 // answered.
-func capAd() string {
+func capAd(t testing.TB) string {
+	t.Helper()
 	const machine = "wn01"
+	addr := testnet.HangUpSinful(t)
 	return `Name = "slot1@` + machine + `"
 Machine = "` + machine + `"
-MyAddress = "<127.0.0.1:19618>"
+MyAddress = "` + addr + `"
 PartitionableSlot = true
-` + startd.AdminCapabilityAttr + ` = "admin_<127.0.0.1:19618>#1#1#[Encryption=\"YES\";Integrity=\"YES\";CryptoMethods=\"AES\"]abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"`
+` + startd.AdminCapabilityAttr + ` = "admin_` + addr + `#1#1#[Encryption=\"YES\";Integrity=\"YES\";CryptoMethods=\"AES\"]abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"`
 }
 
 func hasAttr(list []string, want string) bool {

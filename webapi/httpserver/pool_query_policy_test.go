@@ -3,35 +3,27 @@ package httpserver
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/poolpolicy"
 )
 
 // newPoolPolicyServer is newCollectorReadServer with an attribute policy.
-// The collector address has nothing listening on it, so a request the
-// policy allows gets as far as the dial and fails there: "connection
-// refused" is how an allowed request is told apart from a refused one,
+// The collector hangs up on every connection, so a request the policy
+// allows gets as far as a connection and fails there: a connection to the
+// collector is how an allowed request is told apart from a refused one,
 // which never reaches the collector at all.
-func newPoolPolicyServer(t *testing.T, p *poolpolicy.Policy) *Server {
+func newPoolPolicyServer(t *testing.T, p *poolpolicy.Policy) (*Server, *testnet.HangUp) {
 	t.Helper()
 
-	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserving a port: %v", err)
-	}
-	collectorAddr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatalf("releasing the reserved port: %v", err)
-	}
+	collector := testnet.NewHangUp(t)
+	collectorAddr := collector.Addr()
 
 	signingKeyPath := filepath.Join(t.TempDir(), "POOL")
 	key := make([]byte, 32)
@@ -59,7 +51,7 @@ func newPoolPolicyServer(t *testing.T, p *poolpolicy.Policy) *Server {
 		t.Fatalf("NewServer: %v", err)
 	}
 	server.setupRoutes()
-	return server
+	return server, collector
 }
 
 // get issues an authenticated GET as a user with no admin privilege.
@@ -73,13 +65,17 @@ func get(t *testing.T, server *Server, route string) (int, string) {
 	return rec.Code, string(body)
 }
 
-// reached reports whether a request got past the policy to the collector.
-func reached(code int, body string) bool {
-	return code != http.StatusForbidden && strings.Contains(body, "connection refused")
+// getCounted is get, also reporting whether the request opened a
+// connection to the collector.
+func getCounted(t *testing.T, server *Server, collector *testnet.HangUp, route string) (int, string, bool) {
+	t.Helper()
+	before := collector.Accepted()
+	code, body := get(t, server, route)
+	return code, body, collector.Accepted() > before
 }
 
 func TestRestrictedPoolQueriesRefuseIdentity(t *testing.T) {
-	server := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, nil))
+	server, collector := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, nil))
 
 	refused := []struct{ name, route string }{
 		{"projection names an owner", `/api/v1/collector/ads/startd?projection=Name,RemoteOwner`},
@@ -92,11 +88,11 @@ func TestRestrictedPoolQueriesRefuseIdentity(t *testing.T) {
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
-			code, body := get(t, server, tc.route)
+			code, body, connected := getCounted(t, server, collector, tc.route)
 			if code != http.StatusForbidden {
 				t.Fatalf("got %d, want 403. Body: %s", code, body)
 			}
-			if strings.Contains(body, "connection refused") {
+			if connected {
 				t.Fatal("the request reached the collector before it was refused")
 			}
 		})
@@ -104,7 +100,7 @@ func TestRestrictedPoolQueriesRefuseIdentity(t *testing.T) {
 }
 
 func TestRestrictedPoolQueriesStillAnswerAboutMachines(t *testing.T) {
-	server := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, nil))
+	server, collector := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, nil))
 
 	allowed := []struct{ name, route string }{
 		{"a safe projection", `/api/v1/collector/ads/startd?projection=Name,State,Cpus,GPUs`},
@@ -115,8 +111,8 @@ func TestRestrictedPoolQueriesStillAnswerAboutMachines(t *testing.T) {
 	}
 	for _, tc := range allowed {
 		t.Run(tc.name, func(t *testing.T) {
-			code, body := get(t, server, tc.route)
-			if !reached(code, body) {
+			code, body, connected := getCounted(t, server, collector, tc.route)
+			if code == http.StatusForbidden || !connected {
 				t.Fatalf("a request about machines was refused: got %d. Body: %s", code, body)
 			}
 		})
@@ -124,7 +120,7 @@ func TestRestrictedPoolQueriesStillAnswerAboutMachines(t *testing.T) {
 }
 
 func TestAdminOnlyPoolQueriesRefuseEveryone(t *testing.T) {
-	server := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeAdmin, nil))
+	server, _ := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeAdmin, nil))
 
 	for _, route := range []string{
 		`/api/v1/collector/ads/startd?projection=Name,State`,
@@ -150,14 +146,14 @@ func TestOpenIsTheDefaultAndChangesNothing(t *testing.T) {
 			if name == "explicitly open" {
 				p = poolpolicy.New(poolpolicy.ModeOpen, nil)
 			}
-			server := newPoolPolicyServer(t, p)
+			server, collector := newPoolPolicyServer(t, p)
 			for _, route := range []string{
 				`/api/v1/collector/ads/startd?projection=*`,
 				`/api/v1/collector/ads/startd?constraint=RemoteOwner%20%3D%3D%20%22bob%22`,
 				`/api/v1/collector/ads/submitter`,
 			} {
-				code, body := get(t, server, route)
-				if !reached(code, body) {
+				code, body, connected := getCounted(t, server, collector, route)
+				if code == http.StatusForbidden || !connected {
 					t.Errorf("%s was refused under the default policy: got %d. Body: %s",
 						route, code, body)
 				}
@@ -167,9 +163,9 @@ func TestOpenIsTheDefaultAndChangesNothing(t *testing.T) {
 }
 
 func TestSiteExtraAttrsReachTheRESTPath(t *testing.T) {
-	server := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, []string{"GLIDEIN_Site"}))
-	code, body := get(t, server, `/api/v1/collector/ads/startd?projection=Name,GLIDEIN_Site`)
-	if !reached(code, body) {
+	server, collector := newPoolPolicyServer(t, poolpolicy.New(poolpolicy.ModeRestricted, []string{"GLIDEIN_Site"}))
+	code, body, connected := getCounted(t, server, collector, `/api/v1/collector/ads/startd?projection=Name,GLIDEIN_Site`)
+	if code == http.StatusForbidden || !connected {
 		t.Fatalf("a site-added attribute was refused: got %d. Body: %s", code, body)
 	}
 }

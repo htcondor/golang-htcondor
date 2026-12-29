@@ -11,6 +11,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestAdvertiseTriggerForcesEarlyUpdate verifies that a send on cfg.Trigger produces an advertise
@@ -20,7 +21,7 @@ import (
 func TestAdvertiseTriggerForcesEarlyUpdate(t *testing.T) {
 	cfg := config.NewEmpty()
 	cfg.Set("FULL_HOSTNAME", "ap40.chtc.wisc.edu")
-	cfg.Set("COLLECTOR_HOST", "127.0.0.1:1") // unreachable; the send fails+warns but Augment still runs
+	cfg.Set("COLLECTOR_HOST", testnet.HangUpAddr(t)) // unreachable; the send fails+warns but Augment still runs
 	d := testDaemon(t, cfg)
 
 	var count atomic.Int64

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -56,8 +57,9 @@ func skillsServer(t *testing.T, dir string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed := testnet.HangUpAddr(t)
 	s, err := NewServer(Config{
-		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("test", "127.0.0.1:1") },
+		ScheddProvider: func() *htcondor.Schedd { return htcondor.NewSchedd("test", closed) },
 		Logger:         logger,
 		SkillsDir:      dir,
 	})
@@ -322,8 +324,9 @@ func skillsServerPolling(t *testing.T, dir string, interval time.Duration) *Serv
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed := testnet.HangUpAddr(t)
 	s, err := NewServer(Config{
-		ScheddProvider:       func() *htcondor.Schedd { return htcondor.NewSchedd("test", "127.0.0.1:1") },
+		ScheddProvider:       func() *htcondor.Schedd { return htcondor.NewSchedd("test", closed) },
 		Logger:               logger,
 		SkillsDir:            dir,
 		SkillsReloadInterval: interval,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/htcondor/cedar/security"
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakemirror"
 	"github.com/htcondor/golang-htcondor/webapi/tracing"
 	"go.opentelemetry.io/otel"
@@ -62,7 +63,7 @@ func tokenMirror(t *testing.T) (*fakemirror.Mirror, *Locator) {
 	}
 	// Discovery asks the collector first; nothing listens on port 1, so it
 	// falls back to asking the database at the pinned address.
-	l := NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), testConfig(t, ""), Options{
+	l := NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), testConfig(t, ""), Options{
 		Address:     m.Addr(),
 		TokenSource: func(context.Context) (string, error) { return tok, nil },
 	})

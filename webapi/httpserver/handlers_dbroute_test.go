@@ -17,6 +17,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 )
 
@@ -171,7 +172,7 @@ func TestResolveOwnerScope(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   time.Hour,
 		OAuth2DBPath: t.TempDir() + "/t.db",
 	})
@@ -224,7 +225,7 @@ func TestHistoryOwnerScopeEnforcement(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   time.Hour,
 		OAuth2DBPath: t.TempDir() + "/t.db",
 	})

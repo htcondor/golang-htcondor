@@ -12,6 +12,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/jobid"
 	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
@@ -372,8 +373,9 @@ func TestScheddForFollowsTheRegistry(t *testing.T) {
 	ctx := multiap.WithTarget(htcondor.WithSecurityConfig(context.Background(), sec),
 		multiap.Target{Member: stale, ID: jobid.ID{Schedd: ap2, Cluster: 1}})
 
-	moved := htcondor.NewSchedd(ap2, "<127.0.0.1:2>")
-	aps.reg.Update(ap2, func(m *apregistry.Member) { m.Address, m.Schedd = "<127.0.0.1:2>", moved })
+	movedAddr := testnet.HangUpSinful(t)
+	moved := htcondor.NewSchedd(ap2, movedAddr)
+	aps.reg.Update(ap2, func(m *apregistry.Member) { m.Address, m.Schedd = movedAddr, moved })
 	if got := srv.scheddFor(ctx); got != moved {
 		t.Errorf("after an address change scheddFor = %v, want the new handle", got)
 	}

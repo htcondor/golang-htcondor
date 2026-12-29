@@ -11,6 +11,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/audit"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func (f *fakeAuditRecorder) ofType(typ string) []audit.AppEvent {
@@ -34,7 +35,7 @@ func (f *fakeAuditRecorder) one(t *testing.T, typ string) audit.AppEvent {
 
 func auditMCPServer(t *testing.T) (*Server, *fakeAuditRecorder) {
 	t.Helper()
-	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: "127.0.0.1:1", Logger: testLogger(t)})
+	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: testnet.HangUpAddr(t), Logger: testLogger(t)})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

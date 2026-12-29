@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // newProvenanceServer builds a server with OAuth2 enabled so the client
@@ -18,7 +20,7 @@ func newProvenanceServer(t *testing.T) (*Server, func(method, target, body strin
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   time.Hour,
 		OAuth2DBPath: t.TempDir() + "/t.db",
 		EnableMCP:    true,

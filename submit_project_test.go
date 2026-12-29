@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func TestSubmitProjectStampsEveryJob(t *testing.T) {
@@ -65,7 +67,7 @@ func TestSubmitWithoutAProjectLimitIsUnchanged(t *testing.T) {
 }
 
 func TestEditsUnderAProjectLimitKeepTheProject(t *testing.T) {
-	s := NewSchedd("ap", "127.0.0.1:1")
+	s := NewSchedd("ap", testnet.HangUpAddr(t))
 	ctx := WithSubmitProject(context.Background(), "lab")
 	attrs := map[string]string{"projectname": `"other"`}
 	if _, err := s.EditJobs(ctx, "true", attrs, &EditJobOptions{Force: true}); !errors.Is(err, ErrOutsideProject) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // A placementd that moved (a restart under shared port changes its sinful
@@ -21,7 +22,7 @@ func TestPlacementdFollowsResolverAfterConnectFailure(t *testing.T) {
 	})
 
 	var calls atomic.Int32
-	p := NewPlacementd("<127.0.0.1:1>").WithResolver(func(context.Context) (string, error) {
+	p := NewPlacementd(testnet.HangUpSinful(t)).WithResolver(func(context.Context) (string, error) {
 		calls.Add(1)
 		return f.addr, nil
 	})
@@ -55,7 +56,7 @@ func TestPlacementdResolvesWhenCreatedWithoutAddress(t *testing.T) {
 // call, and the original connection error is what the caller sees.
 func TestPlacementdResolverIsThrottled(t *testing.T) {
 	var calls atomic.Int32
-	p := NewPlacementd("<127.0.0.1:1>").WithResolver(func(context.Context) (string, error) {
+	p := NewPlacementd(testnet.HangUpSinful(t)).WithResolver(func(context.Context) (string, error) {
 		calls.Add(1)
 		return "", errors.New("not advertised")
 	})

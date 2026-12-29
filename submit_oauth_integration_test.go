@@ -3,6 +3,8 @@ package htcondor
 import (
 	"strings"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // The OAuth half of SubmitHash::SetOAuth, held against condor_submit itself.
@@ -71,7 +73,7 @@ func TestOAuthServicesNeededMatchesCondorSubmit(t *testing.T) {
 	// A credd address condor_submit can resolve without reaching anything:
 	// it locates the credd before -dry-run:oauth=1 takes over, and a bare
 	// hostname sends it looking one up.
-	env := []string{"_CONDOR_CREDD_HOST=<127.0.0.1:1>"}
+	env := []string{"_CONDOR_CREDD_HOST=" + testnet.HangUpSinful(t)}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

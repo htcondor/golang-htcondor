@@ -14,6 +14,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/ownerscope"
 )
 
@@ -83,7 +84,7 @@ func TestPlacementdAccountReadsOnlyItsOwnUser(t *testing.T) {
 		// The pool has no collector to advertise to, so the mirror is
 		// pinned by address. Set here rather than after construction so
 		// the MCP tools, which share the server's locator, read it too.
-		Collector:       htcondor.NewCollector("<127.0.0.1:1>"),
+		Collector:       htcondor.NewCollector(testnet.HangUpSinful(t)),
 		DBMirrorAddress: mirror.addr,
 	})
 	if err != nil {

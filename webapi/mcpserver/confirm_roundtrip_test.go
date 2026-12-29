@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -30,7 +31,7 @@ func confirmRoundTripServer(t *testing.T, submitOver int) *httptest.Server {
 	t.Helper()
 	s, err := NewServer(Config{
 		ScheddName:        "test",
-		ScheddAddr:        "127.0.0.1:9618",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		ConfirmSubmitOver: submitOver,
 	})
 	if err != nil {

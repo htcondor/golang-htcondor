@@ -42,6 +42,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/annex"
 )
 
@@ -245,7 +246,7 @@ COLLECTOR_DEBUG = D_SECURITY
 	cacheIssuerKeys(t, cacheHome, issuer, jwks)
 
 	status, raw := f.asUser(t, owner, http.MethodPost, annexPath, AnnexLaunchRequest{
-		Cluster: "ce:testce", Nodes: 2, Hours: 1, IdleMinutes: 5, TarballURL: "http://127.0.0.1:1/condor.tar.gz",
+		Cluster: "ce:testce", Nodes: 2, Hours: 1, IdleMinutes: 5, TarballURL: testnet.HangUpURL(t) + "/condor.tar.gz",
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("launch: %d %s", status, raw)

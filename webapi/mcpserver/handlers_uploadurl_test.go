@@ -9,6 +9,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/shareurl"
 )
 
@@ -32,7 +33,7 @@ func uploadURLServer(t *testing.T) *Server {
 		httpBaseURL:    "https://ap.example.org",
 		// Unreachable on purpose: every case here is decided before the
 		// query lands, and a nil schedd would panic instead of failing.
-		schedd: htcondor.NewSchedd("nowhere", "127.0.0.1:1"),
+		schedd: htcondor.NewSchedd("nowhere", testnet.HangUpAddr(t)),
 	}
 }
 

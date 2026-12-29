@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb"
 	"github.com/htcondor/golang-htcondor/webapi/reservation"
@@ -47,7 +48,7 @@ func reportUnmarked(t *testing.T) func() []string {
 // peers are closed ports; what matters is the credential decision, which is
 // made before the dial.
 func TestDaemonPathsAreMarked(t *testing.T) {
-	const closed = "<127.0.0.1:1>"
+	closed := testnet.HangUpSinful(t)
 	logger := newTestLogger(t)
 	collector := htcondor.NewCollector(closed)
 

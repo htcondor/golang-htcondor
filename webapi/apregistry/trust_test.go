@@ -14,6 +14,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // probeRecorder answers trust probes from a per-name table.
@@ -201,7 +202,7 @@ func TestMembersHaveTheirOwnRateLimitBudgets(t *testing.T) {
 	cfg := config.NewEmpty()
 	cfg.Set("SCHEDD_QUERY_PER_USER_RATE_LIMIT", "0.001") // one query, then refused
 	fc := &fakeCollector{}
-	fc.set([]*classad.ClassAd{scheddAd(t, "ap1", "<127.0.0.1:1>"), scheddAd(t, "ap2", "<127.0.0.1:1>")}, nil)
+	fc.set([]*classad.ClassAd{scheddAd(t, "ap1", testnet.HangUpSinful(t)), scheddAd(t, "ap2", testnet.HangUpSinful(t))}, nil)
 	r, err := New(fc, "true", Options{ClientConfig: cfg})
 	if err != nil {
 		t.Fatal(err)

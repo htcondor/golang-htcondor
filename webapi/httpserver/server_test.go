@@ -10,6 +10,7 @@ import (
 
 	"github.com/ory/fosite"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -33,12 +34,12 @@ func TestScheddAddressUpdate(t *testing.T) {
 
 	// Test initial address
 	initialAddr := s.GetSchedd().Address()
-	if initialAddr != "127.0.0.1:9618" {
-		t.Errorf("Initial address = %v, want 127.0.0.1:9618", initialAddr)
+	if initialAddr != cfg.ScheddAddr {
+		t.Errorf("Initial address = %v, want %v", initialAddr, cfg.ScheddAddr)
 	}
 
 	// Update the address
-	newAddr := "127.0.0.1:9619"
+	newAddr := testnet.HangUpAddr(t)
 	s.UpdateSchedd(newAddr)
 
 	// Verify the address was updated
@@ -222,7 +223,7 @@ func TestSwaggerClientCreatedInNormalMode(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		OAuth2Issuer: "http://localhost:0", // Use :0 so it gets updated to actual listener
@@ -309,7 +310,7 @@ func TestSwaggerClientNotDuplicatedWhenAlreadyExists(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: tempDBPath,
 		EnableMCP:    true,
@@ -355,7 +356,7 @@ func TestSwaggerClientHoldsCondorLevels(t *testing.T) {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       newTestLogger(t),
 		OAuth2DBPath: filepath.Join(t.TempDir(), "swagger.db"),
 		EnableMCP:    true,

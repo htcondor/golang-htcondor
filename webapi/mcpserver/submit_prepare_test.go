@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // The host's pre-submit preparation has to reach BOTH things here that
@@ -37,7 +39,7 @@ func TestTheHostsPreSubmitPreparationReachesEverySubmitPath(t *testing.T) {
 		ScheddName: "test",
 		// Nothing listens here, so the submit below fails after the
 		// preparation has run, which is all this needs.
-		ScheddAddr:        "127.0.0.1:1",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		EnsureCredentials: func(context.Context) { prepared.Add(1) },
 	})
 	if err != nil {
@@ -64,7 +66,7 @@ func TestTheHostsPreSubmitPreparationReachesEverySubmitPath(t *testing.T) {
 // A server built without the hook -- the standalone stdio one -- must
 // submit exactly as it did before, not panic on a nil func.
 func TestNoPreparationHookIsFine(t *testing.T) {
-	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: "127.0.0.1:1"})
+	s, err := NewServer(Config{ScheddName: "test", ScheddAddr: testnet.HangUpAddr(t)})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -93,7 +95,7 @@ func TestPrepareJobCredentialRefusesTheSubmit(t *testing.T) {
 	var asked string
 	s, err := NewServer(Config{
 		ScheddName: "test",
-		ScheddAddr: "127.0.0.1:1",
+		ScheddAddr: testnet.HangUpAddr(t),
 		PrepareJobCredential: func(_ context.Context, submitFile string) error {
 			asked = submitFile
 			return refusal

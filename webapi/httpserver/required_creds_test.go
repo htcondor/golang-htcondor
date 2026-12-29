@@ -11,6 +11,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -427,7 +428,7 @@ func TestSubmitJobBootstrapsTheRequiredCredentials(t *testing.T) {
 	// Nothing listens on port 1, so the submit fails. That is fine and
 	// deliberate: what is being pinned is that the preparation happens
 	// on this path at all.
-	h.schedd = htcondor.NewSchedd("test", "127.0.0.1:1")
+	h.schedd = htcondor.NewSchedd("test", testnet.HangUpAddr(t))
 
 	ctx, cancel := context.WithTimeout(ctxAs("alice@ap.example.org"), 20*time.Second)
 	defer cancel()

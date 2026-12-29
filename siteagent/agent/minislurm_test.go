@@ -18,9 +18,11 @@ package agent
 
 // A real Slurm for tests: slurmctld and slurmd under the test's
 // directory, as the test's own user, carried over from htgoose's
-// harness. Tests that use it skip when Slurm is not installed, unless
-// SITE_AGENT_REQUIRE_SLURM=1, which CI sets so a skip cannot pass for a
-// success.
+// harness. Tests that use it run only when SITE_AGENT_REQUIRE_SLURM is set,
+// as CI's "Site agent (real Slurm)" job sets it in its own container, and
+// skip everywhere else, Slurm installed or not (see freePort). With it
+// set, a host without Slurm fails rather than skips, so a skip cannot pass
+// for a success.
 //
 // What it leaves out, on purpose:
 //
@@ -53,7 +55,8 @@ import (
 	"time"
 )
 
-// requireSlurmEnv turns a missing Slurm into a failure.
+// requireSlurmEnv opts in to the real-Slurm tests, and turns a missing
+// Slurm into a failure.
 const requireSlurmEnv = "SITE_AGENT_REQUIRE_SLURM"
 
 // miniSlurm is one Slurm cluster under a test directory.
@@ -87,6 +90,11 @@ func (ms *miniSlurm) Output() string {
 	return out
 }
 
+// freePort picks a port for slurm.conf. The Slurm daemons bind the ports
+// named there themselves, and Slurm cannot use port 0 or a socket handed
+// to it, so this port is released before slurmctld or slurmd binds it.
+// That is why these tests run only in CI's real-Slurm job, in its own
+// container network.
 func freePort(t *testing.T) int {
 	t.Helper()
 	var lc net.ListenConfig
@@ -100,15 +108,15 @@ func freePort(t *testing.T) int {
 
 // startMiniSlurm starts slurmctld and slurmd with one node of cpus and
 // memoryMB, and points SLURM_CONF at them for the rest of the test. It
-// skips when Slurm is not installed.
+// skips unless SITE_AGENT_REQUIRE_SLURM is set.
 func startMiniSlurm(t *testing.T, name string, cpus, memoryMB int) *miniSlurm {
 	t.Helper()
+	if os.Getenv(requireSlurmEnv) == "" {
+		t.Skipf("runs only with %s=1, as in CI's real-Slurm container: the Slurm daemons bind the ports slurm.conf names (see freePort)", requireSlurmEnv)
+	}
 	for _, bin := range []string{"slurmctld", "slurmd", "sbatch", "squeue", "scontrol", "scancel", "sacct"} {
 		if _, err := exec.LookPath(bin); err != nil {
-			if os.Getenv(requireSlurmEnv) == "1" {
-				t.Fatalf("%s is not on PATH, and %s=1 requires Slurm", bin, requireSlurmEnv)
-			}
-			t.Skipf("%s is not on PATH; install Slurm (slurmctld, slurmd and the clients) to run this test", bin)
+			t.Fatalf("%s is not on PATH, and %s is set, which requires Slurm", bin, requireSlurmEnv)
 		}
 	}
 	u, err := user.Current()

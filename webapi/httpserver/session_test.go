@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/glebarez/sqlite"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // createTestSessionStore creates a session store with an in-memory database for testing
@@ -171,7 +172,7 @@ func TestSessionCookie(t *testing.T) {
 	cfg := Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   1 * time.Hour,
 		OAuth2DBPath: tempDir + "/test.db", // Use temp dir for database
 	}
@@ -235,7 +236,7 @@ func TestGetSessionFromRequest(t *testing.T) {
 	cfg := Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   1 * time.Hour,
 		OAuth2DBPath: tempDir + "/test.db", // Use temp dir for database
 	}
@@ -293,7 +294,7 @@ func TestClearSessionCookie(t *testing.T) {
 	cfg := Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "test",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   1 * time.Hour,
 		OAuth2DBPath: tempDir + "/test.db", // Use temp dir for database
 	}

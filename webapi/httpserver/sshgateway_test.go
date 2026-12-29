@@ -26,6 +26,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/interactive"
 	"github.com/htcondor/golang-htcondor/webapi/jobssh"
 
@@ -446,7 +447,7 @@ func TestDiagnoseReportsAHold(t *testing.T) {
 func TestInteractiveSessionsGetTheCredentialBootstrap(t *testing.T) {
 	h, err := NewHandler(HandlerConfig{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       testLogger(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})

@@ -3,6 +3,8 @@ package htcondor
 import (
 	"context"
 	"testing"
+
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 func TestStartupLimitRequest_Validation(t *testing.T) {
@@ -96,7 +98,7 @@ func TestStartupLimitRequest_Validation(t *testing.T) {
 			// Create a fake schedd (we won't actually connect)
 			schedd := &Schedd{
 				name:    "test_schedd",
-				address: "localhost:9618",
+				address: testnet.HangUpAddr(t),
 			}
 
 			// We can't actually test CreateStartupLimit without a real schedd,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -34,7 +35,7 @@ func prmTestServer(t *testing.T) *Server {
 		OAuth2Issuer: baseURL,
 		HTTPBaseURL:  baseURL,
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("failed to create server: %v", err)

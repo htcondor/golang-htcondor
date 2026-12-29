@@ -8,6 +8,7 @@ import (
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/message"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // memStream is an in-memory message.StreamInterface used to capture the CEDAR
@@ -165,7 +166,7 @@ func TestPutAdvertiseAds_NilPrivateAd(t *testing.T) {
 // TestAdvertiseMultiple_RejectsPrivateAd verifies AdvertiseMultiple refuses a
 // PrivateAd (it is a single-ad concept) with a clear per-ad error.
 func TestAdvertiseMultiple_RejectsPrivateAd(t *testing.T) {
-	c := NewCollector("localhost:9618")
+	c := NewCollector(testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	ad := classad.New()
@@ -434,7 +435,7 @@ func TestAdvertiseOptions_Defaults(t *testing.T) {
 }
 
 func TestAdvertise_NilAd(t *testing.T) {
-	collector := NewCollector("localhost:9618")
+	collector := NewCollector(testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	err := collector.Advertise(ctx, nil, nil)
@@ -444,7 +445,7 @@ func TestAdvertise_NilAd(t *testing.T) {
 }
 
 func TestAdvertiseMultiple_EmptySlice(t *testing.T) {
-	collector := NewCollector("localhost:9618")
+	collector := NewCollector(testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	errors := collector.AdvertiseMultiple(ctx, []*classad.ClassAd{}, nil)

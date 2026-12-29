@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -18,7 +19,7 @@ func newReqServer(t *testing.T, cfg Config) (*Server, error) {
 	}
 	cfg.Logger = logger
 	cfg.ScheddName = "test-schedd"
-	cfg.ScheddAddr = "127.0.0.1:9618"
+	cfg.ScheddAddr = testnet.HangUpAddr(t)
 	cfg.OAuth2DBPath = t.TempDir() + "/oauth2.db"
 	return NewServer(cfg)
 }

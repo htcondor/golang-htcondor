@@ -17,6 +17,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakemirror"
 	"github.com/htcondor/golang-htcondor/webapi/internal/fakeschedd"
@@ -118,7 +119,7 @@ func TestAnsweredLookupLeavesNoAttribution(t *testing.T) {
 // of its own, never on its caller's.
 func TestSkipMirrorRecordsOnItsOwnSpan(t *testing.T) {
 	rec := installSpanRecorder(t, true)
-	h := &Handler{dbMirror: dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), config.NewEmpty(), dbmirror.Options{})}
+	h := &Handler{dbMirror: dbmirror.NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), config.NewEmpty(), dbmirror.Options{})}
 	if !h.dbMirror.Enabled() {
 		t.Fatal("the locator must be enabled for a skip to be recorded")
 	}
@@ -192,7 +193,7 @@ func TestPoolDrainRunningJobsDetectsTruncation(t *testing.T) {
 				ad.InsertAttrString("GlobalJobId", fmt.Sprintf("ap.test#%d.0#1", 100+i))
 				m.Put(t, "jobs", fmt.Sprintf("%d.0", 100+i), ad.MarshalOld())
 			}
-			loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector("<127.0.0.1:1>"), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
+			loc := dbmirror.NewLocatorWithOptions(htcondor.NewCollector(testnet.HangUpSinful(t)), config.NewEmpty(), dbmirror.Options{Address: m.Addr()})
 			loc.SetTokenSource(f.s.mirrorTokenSource())
 			f.s.dbMirror = loc
 			seen := map[string]bool{}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 
 	"golang.org/x/oauth2"
@@ -190,7 +191,7 @@ func serverWithUpstreamRefresh(t *testing.T, mode string) *Server {
 		OAuth2Issuer:       "https://server.example.com",
 		UpstreamRefresh:    mode,
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		OAuth2DBPath:       t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/htcondor/cedar/commands"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestPingResult tests the PingResult structure
@@ -361,12 +362,7 @@ func TestPingCheckPermissionAnswersRefusal(t *testing.T) {
 	}
 
 	// A connection failure is not an answer.
-	closed, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test-only loopback listener
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	closedAddr := fmt.Sprintf("<%s>", closed.Addr().String())
-	_ = closed.Close()
+	closedAddr := testnet.HangUpSinful(t)
 	if res, err := clients["Schedd"](closedAddr).PingWithOptions(daemonContext(t), &PingOptions{CheckPermission: DCNopRead}); err == nil {
 		t.Errorf("query of an unreachable daemon = %+v, want an error", res)
 	}

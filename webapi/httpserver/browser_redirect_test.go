@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -68,7 +69,7 @@ func TestBrowserRedirectWithoutOAuth2(t *testing.T) {
 	server, err := NewServer(Config{
 		EnableMCP:    false, // No OAuth2 provider
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -118,7 +119,7 @@ func TestBrowserRedirectWithOAuth2(t *testing.T) {
 		OAuth2RedirectURL:  "https://server.example.com/mcp/oauth2/callback",
 		OAuth2Scopes:       []string{"openid", "profile"},
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		OAuth2DBPath:       t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -166,7 +167,7 @@ func TestWelcomePageUnauthenticated(t *testing.T) {
 		OAuth2TokenURL:     "https://idp.example.com/token",
 		OAuth2RedirectURL:  "https://server.example.com/mcp/oauth2/callback",
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		OAuth2DBPath:       t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -214,7 +215,7 @@ func TestWelcomePageWithIDP(t *testing.T) {
 		IDPDBPath:    t.TempDir() + "/idp-test.db",
 		IDPIssuer:    "http://localhost:8080",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {
@@ -247,7 +248,7 @@ func TestWelcomePageWithIDP(t *testing.T) {
 func TestWelcomePageNotFound(t *testing.T) {
 	server, err := NewServer(Config{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

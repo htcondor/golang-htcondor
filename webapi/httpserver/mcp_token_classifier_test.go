@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/ory/fosite"
 )
 
@@ -303,7 +304,7 @@ func TestWWWAuthenticateIncludesResourceMetadata(t *testing.T) {
 		OAuth2Issuer: "https://ap40.example.com",
 		HTTPBaseURL:  "https://ap40.example.com",
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -347,7 +348,7 @@ func TestWWWAuthenticateOmitsResourceMetadataWhenNoBaseURL(t *testing.T) {
 		OAuth2Issuer: "https://ap40.example.com",
 		// HTTPBaseURL deliberately empty.
 		ScheddName: "test-schedd",
-		ScheddAddr: "127.0.0.1:9618",
+		ScheddAddr: testnet.HangUpAddr(t),
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

@@ -23,6 +23,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/classad"
 	"github.com/htcondor/cedar/security"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // capability is a syntactically valid administrative capability, shaped
@@ -197,7 +198,7 @@ func TestCopyAdLeavesTheCallerAlone(t *testing.T) {
 // looks up a resource by it. An empty name finds nothing and is logged
 // and dropped, so it would read as success here.
 func TestVacateClaimRejectsAnEmptySlotName(t *testing.T) {
-	a := NewAdmin("<127.0.0.1:9618>", nil)
+	a := NewAdmin(testnet.HangUpSinful(t), nil)
 	if err := a.VacateClaim(t.Context(), "   ", false); err == nil {
 		t.Errorf("an empty slot name was accepted")
 	}
@@ -299,7 +300,7 @@ func TestConnectRefusesWithNoCapabilityAndNoSecurityConfig(t *testing.T) {
 func TestConnectUsesAnInjectedSecurityConfig(t *testing.T) {
 	sentinel := errors.New("builder refused")
 	calls := 0
-	a, err := NewAdminFromAd(adWith(map[string]any{"MyAddress": "<127.0.0.1:9618>"}), false,
+	a, err := NewAdminFromAd(adWith(map[string]any{"MyAddress": testnet.HangUpSinful(t)}), false,
 		&AdminOptions{SecurityConfig: func(context.Context, int, string) (*security.SecurityConfig, error) {
 			calls++
 			return nil, sentinel

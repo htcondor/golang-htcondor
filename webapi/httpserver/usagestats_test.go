@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/appdb"
 	"github.com/htcondor/golang-htcondor/webapi/usagestats"
@@ -42,7 +43,7 @@ func statsHandlerWith(t *testing.T, dbPath string, rest bool) *Handler {
 	}
 	h, err := NewHandler(HandlerConfig{
 		ScheddName:       "test-schedd",
-		ScheddAddr:       "127.0.0.1:9618",
+		ScheddAddr:       testnet.HangUpAddr(t),
 		Logger:           logger,
 		OAuth2DBPath:     dbPath,
 		RESTStatsEnabled: rest,
@@ -226,7 +227,7 @@ func TestANewHandlerResumesTheCountersFromDisk(t *testing.T) {
 	}
 	cfg := HandlerConfig{
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		Logger:       logger,
 		OAuth2DBPath: dbPath,
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -54,7 +55,7 @@ func TestSetInstructionsChangesInitializeResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	s := &Server{schedd: htcondor.NewSchedd("test_schedd", "localhost:9618"), logger: logger}
+	s := &Server{schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)), logger: logger}
 
 	s.SetInstructions("submit to the physics accounting group")
 	before := initializeInstructions(t, s)

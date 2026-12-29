@@ -15,6 +15,7 @@ import (
 	"github.com/htcondor/cedar/security"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/httpserver/apikey"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
@@ -255,9 +256,10 @@ func TestUserHeaderSessionsArePrivate(t *testing.T) {
 func TestAuthzProbeSessionsArePrivate(t *testing.T) {
 	pool := newTokenCache("")
 	var minted []string
+	closed := testnet.HangUpSinful(t)
 	o := &ScheddACLOracle{
 		// Nothing listens here; the probe fails after building its config.
-		Schedd: func() *htcondor.Schedd { return htcondor.NewSchedd("probe-test", "<127.0.0.1:1>") },
+		Schedd: func() *htcondor.Schedd { return htcondor.NewSchedd("probe-test", closed) },
 		MintToken: func(_ context.Context, username string, _ []string) (string, error) {
 			tok := scopedPoolIDToken("test.htcondor.org", username+"@test.htcondor.org", "")
 			minted = append(minted, tok)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -20,7 +21,7 @@ func scopeTestServer(t *testing.T, delegated bool) *Server {
 		// An address nothing listens on: these cases must be decided
 		// before any query goes out, so reaching the schedd at all is
 		// itself the failure.
-		schedd:    htcondor.NewSchedd("test_schedd", "127.0.0.1:1"),
+		schedd:    htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger:    logger,
 		delegated: delegated,
 	}

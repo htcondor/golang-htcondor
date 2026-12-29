@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -19,7 +20,7 @@ func TestToolSubmitJobRejectsSystemExecutable(t *testing.T) {
 		t.Fatalf("logging.New: %v", err)
 	}
 	s := &Server{
-		schedd: htcondor.NewSchedd("test_schedd", "127.0.0.1:1"),
+		schedd: htcondor.NewSchedd("test_schedd", testnet.HangUpAddr(t)),
 		logger: logger,
 	}
 	_, err = s.toolSubmitJob(context.Background(), map[string]interface{}{

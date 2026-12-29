@@ -14,6 +14,7 @@ import (
 	"github.com/htcondor/cedar/message"
 	"github.com/htcondor/cedar/security"
 	cedarserver "github.com/htcondor/cedar/server"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // fakePlacementdV2 serves PLACEMENT_QUERY and PLACEMENT_EDIT with the
@@ -241,7 +242,7 @@ func TestPlacementdQueryErrorInSummaryV2(t *testing.T) {
 }
 
 func TestPlacementdQueryRejectsBadRequirements(t *testing.T) {
-	_, err := NewPlacementd("<127.0.0.1:1>").Query(context.Background(), PlacementQuery{
+	_, err := NewPlacementd(testnet.HangUpSinful(t)).Query(context.Background(), PlacementQuery{
 		TargetType: PlacementTargetAccount, Requirements: "Name == ",
 	})
 	var perr *PlacementError
@@ -417,7 +418,7 @@ func TestPlacementOpValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewPlacementd("<127.0.0.1:1>").Edit(context.Background(), tc.ops, PlacementEditOptions{})
+			_, err := NewPlacementd(testnet.HangUpSinful(t)).Edit(context.Background(), tc.ops, PlacementEditOptions{})
 			var perr *PlacementError
 			if !errors.As(err, &perr) || perr.Code != PlacementErrInvalidArgument {
 				t.Fatalf("err = %v, want code 16 before dialing", err)

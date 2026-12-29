@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -22,7 +23,7 @@ func TestHandleServiceCredential_AddAndFetchToken(t *testing.T) {
 		Logger:       logger,
 		Credd:        htcondor.NewInMemoryCredd(),
 		ScheddName:   "test-schedd",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		OAuth2DBPath: t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

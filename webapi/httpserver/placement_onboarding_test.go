@@ -14,6 +14,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/recattrs"
 )
 
@@ -194,7 +195,7 @@ func newOnboardingServer(t *testing.T, fake *onboardFake) *onboardingServer {
 	server, err := NewServer(Config{
 		ListenAddr:   "127.0.0.1:0",
 		ScheddName:   "ap.example",
-		ScheddAddr:   "127.0.0.1:9618",
+		ScheddAddr:   testnet.HangUpAddr(t),
 		SessionTTL:   time.Hour,
 		OAuth2DBPath: t.TempDir() + "/t.db",
 		Placementd:   fake,

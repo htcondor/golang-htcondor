@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestJobActionConstants verifies job action constants have the exact wire
@@ -117,7 +118,7 @@ func TestParseJobActionResults(t *testing.T) {
 
 // TestRemoveJobsValidation verifies parameter validation
 func TestRemoveJobsValidation(t *testing.T) {
-	schedd := NewSchedd("test", "localhost:9618")
+	schedd := NewSchedd("test", testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	// Test empty constraint
@@ -135,7 +136,7 @@ func TestRemoveJobsValidation(t *testing.T) {
 
 // TestActOnJobsValidation verifies actOnJobs parameter validation
 func TestActOnJobsValidation(t *testing.T) {
-	schedd := NewSchedd("test", "localhost:9618")
+	schedd := NewSchedd("test", testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	// Test both constraint and IDs specified (should fail)

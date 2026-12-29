@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PelicanPlatform/classad/classad"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // TestSpoolJobFilesFromTar_SingleJob tests spooling files from a tar archive for a single job
@@ -257,7 +258,7 @@ func TestSpoolJobFilesFromTar_MissingAttributes(t *testing.T) {
 			jobAd := tt.setupJobAd()
 			jobAds := []*classad.ClassAd{jobAd}
 
-			schedd := NewSchedd("test-schedd", "localhost:9618")
+			schedd := NewSchedd("test-schedd", testnet.HangUpAddr(t))
 			ctx := context.Background()
 
 			err := schedd.SpoolJobFilesFromTar(ctx, jobAds, bytes.NewReader(tarBuf.Bytes()))
@@ -279,7 +280,7 @@ func TestSpoolJobFilesFromTar_EmptyJobAds(t *testing.T) {
 	tarWriter := tar.NewWriter(&tarBuf)
 	_ = tarWriter.Close()
 
-	schedd := NewSchedd("test-schedd", "localhost:9618")
+	schedd := NewSchedd("test-schedd", testnet.HangUpAddr(t))
 	ctx := context.Background()
 
 	err := schedd.SpoolJobFilesFromTar(ctx, []*classad.ClassAd{}, bytes.NewReader(tarBuf.Bytes()))

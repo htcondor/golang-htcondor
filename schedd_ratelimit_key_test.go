@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/htcondor/golang-htcondor/config"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // Two schedd clients sharing one configuration but keyed differently
@@ -20,7 +21,7 @@ func TestScheddRateLimitKeyPartitionsTheBudget(t *testing.T) {
 
 	// Nothing listens here; a query that passes the limiter fails to
 	// dial instead, which is how the test tells the two apart.
-	const dead = "<127.0.0.1:1>"
+	dead := testnet.HangUpSinful(t)
 	ap1 := NewSchedd("ap1", dead).WithConfig(cfg).WithRateLimitKey("ap1")
 	ap2 := NewSchedd("ap2", dead).WithConfig(cfg).WithRateLimitKey("ap2")
 

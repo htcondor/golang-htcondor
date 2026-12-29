@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -30,7 +31,7 @@ func ssoErrorPageServer(t *testing.T) *Server {
 		OAuth2Scopes:       []string{"openid", "profile", "email"},
 		OAuth2Issuer:       "https://server.example.com",
 		ScheddName:         "test-schedd",
-		ScheddAddr:         "127.0.0.1:9618",
+		ScheddAddr:         testnet.HangUpAddr(t),
 		OAuth2DBPath:       t.TempDir() + "/sessions.db",
 	})
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/logging"
 )
 
@@ -19,7 +20,7 @@ func newTailTestServer(t *testing.T) *Server {
 	// An address that goes nowhere: every case below is decided before
 	// any schedd round trip, so a connection error means the check under
 	// test did not happen.
-	return &Server{schedd: htcondor.NewSchedd("nowhere", "127.0.0.1:1"), logger: logger}
+	return &Server{schedd: htcondor.NewSchedd("nowhere", testnet.HangUpAddr(t)), logger: logger}
 }
 
 func TestTailToolIsListedAndDispatchable(t *testing.T) {

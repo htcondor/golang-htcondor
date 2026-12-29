@@ -19,6 +19,7 @@ import (
 	"github.com/PelicanPlatform/classad/parser"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
 	"github.com/htcondor/golang-htcondor/webapi/utilization"
 )
@@ -494,7 +495,7 @@ func TestUtilizationThroughputFromCollector(t *testing.T) {
 // A collector that cannot be read costs the estimate, not the answer.
 func TestUtilizationThroughputWithoutCollector(t *testing.T) {
 	f := throughputFixture(t)
-	f.s.collector = htcondor.NewCollector("127.0.0.1:1")
+	f.s.collector = htcondor.NewCollector(testnet.HangUpAddr(t))
 	resp := f.utilization(t, "/api/v1/utilization", f.bearer(t, "carol"))
 	if w := workflowByExecutable(t, resp, "big"); w.Gain != nil || resp.Overall.ThroughputGain != nil {
 		t.Errorf("gain = %v, overall %v; want null without a pool", w.Gain, resp.Overall.ThroughputGain)

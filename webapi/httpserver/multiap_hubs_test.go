@@ -13,6 +13,7 @@ import (
 
 	"github.com/PelicanPlatform/classad/dbrpc"
 
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/jobwatch"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
@@ -31,7 +32,7 @@ func TestMultiAPTwoHubs(t *testing.T) {
 	b.PutSource(ap2, multiap.StateStale, 90)
 	var aDown atomic.Bool
 	hub := multiap.NewHubSet(multiap.HubOptions{Interval: time.Hour, Static: []multiap.HubSpec{
-		{Name: "hub-a", Address: "<127.0.0.1:1>", Dial: func(ctx context.Context) (*dbrpc.Client, func(), error) {
+		{Name: "hub-a", Address: testnet.HangUpSinful(t), Dial: func(ctx context.Context) (*dbrpc.Client, func(), error) {
 			if aDown.Load() {
 				return nil, nil, errors.New("connection refused")
 			}

@@ -12,6 +12,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 )
 
@@ -54,7 +55,7 @@ func TestRESTRefusesCredentialForUnmappableCondorScopes(t *testing.T) {
 			h := newRESTOAuth2Handler(t)
 			// Nothing listens here. A request that wrongly gets past
 			// authentication fails at the dial, not on a nil schedd.
-			h.schedd = htcondor.NewSchedd("test-schedd", "127.0.0.1:1")
+			h.schedd = htcondor.NewSchedd("test-schedd", testnet.HangUpAddr(t))
 			opaque := mintRESTAccessToken(t, h, "alice", scopes)
 
 			// The handler first, then the context builder directly: if the
@@ -88,7 +89,7 @@ func TestMCPRefusesCredentialForUnmappableCondorScopes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRESTOAuth2Handler(t)
 			// As above: a wrongly admitted caller fails at the dial.
-			h.schedd = htcondor.NewSchedd("test-schedd", "127.0.0.1:1")
+			h.schedd = htcondor.NewSchedd("test-schedd", testnet.HangUpAddr(t))
 			opaque := mintRESTAccessToken(t, h, "alice", scopes)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/mcp", strings.NewReader("{}"))

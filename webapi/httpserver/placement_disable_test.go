@@ -13,6 +13,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/htcondor/golang-htcondor/idmap"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // placementEnableServer is a server with a reachable placementd, its own
@@ -37,7 +38,7 @@ func placementEnableServer(t *testing.T, disabled bool) *onboardingServer {
 	srv, err := NewServer(Config{
 		Logger:            newTestLogger(t),
 		ScheddName:        "ap.example",
-		ScheddAddr:        "127.0.0.1:1",
+		ScheddAddr:        testnet.HangUpAddr(t),
 		EnableMCP:         true,
 		OAuth2DBPath:      t.TempDir() + "/oauth2.db",
 		OAuth2Issuer:      "http://localhost:8080",
@@ -202,7 +203,7 @@ func TestPlacementOffSkipsDiscovery(t *testing.T) {
 			srv, err := NewServer(Config{
 				Logger:            newTestLogger(t),
 				ScheddName:        thisAPHost,
-				ScheddAddr:        "127.0.0.1:1",
+				ScheddAddr:        testnet.HangUpAddr(t),
 				OAuth2DBPath:      t.TempDir() + "/oauth2.db",
 				HTCondorConfig:    cfg,
 				SessionTTL:        time.Hour,
@@ -229,7 +230,7 @@ func TestPlacementOffRefusesPlacementdIdentityMap(t *testing.T) {
 		_, err := NewServer(Config{
 			Logger:                newTestLogger(t),
 			ScheddName:            "ap.example",
-			ScheddAddr:            "127.0.0.1:1",
+			ScheddAddr:            testnet.HangUpAddr(t),
 			OAuth2DBPath:          t.TempDir() + "/oauth2.db",
 			SessionTTL:            time.Hour,
 			IdentityMapStrategies: strategies,
@@ -263,7 +264,7 @@ func TestPlacementOffRefusesThePlacementdDirectory(t *testing.T) {
 		_, err := NewServer(Config{
 			Logger:            newTestLogger(t),
 			ScheddName:        "ap.example",
-			ScheddAddr:        "127.0.0.1:1",
+			ScheddAddr:        testnet.HangUpAddr(t),
 			OAuth2DBPath:      t.TempDir() + "/oauth2.db",
 			SessionTTL:        time.Hour,
 			PlacementDisabled: true,

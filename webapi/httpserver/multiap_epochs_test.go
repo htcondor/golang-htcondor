@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
 	"github.com/htcondor/golang-htcondor/webapi/multiap/multiaptest"
 )
@@ -118,7 +119,7 @@ func TestMultiAPMatchAnalysisRoutes(t *testing.T) {
 	t.Parallel()
 	aps := newActionAPs(t, ap1, ap2)
 	srv := newActionServer(t, aps, nil)
-	srv.collector = htcondor.NewCollector("<127.0.0.1:1>")
+	srv.collector = htcondor.NewCollector(testnet.HangUpSinful(t))
 
 	before := aps.counts()
 	doAs(t, srv, "alice", http.MethodGet, "/api/v1/jobs/1.0@"+ap2+"/match-analysis")

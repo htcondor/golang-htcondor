@@ -10,6 +10,7 @@ import (
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
+	"github.com/htcondor/golang-htcondor/internal/testnet"
 )
 
 // placementOnlyExpectedAllowed is the complete list of what a
@@ -44,7 +45,7 @@ func TestPlacementOnlySessionIsRefusedEverywhereElse(t *testing.T) {
 	srv, err := NewServer(Config{
 		Logger:         newTestLogger(t),
 		ScheddName:     "ap.example",
-		ScheddAddr:     "127.0.0.1:1",
+		ScheddAddr:     testnet.HangUpAddr(t),
 		EnableMCP:      true,
 		EnableIDP:      true,
 		OAuth2DBPath:   t.TempDir() + "/oauth2.db",
