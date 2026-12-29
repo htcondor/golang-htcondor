@@ -428,7 +428,7 @@ URL fetches send `User-Agent: htcondor-site-agent/<version>`.
 | Slurm tracking by wckey | One `squeue` per cycle for the agent's jobs, `sacct` for jobs that left the queue |
 | `/dl/htgoose` serving the daemon binary or embedded builds | golang-ccb's order: directory, embedded, the server itself |
 | `glidein` subcommand, `internal/glidein`, HTCondor schedd submit path, SSH dial, log archive upload, rate gate | Not carried over |
-| Real `slurmctld`/`slurmd` test harness | Carried over for integration tests (`siteagent/agent/minislurm_test.go`); CI runs it on Debian bookworm's Slurm 22.05, since Ubuntu 24.04's 23.11.4 leaves jobs pending (InvalidAccount) without accounting storage |
+| Real `slurmctld`/`slurmd` test harness | Carried over for integration tests (`siteagent/agent/minislurm_test.go`); CI runs it on Debian bookworm's Slurm 22.05, since Ubuntu 24.04's 23.11.4 leaves jobs pending (InvalidAccount) without accounting storage. It runs only with `SITE_AGENT_REQUIRE_SLURM=1`, which only CI's real-Slurm job sets: its daemons bind ports picked in advance, so it needs that job's own container network |
 
 htgoose's server side (its store and factory API) is not carried over; the endpoints follow golang-htcondor's conventions.
 
