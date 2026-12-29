@@ -1040,9 +1040,8 @@ func TestCloseWhenIdleClosesAnUnusedTransportAtOnce(t *testing.T) {
 }
 
 // TestCloseWhenIdleWaitsForConnectionsInUse: somebody else's open
-// connection or session is not cut off. The transport is shared until
-// it is released, and closed by that release rather than kept for the
-// idle timeout.
+// connection or session is not cut off. The transport is closed by
+// their last release rather than kept for the idle timeout.
 func TestCloseWhenIdleWaitsForConnectionsInUse(t *testing.T) {
 	d := &fakeDialer{}
 	c := newTestCache(t, d, nil)
@@ -1063,15 +1062,6 @@ func TestCloseWhenIdleWaitsForConnectionsInUse(t *testing.T) {
 	if tr.isClosed() {
 		t.Fatal("CloseWhenIdle closed a transport with a connection open")
 	}
-	// Still shared while in use.
-	again, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
-	if err != nil {
-		t.Fatalf("DialJob while in use: %v", err)
-	}
-	if got := d.count(); got != 1 {
-		t.Fatalf("dialled %d times while the transport was in use, want 1", got)
-	}
-	_ = again.Close()
 	_ = held.Close()
 	if tr.isClosed() {
 		t.Fatal("closed with a session still open")
@@ -1094,5 +1084,48 @@ func TestCloseWhenIdleOfNothingIsHarmless(t *testing.T) {
 	c.CloseWhenIdle(testKey)
 	if d.count() != 0 || c.Len() != 0 {
 		t.Errorf("dials = %d, Len = %d, want 0 and 0", d.count(), c.Len())
+	}
+}
+
+// TestCloseWhenIdleIsCancelledByAReturningCaller: the mark left by a
+// caller that finished while somebody else held the transport must not
+// close it, perhaps hours later, after somebody has come back for it.
+// An editor reconnecting after a laptop sleep would pay the handshake
+// the idle timeout exists to save.
+func TestCloseWhenIdleIsCancelledByAReturningCaller(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+	d := &fakeDialer{}
+	c := newTestCache(t, d, now)
+
+	editor, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	// The desktop finishes while the editor holds the transport.
+	c.CloseWhenIdle(testKey)
+	// The editor comes back for another connection, still sharing it.
+	again, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob after CloseWhenIdle: %v", err)
+	}
+	if got := d.count(); got != 1 {
+		t.Fatalf("dialled %d times while the transport was in use, want 1", got)
+	}
+	_ = again.Close()
+	_ = editor.Close()
+
+	d.mu.Lock()
+	tr := d.conns[0]
+	d.mu.Unlock()
+	if tr.isClosed() || c.Len() != 1 {
+		t.Fatalf("closed = %v, Len = %d: a transport somebody came back for was closed when they let go of it", tr.isClosed(), c.Len())
+	}
+	// It idles as usual.
+	clock.Add(int64(2 * time.Hour))
+	c.reapOnce()
+	if !tr.isClosed() {
+		t.Error("the idle transport was not reaped")
 	}
 }

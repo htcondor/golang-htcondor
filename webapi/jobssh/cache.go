@@ -359,6 +359,12 @@ func (c *Cache) acquire(ctx context.Context, key Key) (*entry, error) {
 		c.entries[key] = e
 	}
 	e.refs++
+	// A caller coming back wants the transport kept after all. A mark
+	// left by one that finished while somebody else held it would
+	// otherwise close it at whatever release next leaves it unused,
+	// perhaps hours later, and the next caller would pay the handshake
+	// the idle timeout exists to save.
+	e.closeWhenIdle = false
 	c.mu.Unlock()
 
 	// Fast path: somebody already dialled.
@@ -540,7 +546,9 @@ func (c *Cache) Len() int {
 
 // CloseWhenIdle closes key's transport as soon as nothing is using it:
 // now, if no connection or session is open on it, or at the release of
-// the last one otherwise. Until then it is shared as before.
+// the last one otherwise. Until then it is shared as before, and a new
+// caller taking it in the meantime cancels the request: it is kept and
+// idles as usual once that caller is done, unless it too asks.
 //
 // Keeping an unused transport for IdleTimeout is the right trade for a
 // caller that comes back, such as an editor. It is the wrong one when
