@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,8 +32,33 @@ import (
 // mocked; the command that reads the file is the real one.
 type localJobConn struct {
 	scratch string
+	hooks   *jobHooks
 	once    sync.Once
 	done    chan struct{}
+}
+
+// jobHooks lets a test change what the job does with each command.
+type jobHooks struct {
+	mu   sync.Mutex
+	wrap func(cmd string) string
+}
+
+func (h *jobHooks) set(wrap func(string) string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.wrap = wrap
+}
+
+func (h *jobHooks) apply(cmd string) string {
+	if h == nil {
+		return cmd
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.wrap == nil {
+		return cmd
+	}
+	return h.wrap(cmd)
 }
 
 func (c *localJobConn) DialContext(context.Context, string, string) (net.Conn, error) {
@@ -39,7 +66,7 @@ func (c *localJobConn) DialContext(context.Context, string, string) (net.Conn, e
 }
 
 func (c *localJobConn) OpenSession(context.Context) (jobssh.JobSession, error) {
-	return &localJobSession{scratch: c.scratch}, nil
+	return &localJobSession{scratch: c.scratch, hooks: c.hooks}, nil
 }
 
 func (c *localJobConn) Run(context.Context, string) (string, error) {
@@ -55,6 +82,7 @@ func (c *localJobConn) Close() error {
 
 type localJobSession struct {
 	scratch string
+	hooks   *jobHooks
 	cmd     *exec.Cmd
 	stdout  io.Reader
 }
@@ -75,7 +103,7 @@ func (s *localJobSession) StdoutPipe() (io.Reader, error) {
 
 func (s *localJobSession) Start(cmd string) error {
 	c := s.ensure()
-	c.Args = []string{"/bin/sh", "-c", cmd}
+	c.Args = []string{"/bin/sh", "-c", s.hooks.apply(cmd)}
 	return c.Start()
 }
 
@@ -102,6 +130,7 @@ type jobFileFixture struct {
 	*twoOwnerFixture
 	scratch string
 	keys    chan jobssh.Key
+	hooks   *jobHooks
 }
 
 // jobFileServer is the two-owner REST server with alice's job 5.0
@@ -138,9 +167,13 @@ func jobFileServer(t *testing.T) *jobFileFixture {
 	}
 
 	keys := make(chan jobssh.Key, 16)
+	hooks := &jobHooks{}
 	cache, err := jobssh.NewCache(jobssh.Options{Dial: func(_ context.Context, key jobssh.Key) (jobssh.Conn, error) {
-		keys <- key
-		return &localJobConn{scratch: scratch, done: make(chan struct{})}, nil
+		select {
+		case keys <- key:
+		default:
+		}
+		return &localJobConn{scratch: scratch, hooks: hooks, done: make(chan struct{})}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +181,7 @@ func jobFileServer(t *testing.T) *jobFileFixture {
 	t.Cleanup(cache.Close)
 	f.s.jobSSHCache = cache
 	f.s.jobFileMaxBytes = 1024
-	return &jobFileFixture{twoOwnerFixture: f, scratch: scratch, keys: keys}
+	return &jobFileFixture{twoOwnerFixture: f, scratch: scratch, keys: keys, hooks: hooks}
 }
 
 func (f *jobFileFixture) token(t *testing.T, cluster int, file string, authz []string) string {
@@ -332,8 +365,11 @@ func TestSharedJobFileServesACapturedStdout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", //nolint:gosec // stands in for the job's sshd
-		jobfile.StdoutCommand(`printf '<b>hi</b>'`, name, f.s.jobFileLimit()))
+	wrapped, err := jobfile.StdoutCommand(`printf '<b>hi</b>'`, name, f.s.jobFileLimit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", wrapped) //nolint:gosec // stands in for the job's sshd
 	c.Dir = f.scratch
 	c.Env = []string{"_CONDOR_SCRATCH_DIR=" + f.scratch, "PATH=" + os.Getenv("PATH")}
 	if out, err := c.Output(); err != nil {
@@ -369,5 +405,127 @@ func TestSharedJobFileServesACapturedStdout(t *testing.T) {
 		if w := f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+typed(ct), "", noAuth); w.Code != http.StatusForbidden {
 			t.Errorf("%s: status %d, want 403", ct, w.Code)
 		}
+	}
+}
+
+// stall has the job send the header and then nothing for a while.
+func stall(cmd string) string {
+	return "(" + cmd + `) | { IFS= read -r l; printf "%s\n" "$l"; exec sleep 3; }`
+}
+
+// dribble has the job send the header and then a byte every 100ms.
+func dribble(cmd string) string {
+	return "(" + cmd + `) | { IFS= read -r l; printf "%s\n" "$l"; i=0; while [ $i -lt 40 ]; do printf x; sleep 0.1; i=$((i+1)); done; }`
+}
+
+// heldFiles writes n small files for downloads to hold open, and
+// returns a token for each.
+func (f *jobFileFixture) heldFiles(t *testing.T, n int) []string {
+	t.Helper()
+	var toks []string
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("held%d.txt", i)
+		if err := os.WriteFile(filepath.Join(f.scratch, name), []byte("0123456789"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		toks = append(toks, f.token(t, 5, name, readWrite))
+	}
+	return toks
+}
+
+// waitInFlight waits for the gate to count url and job downloads.
+func (f *jobFileFixture) waitInFlight(t *testing.T, tok string, url, job int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		u, j := f.s.jobFileGate.inFlight(tok, "/5.0")
+		if u == url && j == job {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("in flight: %d for the URL, %d for the job; want %d and %d", u, j, url, job)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Downloads at once are limited per URL and per job, below what one
+// connection into the job carries, and a refused one is told to retry.
+func TestSharedJobFileLimitsDownloadsAtOnce(t *testing.T) {
+	f := jobFileServer(t)
+	f.hooks.set(stall)
+	f.s.jobFileTiming = jobFileTiming{idle: 2 * time.Second}
+	toks := f.heldFiles(t, jobFileMaxPerJob+1)
+	get := func(tok string) *httptest.ResponseRecorder {
+		return f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+tok, "", noAuth)
+	}
+	var wg sync.WaitGroup
+	hold := func(tok string) {
+		wg.Add(1)
+		go func() { defer wg.Done(); get(tok) }()
+	}
+
+	for i := 0; i < jobFileMaxPerURL; i++ {
+		hold(toks[0])
+	}
+	f.waitInFlight(t, toks[0], jobFileMaxPerURL, jobFileMaxPerURL)
+	if w := get(toks[0]); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" ||
+		!strings.Contains(w.Body.String(), "This URL") {
+		t.Errorf("one more of the same URL: %d %s", w.Code, w.Body.String())
+	}
+	for i := 1; i <= jobFileMaxPerJob-jobFileMaxPerURL; i++ {
+		hold(toks[i])
+	}
+	f.waitInFlight(t, toks[0], jobFileMaxPerURL, jobFileMaxPerJob)
+	if w := get(toks[jobFileMaxPerJob]); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "This job") {
+		t.Errorf("one more from the same job: %d %s", w.Code, w.Body.String())
+	}
+	wg.Wait()
+	f.waitInFlight(t, toks[0], 0, 0)
+	f.hooks.set(nil)
+	if w := get(toks[jobFileMaxPerJob]); w.Code != http.StatusOK || w.Body.String() != "0123456789" {
+		t.Errorf("after the others finished: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// A download whose job stops sending is ended after the idle limit, not
+// when the job ends.
+func TestSharedJobFileGivesUpOnAnIdleJob(t *testing.T) {
+	f := jobFileServer(t)
+	f.hooks.set(stall)
+	f.s.jobFileTiming = jobFileTiming{idle: 300 * time.Millisecond}
+	tok := f.heldFiles(t, 1)[0]
+	start := time.Now()
+	w := f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+tok, "", noAuth)
+	if took := time.Since(start); took > 2500*time.Millisecond || w.Body.Len() != 0 {
+		t.Errorf("took %s and sent %q; want it cut off at the idle limit", took, w.Body.String())
+	}
+	f.waitInFlight(t, tok, 0, 0)
+}
+
+// A download has an overall time limit, even while bytes keep coming.
+func TestSharedJobFileTimeLimit(t *testing.T) {
+	f := jobFileServer(t)
+	if err := os.WriteFile(filepath.Join(f.scratch, "slow.txt"), make([]byte, 40), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.hooks.set(dribble)
+	f.s.jobFileTiming = jobFileTiming{base: 500 * time.Millisecond, idle: 2 * time.Second}
+	tok := f.token(t, 5, "slow.txt", readWrite)
+	start := time.Now()
+	w := f.do(t, http.MethodGet, "/api/v1/share/jobfile?t="+tok, "", noAuth)
+	if took := time.Since(start); took > 3*time.Second || w.Body.Len() == 0 || w.Body.Len() >= 40 {
+		t.Errorf("took %s and sent %d bytes; want a few bytes and a cut at the limit", took, w.Body.Len())
+	}
+	f.waitInFlight(t, tok, 0, 0)
+}
+
+func TestJobFileStreamLimitGrowsWithSize(t *testing.T) {
+	var d jobFileTiming
+	if got := d.streamLimit(0); got != jobFileStreamBase {
+		t.Errorf("empty file: %s", got)
+	}
+	if got := d.streamLimit(256 << 20); got != jobFileStreamBase+1024*time.Second {
+		t.Errorf("256 MiB: %s", got)
 	}
 }

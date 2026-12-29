@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,11 @@ import (
 // returns what it printed, its stderr and its exit status.
 func capture(t *testing.T, scratch, cmd, name string, maxBytes int64) (stdout, stderr string, code int) {
 	t.Helper()
-	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", StdoutCommand(cmd, name, maxBytes)) //nolint:gosec // the command under test
+	wrapped, err := StdoutCommand(cmd, name, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", wrapped) //nolint:gosec // the command under test
 	c.Dir = t.TempDir()
 	c.Env = []string{"PATH=" + os.Getenv("PATH")}
 	if scratch != "" {
@@ -26,20 +31,12 @@ func capture(t *testing.T, scratch, cmd, name string, maxBytes int64) (stdout, s
 	}
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
-	err := c.Run()
+	err = c.Run()
 	var ee *exec.ExitError
 	if err != nil && !errors.As(err, &ee) {
 		t.Fatalf("running the wrapper: %v", err)
 	}
 	return out.String(), errb.String(), c.ProcessState.ExitCode()
-}
-
-func TestStdoutScriptQuotesSafely(t *testing.T) {
-	for _, bad := range []string{"'", "!", "\n"} {
-		if strings.Contains(stdoutScript, bad) {
-			t.Errorf("the capture script contains %q", bad)
-		}
-	}
 }
 
 func TestStdoutCommandCapturesToAFile(t *testing.T) {
@@ -113,7 +110,7 @@ func TestStdoutCommandOverflowDoesNotFillTheDisk(t *testing.T) {
 	scratch := t.TempDir()
 	seen := filepath.Join(t.TempDir(), "seen")
 	name := "00000000000000000001-cc.out"
-	file := filepath.Join(scratch, StdoutPath(name))
+	file := filepath.Join(scratch, StdoutPath(name)) + ".part"
 	cmd := "head -c 100000 /dev/zero; sleep 1; wc -c < " + file + " > " + seen + "; exit 7"
 	out, _, code := capture(t, scratch, cmd, name, 100)
 	c, err := ParseCapture(out)
@@ -129,13 +126,38 @@ func TestStdoutCommandOverflowDoesNotFillTheDisk(t *testing.T) {
 	}
 }
 
-// At most KeepStdoutFiles captures are kept, the newest.
+// captures lists the finished captures in scratch, sorted.
+func captures(t *testing.T, scratch string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(scratch, StdoutDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	sort.Strings(out)
+	return out
+}
+
+// age sets a capture's modification time.
+func age(t *testing.T, scratch, name string, when time.Time) {
+	t.Helper()
+	if err := os.Chtimes(filepath.Join(scratch, StdoutDir, name), when, when); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// At most KeepStdoutFiles captures are kept, the newest by their time
+// in the job: the names, which carry the minting server's clock, are
+// made here to sort the other way.
 func TestStdoutCommandPrunesOldCaptures(t *testing.T) {
 	scratch := t.TempDir()
-	base := time.Unix(1_700_000_000, 0)
+	base := time.Now().Add(-time.Hour)
 	var names []string
 	for i := 0; i < KeepStdoutFiles+3; i++ {
-		name, err := NewStdoutName(base.Add(time.Duration(i) * time.Second))
+		name, err := NewStdoutName(base.Add(-time.Duration(i) * time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,19 +165,88 @@ func TestStdoutCommandPrunesOldCaptures(t *testing.T) {
 		if _, _, code := capture(t, scratch, "echo "+name, name, 1000); code != 0 {
 			t.Fatalf("capture %d exited %d", i, code)
 		}
+		age(t, scratch, name, base.Add(time.Duration(i)*time.Second))
 	}
-	entries, err := os.ReadDir(filepath.Join(scratch, StdoutDir))
+	want := append([]string(nil), names[len(names)-KeepStdoutFiles:]...)
+	sort.Strings(want)
+	if got := captures(t, scratch); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("kept %v, want the newest %v", got, want)
+	}
+}
+
+// The earlier captures a job keeps come to no more than the limit for
+// one, so with the new one a job holds at most twice the limit.
+func TestStdoutCommandPrunesBySize(t *testing.T) {
+	scratch := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	var names []string
+	for i := 0; i < 4; i++ {
+		name := fmt.Sprintf("%020d-dd.out", i)
+		names = append(names, name)
+		if _, _, code := capture(t, scratch, "head -c 60 /dev/zero", name, 100); code != 0 {
+			t.Fatalf("capture %d exited %d", i, code)
+		}
+		age(t, scratch, name, base.Add(time.Duration(i)*time.Second))
+	}
+	if got := captures(t, scratch); strings.Join(got, ",") != strings.Join(names[2:], ",") {
+		t.Fatalf("kept %v, want the newest two %v", got, names[2:])
+	}
+}
+
+// A capture still being written is never pruned; one abandoned long
+// enough ago is.
+func TestStdoutCommandSparesCapturesInProgress(t *testing.T) {
+	scratch := t.TempDir()
+	dir := filepath.Join(scratch, StdoutDir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"live.out.part", "dead.out.part"} {
+		if err := os.WriteFile(filepath.Join(dir, n), make([]byte, 500), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	age(t, scratch, "dead.out.part", time.Now().Add(-2*time.Hour))
+	for i := 0; i < KeepStdoutFiles+1; i++ {
+		if _, _, code := capture(t, scratch, "echo hi", fmt.Sprintf("%020d-ee.out", i), 100); code != 0 {
+			t.Fatalf("capture %d exited %d", i, code)
+		}
+	}
+	got := strings.Join(captures(t, scratch), ",")
+	if !strings.Contains(got, "live.out.part") || strings.Contains(got, "dead.out.part") {
+		t.Errorf("captures %s: want the live .part kept and the stale one gone", got)
+	}
+}
+
+// The cleanup command removes a capture, finished or not, and nothing
+// else.
+func TestStdoutCleanupCommand(t *testing.T) {
+	scratch := t.TempDir()
+	dir := filepath.Join(scratch, StdoutDir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a.out", "a.out.part", "b.out"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd, err := StdoutCleanupCommand("a.out")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var kept []string
-	for _, e := range entries {
-		kept = append(kept, e.Name())
+	c := exec.CommandContext(context.Background(), "/bin/sh", "-c", cmd) //nolint:gosec // the command under test
+	c.Env = []string{"_CONDOR_SCRATCH_DIR=" + scratch, "PATH=" + os.Getenv("PATH")}
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
-	sort.Strings(kept)
-	want := names[len(names)-KeepStdoutFiles:]
-	if strings.Join(kept, ",") != strings.Join(want, ",") {
-		t.Fatalf("kept %v, want the newest %v", kept, want)
+	if got := strings.Join(captures(t, scratch), ","); got != "b.out" {
+		t.Errorf("left %s", got)
+	}
+	for _, bad := range []string{"../x.out", "a b.out", "x", ""} {
+		if _, err := StdoutCleanupCommand(bad); err == nil {
+			t.Errorf("StdoutCleanupCommand(%q) accepted", bad)
+		}
 	}
 }
 

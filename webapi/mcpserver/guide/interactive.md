@@ -49,6 +49,7 @@ webp, text, json, binary) when you know what the output is. Fetch the URL
 with curl, or give it to the person you are working for; images, text and
 JSON open in a browser. Never base64 a file into the result to look at it.
 
-A job keeps its five newest captures; older ones, and their URLs, go away.
-Output over the server's size limit is discarded (the command still runs to
-the end) and the result says so.
+A job keeps its five newest captures, fewer if they are large; older ones,
+and their URLs, go away. Output over the server's size limit is discarded
+(the command still runs to the end) and the result says so. content_type and
+ttl_seconds are only accepted with stdout='url'.

@@ -265,7 +265,9 @@ func (s *Server) toolInteractiveSessionExec(ctx context.Context, args map[string
 		if strings.TrimSpace(command) == "" {
 			return nil, fmt.Errorf("command is required")
 		}
-		command = plan.command(command)
+		if command, err = plan.command(command); err != nil {
+			return nil, err
+		}
 	}
 
 	result, err := mgr.Exec(ctx, caller, strings.TrimSpace(name), interactive.ExecRequest{
@@ -277,7 +279,12 @@ func (s *Server) toolInteractiveSessionExec(ctx context.Context, args map[string
 		return nil, err
 	}
 	if plan != nil {
-		return s.stdoutURLResult(plan, result, s.execResultSchedd(ctx, result), caller.Owner)
+		cleanup := func(cctx context.Context, cmd string) {
+			_, _ = mgr.Exec(cctx, caller, strings.TrimSpace(name), interactive.ExecRequest{
+				Command: cmd, Timeout: stdoutCleanupTimeout, WaitForReady: time.Second,
+			})
+		}
+		return s.stdoutURLResult(ctx, plan, result, s.execResultSchedd(ctx, result), caller.Owner, cleanup)
 	}
 
 	return map[string]interface{}{

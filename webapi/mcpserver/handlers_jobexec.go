@@ -115,7 +115,9 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 			return nil, cerr
 		}
 		owner = caller.Owner
-		run = plan.command(command)
+		if run, err = plan.command(command); err != nil {
+			return nil, err
+		}
 	}
 
 	result, err := mgr.RunInJob(ctx, cluster, proc, interactive.ExecRequest{
@@ -128,7 +130,10 @@ func (s *Server) toolExecInJob(ctx context.Context, args map[string]interface{})
 	}
 	s.auditExec(ctx, jobID, command, audit.OutcomeSuccess, "", nil, result)
 	if plan != nil {
-		return s.stdoutURLResult(plan, result, s.execResultSchedd(ctx, result), owner)
+		cleanup := func(cctx context.Context, cmd string) {
+			_, _ = mgr.RunInJob(cctx, cluster, proc, interactive.ExecRequest{Command: cmd, Timeout: stdoutCleanupTimeout})
+		}
+		return s.stdoutURLResult(ctx, plan, result, s.execResultSchedd(ctx, result), owner, cleanup)
 	}
 
 	structured := map[string]interface{}{

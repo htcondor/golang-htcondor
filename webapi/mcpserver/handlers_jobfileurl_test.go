@@ -36,7 +36,13 @@ func (l *localShell) Run(ctx context.Context, cmd string, stdout, stderr io.Writ
 	c.Dir = l.scratch
 	c.Env = []string{"_CONDOR_SCRATCH_DIR=" + l.scratch, "PATH=" + os.Getenv("PATH")}
 	c.Stdout, c.Stderr = stdout, stderr
+	// A killed command's children may hold its output open.
+	c.WaitDelay = 200 * time.Millisecond
 	if err := c.Run(); err != nil {
+		if ctx.Err() != nil {
+			// As the ssh shell reports a command killed at its deadline.
+			return -1, ctx.Err()
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return ee.ExitCode(), nil
@@ -136,7 +142,7 @@ func TestCreateJobFileDownloadURLMintsAfterChecking(t *testing.T) {
 		t.Errorf("text does not say how to fetch it: %s", text)
 	}
 	// The check ran in check mode: nothing was streamed into the call.
-	if len(shell.ran) != 1 || !strings.HasSuffix(shell.ran[0], " check") {
+	if len(shell.ran) != 1 || !strings.HasSuffix(shell.ran[0], " xcheck") {
 		t.Errorf("commands run in the job: %q", shell.ran)
 	}
 }

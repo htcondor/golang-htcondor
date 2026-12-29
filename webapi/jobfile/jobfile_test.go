@@ -42,6 +42,8 @@ func TestCleanPath(t *testing.T) {
 		"../x":                              "'..'",
 		"a/../../x":                         "'..'",
 		"a/..":                              "'..'",
+		"a!b.txt":                           "'!'",
+		"dir!#/x":                           "'!'",
 		".":                                 "scratch directory itself",
 		"./":                                "scratch directory itself",
 		"a\nb":                              "control character",
@@ -56,17 +58,6 @@ func TestCleanPath(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("CleanPath(%q) = %v, want it to mention %q", in, err, want)
-		}
-	}
-}
-
-// The script must survive being single-quoted for /bin/sh -c: no single
-// quote, and no '!' (csh history expansion happens even inside quotes).
-// And one line, which csh also needs.
-func TestScriptQuotesSafely(t *testing.T) {
-	for _, bad := range []string{"'", "!", "\n"} {
-		if strings.Contains(script, bad) {
-			t.Errorf("the script contains %q", bad)
 		}
 	}
 }

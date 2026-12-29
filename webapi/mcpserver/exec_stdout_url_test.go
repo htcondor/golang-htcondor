@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -321,5 +322,80 @@ func TestExecToolsAdvertiseStdoutURL(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Errorf("found %d exec tools", seen)
+	}
+}
+
+// content_type and ttl_seconds belong to url mode; given without it they
+// are refused rather than silently ignored.
+func TestExecStdoutURLArgumentsNeedURLMode(t *testing.T) {
+	f, shell := jobFileFixture(t)
+	alice := f.as(t, "alice", "mcp:read", "mcp:write")
+	for _, extra := range []map[string]interface{}{
+		{"content_type": "png"},
+		{"ttl_seconds": float64(60)},
+		{"content_type": "png", "stdout": "inline"},
+	} {
+		args := map[string]interface{}{"job_id": "1.0", "command": "echo hi"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		_, err := f.server.toolExecInJob(alice, args)
+		if err == nil || !strings.Contains(err.Error(), "only with stdout='url'") {
+			t.Errorf("%v: %v", extra, err)
+		}
+	}
+	if len(shell.ran) != 0 {
+		t.Errorf("refused calls ran %q", shell.ran)
+	}
+}
+
+// A command killed at its timeout has no capture to point at: the
+// result still carries its stderr and status, says why there is no URL,
+// and what it had written is removed from the job.
+func TestExecInJobStdoutURLTimeout(t *testing.T) {
+	f, shell := jobFileFixture(t)
+	alice := f.as(t, "alice", "mcp:read", "mcp:write")
+	res, err := f.server.toolExecInJob(alice, map[string]interface{}{
+		"job_id": "1.0", "command": "echo partial; echo on-stderr >&2; sleep 30", "stdout": "url",
+		"timeout_seconds": float64(1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, st := toolText(t, res)
+	validateStructured(t, "exec_in_job", st)
+	if st["timed_out"] != true || st["stdout_url"] != nil || st["stderr"] != "on-stderr\n" ||
+		!strings.Contains(fmt.Sprint(st["stdout_error"]), "killed") {
+		t.Errorf("structured %v", st)
+	}
+	if !strings.Contains(text, "no URL") || !strings.Contains(text, "on-stderr") {
+		t.Errorf("text %s", text)
+	}
+	left, _ := filepath.Glob(filepath.Join(shell.scratch, jobfile.StdoutDir, "*"))
+	if len(left) != 0 {
+		t.Errorf("the partial capture was left behind: %v", left)
+	}
+	if len(shell.ran) != 2 {
+		t.Errorf("want the command and its cleanup, ran %d commands", len(shell.ran))
+	}
+}
+
+// When the wrapper says why it could not capture, that is the answer,
+// with the command's stderr and status beside it.
+func TestExecInJobStdoutURLNoScratch(t *testing.T) {
+	f, shell := jobFileFixture(t)
+	shell.scratch = ""
+	alice := f.as(t, "alice", "mcp:read", "mcp:write")
+	res, err := f.server.toolExecInJob(alice, map[string]interface{}{
+		"job_id": "1.0", "command": "echo hi", "stdout": "url",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st := toolText(t, res)
+	validateStructured(t, "exec_in_job", st)
+	if st["stdout_url"] != nil || !strings.Contains(fmt.Sprint(st["stdout_error"]), "scratch directory") ||
+		st["exit_code"] != float64(125) {
+		t.Errorf("structured %v", st)
 	}
 }

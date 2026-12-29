@@ -14,12 +14,18 @@ import (
 // Capturing a command's standard output to a file in the job, so the
 // exec tools can hand back a URL for it rather than the bytes.
 //
-// The file lives in StdoutDir under the scratch directory, named so that
-// names sort by age. Before each capture the oldest are deleted so that,
-// with the new one, at most KeepStdoutFiles remain: a URL for an older
-// capture stops working once that many newer ones have been made in the
-// same job. They count against the job's disk like anything else it
-// writes, and go away with the sandbox when the job ends.
+// A capture is written as <name>.part in StdoutDir under the scratch
+// directory and renamed to <name> when the command finishes, so a
+// capture still being written is never pruned. Before each capture the
+// finished ones are pruned, newest first by modification time in the
+// job: at most KeepStdoutFiles-1 are kept, and only while together they
+// come to no more than the size limit for one capture. With the new one
+// a job therefore holds at most KeepStdoutFiles captures and twice the
+// limit. A .part file left by a command that was killed is removed by
+// the server after a timeout, or by the next capture once it is
+// staleMinutes old. Captures count against the job's disk like
+// anything else it writes, and go away with the sandbox when the job
+// ends.
 
 // StdoutDir holds captured output, relative to the scratch directory.
 const StdoutDir = ".htcondor-stdout"
@@ -28,14 +34,19 @@ const StdoutDir = ".htcondor-stdout"
 // included.
 const KeepStdoutFiles = 5
 
+// staleMinutes is how old, in minutes, a .part file must be before a
+// later capture removes it: longer than any command is let run.
+const staleMinutes = "60"
+
 // stdoutMarker starts the line the capture wrapper prints on its own
 // standard output, which is otherwise empty: the command's goes to the
 // file.
 const stdoutMarker = "HTCSTDOUT"
 
-// NewStdoutName returns a fresh capture file name: a fixed-width
-// timestamp, so names sort by age, and a random part, so two captures in
-// the same second do not collide and a name cannot be guessed.
+// NewStdoutName returns a fresh capture file name: a timestamp for a
+// person reading the directory, and a random part, so two captures do
+// not collide and a name cannot be guessed. Pruning goes by the files'
+// times in the job, not by this name.
 func NewStdoutName(now time.Time) (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -44,39 +55,77 @@ func NewStdoutName(now time.Time) (string, error) {
 	return fmt.Sprintf("%020d-%s.out", now.UnixNano(), hex.EncodeToString(b[:])), nil
 }
 
-// stdoutScript runs the caller's command ($1) under the account's own
-// shell with its standard output in the file $2 under StdoutDir, after
-// pruning the directory to $4-1 older captures, and then reports what it
+// stdoutScript runs the caller's command ($1) with its standard output
+// in the capture $2, after pruning the earlier captures (see above, with
+// $3 the size limit and $4 KeepStdoutFiles), and then reports what it
 // wrote, with the first 512 bytes in hex for deciding its type. The
 // command's exit status is the wrapper's.
+//
+// The command runs as "$SHELL -c command", which is how the job's sshd
+// runs an inline one: under the account's shell, falling back to
+// /bin/sh when $SHELL is unset or names no executable (a container
+// without the account's shell, say).
 //
 // At most $3+1 bytes are ever written: past that the rest of the output
 // is read and thrown away, so the command runs to the end without
 // filling the job's disk, and the over-long capture is deleted. The exit
 // status comes back on descriptor 3, which the command does not inherit,
 // because in a POSIX sh a pipeline's status is its last command's.
-//
-// Like the file-read script, one line with no single quote and no '!'.
-// The pruning only ever removes names ending .out, and every name in the
-// directory is one NewStdoutName made.
-const stdoutScript = `m=` + stdoutMarker + `; c=$1; n=$2; max=$3; keep=$4; ` +
+const stdoutScript = `m=` + stdoutMarker + `; dec "$1"; c=$r; dec "$2"; n=$r; dec "$3"; max=$r; dec "$4"; keep=$r; ` +
 	`s=${_CONDOR_SCRATCH_DIR:-}; [ -n "$s" ] || { echo "$m ERR ` + CodeNoScratch + `"; exit 125; }; ` +
 	`d=$s/` + StdoutDir + `; mkdir -p "$d" 2>/dev/null || { echo "$m ERR nodir"; exit 125; }; ` +
-	`k=$(ls -1 "$d" | grep -c "[.]out\$"); ` +
-	`if [ "$k" -ge "$keep" ]; then ls -1 "$d" | grep "[.]out\$" | sort | head -n $((k - keep + 1)) | ` +
-	`while read -r x; do case $x in *.out) rm -f -- "$d/$x";; esac; done; fi; ` +
-	`f=$d/$n; ` +
-	`rc=$( { { ${SHELL:-/bin/sh} -c "$c" 3>&-; echo $? >&3; } | { head -c $((max + 1)) > "$f"; cat > /dev/null; }; } 3>&1 ); ` +
+	`find "$d" -type f -name "*.part" -mmin +` + staleMinutes + ` -exec rm -f -- {} + 2>/dev/null; ` +
+	`ls -1t "$d" 2>/dev/null | { i=0; t=0; while read -r y; do case $y in *.out) ;; *) continue;; esac; ` +
+	`z=$(wc -c < "$d/$y" 2>/dev/null | tr -d " \t"); [ -n "$z" ] || continue; i=$((i + 1)); t=$((t + z)); ` +
+	`if [ "$i" -ge "$keep" ] || [ "$t" -gt "$max" ]; then rm -f -- "$d/$y"; fi; done; }; ` +
+	`f=$d/$n; p=$f.part; x=${SHELL:-/bin/sh}; [ -x "$x" ] || x=/bin/sh; ` +
+	`rc=$( { { "$x" -c "$c" 3>&-; echo $? >&3; } | { head -c $((max + 1)) > "$p"; cat > /dev/null; }; } 3>&1 ); ` +
 	`[ -n "$rc" ] || rc=125; ` +
-	`z=$(wc -c < "$f" | tr -d " \t"); ` +
-	`if [ "$z" -gt "$max" ]; then rm -f -- "$f"; echo "$m OVER $rc"; exit $rc; fi; ` +
+	`z=$(wc -c < "$p" | tr -d " \t"); ` +
+	`if [ "$z" -gt "$max" ]; then rm -f -- "$p"; echo "$m OVER $rc"; exit $rc; fi; ` +
+	`mv -f -- "$p" "$f" || { rm -f -- "$p"; echo "$m ERR nokeep $rc"; exit $rc; }; ` +
 	`echo "$m OK $rc $z $(od -An -tx1 -N512 "$f" | tr -d " \n")"; exit $rc`
 
+// stdoutCleanupScript removes capture $1, finished or not.
+const stdoutCleanupScript = `s=${_CONDOR_SCRATCH_DIR:-}; [ -n "$s" ] || exit 0; dec "$1"; ` +
+	`rm -f -- "$s/` + StdoutDir + `/$r.part" "$s/` + StdoutDir + `/$r"`
+
 // StdoutCommand wraps cmd so that its standard output goes to the
-// capture file name in the job instead of back over the connection.
-func StdoutCommand(cmd, name string, maxBytes int64) string {
-	return fmt.Sprintf("/bin/sh -c %s sh %s %s %d %d",
-		shellQuote(stdoutScript), shellQuote(cmd), shellQuote(name), maxBytes, KeepStdoutFiles)
+// capture file name in the job instead of back over the connection. It
+// fails only for a command too long to send this way.
+func StdoutCommand(cmd, name string, maxBytes int64) (string, error) {
+	if err := checkStdoutName(name); err != nil {
+		return "", err
+	}
+	s, err := loginCommand(stdoutScript, cmd, name, strconv.FormatInt(maxBytes, 10), strconv.Itoa(KeepStdoutFiles))
+	if errors.Is(err, errTooLong) {
+		return "", fmt.Errorf("the command is too long for stdout='url' (about %d KiB once encoded; the limit is %d KiB): "+
+			"write it to a file in the job first and run that", len(cmd)/1024+1, maxLoginCommand/1024)
+	}
+	return s, err
+}
+
+// StdoutCleanupCommand removes the capture name, for a command that was
+// killed before it could finish its own.
+func StdoutCleanupCommand(name string) (string, error) {
+	if err := checkStdoutName(name); err != nil {
+		return "", err
+	}
+	return loginCommand(stdoutCleanupScript, name)
+}
+
+// checkStdoutName refuses a name NewStdoutName did not make: the
+// scripts use it as a file name in StdoutDir without further checks.
+func checkStdoutName(name string) error {
+	if !strings.HasSuffix(name, ".out") || len(name) > 128 {
+		return fmt.Errorf("not a capture name: %q", name)
+	}
+	for i := 0; i < len(name); i++ {
+		if !loginSafe(name[i]) || name[i] == '/' {
+			return fmt.Errorf("not a capture name: %q", name)
+		}
+	}
+	return nil
 }
 
 // StdoutPath is where the capture name lives, relative to the scratch
@@ -112,8 +161,11 @@ func ParseCapture(out string) (*Capture, error) {
 		}
 		switch f[1] {
 		case "ERR":
-			if len(f) > 2 && f[2] == CodeNoScratch {
+			switch {
+			case len(f) > 2 && f[2] == CodeNoScratch:
 				return nil, errors.New("the job did not report a scratch directory to write the output to; the command was not run")
+			case len(f) > 2 && f[2] == "nokeep":
+				return nil, fmt.Errorf("the command ran, but its output could not be kept in %s in the job's scratch directory", StdoutDir)
 			}
 			return nil, fmt.Errorf("could not create %s in the job's scratch directory; the command was not run", StdoutDir)
 		case "OVER":

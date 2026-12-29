@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	htcondor "github.com/htcondor/golang-htcondor"
@@ -266,6 +267,14 @@ func (s *Handler) handleSharedJobFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	done, refused := s.jobFileGate.enter(tok, jobFileGateKey(payload))
+	if refused != "" {
+		w.Header().Set("Retry-After", "10")
+		s.writeError(w, http.StatusTooManyRequests, refused)
+		return
+	}
+	defer done()
+
 	stream := r.Method == http.MethodGet
 	limit := s.jobFileLimit()
 	file, err := s.openJobFile(ctx, payload.Cluster, payload.Proc, rel, limit, stream)
@@ -289,8 +298,24 @@ func (s *Handler) handleSharedJobFile(w http.ResponseWriter, r *http.Request) {
 	if !stream {
 		return
 	}
-	n, err := io.CopyN(newProgressWriter(w), file.body, file.size)
+	// The whole download has a time limit, and so does each wait on the
+	// job: either ends it, closing the session into the job.
+	expired := make(chan struct{})
+	rc := http.NewResponseController(w)
+	limitTimer := time.AfterFunc(s.jobFileTiming.streamLimit(file.size), func() {
+		close(expired)
+		_ = rc.SetWriteDeadline(time.Now())
+		file.Close()
+	})
+	defer limitTimer.Stop()
+	body := newIdleReader(file.body, s.jobFileTiming.readIdle(), file.Close)
+	n, err := io.CopyN(limitedWriter{w: newProgressWriter(w), done: expired}, body, file.size)
 	if err != nil {
+		select {
+		case <-expired:
+			err = errJobFileTimeLimit
+		default:
+		}
 		// Headers are gone; all that is left is to say so in the log. A
 		// file that shrank mid-read lands here too, as a short body.
 		s.logger.Info(logging.DestinationHTTP, "Job-file download ended early",
@@ -306,9 +331,17 @@ type jobFileStream struct {
 	size  int64
 	body  io.Reader
 	close func()
+	once  sync.Once
 }
 
-func (f *jobFileStream) Close() { f.close() }
+// Close ends the read; it may be called more than once, and from
+// another goroutine than the one reading.
+func (f *jobFileStream) Close() { f.once.Do(f.close) }
+
+// jobFileGateKey names the job a payload reads from.
+func jobFileGateKey(p *shareurl.Payload) string {
+	return fmt.Sprintf("%s/%d.%d", p.Schedd, p.Cluster, p.Proc)
+}
 
 // openJobFile runs the jobfile command in cluster.proc as ctx's caller
 // and reads its header. With stream set, body yields the file's bytes.

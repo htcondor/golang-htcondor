@@ -392,8 +392,11 @@ stderr. Waits for the job to start running if it has not yet.
 - `timeout_seconds` (integer, optional): default 300, max 1800
 - `wait_seconds` (integer, optional): how long to wait for a slot, default 120
 - `stdout` (string, optional): `inline` (the default) or `url`; see below
-- `content_type` (string, optional): with `stdout=url`, what the output is
-- `ttl_seconds` (integer, optional): with `stdout=url`, default 600, max 3600
+- `content_type` (string, optional): with `stdout=url` only, what the output is
+- `ttl_seconds` (integer, optional): with `stdout=url` only, default 600, max 3600
+
+`content_type` or `ttl_seconds` without `stdout=url` is refused before the
+command runs.
 
 #### stdout=url
 
@@ -415,15 +418,36 @@ of the job when it is fetched.
   is ever written. Past that the rest of the output is read and thrown
   away, the partial capture is deleted when the command finishes, and the
   result reports `stdout_overflow`. The command itself is not cut short.
-- **Cleanup.** Each url-mode call first deletes all but the newest four
-  captures in that job, so a job holds at most five, and they count
-  against its disk. The rest go with the sandbox when the job ends. A URL
-  stops working when it expires, when the job ends, or when its file is
-  pruned.
+- **Cleanup.** A capture is written as `<name>.part` and renamed when the
+  command finishes. Each url-mode call first prunes the finished captures
+  in that job, newest first by their time in the job: it keeps at most
+  four, and only while together they come to no more than
+  `HTTP_API_JOB_FILE_SHARE_MAX_BYTES`. With the new one, a job holds at
+  most five captures and twice that limit, and they count against its
+  disk. A capture still being written is never pruned. A command killed
+  at its timeout, or whose report never arrives, has its partial capture
+  removed by a follow-up command; a `.part` file an hour old is removed by
+  the next capture. The rest go with the sandbox when the job ends. A URL stops
+  working when it expires, when the job ends, or when its file is pruned.
+- **Shell.** The command runs as `$SHELL -c command`, as sshd runs an
+  inline one, under the account's shell; if `$SHELL` is unset or names
+  nothing executable (a container without that shell), under `/bin/sh`.
+  The command reaches the job encoded and is decoded by `/bin/sh` there,
+  so it gets to `$SHELL -c` exactly as written, whatever the login shell:
+  it means what it would inline. The encoded command is limited to 120 KiB: between about 30 KiB
+  of command (every character escaped) and 115 KiB (none). Write anything
+  longer to a file in the job first.
+- **No capture.** When the command is killed at its timeout, or the
+  capture fails, the result still carries stderr and the exit code, with
+  `stdout_error` saying why there is no URL.
 - **Refusals.** The call is refused before the command runs if the server
-  has no signing key or no `HTTP_API_BASE_URL`, or `content_type` names
-  anything outside the list. Ownership, scopes and the multi-AP routing are
-  the inline call's.
+  has no signing key or no `HTTP_API_BASE_URL`, `content_type` names
+  anything outside the list, or the command is too long. Ownership, scopes
+  and the multi-AP routing are the inline call's.
+- **Downloads.** At most 2 downloads of one URL, and 4 job-file downloads
+  from one job, run at once; more get 429 with `Retry-After`. Each may take
+  2 minutes plus a second per 256 KiB of the file, and ends if the job
+  sends nothing for a minute.
 
 A job that transfers its whole scratch directory back as output takes the
 captures with it.

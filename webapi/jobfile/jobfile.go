@@ -90,9 +90,9 @@ func (r *Refusal) Error() string {
 // CleanPath checks a path a caller named and returns its clean form.
 //
 // Refused: empty, absolute, any ".." component, anything that cleans
-// to the scratch directory itself, and control characters -- a newline
+// to the scratch directory itself, control characters -- a newline
 // would split the command's header, and none of them belong in a name
-// somebody types.
+// somebody types -- and '!', which a csh login shell would expand.
 func CleanPath(p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", errors.New("path is required: a file relative to the job's scratch directory, e.g. 'screenshot.png'")
@@ -104,6 +104,9 @@ func CleanPath(p string) (string, error) {
 		if c < 0x20 || c == 0x7f {
 			return "", errors.New("path contains a control character")
 		}
+	}
+	if strings.Contains(p, "!") {
+		return "", errors.New("path contains '!'; rename the file, or copy it to a name without one")
 	}
 	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") {
 		return "", fmt.Errorf("path %q is absolute; name the file relative to the job's scratch directory "+
@@ -122,16 +125,14 @@ func CleanPath(p string) (string, error) {
 }
 
 // script is the command run inside the job, as one line of POSIX sh.
-//
-// It is one line, and holds no single quote and no '!', so it can be
-// handed to /bin/sh inside single quotes whatever the account's login
-// shell is. The path, the limit and the mode arrive as $1, $2 and $3.
+// It is handed to the login shell as loginCommand describes; the path,
+// the limit and the mode arrive encoded as $1, $2 and $3.
 //
 // Resolution prefers realpath(1), then readlink -f, and falls back to
 // resolving the directory with cd -P and refusing a final component
 // that is itself a symbolic link, so a container with neither tool
 // still gets the confinement right rather than skipping it.
-const script = `m=` + marker + `; p=./$1; max=$2; mode=$3; ` +
+const script = `m=` + marker + `; dec "$1"; p=./$r; dec "$2"; max=$r; dec "$3"; mode=$r; ` +
 	`die() { echo "$m ERR $1 $2"; exit 0; }; ` +
 	`s=${_CONDOR_SCRATCH_DIR:-}; [ -n "$s" ] || die ` + CodeNoScratch + `; ` +
 	`s=$(cd -P -- "$s" 2>/dev/null && pwd -P) || die ` + CodeNoScratch + `; ` +
@@ -158,12 +159,10 @@ func Command(rel string, maxBytes int64, stream bool) string {
 	if stream {
 		mode = "stream"
 	}
-	return fmt.Sprintf("/bin/sh -c %s sh %s %d %s", shellQuote(script), shellQuote(rel), maxBytes, mode)
-}
-
-// shellQuote quotes s for a POSIX shell.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	// rel passed CleanPath: no NUL, and at most MaxPathBytes, so it
+	// cannot make the command too long.
+	cmd, _ := loginCommand(script, rel, strconv.FormatInt(maxBytes, 10), mode)
+	return cmd
 }
 
 // ReadHeader reads the command's header from r, skipping anything a

@@ -9,14 +9,15 @@
 // redeemed by streaming it from there, as for any job-file URL. Stderr
 // and the exit code still come back inline.
 //
-// Captures are bounded per job (jobfile.KeepStdoutFiles, the new one
-// included); making a new one deletes the oldest beyond that, and the
+// Captures are bounded per job, by count and by size (see
+// webapi/jobfile); making a new one prunes the older ones, and the
 // sandbox takes the rest with it when the job ends.
 
 package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,13 +43,15 @@ func execStdoutProperties() map[string]interface{} {
 		},
 		"content_type": map[string]interface{}{
 			"type": "string",
-			"description": "With stdout='url': what the output is, one of " + jobfile.HintNames + ". Omit it to " +
-				"decide from the output's first bytes. Anything else is served as a download.",
+			"description": "Only with stdout='url' (an error otherwise): what the output is, one of " + jobfile.HintNames +
+				". Omit it to decide from the output's first bytes. Anything else is served as a download.",
 		},
 		"ttl_seconds": map[string]interface{}{
 			"type": "integer",
-			"description": fmt.Sprintf("With stdout='url': how long the URL stays valid, in seconds. Default %d, "+
-				"maximum %d. It also stops working when the job ends, or after %d newer url-mode commands in the same job.",
+			"description": fmt.Sprintf("Only with stdout='url' (an error otherwise): how long the URL stays valid, in "+
+				"seconds. Default %d, maximum %d. It also stops working when the job ends, or once newer url-mode output "+
+				"in the same job displaces it: a job keeps at most %d earlier outputs, and only while together they are "+
+				"within the size limit for one.",
 				int(shareurl.DefaultJobFileTTL.Seconds()), int(shareurl.MaxJobFileTTL.Seconds()), jobfile.KeepStdoutFiles-1),
 		},
 	}
@@ -82,6 +85,13 @@ type stdoutURLPlan struct {
 func (s *Server) planStdoutURL(ctx context.Context, args map[string]interface{}) (*stdoutURLPlan, error) {
 	switch mode := strings.ToLower(strings.TrimSpace(stringArg(args, "stdout"))); mode {
 	case "", "inline":
+		// Refused rather than ignored: a caller who passed them meant
+		// url mode and would otherwise get the bytes it was avoiding.
+		for _, k := range []string{"content_type", "ttl_seconds"} {
+			if v, ok := args[k]; ok && v != nil && v != "" {
+				return nil, fmt.Errorf("%s applies only with stdout='url'; the command was not run", k)
+			}
+		}
 		return nil, nil
 	case "url":
 	default:
@@ -116,17 +126,31 @@ func (s *Server) planStdoutURL(ctx context.Context, args map[string]interface{})
 }
 
 // command wraps cmd so its standard output is captured in the job.
-func (p *stdoutURLPlan) command(cmd string) string {
-	return jobfile.StdoutCommand(cmd, p.name, p.limit)
+func (p *stdoutURLPlan) command(cmd string) (string, error) {
+	wrapped, err := jobfile.StdoutCommand(cmd, p.name, p.limit)
+	if err != nil {
+		return "", fmt.Errorf("%w; the command was not run", err)
+	}
+	return wrapped, nil
 }
+
+// stdoutCleanupTimeout bounds the command that removes a capture left
+// by a command that did not finish.
+const stdoutCleanupTimeout = 20 * time.Second
 
 // result turns a url-mode run into the tool result: the URL in place of
 // stdout, everything else as the inline result has it.
+//
+// cleanup runs a command in the same job; it is used to remove the
+// capture when the wrapper did not report, which is when the command
+// was killed or the connection lost mid-run.
 func (s *Server) stdoutURLResult(
+	ctx context.Context,
 	p *stdoutURLPlan,
 	res *interactive.ExecResult,
 	schedd string,
 	owner string,
+	cleanup func(ctx context.Context, cmd string),
 ) (interface{}, error) {
 	// The wrapper's report is the run's stdout; the command's own went
 	// to the file.
@@ -155,14 +179,21 @@ func (s *Server) stdoutURLResult(
 	}
 
 	capture, err := jobfile.ParseCapture(report)
-	switch {
-	case err != nil && res.TimedOut:
+	if err != nil {
+		// Whatever the command printed on stderr, and its status, are
+		// still the answer; only the URL is missing.
+		reason := err.Error()
+		if res.TimedOut {
+			reason = "the command was killed before it finished"
+		}
+		if errors.Is(err, jobfile.ErrNoCapture) || res.TimedOut {
+			s.removeCapture(ctx, p, cleanup)
+		}
+		structured["stdout_error"] = reason
 		head()
-		sb.WriteString("\nstdout: not captured -- the command was killed before it finished, so there is no URL.\n")
+		fmt.Fprintf(&sb, "\nstdout: not captured, so there is no URL: %s.\n", strings.TrimSuffix(reason, "."))
 		tail()
 		return structuredTextResult(sb.String(), structured), nil
-	case err != nil:
-		return nil, fmt.Errorf("stdout='url': %w", err)
 	}
 
 	head()
@@ -206,8 +237,7 @@ func (s *Server) stdoutURLResult(
 	if inline, _ := jobfile.ServedType(ct); inline {
 		sb.WriteString("It opens directly in a browser, so it can also be handed to the person you are working for. ")
 	}
-	fmt.Fprintf(&sb, "It stops working when it expires, when the job ends, or after %d newer url-mode commands in this job.\n",
-		jobfile.KeepStdoutFiles-1)
+	sb.WriteString("It stops working when it expires, when the job ends, or once newer url-mode output in this job displaces it.\n")
 	tail()
 
 	structured["stdout_url"] = url
@@ -216,6 +246,23 @@ func (s *Server) stdoutURLResult(
 	structured["expires_at"] = exp.Format(time.RFC3339)
 	structured["ttl_seconds"] = int(p.ttl.Seconds())
 	return structuredTextResult(sb.String(), structured), nil
+}
+
+// removeCapture deletes what is left of p's capture in the job, best
+// effort: it counts against the job's disk, and no URL will name it.
+func (s *Server) removeCapture(ctx context.Context, p *stdoutURLPlan, cleanup func(context.Context, string)) {
+	if cleanup == nil {
+		return
+	}
+	cmd, err := jobfile.StdoutCleanupCommand(p.name)
+	if err != nil {
+		return
+	}
+	// The call's own context may be the thing that ended; the cleanup
+	// still runs, briefly, with the caller's credentials.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stdoutCleanupTimeout+5*time.Second)
+	defer cancel()
+	cleanup(cctx, cmd)
 }
 
 // execResultSchedd is the access point to sign into a URL for output

@@ -828,6 +828,10 @@ type Handler struct {
 	// jobFileMaxBytes is HTTP_API_JOB_FILE_SHARE_MAX_BYTES; zero means
 	// jobfile.DefaultMaxBytes. Read through jobFileLimit.
 	jobFileMaxBytes int64
+	// jobFileGate counts job-file downloads in flight, and jobFileTiming
+	// bounds each one's duration (zero: the defaults).
+	jobFileGate   jobFileGate
+	jobFileTiming jobFileTiming
 	// jobIDTokenScopes is HTTP_API_JOB_IDTOKEN_SCOPES: the authorization
 	// levels an IDTOKEN minted into a job's sandbox may carry. Empty
 	// disables the feature.

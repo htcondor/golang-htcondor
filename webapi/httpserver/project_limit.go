@@ -267,6 +267,7 @@ var projectJobRoutes = map[string]projectRoute{
 	"files":            projectRouteLimited,
 	"hold":             projectRouteLimited,
 	"input":            projectRouteLimited,
+	"jobfile":          projectRouteLimited,
 	"log":              projectRouteLimited,
 	"match-analysis":   projectRouteLimited,
 	"output":           projectRouteLimited,
