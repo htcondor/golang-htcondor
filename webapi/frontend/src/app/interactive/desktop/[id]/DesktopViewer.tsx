@@ -12,6 +12,8 @@ import type RFB from '@novnc/novnc';
 
 import { jittered } from '@/lib/sessionLiveness';
 
+import { typeText, watchModifiers, type ModifierWatch } from './keys';
+
 export type ViewerState = 'connecting' | 'connected' | 'disconnected';
 
 // How long to wait before reconnecting, by attempt: quick at first, for
@@ -57,6 +59,9 @@ export function DesktopViewer({
   const frameRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
+  const modifiersRef = useRef<ModifierWatch | null>(null);
+  // The typing under way, to stop it.
+  const typingRef = useRef<AbortController | null>(null);
 
   const [state, setState] = useState<ViewerState>('connecting');
   const [reason, setReason] = useState<string | null>(null);
@@ -76,10 +81,30 @@ export function DesktopViewer({
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [remoteClipboard, setRemoteClipboard] = useState('');
   const [toSend, setToSend] = useState('');
+  const [typing, setTyping] = useState(false);
 
   useEffect(() => {
     onStateChange?.(state);
   }, [state, onStateChange]);
+
+  // Modifier keys whose release the browser never delivered are let go
+  // of here; see keys.ts.
+  useEffect(() => {
+    const el = screenRef.current;
+    if (!el) return;
+    const watch = watchModifiers(el);
+    modifiersRef.current = watch;
+    return () => {
+      modifiersRef.current = null;
+      watch.dispose();
+    };
+  }, []);
+
+  // Typing stops with the connection, and with the viewer.
+  useEffect(() => {
+    if (state !== 'connected') typingRef.current?.abort();
+  }, [state]);
+  useEffect(() => () => typingRef.current?.abort(), []);
 
   // One connection per generation.
   useEffect(() => {
@@ -199,6 +224,30 @@ export function DesktopViewer({
     rfbRef.current?.focus();
   }, [toSend]);
 
+  // Types the text as key presses, for a desktop that takes no
+  // clipboard text; pressed again, stops.
+  const typeIt = useCallback(() => {
+    if (typingRef.current) {
+      typingRef.current.abort();
+      return;
+    }
+    const rfb = rfbRef.current;
+    if (!rfb) return;
+    const ctl = new AbortController();
+    typingRef.current = ctl;
+    setTyping(true);
+    // A modifier left held would turn the text into shortcuts.
+    modifiersRef.current?.releaseAll();
+    rfb.focus();
+    void typeText((keysym, code, down) => rfb.sendKey(keysym, code, down), toSend, {
+      signal: ctl.signal,
+    }).finally(() => {
+      if (typingRef.current !== ctl) return;
+      typingRef.current = null;
+      setTyping(false);
+    });
+  }, [toSend]);
+
   const hoverText = fill ? 'hover:text-white' : 'hover:text-gray-800';
 
   return (
@@ -241,7 +290,7 @@ export function DesktopViewer({
         <div className="grid gap-3 rounded-sm border border-gray-200 bg-white p-3 text-sm md:grid-cols-2">
           <div>
             <label htmlFor="desktop-paste" className="block text-xs font-medium text-gray-700">
-              Send text to the desktop&apos;s clipboard
+              Text for the desktop
             </label>
             <textarea
               id="desktop-paste"
@@ -250,13 +299,27 @@ export function DesktopViewer({
               rows={3}
               className="mt-1 w-full rounded-sm border border-gray-300 px-2 py-1 font-mono text-xs"
             />
-            <button
-              onClick={send}
-              disabled={state !== 'connected' || toSend === ''}
-              className="mt-1 rounded-sm bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-60"
-            >
-              Send
-            </button>
+            <div className="mt-1 flex items-center gap-2">
+              <button
+                onClick={typeIt}
+                disabled={state !== 'connected' || (toSend === '' && !typing)}
+                className="rounded-sm bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-60"
+              >
+                {typing ? 'Stop typing' : 'Type'}
+              </button>
+              <button
+                onClick={send}
+                disabled={state !== 'connected' || toSend === '' || typing}
+                className="rounded-sm border border-gray-300 bg-white px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+              >
+                Send to clipboard
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-gray-500">
+              Type presses the keys for the text in the window that has focus on the desktop, as
+              a US keyboard would. Send to clipboard works only on desktops that accept clipboard
+              text.
+            </p>
           </div>
           {acceptClipboard && (
             <div>

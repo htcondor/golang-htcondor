@@ -190,9 +190,12 @@ site may set a default; otherwise, or to use your own, name one with
 environment such as Xfce.
 
 In the page, **Scale to fit** shrinks the desktop to the window instead
-of resizing it, **Clipboard** sends text to the desktop's clipboard and
-shows what was last copied there, and the page reconnects by itself if
-the connection drops.
+of resizing it, **Clipboard** sends text to the desktop and shows what
+was last copied there, and the page reconnects by itself if the
+connection drops. **Type** enters the text as key presses, as a US
+keyboard would, in the window that has focus; **Send to clipboard**
+puts it on the desktop's clipboard, which works only on desktops that
+accept clipboard text.
 
 Besides the lifetime limit, a desktop ends 15 minutes after you last
 had it open, and when you log out of it.
@@ -264,6 +267,12 @@ about nine minutes, and **Try again** starts over. A server that speaks
 plain RFB works, and so does one that accepts WebSocket. Desktop
 sessions started from **Interactive** declare their socket the same
 way, so they show on their job's page too.
+
+**Clipboard** works as it does for a desktop session, except that the
+job page does not show what was copied on the desktop. A virtual
+machine's desktop takes clipboard text only if the virtual machine has
+a clipboard agent installed and a channel for it; **Type** needs
+neither.
 
 `GET /api/v1/jobs/{id}/vnc` reports the state: `declared`, then `state`
 (`not_running`, `waiting`, `ready` or `invalid`) and, when ready, the

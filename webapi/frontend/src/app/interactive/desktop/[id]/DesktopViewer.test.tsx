@@ -29,6 +29,10 @@ class FakeRFB extends EventTarget {
   clipboardPasteFrom(text: string) {
     this.pasted.push(text);
   }
+  keys: [number, string | null, boolean | undefined][] = [];
+  sendKey(keysym: number, code: string | null, down?: boolean) {
+    this.keys.push([keysym, code, down]);
+  }
   fire(type: string, detail?: unknown) {
     act(() => {
       this.dispatchEvent(new CustomEvent(type, { detail }));
@@ -138,11 +142,72 @@ describe('DesktopViewer', () => {
     expect(
       (screen.getByLabelText('Last copied on the desktop') as HTMLTextAreaElement).value,
     ).toBe('from the desktop');
-    fireEvent.change(screen.getByLabelText(/Send text to the desktop/), {
+    fireEvent.change(screen.getByLabelText('Text for the desktop'), {
       target: { value: 'to the desktop' },
     });
-    fireEvent.click(screen.getByText('Send'));
+    fireEvent.click(screen.getByText('Send to clipboard'));
     expect(rfb.pasted).toEqual(['to the desktop']);
+  });
+
+  it('types the text as key presses, with Shift where it is needed', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    rfb.fire('connect');
+    fireEvent.click(screen.getByText('Clipboard'));
+    fireEvent.change(screen.getByLabelText('Text for the desktop'), { target: { value: 'a_' } });
+    fireEvent.click(screen.getByText('Type'));
+    await waitFor(() => expect(screen.getByText('Type')).toBeTruthy());
+    expect(rfb.keys).toEqual([
+      [0x61, 'KeyA', true],
+      [0x61, 'KeyA', false],
+      [0xffe1, 'ShiftLeft', true],
+      [0x5f, 'Minus', true],
+      [0x5f, 'Minus', false],
+      [0xffe1, 'ShiftLeft', false],
+    ]);
+    expect(rfb.pasted).toEqual([]);
+  });
+
+  it('stops typing when asked, and when the connection goes', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    rfb.fire('connect');
+    fireEvent.click(screen.getByText('Clipboard'));
+    fireEvent.change(screen.getByLabelText('Text for the desktop'), {
+      target: { value: 'a long line of text' },
+    });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByText('Type'));
+    expect(rfb.keys.length).toBe(2);
+    fireEvent.click(screen.getByText('Stop typing'));
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(rfb.keys.length).toBe(2);
+    expect(screen.getByText('Type')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Type'));
+    expect(rfb.keys.length).toBe(4);
+    rfb.fire('disconnect', { clean: false });
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(rfb.keys.length).toBe(4);
+  });
+
+  it('lets go of a modifier the browser stopped holding', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    rfb.fire('connect');
+    // noVNC's canvas, and what reaches it.
+    const canvas = document.createElement('canvas');
+    screen.getByTestId('desktop-screen').appendChild(canvas);
+    const ups: string[] = [];
+    canvas.addEventListener('keyup', (e) => ups.push(e.code));
+    fireEvent.keyDown(canvas, { code: 'AltLeft', key: 'Alt', altKey: true });
+    // Its keyup never came; the next click says Alt is up.
+    fireEvent.mouseDown(canvas, { altKey: false });
+    expect(ups).toEqual(['AltLeft']);
   });
 
   it('takes the keyboard on connect, unless told not to', async () => {
@@ -178,10 +243,10 @@ describe('DesktopViewer', () => {
     expect(written).toEqual(['from my desktop']);
     expect(screen.queryByLabelText('Last copied on the desktop')).toBeNull();
     expect(screen.queryByText('from the desktop')).toBeNull();
-    fireEvent.change(screen.getByLabelText(/Send text to the desktop/), {
+    fireEvent.change(screen.getByLabelText('Text for the desktop'), {
       target: { value: 'to the desktop' },
     });
-    fireEvent.click(screen.getByText('Send'));
+    fireEvent.click(screen.getByText('Send to clipboard'));
     expect(rfb.pasted).toEqual(['to the desktop']);
   });
 
