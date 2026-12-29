@@ -418,6 +418,11 @@ func (s *Handler) handleJobProxy(w http.ResponseWriter, r *http.Request, cluster
 	s.logger.Debug(logging.DestinationHTTP, "proxying into job",
 		"user", username, "cluster", cluster, "proc", proc,
 		"target", target.describe(), "path", upstreamPath)
+	// A desktop served over WebSocket by the job itself ends here as
+	// the RFB bridge's does: its transport goes with it.
+	if target.Socket != "" && isWebSocketUpgrade(r) {
+		defer s.closeDesktopTransport(ctx, r, cache, key, cluster, proc, target.Socket)
+	}
 	removeBodyLimit(r)
 	proxy.ServeHTTP(w, r.WithContext(ctx))
 }

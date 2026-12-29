@@ -342,6 +342,35 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	}
 }
 
+// desktopLookupTimeout bounds the ad lookup closeDesktopTransport makes
+// once a WebSocket through the job proxy has ended.
+const desktopLookupTimeout = 15 * time.Second
+
+// closeDesktopTransport closes the transport behind a WebSocket the job
+// proxy carried to socket, once nothing is using it, if socket is the
+// desktop the job declares. Called when that WebSocket has ended.
+//
+// A server that speaks WebSocket itself, websockify or TurboVNC, is
+// reached through the job proxy rather than the RFB bridge, and its
+// transport must go with the desktop for the same reason: an open one
+// keeps the job from finishing. Only the declared socket: an editor's
+// WebSocket ends whenever a tab is reloaded, and its transport is worth
+// keeping for the idle timeout.
+func (s *Handler) closeDesktopTransport(ctx context.Context, r *http.Request, cache *jobssh.Cache, key jobssh.Key, cluster, proc int, socket string) {
+	// The request's own context is no guide once its connection has
+	// been hijacked and closed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), desktopLookupTimeout)
+	defer cancel()
+	ad, _, _ := s.jobVNCAd(ctx, r, cluster, proc)
+	if ad == nil {
+		return
+	}
+	if declared, _ := ad.EvaluateAttrString(jobvnc.Attr); declared == "" || declared != socket {
+		return
+	}
+	cache.CloseWhenIdle(key)
+}
+
 // parseRFBBridgeSocket reads the socket name in /proxy/rfb/{socket},
 // allowing one trailing slash and nothing after it.
 func parseRFBBridgeSocket(segments []string) (string, error) {

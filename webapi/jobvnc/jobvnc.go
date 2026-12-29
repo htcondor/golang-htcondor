@@ -198,8 +198,11 @@ func Probe(ctx context.Context, dial Dialer, o ProbeOptions) (Protocol, error) {
 // the peer acknowledges or the transport goes away. A peer that never
 // acknowledges would hold the read, so after the grace the caller
 // returns without it. The goroutine left behind ends when the
-// transport is torn down: the server closes a desktop's transport once
-// the probe that found nothing, or the bridge, is done with it.
+// transport is torn down. The server asks for a desktop's transport to
+// be closed once nothing is using it: after a probe that found no
+// desktop, and when a desktop's WebSocket ends. Until then, or when
+// something else holds the transport, it lasts until the cache's idle
+// reaper or the job's end.
 var closeGrace = 2 * time.Second
 
 // bounded runs fn, closing conn if it has not finished within wait or
