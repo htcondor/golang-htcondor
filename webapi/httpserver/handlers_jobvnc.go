@@ -29,8 +29,7 @@ import (
 )
 
 // jobVNCDialTimeout bounds reaching the socket for a probe. Shorter
-// than the proxy's: a probe is polled, and the next poll reuses the
-// transport this one started opening.
+// than the proxy's: a probe is polled.
 const jobVNCDialTimeout = 30 * time.Second
 
 // jobVNC states.
@@ -143,6 +142,11 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 	}
 	protocol, err := jobvnc.Probe(ctx, dial, jobvnc.ProbeOptions{Host: r.Host, Origin: s.probeOrigin(r)})
 	if err != nil {
+		// No desktop to follow up with, so no reason to keep the
+		// transport: while it is open the job cannot finish, and a
+		// desktop that has gone away is often a job that is ending,
+		// such as a VM that shut down. A later poll opens another.
+		cache.CloseWhenIdle(key)
 		var na *jobvnc.NotAnsweringError
 		detail := "the desktop did not answer"
 		if errors.As(err, &na) {
@@ -299,6 +303,7 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	raw, err := cache.DialJobUnix(dctx, key, socket)
 	cancel()
 	if err != nil {
+		cache.CloseWhenIdle(key)
 		s.logger.Info(logging.DestinationHTTP, "RFB bridge: could not reach the socket",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
 		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeFailure, err.Error())
@@ -314,6 +319,15 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		CheckOrigin:     s.checkWebSocketOrigin,
 	}
 	removeBodyLimit(r)
+	// The transport goes with the desktop. A ready probe leaves it
+	// cached for this bridge to reuse; once the bridge ends, whichever
+	// side ended it, nothing here will come back for it. Left to the
+	// cache's idle timer it would be an sshd in the sandbox for up to
+	// a quarter of an hour, and the starter finishes no job and
+	// transfers no output while one is running: a VM that shuts down
+	// under an open viewer, or just after one closed, would sit with
+	// its output unsent until then.
+	defer cache.CloseWhenIdle(key)
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		_ = raw.Close()

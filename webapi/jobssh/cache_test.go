@@ -1003,3 +1003,96 @@ func TestWarmDoesNotPinTheTransport(t *testing.T) {
 		t.Errorf("cache holds %d entries after the idle timeout, want 0", n)
 	}
 }
+
+// TestCloseWhenIdleClosesAnUnusedTransportAtOnce: a caller that is done
+// with a job does not leave an sshd in its sandbox for the idle
+// timeout, which would keep the job from finishing.
+func TestCloseWhenIdleClosesAnUnusedTransportAtOnce(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+
+	conn, err := c.DialJob(context.Background(), testKey, "unix", "/scratch/vnc.sock")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	_ = conn.Close()
+	c.CloseWhenIdle(testKey)
+
+	if c.Len() != 0 {
+		t.Errorf("Len = %d after CloseWhenIdle, want 0", c.Len())
+	}
+	d.mu.Lock()
+	closed := d.conns[0].isClosed()
+	d.mu.Unlock()
+	if !closed {
+		t.Fatal("CloseWhenIdle left an unused transport open")
+	}
+
+	// The next caller opens a fresh one.
+	conn, err = c.DialJob(context.Background(), testKey, "unix", "/scratch/vnc.sock")
+	if err != nil {
+		t.Fatalf("DialJob after CloseWhenIdle: %v", err)
+	}
+	_ = conn.Close()
+	if got := d.count(); got != 2 {
+		t.Errorf("dialled %d times, want 2", got)
+	}
+}
+
+// TestCloseWhenIdleWaitsForConnectionsInUse: somebody else's open
+// connection or session is not cut off. The transport is shared until
+// it is released, and closed by that release rather than kept for the
+// idle timeout.
+func TestCloseWhenIdleWaitsForConnectionsInUse(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+
+	held, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	_, releaseSession, err := c.Session(context.Background(), testKey)
+	if err != nil {
+		t.Fatalf("Session: %v", err)
+	}
+	c.CloseWhenIdle(testKey)
+
+	d.mu.Lock()
+	tr := d.conns[0]
+	d.mu.Unlock()
+	if tr.isClosed() {
+		t.Fatal("CloseWhenIdle closed a transport with a connection open")
+	}
+	// Still shared while in use.
+	again, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob while in use: %v", err)
+	}
+	if got := d.count(); got != 1 {
+		t.Fatalf("dialled %d times while the transport was in use, want 1", got)
+	}
+	_ = again.Close()
+	_ = held.Close()
+	if tr.isClosed() {
+		t.Fatal("closed with a session still open")
+	}
+	releaseSession()
+	if !tr.isClosed() {
+		t.Fatal("the last release did not close a transport marked CloseWhenIdle")
+	}
+	if c.Len() != 0 {
+		t.Errorf("Len = %d, want 0", c.Len())
+	}
+}
+
+// TestCloseWhenIdleOfNothingIsHarmless: a key with no transport, or
+// one already closed, is not an error.
+func TestCloseWhenIdleOfNothingIsHarmless(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+	c.CloseWhenIdle(testKey)
+	c.CloseWhenIdle(testKey)
+	if d.count() != 0 || c.Len() != 0 {
+		t.Errorf("dials = %d, Len = %d, want 0 and 0", d.count(), c.Len())
+	}
+}
