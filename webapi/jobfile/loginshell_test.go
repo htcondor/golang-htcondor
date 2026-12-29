@@ -105,10 +105,22 @@ func TestLoginCommandEncodesEverythingItIsGiven(t *testing.T) {
 }
 
 // Every argument comes out of dec as it went in, under every login shell
-// and every /bin/sh present.
+// and every /bin/sh present. The login shell only parses the string and
+// /bin/sh only decodes it, so each is varied with the other held at
+// /bin/sh.
 func TestDecodeRoundTripsUnderEveryShell(t *testing.T) {
+	t.Parallel()
+	type pair struct{ login, inner string }
+	var pairs []pair
 	for _, login := range loginShells {
-		for _, inner := range innerShells {
+		pairs = append(pairs, pair{login, "/bin/sh"})
+	}
+	for _, inner := range innerShells {
+		pairs = append(pairs, pair{"/bin/sh", inner})
+	}
+	for _, pr := range pairs {
+		login, inner := pr.login, pr.inner
+		{
 			for _, in := range awkward {
 				cmd, err := loginCommand(`dec "$1"; printf %s "$r"; printf .; dec "$2"; printf %s "$r"`, in, "second")
 				if err != nil {
@@ -125,6 +137,7 @@ func TestDecodeRoundTripsUnderEveryShell(t *testing.T) {
 
 // The same with no sed on the PATH: the builtin loop does the work.
 func TestDecodeWithoutSed(t *testing.T) {
+	t.Parallel()
 	bin := t.TempDir()
 	for _, tool := range []string{"printf"} {
 		if p, err := exec.LookPath(tool); err == nil {
@@ -156,6 +169,7 @@ func TestDecodeWithoutSed(t *testing.T) {
 // A url-mode capture of an awkward command, through every login shell:
 // the command runs as written and its output is what is kept.
 func TestStdoutCommandUnderEveryLoginShell(t *testing.T) {
+	t.Parallel()
 	cmd := "cat <<'EOF'\nhello 'world' \"q\" a!b !# $HOME \\ %s\nEOF\nprintf '%s\\n' \"it's\""
 	want := "hello 'world' \"q\" a!b !# $HOME \\ %s\nit's\n"
 	for _, login := range loginShells {
@@ -180,6 +194,7 @@ func TestStdoutCommandUnderEveryLoginShell(t *testing.T) {
 
 // A long command -- a script in a heredoc -- goes through tcsh too.
 func TestStdoutCommandLongCommand(t *testing.T) {
+	t.Parallel()
 	line := "echo 'a line with \"quotes\" and $dollars and a!bang'\n"
 	cmd := "cat <<'EOF'\n" + strings.Repeat(line, 600) + "EOF"
 	for _, login := range loginShells {
@@ -204,6 +219,7 @@ func TestStdoutCommandLongCommand(t *testing.T) {
 // The command runs under $SHELL, as inline mode's does, and under
 // /bin/sh when $SHELL names nothing that runs.
 func TestStdoutCommandRunsUnderTheAccountShell(t *testing.T) {
+	t.Parallel()
 	for shell, want := range map[string]string{
 		"/bin/bash":          "/bin/bash",
 		"/no/such/shell":     "/bin/sh",
@@ -232,6 +248,7 @@ func TestStdoutCommandRunsUnderTheAccountShell(t *testing.T) {
 
 // A file whose name is awkward is read through every login shell.
 func TestCommandUnderEveryLoginShell(t *testing.T) {
+	t.Parallel()
 	names := []string{"it's here.png", `dollar $HOME.txt`, "back\\slash.txt", "quote\"d.txt", "per%cent s.txt", "-dash.txt"}
 	for _, login := range loginShells {
 		scratch := t.TempDir()
