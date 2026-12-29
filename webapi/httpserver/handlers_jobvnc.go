@@ -29,8 +29,7 @@ import (
 )
 
 // jobVNCDialTimeout bounds reaching the socket for a probe. Shorter
-// than the proxy's: a probe is polled, and the next poll reuses the
-// transport this one started opening.
+// than the proxy's: a probe is polled.
 const jobVNCDialTimeout = 30 * time.Second
 
 // jobVNC states.
@@ -143,6 +142,11 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 	}
 	protocol, err := jobvnc.Probe(ctx, dial, jobvnc.ProbeOptions{Host: r.Host, Origin: s.probeOrigin(r)})
 	if err != nil {
+		// No desktop to follow up with, so no reason to keep the
+		// transport: while it is open the job cannot finish, and a
+		// desktop that has gone away is often a job that is ending,
+		// such as a VM that shut down. A later poll opens another.
+		cache.CloseWhenIdle(key)
 		var na *jobvnc.NotAnsweringError
 		detail := "the desktop did not answer"
 		if errors.As(err, &na) {
@@ -299,6 +303,7 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	raw, err := cache.DialJobUnix(dctx, key, socket)
 	cancel()
 	if err != nil {
+		cache.CloseWhenIdle(key)
 		s.logger.Info(logging.DestinationHTTP, "RFB bridge: could not reach the socket",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
 		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeFailure, err.Error())
@@ -314,6 +319,15 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		CheckOrigin:     s.checkWebSocketOrigin,
 	}
 	removeBodyLimit(r)
+	// The transport goes with the desktop. A ready probe leaves it
+	// cached for this bridge to reuse; once the bridge ends, whichever
+	// side ended it, nothing here will come back for it. Left to the
+	// cache's idle timer it would be an sshd in the sandbox for up to
+	// a quarter of an hour, and the starter finishes no job and
+	// transfers no output while one is running: a VM that shuts down
+	// under an open viewer, or just after one closed, would sit with
+	// its output unsent until then.
+	defer cache.CloseWhenIdle(key)
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		_ = raw.Close()
@@ -326,6 +340,35 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		s.logger.Debug(logging.DestinationHTTP, "RFB bridge ended",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
 	}
+}
+
+// desktopLookupTimeout bounds the ad lookup closeDesktopTransport makes
+// once a WebSocket through the job proxy has ended.
+const desktopLookupTimeout = 15 * time.Second
+
+// closeDesktopTransport closes the transport behind a WebSocket the job
+// proxy carried to socket, once nothing is using it, if socket is the
+// desktop the job declares. Called when that WebSocket has ended.
+//
+// A server that speaks WebSocket itself, websockify or TurboVNC, is
+// reached through the job proxy rather than the RFB bridge, and its
+// transport must go with the desktop for the same reason: an open one
+// keeps the job from finishing. Only the declared socket: an editor's
+// WebSocket ends whenever a tab is reloaded, and its transport is worth
+// keeping for the idle timeout.
+func (s *Handler) closeDesktopTransport(ctx context.Context, r *http.Request, cache *jobssh.Cache, key jobssh.Key, cluster, proc int, socket string) {
+	// The request's own context is no guide once its connection has
+	// been hijacked and closed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), desktopLookupTimeout)
+	defer cancel()
+	ad, _, _ := s.jobVNCAd(ctx, r, cluster, proc)
+	if ad == nil {
+		return
+	}
+	if declared, _ := ad.EvaluateAttrString(jobvnc.Attr); declared == "" || declared != socket {
+		return
+	}
+	cache.CloseWhenIdle(key)
 }
 
 // parseRFBBridgeSocket reads the socket name in /proxy/rfb/{socket},

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +42,21 @@ type vncTestEnv struct {
 	h          *Handler
 	dir        string
 	transports atomic.Int32
+
+	mu sync.Mutex
+	// opened is every transport the cache opened, in order.
+	opened []*unixJobConn
+}
+
+// firstTransport returns the first transport the cache opened.
+func (e *vncTestEnv) firstTransport(t *testing.T) *unixJobConn {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.opened) == 0 {
+		t.Fatal("no transport was opened")
+	}
+	return e.opened[0]
 }
 
 // newVNCTestHandler serves vncTestQueue, and reaches a job's sandbox
@@ -86,10 +102,13 @@ func newVNCTestHandler(t *testing.T) *vncTestEnv {
 			return out, nil
 		},
 	}
-	conn := &unixJobConn{dir: dir, done: make(chan struct{})}
 	cache, err := jobssh.NewCache(jobssh.Options{
 		Dial: func(context.Context, jobssh.Key) (jobssh.Conn, error) {
 			env.transports.Add(1)
+			conn := &unixJobConn{dir: dir, done: make(chan struct{})}
+			env.mu.Lock()
+			env.opened = append(env.opened, conn)
+			env.mu.Unlock()
 			return conn, nil
 		},
 	})
@@ -526,5 +545,283 @@ func TestJobVNCProbeCapsAnEndlessHeader(t *testing.T) {
 	// The cap, plus what the socket buffers held when reading stopped.
 	if n := sent.Load(); n > 4<<20 {
 		t.Errorf("the job pushed %d MiB of one header into the server; want it capped", n>>20)
+	}
+}
+
+// The tests below pin how long a desktop's ssh-to-job transport lives.
+// An open transport is an sshd in the job's sandbox, and the starter
+// neither finishes the job nor transfers its output while one runs: a
+// VM that shut down with its viewer open sat with its output unsent
+// until the transport was killed by hand.
+
+// waitTransportClosed fails unless tr is closed within a few seconds.
+func waitTransportClosed(t *testing.T, tr *unixJobConn, what string) {
+	t.Helper()
+	select {
+	case <-tr.done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s: the job transport is still open", what)
+	}
+}
+
+// openDesktop probes job 12.0 until it is ready, then opens the RFB
+// bridge to it and reads the greeting.
+func (e *vncTestEnv) openDesktop(t *testing.T) *websocket.Conn {
+	t.Helper()
+	code, resp, body := e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCReady {
+		t.Fatalf("probe: %d %s, want ready", code, body)
+	}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	t.Cleanup(front.Close)
+	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Subprotocols: []string{"binary"}}
+	hdr := http.Header{"Origin": []string{front.URL}}
+	ws, hresp, err := d.Dial("ws"+strings.TrimPrefix(front.URL, "http")+resp.URL, hdr)
+	if err != nil {
+		t.Fatalf("bridge: %v", err)
+	}
+	_ = hresp.Body.Close()
+	t.Cleanup(func() { _ = ws.Close() })
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if got := readAtLeast(t, ws, len("RFB 003.008\n")); got != "RFB 003.008\n" {
+		t.Fatalf("greeting %q", got)
+	}
+	// The bridge reuses the transport the probe opened.
+	if n := e.transports.Load(); n != 1 {
+		t.Fatalf("%d transports opened for a probe and its bridge, want 1", n)
+	}
+	return ws
+}
+
+// TestRFBBridgeClosesTheTransportWithTheBrowser: "Hide desktop",
+// leaving the page and closing the tab all close the WebSocket, and
+// that must end the transport, not leave it for the idle timer.
+func TestRFBBridgeClosesTheTransportWithTheBrowser(t *testing.T) {
+	e := newVNCTestHandler(t)
+	serveRFB(t, e.dir)
+	ws := e.openDesktop(t)
+
+	_ = ws.WriteControl(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+	_ = ws.Close()
+	waitTransportClosed(t, e.firstTransport(t), "after the browser closed the desktop")
+}
+
+// TestRFBBridgeClosesTheTransportWhenTheDesktopEnds: a VNC server that
+// goes away, as QEMU's does when the VM stops, must end the bridge and
+// the transport with it, even though the viewer is still open.
+func TestRFBBridgeClosesTheTransportWhenTheDesktopEnds(t *testing.T) {
+	e := newVNCTestHandler(t)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", e.dir+"/vnc.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	stop := make(chan struct{})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				_, _ = io.WriteString(c, "RFB 003.008\n")
+				go func() { _, _ = io.Copy(io.Discard, c) }()
+				<-stop
+			}()
+		}
+	}()
+
+	ws := e.openDesktop(t)
+	close(stop)
+	_ = ln.Close()
+
+	// The viewer is told.
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for {
+		if _, _, err := ws.ReadMessage(); err != nil {
+			if !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+				t.Errorf("viewer saw %v, want a normal close", err)
+			}
+			break
+		}
+	}
+	waitTransportClosed(t, e.firstTransport(t), "after the desktop went away under an open viewer")
+}
+
+// TestJobVNCProbeClosesTheTransportWhenNothingAnswers: the page asks
+// again after a desktop goes away, and a probe that finds nothing has
+// nothing to keep the transport for. Holding it between polls would
+// keep a job whose VM has stopped from finishing for as long as the
+// page kept asking.
+func TestJobVNCProbeClosesTheTransportWhenNothingAnswers(t *testing.T) {
+	e := newVNCTestHandler(t)
+	code, resp, body := e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCWaiting {
+		t.Fatalf("no socket: %d %s, want waiting", code, body)
+	}
+	waitTransportClosed(t, e.firstTransport(t), "after a probe that found no desktop")
+}
+
+// serveWebSocketDesktop runs a VNC server that speaks WebSocket itself,
+// as websockify and TurboVNC do, on dir/vnc.sock. It greets and stays
+// open until end is closed.
+func serveWebSocketDesktop(t *testing.T, dir string) (end chan struct{}) {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", dir+"/vnc.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	end = make(chan struct{})
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, Subprotocols: []string{"binary"}}
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close() }()
+			_ = c.WriteMessage(websocket.BinaryMessage, []byte("RFB 003.008\n"))
+			go func() {
+				for {
+					if _, _, err := c.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}()
+			<-end
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return end
+}
+
+// openWebSocketDesktop probes job 12.0, which must answer as a
+// WebSocket desktop, and opens the URL the probe gives, through the
+// job proxy, reading the greeting.
+func (e *vncTestEnv) openWebSocketDesktop(t *testing.T) *websocket.Conn {
+	t.Helper()
+	code, resp, body := e.get(t, "alice", "12.0")
+	if code != http.StatusOK || resp.State != jobVNCReady || resp.Protocol != "websocket" {
+		t.Fatalf("probe: %d %s, want ready websocket", code, body)
+	}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	t.Cleanup(front.Close)
+	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Subprotocols: []string{"binary"}}
+	ws, hresp, err := d.Dial("ws"+strings.TrimPrefix(front.URL, "http")+resp.URL, http.Header{"Origin": []string{front.URL}})
+	if err != nil {
+		t.Fatalf("desktop over the job proxy: %v", err)
+	}
+	_ = hresp.Body.Close()
+	t.Cleanup(func() { _ = ws.Close() })
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if got := readAtLeast(t, ws, len("RFB 003.008\n")); got != "RFB 003.008\n" {
+		t.Fatalf("greeting %q", got)
+	}
+	if n := e.transports.Load(); n != 1 {
+		t.Fatalf("%d transports opened for a probe and its desktop, want 1", n)
+	}
+	return ws
+}
+
+// TestWebSocketDesktopClosesTheTransportWithTheBrowser: a desktop that
+// speaks WebSocket is reached through the job proxy, not the RFB
+// bridge, and closing its viewer must end the transport just the same.
+func TestWebSocketDesktopClosesTheTransportWithTheBrowser(t *testing.T) {
+	e := newVNCTestHandler(t)
+	serveWebSocketDesktop(t, e.dir)
+	ws := e.openWebSocketDesktop(t)
+
+	_ = ws.WriteControl(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+	_ = ws.Close()
+	waitTransportClosed(t, e.firstTransport(t), "after the browser closed a WebSocket desktop")
+}
+
+// TestWebSocketDesktopClosesTheTransportWhenTheDesktopEnds: the same,
+// when the server in the job goes away under an open viewer.
+func TestWebSocketDesktopClosesTheTransportWhenTheDesktopEnds(t *testing.T) {
+	e := newVNCTestHandler(t)
+	end := serveWebSocketDesktop(t, e.dir)
+	ws := e.openWebSocketDesktop(t)
+
+	close(end)
+	// The proxy passes the server's end on as a half-close and waits
+	// for the browser's side, which a browser closes on seeing it: the
+	// WebSocket spec has the user agent drop a connection that ended
+	// without a close handshake. Do as a browser does.
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for {
+		if _, _, err := ws.ReadMessage(); err != nil {
+			break
+		}
+	}
+	_ = ws.Close()
+	waitTransportClosed(t, e.firstTransport(t), "after a WebSocket desktop went away under an open viewer")
+}
+
+// TestJobProxyKeepsTheTransportOfAnUndeclaredSocket: only the declared
+// desktop's transport is closed when its WebSocket ends. Anything else
+// a job serves over WebSocket, an editor say, keeps its transport for
+// the idle timeout, so a reload does not pay a handshake.
+func TestJobProxyKeepsTheTransportOfAnUndeclaredSocket(t *testing.T) {
+	e := newVNCTestHandler(t)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", e.dir+"/editor.sock")
+	if err != nil {
+		t.Skipf("cannot bind a unix socket here: %v", err)
+	}
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c, err := up.Upgrade(w, r, nil); err == nil {
+				_ = c.WriteMessage(websocket.BinaryMessage, []byte("hi"))
+				for {
+					if _, _, err := c.ReadMessage(); err != nil {
+						_ = c.Close()
+						return
+					}
+				}
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Test-User", "alice")
+		e.h.handleJobByID(w, r)
+	}))
+	t.Cleanup(front.Close)
+	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	ws, hresp, err := d.Dial("ws"+strings.TrimPrefix(front.URL, "http")+"/api/v1/jobs/12.0/proxy/unix/editor.sock/ws",
+		http.Header{"Origin": []string{front.URL}})
+	if err != nil {
+		t.Fatalf("editor over the job proxy: %v", err)
+	}
+	_ = hresp.Body.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if got := readAtLeast(t, ws, 2); got != "hi" {
+		t.Fatalf("greeting %q", got)
+	}
+	_ = ws.Close()
+
+	// Long enough for the proxy to have finished with it.
+	select {
+	case <-e.firstTransport(t).done:
+		t.Fatal("the transport of an editor's WebSocket was closed when it ended")
+	case <-time.After(2 * time.Second):
 	}
 }

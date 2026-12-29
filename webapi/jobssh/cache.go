@@ -217,6 +217,11 @@ type entry struct {
 	// bookkeeping nobody will read.
 	evicted bool
 
+	// closeWhenIdle marks a transport a caller has finished with: the
+	// release that leaves it unused closes it rather than starting the
+	// idle clock. See CloseWhenIdle.
+	closeWhenIdle bool
+
 	// sessions counts live session channels, which is what the sshd's
 	// MaxSessions budget applies to. Tracked apart from refs because
 	// refs also covers forwarded connections, and those do not consume
@@ -235,11 +240,11 @@ type entry struct {
 	scratch     string
 	scratchErr  error
 
-	// closeOnce makes shutting the transport idempotent. Three things
+	// closeOnce makes shutting the transport idempotent. Several things
 	// can decide a transport is finished -- the reaper, the watcher
-	// noticing the job ended, and the last release of an evicted
-	// entry -- and more than one of them can be right at the same
-	// time.
+	// noticing the job ended, CloseWhenIdle, and the last release of an
+	// evicted entry -- and more than one of them can be right at the
+	// same time.
 	closeOnce sync.Once
 }
 
@@ -354,6 +359,12 @@ func (c *Cache) acquire(ctx context.Context, key Key) (*entry, error) {
 		c.entries[key] = e
 	}
 	e.refs++
+	// A caller coming back wants the transport kept after all. A mark
+	// left by one that finished while somebody else held it would
+	// otherwise close it at whatever release next leaves it unused,
+	// perhaps hours later, and the next caller would pay the handshake
+	// the idle timeout exists to save.
+	e.closeWhenIdle = false
 	c.mu.Unlock()
 
 	// Fast path: somebody already dialled.
@@ -419,6 +430,14 @@ func (c *Cache) release(e *entry) {
 	// accumulate an entry per attempt. Drop it here, at the only
 	// moment we know it is finished with.
 	if last && e.conn == nil && !e.evicted {
+		if cur, ok := c.entries[e.key]; ok && cur == e {
+			delete(c.entries, e.key)
+		}
+		e.evicted = true
+	}
+	// Somebody asked for this transport not to be kept once it is
+	// unused, and now it is.
+	if last && e.closeWhenIdle && !e.evicted {
 		if cur, ok := c.entries[e.key]; ok && cur == e {
 			delete(c.entries, e.key)
 		}
@@ -523,6 +542,41 @@ func (c *Cache) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries)
+}
+
+// CloseWhenIdle closes key's transport as soon as nothing is using it:
+// now, if no connection or session is open on it, or at the release of
+// the last one otherwise. Until then it is shared as before, and a new
+// caller taking it in the meantime cancels the request: it is kept and
+// idles as usual once that caller is done, unless it too asks.
+//
+// Keeping an unused transport for IdleTimeout is the right trade for a
+// caller that comes back, such as an editor. It is the wrong one when
+// the caller is done, because an open transport is an sshd in the
+// sandbox, and the starter does not finish a job, or transfer its
+// output, while one is running. A caller that knows it is done says so
+// here.
+func (c *Cache) CloseWhenIdle(key Key) {
+	c.mu.Lock()
+	e, ok := c.entries[key]
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	if e.refs > 0 {
+		e.closeWhenIdle = true
+		c.mu.Unlock()
+		return
+	}
+	delete(c.entries, key)
+	e.evicted = true
+	conn := e.conn
+	c.mu.Unlock()
+
+	shut(e, conn)
+	if c.log != nil {
+		c.log.Debug(logging.DestinationSchedd, "closed a finished job transport", "job", key.String())
+	}
 }
 
 // Close shuts the cache down, closing every transport whose

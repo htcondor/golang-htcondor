@@ -5,10 +5,15 @@
 //
 // Nothing connects until the reader asks: before "Show desktop" is
 // clicked the panel makes no request. Then the page asks /vnc whether
-// the desktop answers, backing off, and shows it once it does. When the
-// viewer loses the connection the page asks again rather than
-// reconnecting blind. Asking pauses while the tab is hidden and gives
-// up after MAX_PROBES unanswered asks, offering to try again.
+// the desktop answers, backing off, and shows it once it does. Asking
+// pauses while the tab is hidden, stops when the job is not running,
+// and gives up after MAX_PROBES unanswered asks, offering to try again.
+//
+// A desktop that was showing and goes away is not asked after again:
+// the page offers to reconnect instead. Each ask reaches into the job
+// over ssh-to-job, and a job does not finish while one is open; a
+// desktop that has gone away is often a job that is ending, such as a
+// VM that shut down, and asking after it would hold up its output.
 //
 // The viewer here scales the desktop to the panel and never resizes
 // it, does not take the keyboard until the desktop is clicked, and
@@ -101,12 +106,14 @@ function DesktopSession({ jobID }: { jobID: string }) {
   const [last, setLast] = useState<JobVNC | null>(null);
   // Why the page stopped asking.
   const [stopped, setStopped] = useState<string | null>(null);
+  // Whether a desktop that was showing went away.
+  const [ended, setEnded] = useState(false);
   const connected = useRef(false);
   const visible = useDocumentVisible();
   const gaveUp = attempt >= MAX_PROBES;
 
   useEffect(() => {
-    if (!open || viewURL !== null || stopped !== null || gaveUp || !visible) return;
+    if (!open || viewURL !== null || stopped !== null || ended || gaveUp || !visible) return;
     let cancelled = false;
     const ctl = new AbortController();
     const timer = setTimeout(() => {
@@ -119,6 +126,8 @@ function DesktopSession({ jobID }: { jobID: string }) {
             setViewURL(webSocketURL(window.location, r.url));
           } else if (!r.declared || r.state === 'invalid') {
             setStopped(r.detail ?? 'This job declares no desktop.');
+          } else if (r.state === 'not_running') {
+            setStopped('The job is not running.');
           } else {
             setAttempt((a) => a + 1);
           }
@@ -140,26 +149,35 @@ function DesktopSession({ jobID }: { jobID: string }) {
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [jobID, open, attempt, viewURL, stopped, gaveUp, visible]);
+  }, [jobID, open, attempt, viewURL, stopped, ended, gaveUp, visible]);
 
   const onViewerState = useCallback((s: ViewerState) => {
     if (s === 'connected') {
       connected.current = true;
       setAttempt(0);
     } else if (s === 'disconnected') {
-      // Ask again. A viewer that never connected counts against the
-      // backoff, so a desktop that accepts and drops is not hammered.
+      // A desktop that was showing has gone: offer to reconnect rather
+      // than asking after it (see the top of the file). One that never
+      // connected is asked again, counting against the backoff, so a
+      // desktop still coming up is waited for and one that accepts and
+      // drops is not hammered.
       const wasConnected = connected.current;
       connected.current = false;
       setLast(null);
       setViewURL(null);
-      setAttempt((a) => (wasConnected ? 1 : a + 1));
+      if (wasConnected) {
+        setEnded(true);
+        setAttempt(0);
+      } else {
+        setAttempt((a) => a + 1);
+      }
     }
   }, []);
 
   const start = useCallback(() => {
     connected.current = false;
     setStopped(null);
+    setEnded(false);
     setLast(null);
     setViewURL(null);
     setAttempt(0);
@@ -169,6 +187,7 @@ function DesktopSession({ jobID }: { jobID: string }) {
   const close = useCallback(() => {
     connected.current = false;
     setOpen(false);
+    setEnded(false);
     setViewURL(null);
     setLast(null);
     setAttempt(0);
@@ -180,6 +199,21 @@ function DesktopSession({ jobID }: { jobID: string }) {
       <button type="button" onClick={start} className={button}>
         Show desktop
       </button>
+    );
+  }
+  if (ended) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-gray-800">The desktop closed the connection.</p>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={start} className={button}>
+            Reconnect
+          </button>
+          <button type="button" onClick={close} className="text-xs text-gray-500 hover:text-gray-700">
+            Hide desktop
+          </button>
+        </div>
+      </div>
     );
   }
   if (stopped !== null || gaveUp) {

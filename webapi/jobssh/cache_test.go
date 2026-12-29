@@ -1003,3 +1003,129 @@ func TestWarmDoesNotPinTheTransport(t *testing.T) {
 		t.Errorf("cache holds %d entries after the idle timeout, want 0", n)
 	}
 }
+
+// TestCloseWhenIdleClosesAnUnusedTransportAtOnce: a caller that is done
+// with a job does not leave an sshd in its sandbox for the idle
+// timeout, which would keep the job from finishing.
+func TestCloseWhenIdleClosesAnUnusedTransportAtOnce(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+
+	conn, err := c.DialJob(context.Background(), testKey, "unix", "/scratch/vnc.sock")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	_ = conn.Close()
+	c.CloseWhenIdle(testKey)
+
+	if c.Len() != 0 {
+		t.Errorf("Len = %d after CloseWhenIdle, want 0", c.Len())
+	}
+	d.mu.Lock()
+	closed := d.conns[0].isClosed()
+	d.mu.Unlock()
+	if !closed {
+		t.Fatal("CloseWhenIdle left an unused transport open")
+	}
+
+	// The next caller opens a fresh one.
+	conn, err = c.DialJob(context.Background(), testKey, "unix", "/scratch/vnc.sock")
+	if err != nil {
+		t.Fatalf("DialJob after CloseWhenIdle: %v", err)
+	}
+	_ = conn.Close()
+	if got := d.count(); got != 2 {
+		t.Errorf("dialled %d times, want 2", got)
+	}
+}
+
+// TestCloseWhenIdleWaitsForConnectionsInUse: somebody else's open
+// connection or session is not cut off. The transport is closed by
+// their last release rather than kept for the idle timeout.
+func TestCloseWhenIdleWaitsForConnectionsInUse(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+
+	held, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	_, releaseSession, err := c.Session(context.Background(), testKey)
+	if err != nil {
+		t.Fatalf("Session: %v", err)
+	}
+	c.CloseWhenIdle(testKey)
+
+	d.mu.Lock()
+	tr := d.conns[0]
+	d.mu.Unlock()
+	if tr.isClosed() {
+		t.Fatal("CloseWhenIdle closed a transport with a connection open")
+	}
+	_ = held.Close()
+	if tr.isClosed() {
+		t.Fatal("closed with a session still open")
+	}
+	releaseSession()
+	if !tr.isClosed() {
+		t.Fatal("the last release did not close a transport marked CloseWhenIdle")
+	}
+	if c.Len() != 0 {
+		t.Errorf("Len = %d, want 0", c.Len())
+	}
+}
+
+// TestCloseWhenIdleOfNothingIsHarmless: a key with no transport, or
+// one already closed, is not an error.
+func TestCloseWhenIdleOfNothingIsHarmless(t *testing.T) {
+	d := &fakeDialer{}
+	c := newTestCache(t, d, nil)
+	c.CloseWhenIdle(testKey)
+	c.CloseWhenIdle(testKey)
+	if d.count() != 0 || c.Len() != 0 {
+		t.Errorf("dials = %d, Len = %d, want 0 and 0", d.count(), c.Len())
+	}
+}
+
+// TestCloseWhenIdleIsCancelledByAReturningCaller: the mark left by a
+// caller that finished while somebody else held the transport must not
+// close it, perhaps hours later, after somebody has come back for it.
+// An editor reconnecting after a laptop sleep would pay the handshake
+// the idle timeout exists to save.
+func TestCloseWhenIdleIsCancelledByAReturningCaller(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+	d := &fakeDialer{}
+	c := newTestCache(t, d, now)
+
+	editor, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob: %v", err)
+	}
+	// The desktop finishes while the editor holds the transport.
+	c.CloseWhenIdle(testKey)
+	// The editor comes back for another connection, still sharing it.
+	again, err := c.DialJob(context.Background(), testKey, "tcp", "127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("DialJob after CloseWhenIdle: %v", err)
+	}
+	if got := d.count(); got != 1 {
+		t.Fatalf("dialled %d times while the transport was in use, want 1", got)
+	}
+	_ = again.Close()
+	_ = editor.Close()
+
+	d.mu.Lock()
+	tr := d.conns[0]
+	d.mu.Unlock()
+	if tr.isClosed() || c.Len() != 1 {
+		t.Fatalf("closed = %v, Len = %d: a transport somebody came back for was closed when they let go of it", tr.isClosed(), c.Len())
+	}
+	// It idles as usual.
+	clock.Add(int64(2 * time.Hour))
+	c.reapOnce()
+	if !tr.isClosed() {
+		t.Error("the idle transport was not reaped")
+	}
+}
