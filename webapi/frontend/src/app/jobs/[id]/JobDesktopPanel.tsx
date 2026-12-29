@@ -1,13 +1,15 @@
 'use client';
 
 // The desktop a job serves over VNC, for a job that declares its socket
-// with VNCSocket. A job that declares none gets nothing here.
+// with VNCSocket, or a virtual machine job with a display (vm_vnc). A
+// job that declares neither gets nothing here.
 //
 // Nothing connects until the reader asks: before "Show desktop" is
 // clicked the panel makes no request. Then the page asks /vnc whether
 // the desktop answers, backing off, and shows it once it does. Asking
 // pauses while the tab is hidden, stops when the job is not running,
-// and gives up after MAX_PROBES unanswered asks, offering to try again.
+// and gives up after MAX_PROBES unanswered asks (MAX_VM_PROBES for a
+// virtual machine), offering to try again.
 //
 // A desktop that was showing and goes away is not asked after again:
 // the page offers to reconnect instead. Each ask reaches into the job
@@ -36,9 +38,21 @@ export const VNC_SOCKET_ATTR = 'VNCSocket';
 // little under nine minutes once the backoff reaches 30 s.
 export const MAX_PROBES = 20;
 
+// The same for a virtual machine, which can spend longer downloading
+// its disk image and starting: a little under half an hour.
+export const MAX_VM_PROBES = 60;
+
+// JobUniverse of a virtual machine job.
+const VM_UNIVERSE = 13;
+
+export function isVMJob(job: ClassAd): boolean {
+  return job.JobUniverse === VM_UNIVERSE;
+}
+
 export function declaresVNC(job: ClassAd): boolean {
   const v = job[VNC_SOCKET_ATTR];
-  return typeof v === 'string' && v !== '';
+  if (typeof v === 'string' && v !== '') return true;
+  return isVMJob(job) && job.JobVMVNCConsole === true;
 }
 
 // How long to wait before probe number attempt: at once, then 2 s
@@ -79,7 +93,9 @@ export function JobDesktopPanel({
       </div>
       {someoneElses && <p className="text-xs text-amber-700">This is {owner}&apos;s session.</p>}
       {/* Keyed by job, so moving to another job starts over. */}
-      {running && <DesktopSession key={jobID} jobID={jobID} />}
+      {running && (
+        <DesktopSession key={jobID} jobID={jobID} maxProbes={isVMJob(job) ? MAX_VM_PROBES : MAX_PROBES} />
+      )}
     </div>
   );
 }
@@ -97,7 +113,7 @@ function useDocumentVisible(): boolean {
   return visible;
 }
 
-function DesktopSession({ jobID }: { jobID: string }) {
+function DesktopSession({ jobID, maxProbes }: { jobID: string; maxProbes: number }) {
   // Whether the reader has asked for the desktop.
   const [open, setOpen] = useState(false);
   // Probes, and views, that have come to nothing in a row: the backoff.
@@ -110,7 +126,7 @@ function DesktopSession({ jobID }: { jobID: string }) {
   const [ended, setEnded] = useState(false);
   const connected = useRef(false);
   const visible = useDocumentVisible();
-  const gaveUp = attempt >= MAX_PROBES;
+  const gaveUp = attempt >= maxProbes;
 
   useEffect(() => {
     if (!open || viewURL !== null || stopped !== null || ended || gaveUp || !visible) return;

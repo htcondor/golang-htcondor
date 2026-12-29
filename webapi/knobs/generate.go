@@ -563,6 +563,7 @@ var initialisms = map[string]string{
 	"TTL":      "TTL",
 	"UI":       "UI",
 	"URL":      "URL",
+	"VM":       "VM",
 	"VSCODE":   "VSCode", // two words the configuration spells as one
 	"WEBUI":    "WebUI",  // two words the configuration spells as one
 }

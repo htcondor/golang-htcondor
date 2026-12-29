@@ -15,11 +15,13 @@ export function appRoute(app: Pick<AppSummary, 'type'>): AppRoute {
 // desktopWebSocketURL is the WebSocket noVNC opens for a desktop: the
 // app's proxy URL on this page's own origin, wss under https. Xvnc
 // accepts the WebSocket on any path; "websockify" is what noVNC's own
-// pages use, so it reads familiarly in a log.
+// pages use, so it reads familiarly in a log. A desktop from a VM image
+// is opened on the RFB bridge, whose URL is the WebSocket's as it is.
 export function desktopWebSocketURL(
   location: Pick<Location, 'protocol' | 'host'>,
   appURL: string,
 ): string {
+  if (appURL.includes('/proxy/rfb/')) return webSocketURL(location, appURL);
   const path = appURL.endsWith('/') ? appURL : `${appURL}/`;
   return webSocketURL(location, `${path}websockify`);
 }

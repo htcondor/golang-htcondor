@@ -1104,7 +1104,14 @@ export interface AppSummary {
   submitted?: number;
   // The name the app was given, read off its job ad.
   display_name?: string;
+  // Desktop only: what it runs from. A "vm" desktop's url is opened as
+  // a WebSocket as it is.
+  image_type?: DesktopImageType;
 }
+
+// DesktopImageType is what a desktop runs from: a container image, or a
+// virtual machine's disk image.
+export type DesktopImageType = 'container' | 'vm';
 
 // AppCreateRequest is the JSON body of POST /api/v1/apps. All fields
 // are optional; the server fills defaults. For code-server an operator
@@ -1117,6 +1124,8 @@ export interface AppCreateRequest {
   memory_mb?: number;
   disk_mb?: number;
   image?: string;
+  // Desktop only: with "vm", image is a disk image's URL.
+  image_type?: DesktopImageType;
   workdir?: string;
   submit_lines?: string;
   // See JupyterCreateRequest.profile. Without a type, the profile's.

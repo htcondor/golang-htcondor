@@ -701,6 +701,7 @@ var reconfigParams = []reconfigParam{
 	fromKnob(knobs.BuildStagingBase.Knob),
 	fromKnob(knobs.VSCodeImage.Knob),
 	fromKnob(knobs.DesktopImage.Knob),
+	fromKnob(knobs.DesktopVMImage.Knob),
 	fromKnob(knobs.BuildDefaultCPUs.Knob),
 	fromKnob(knobs.BuildDefaultMemoryMB.Knob),
 	fromKnob(knobs.BuildDefaultDiskMB.Knob),

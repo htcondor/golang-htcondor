@@ -19,6 +19,15 @@ describe('desktopWebSocketURL', () => {
       ),
     ).toBe('ws://localhost:8080/api/v1/jobs/12.0/proxy/unix/desktop.sock/websockify');
   });
+
+  it('opens a VM desktop on the RFB bridge as it is', () => {
+    expect(
+      desktopWebSocketURL(
+        { protocol: 'https:', host: 'ap.example.edu' },
+        '/api/v1/jobs/20.0/proxy/rfb/vnc.sock',
+      ),
+    ).toBe('wss://ap.example.edu/api/v1/jobs/20.0/proxy/rfb/vnc.sock');
+  });
 });
 
 describe('webSocketURL', () => {

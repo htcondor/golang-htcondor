@@ -198,3 +198,76 @@ func TestDesktopStuckSpoolHoldIsHeld(t *testing.T) {
 		t.Errorf("an upload that began a minute ago: state %q, want waiting", sum.State)
 	}
 }
+
+// A desktop from a VM image is the same app type, told apart by its
+// universe, and opened on the RFB bridge rather than the socket proxy.
+func TestDesktopVMAppSummary(t *testing.T) {
+	ad := appAd(t, `[ ClusterId = 20; ProcId = 0; JobStatus = 2; JobUniverse = 13; User = "alice@test.htcondor.org"; JobVMVNCConsole = true; VNCSocket = "vnc.sock"; HTCondorAPIApp = "desktop"; JobBatchName = "`+desktop.BatchName("d2")+`" ]`)
+	sum, ok := appSummaryFromAd(ad, "alice")
+	if !ok || sum.Type != AppTypeDesktop || sum.ImageType != appImageVM {
+		t.Fatalf("summary = %+v, want a vm desktop", sum)
+	}
+	if want := "/api/v1/jobs/20.0/proxy/rfb/vnc.sock"; sum.URL != want {
+		t.Errorf("URL = %q, want %q", sum.URL, want)
+	}
+	if sum.vnc.vmName != "alice_test.htcondor.org_20.0" || !sum.vnc.vm {
+		t.Errorf("target = %+v", sum.vnc)
+	}
+
+	container, _ := appSummaryFromAd(appAd(t, `[ ClusterId = 7; ProcId = 0; JobStatus = 2; JobUniverse = 5; HTCondorAPIApp = "desktop"; JobBatchName = "`+desktop.BatchName("d1")+`" ]`), "alice")
+	if container.ImageType != appImageContainer || !strings.Contains(container.URL, "/proxy/unix/") {
+		t.Errorf("container desktop = %+v", container)
+	}
+	vs, _ := appSummaryFromAd(appAd(t, `[ ClusterId = 8; ProcId = 0; JobStatus = 2; HTCondorAPIApp = "code-server"; JobBatchName = "`+vscode.BatchName("v1")+`" ]`), "alice")
+	if vs.ImageType != "" {
+		t.Errorf("code-server has image_type %q", vs.ImageType)
+	}
+}
+
+func TestDesktopVMCreateRequest(t *testing.T) {
+	ok := AppCreateRequest{Type: AppTypeDesktop, ImageType: appImageVM, Image: "osdf:///a/desk.qcow2"}
+	ok.applyDefaults()
+	if err := ok.validate(); err != nil {
+		t.Errorf("vm desktop refused: %v", err)
+	}
+	for name, req := range map[string]AppCreateRequest{
+		"code-server": {Type: AppTypeCodeServer, ImageType: appImageVM},
+		"unknown":     {Type: AppTypeDesktop, ImageType: "bare-metal"},
+		"profile":     {Type: AppTypeDesktop, ImageType: appImageVM, Profile: "qgis"},
+	} {
+		req.applyDefaults()
+		if err := req.validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	site := &Handler{desktopVMImage: "osdf:///site/desktop.qcow2", desktopImage: "site/desktop:1"}
+	if got, _ := site.pickDesktopVMImage(""); got != "osdf:///site/desktop.qcow2" {
+		t.Errorf("default = %q, want the site's", got)
+	}
+	if got, _ := site.pickDesktopVMImage("https://x/y.img"); got != "https://x/y.img" {
+		t.Errorf("caller's = %q, want it honoured", got)
+	}
+	if _, err := (&Handler{}).pickDesktopVMImage(""); err == nil || !strings.Contains(err.Error(), "HTTP_API_DESKTOP_VM_IMAGE") {
+		t.Errorf("no image: err = %v, want it to name HTTP_API_DESKTOP_VM_IMAGE", err)
+	}
+
+	submit, file, content, err := site.appJob(desktopApp, "abc", ok, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(submit, "universe = vm\n") || !strings.Contains(submit, "osdf:///a/desk.qcow2") {
+		t.Errorf("submit file:\n%s", submit)
+	}
+	if file != desktop.VMSessionFile || content == "" {
+		t.Errorf("spooled %q (%q), want %s", file, content, desktop.VMSessionFile)
+	}
+	if !strings.Contains(submit, desktop.VMSessionFile) {
+		t.Errorf("the spooled file is not among the inputs:\n%s", submit)
+	}
+	bad := ok
+	bad.Image = "osdf:///a/desk.vmdk"
+	if _, _, _, err := site.appJob(desktopApp, "abc", bad, nil); err == nil {
+		t.Error("an unusable disk image was accepted")
+	}
+}

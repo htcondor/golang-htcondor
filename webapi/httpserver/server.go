@@ -242,6 +242,10 @@ type Config struct {
 	// names none; see HandlerConfig.DesktopImage.
 	DesktopImage string
 
+	// DesktopVMImage is the VM disk image a desktop from a VM image
+	// boots when the caller names none; see HandlerConfig.DesktopVMImage.
+	DesktopVMImage string
+
 	// Build is the site's container-build configuration; see
 	// mcpserver.BuildConfig and HandlerConfig.Build.
 	Build mcpserver.BuildConfig
@@ -740,6 +744,7 @@ func NewServer(cfg Config) (*Server, error) {
 		InteractiveTerminalDisabled: cfg.InteractiveTerminalDisabled,
 		VSCodeImage:                 cfg.VSCodeImage,
 		DesktopImage:                cfg.DesktopImage,
+		DesktopVMImage:              cfg.DesktopVMImage,
 		Build:                       cfg.Build,
 		DBMirrorTokenSubject:        cfg.DBMirrorTokenSubject,
 		ScheddAdminIdentity:         cfg.ScheddAdminIdentity,

@@ -200,6 +200,41 @@ accept clipboard text.
 Besides the lifetime limit, a desktop ends 15 minutes after you last
 had it open, and when you log out of it.
 
+#### From a virtual machine image
+
+A desktop can also be a whole virtual machine, booted from a disk image
+(in the web console, choose **Virtual machine image** under **Runs
+from**):
+
+```bash
+apcurl -X POST -H 'Content-Type: application/json' \
+  -d '{"type": "desktop", "image_type": "vm",
+       "image": "osdf:///path/to/desktop.qcow2",
+       "cpus": 2, "memory_mb": 4096, "disk_mb": 20480}' \
+  "$AP/api/v1/apps"
+```
+
+- `"image"` is a URL the execute machine downloads (`osdf://`,
+  `pelican://`, `https://`), naming a `.qcow2`, `.img` or `.raw` file.
+  Your site may set a default.
+- The image must boot straight into a desktop with a user already
+  logged in: what the machine shows on its screen is what you see, and
+  nothing in it is set up for you.
+- `cpus` and `memory_mb` are the virtual machine's. `disk_mb` must hold
+  the image.
+- The machine has no network.
+- To get text into it, use **Type** in the **Clipboard** panel: the
+  machine is given no channel for clipboard text.
+- Changes made inside it are not kept: the image is a copy, and nothing
+  comes back when the session ends.
+- It runs only on execute machines that offer virtual machines, and
+  starting takes longer than a container: the image is downloaded and
+  the machine boots. Its screen is shown from the moment it starts, so
+  you see it boot.
+
+It ends when the machine shuts down, at the lifetime limit, or when you
+end it. It does not end on its own for being left unwatched.
+
 ### Naming a session
 
 Every create above takes an optional `display_name`, shown in the web
@@ -263,10 +298,14 @@ x11vnc -display :1 -unixsock vnc.sock -rfbport 0 -rfbportv6 -1 -forever -shared 
 While the job runs, its page has a **Desktop** section. **Show desktop**
 waits for the server to answer and then shows the desktop, scaled to the
 page; nothing connects until you click it. The page stops waiting after
-about nine minutes, and **Try again** starts over. A server that speaks
+about nine minutes (about half an hour for a virtual machine), and
+**Try again** starts over. A server that speaks
 plain RFB works, and so does one that accepts WebSocket. Desktop
 sessions started from **Interactive** declare their socket the same
 way, so they show on their job's page too.
+
+A virtual machine job (`universe = vm`) with `vm_vnc = true` shows its
+machine's screen there without declaring a socket.
 
 **Clipboard** works as it does for a desktop session, except that the
 job page does not show what was copied on the desktop. A virtual

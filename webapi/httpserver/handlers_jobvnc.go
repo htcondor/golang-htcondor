@@ -6,7 +6,10 @@ package httpserver
 //	GET /api/v1/jobs/{id}/proxy/rfb/{socket} WebSocket bridged to raw RFB
 //
 // A job declares the socket with the VNCSocket attribute; see jobvnc.
-// Only a job that declares one is probed.
+// Only a job that declares one is probed. A VM-universe job with
+// vm_vnc = true declares jobvnc.VMSocketName without saying so, and is
+// reached through its VM's own display where its execute point
+// publishes no socket (jobvnc's vm.go).
 
 import (
 	"context"
@@ -51,7 +54,103 @@ type jobVNCResponse struct {
 }
 
 // jobVNCProjection is what the probe needs from the ad.
-var jobVNCProjection = []string{"ClusterId", "ProcId", "JobStatus", "JobUniverse", jobvnc.Attr}
+var jobVNCProjection = []string{"ClusterId", "ProcId", "JobStatus", "JobUniverse", "User", jobvnc.Attr, jobvnc.VMConsoleAttr}
+
+// jobVNCTarget is the desktop a job offers.
+type jobVNCTarget struct {
+	// socket is the declared socket's name.
+	socket string
+	// vm is set for a VM-universe job: with no socket published, its
+	// VM's own display is reached instead.
+	vm bool
+	// vmName is the name HTCondor gives the job's VM; empty when the ad
+	// does not say whose job it is.
+	vmName string
+}
+
+// jobVNCTargetFromAd reads the desktop a job offers. declared is false
+// for a job that offers none; invalid, when not empty, says why what
+// it declares cannot be used.
+func jobVNCTargetFromAd(ad *classad.ClassAd) (t jobVNCTarget, declared bool, invalid string) {
+	universe, _ := ad.EvaluateAttrInt("JobUniverse")
+	t.vm = universe == jobvnc.VMUniverse
+	if t.vm {
+		cluster, _ := ad.EvaluateAttrInt("ClusterId")
+		proc, _ := ad.EvaluateAttrInt("ProcId")
+		user, _ := ad.EvaluateAttrString("User")
+		t.vmName = jobvnc.VMName(user, int(cluster), int(proc))
+	}
+	if _, present := ad.Lookup(jobvnc.Attr); !present {
+		if console, _ := ad.EvaluateAttrBool(jobvnc.VMConsoleAttr); t.vm && console {
+			t.socket = jobvnc.VMSocketName
+			return t, true, ""
+		}
+		return t, false, ""
+	}
+	socket, isString := ad.EvaluateAttrString(jobvnc.Attr)
+	if !isString {
+		return t, true, jobvnc.Attr + " must be a string naming a socket file"
+	}
+	if err := jobvnc.ValidateSocket(socket); err != nil {
+		return t, true, err.Error()
+	}
+	t.socket = socket
+	return t, true, ""
+}
+
+// jobVNCRoute is how one connection reaches a job's desktop.
+type jobVNCRoute struct {
+	dial jobvnc.Dialer
+	// display is the VM's own display, when that is what dial reaches;
+	// nil for the declared socket.
+	display *jobvnc.Endpoint
+}
+
+// resolveJobVNC decides how to reach t now. A job that is not a VM is
+// reached on its socket. A VM job is reached on its socket when the
+// socket is published in its sandbox, and otherwise on its VM's own
+// display, looked up afresh: a display's port is never reused from an
+// earlier call, since it can belong to another VM once this one has
+// exited.
+func resolveJobVNC(ctx context.Context, cache *jobssh.Cache, key jobssh.Key, t jobVNCTarget) (jobVNCRoute, error) {
+	unix := func(dctx context.Context) (net.Conn, error) { return cache.DialJobUnix(dctx, key, t.socket) }
+	if !t.vm {
+		return jobVNCRoute{dial: unix}, nil
+	}
+	run := jobvnc.SessionRunner(func(sctx context.Context) (jobssh.JobSession, func(), error) {
+		return cache.Session(sctx, key)
+	})
+	found, err := jobvnc.Discover(ctx, run, t.socket)
+	if err != nil {
+		return jobVNCRoute{}, err
+	}
+	if found.Published {
+		return jobVNCRoute{dial: unix}, nil
+	}
+	ep, err := found.FindConsole(t.vmName)
+	if err != nil {
+		return jobVNCRoute{}, err
+	}
+	return jobVNCRoute{
+		dial: func(dctx context.Context) (net.Conn, error) {
+			return cache.DialJob(dctx, key, ep.Network, ep.Address)
+		},
+		display: &ep,
+	}, nil
+}
+
+// vmDisplayWaitDetail is what a person waiting for a VM's desktop is
+// told when its display cannot be reached yet.
+func vmDisplayWaitDetail(err error) string {
+	var ce *jobvnc.ConsoleError
+	switch {
+	case errors.Is(err, jobvnc.ErrVMNotStarted), errors.Is(err, jobvnc.ErrVMNoConsole),
+		errors.Is(err, jobvnc.ErrVMAmbiguous), errors.As(err, &ce):
+		return err.Error()
+	default:
+		return "the virtual machine's display cannot be looked up yet"
+	}
+}
 
 // rfbBridgePath is the bridge's URL for a socket in a job.
 func rfbBridgePath(job, socket string) string {
@@ -99,20 +198,16 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 
 	// Declared or not, from the ad alone: a job that declares nothing
 	// is never dialled.
-	if _, present := ad.Lookup(jobvnc.Attr); !present {
+	target, declared, invalid := jobVNCTargetFromAd(ad)
+	if !declared {
 		s.writeJSON(w, http.StatusOK, jobVNCResponse{Declared: false})
 		return
 	}
-	socket, isString := ad.EvaluateAttrString(jobvnc.Attr)
-	if !isString {
-		s.writeJSON(w, http.StatusOK, jobVNCResponse{Declared: true, State: jobVNCInvalid,
-			Detail: jobvnc.Attr + " must be a string naming a socket file"})
+	if invalid != "" {
+		s.writeJSON(w, http.StatusOK, jobVNCResponse{Declared: true, State: jobVNCInvalid, Detail: invalid})
 		return
 	}
-	if err := jobvnc.ValidateSocket(socket); err != nil {
-		s.writeJSON(w, http.StatusOK, jobVNCResponse{Declared: true, State: jobVNCInvalid, Detail: err.Error()})
-		return
-	}
+	socket := target.socket
 	resp := jobVNCResponse{Declared: true, Socket: socket}
 
 	// No starter, no socket to reach: a universe that never has one,
@@ -135,12 +230,29 @@ func (s *Handler) handleJobVNC(w http.ResponseWriter, r *http.Request, cluster, 
 		s.writeError(w, http.StatusUnauthorized, fmt.Sprintf("Authentication failed: %v", err))
 		return
 	}
+	lookupCtx, cancelLookup := context.WithTimeout(ctx, jobVNCDialTimeout)
+	route, err := resolveJobVNC(lookupCtx, cache, key, target)
+	cancelLookup()
+	if err != nil {
+		// As for a probe that finds no desktop, below.
+		cache.CloseWhenIdle(key)
+		s.logger.Debug(logging.DestinationHTTP, "VNC probe: no display yet",
+			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
+		resp.State = jobVNCWaiting
+		resp.Detail = vmDisplayWaitDetail(err)
+		s.writeJSON(w, http.StatusOK, resp)
+		return
+	}
 	dial := func(dctx context.Context) (net.Conn, error) {
 		dctx, cancel := context.WithTimeout(dctx, jobVNCDialTimeout)
 		defer cancel()
-		return cache.DialJobUnix(dctx, key, socket)
+		return route.dial(dctx)
 	}
 	protocol, err := jobvnc.Probe(ctx, dial, jobvnc.ProbeOptions{Host: r.Host, Origin: s.probeOrigin(r)})
+	if err == nil && route.display != nil && protocol != jobvnc.RFB {
+		// A VM's display is reached only through the RFB bridge.
+		err = &jobvnc.NotAnsweringError{Detail: "the virtual machine's display answered, but not with a VNC greeting"}
+	}
 	if err != nil {
 		// No desktop to follow up with, so no reason to keep the
 		// transport: while it is open the job cannot finish, and a
@@ -199,8 +311,9 @@ func (s *Handler) jobVNCAd(ctx context.Context, r *http.Request, cluster, proc i
 }
 
 // auditJobDesktop records the RFB bridge opening a job's desktop, or
-// refusing or failing to.
-func (s *Handler) auditJobDesktop(r *http.Request, username string, cluster, proc int, socket, outcome, reason string) {
+// refusing or failing to. display is the VM display reached in place
+// of the socket, if one was.
+func (s *Handler) auditJobDesktop(r *http.Request, username string, cluster, proc int, socket string, display *jobvnc.Endpoint, outcome, reason string) {
 	e := s.appEvent(r, audit.AppJobDesktop, username, outcome)
 	e.Target = username
 	e.Subject = fmt.Sprintf("%d.%d", cluster, proc)
@@ -210,6 +323,9 @@ func (s *Handler) auditJobDesktop(r *http.Request, username string, cluster, pro
 		e.Reason = reason
 	}
 	e.Details = map[string]any{"Socket": socket}
+	if display != nil {
+		e.Details["VMDisplay"] = display.String()
+	}
 	s.recordApp(r.Context(), e)
 }
 
@@ -274,9 +390,9 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		s.writeError(w, status, msg)
 		return
 	}
-	declared, _ := ad.EvaluateAttrString(jobvnc.Attr)
-	if declared == "" || declared != socket || jobvnc.ValidateSocket(declared) != nil {
-		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeDenied, "not the declared socket")
+	target, declared, invalid := jobVNCTargetFromAd(ad)
+	if !declared || invalid != "" || target.socket != socket {
+		s.auditJobDesktop(r, username, cluster, proc, socket, nil, audit.OutcomeDenied, "not the declared socket")
 		s.writeError(w, http.StatusForbidden,
 			fmt.Sprintf("%s is not the VNC socket job %d.%d declares", socket, cluster, proc))
 		return
@@ -298,15 +414,20 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 	}
 
 	// Dialled before the upgrade, so a socket that is not there is a
-	// 502 rather than a WebSocket that opens and closes at once.
+	// 502 rather than a WebSocket that opens and closes at once. Looked
+	// up for this connection alone: see resolveJobVNC.
 	dctx, cancel := context.WithTimeout(ctx, jobProxyDialTimeout)
-	raw, err := cache.DialJobUnix(dctx, key, socket)
+	route, err := resolveJobVNC(dctx, cache, key, target)
+	var raw net.Conn
+	if err == nil {
+		raw, err = route.dial(dctx)
+	}
 	cancel()
 	if err != nil {
 		cache.CloseWhenIdle(key)
 		s.logger.Info(logging.DestinationHTTP, "RFB bridge: could not reach the socket",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)
-		s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeFailure, err.Error())
+		s.auditJobDesktop(r, username, cluster, proc, socket, route.display, audit.OutcomeFailure, err.Error())
 		s.writeError(w, http.StatusBadGateway,
 			fmt.Sprintf("could not reach socket %s inside job %d.%d", socket, cluster, proc))
 		return
@@ -334,8 +455,8 @@ func (s *Handler) handleJobRFBBridge(w http.ResponseWriter, r *http.Request, clu
 		return
 	}
 	s.logger.Debug(logging.DestinationHTTP, "RFB bridge open",
-		"user", username, "cluster", cluster, "proc", proc, "socket", socket)
-	s.auditJobDesktop(r, username, cluster, proc, socket, audit.OutcomeSuccess, "")
+		"user", username, "cluster", cluster, "proc", proc, "socket", socket, "vm_display", route.display)
+	s.auditJobDesktop(r, username, cluster, proc, socket, route.display, audit.OutcomeSuccess, "")
 	if err := jobvnc.Bridge(ws, raw, jobvnc.BridgeOptions{}); err != nil {
 		s.logger.Debug(logging.DestinationHTTP, "RFB bridge ended",
 			"user", username, "cluster", cluster, "proc", proc, "socket", socket, "error", err)

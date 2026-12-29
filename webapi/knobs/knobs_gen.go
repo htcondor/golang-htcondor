@@ -447,6 +447,19 @@ var DBPath = config.DefineString("HTTP_API_DB_PATH", "", config.Startup,
 var DesktopImage = config.DefineString("HTTP_API_DESKTOP_IMAGE", "", config.Startup,
 	"The container image a desktop session runs when the caller names none. Unlike HTTP_API_VSCODE_IMAGE, a caller's image is honoured: a desktop's applications come from its image, and a caller can already submit a job with any image. It needs TurboVNC, a desktop environment, and a passwd entry for the job's UID (Apptainer adds one; under Docker the image needs nss_wrapper). With neither this nor a caller's image, creating a desktop is refused. A profile's IMAGE wins over it for sessions launched with that profile. See \"Desktop sessions\" in the operator guide.")
 
+// DesktopVMImage is HTTP_API_DESKTOP_VM_IMAGE.
+//
+// The VM disk image a desktop session boots when the caller chooses a
+// VM image and names none. It is a URL the execute point downloads
+// (osdf://, pelican://, https://), and its file name ends in .qcow2,
+// .img or .raw. The image must start straight into a logged-in
+// desktop. A caller's image is honoured, as for
+// HTTP_API_DESKTOP_IMAGE. The session runs in the VM universe, on
+// execute points that offer it. See "Desktop sessions" in the operator
+// guide.
+var DesktopVMImage = config.DefineString("HTTP_API_DESKTOP_VM_IMAGE", "", config.Startup,
+	"The VM disk image a desktop session boots when the caller chooses a VM image and names none. It is a URL the execute point downloads (osdf://, pelican://, https://), and its file name ends in .qcow2, .img or .raw. The image must start straight into a logged-in desktop. A caller's image is honoured, as for HTTP_API_DESKTOP_IMAGE. The session runs in the VM universe, on execute points that offer it. See \"Desktop sessions\" in the operator guide.")
+
 // EnableIDP is HTTP_API_ENABLE_IDP.
 //
 // Run the built-in identity provider, so this server signs users in
@@ -3355,6 +3368,7 @@ var All = []config.Knob{
 	DBMirrorTokenSubject.Knob,
 	DBPath.Knob,
 	DesktopImage.Knob,
+	DesktopVMImage.Knob,
 	EnableIDP.Knob,
 	EnableMCP.Knob,
 	GenericOsUsers.Knob,
