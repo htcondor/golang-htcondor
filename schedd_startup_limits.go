@@ -35,6 +35,7 @@ type StartupLimit struct {
 	JobsSkipped    int64   `json:"jobs_skipped,omitempty"`    // Stats: jobs skipped
 	MatchesIgnored int64   `json:"matches_ignored,omitempty"` // Stats: matches ignored
 	LastIgnored    int64   `json:"last_ignored,omitempty"`    // Stats: last time match ignored
+	LastSkipped    int64   `json:"last_skipped,omitempty"`    // Stats: last time a job was skipped; 0 from schedds that do not publish it
 	IgnoredUsers   string  `json:"ignored_users,omitempty"`   // Stats: comma-separated list
 }
 
@@ -78,6 +79,7 @@ const (
 	AttrStartupLimitJobsSkipped    = "StartupLimitJobsSkipped"
 	AttrStartupLimitMatchesIgnored = "StartupLimitMatchesIgnored"
 	AttrStartupLimitLastIgnored    = "StartupLimitLastIgnoredTime"
+	AttrStartupLimitLastSkipped    = "StartupLimitLastSkippedTime"
 	AttrStartupLimitIgnoredUsers   = "StartupLimitIgnoredSources"
 )
 
@@ -362,6 +364,9 @@ func parseStartupLimitAd(ad *classad.ClassAd) *StartupLimit {
 	}
 	if val, ok := ad.EvaluateAttrInt(AttrStartupLimitLastIgnored); ok {
 		limit.LastIgnored = val
+	}
+	if val, ok := ad.EvaluateAttrInt(AttrStartupLimitLastSkipped); ok {
+		limit.LastSkipped = val
 	}
 	if val, ok := ad.EvaluateAttrString(AttrStartupLimitIgnoredUsers); ok {
 		limit.IgnoredUsers = val

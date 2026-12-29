@@ -168,6 +168,7 @@ func TestStartupLimitAttributeNames(t *testing.T) {
 		"StartupLimitJobsSkipped":      AttrStartupLimitJobsSkipped,
 		"StartupLimitMatchesIgnored":   AttrStartupLimitMatchesIgnored,
 		"StartupLimitLastIgnoredTime":  AttrStartupLimitLastIgnored,
+		"StartupLimitLastSkippedTime":  AttrStartupLimitLastSkipped,
 		"StartupLimitIgnoredSources":   AttrStartupLimitIgnoredUsers,
 	}
 
