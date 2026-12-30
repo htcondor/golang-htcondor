@@ -477,9 +477,9 @@ func (a queueFileAccess) permit(path string) error {
 // come out of it afterwards. Not expanding it at all left `$()` in the row,
 // where the column split then saw the space beside it as a separator.
 //
-// Only an INLINE list reaches here. A list continued onto following lines is
-// read by getline_trim after the queue line has already been expanded, and
-// nothing expands it afterwards, so its items iterate as the literal text
+// Only text on the queue line reaches here. The lines a list is continued onto
+// are read by getline_trim after the queue line has already been expanded, and
+// nothing expands them afterwards, so their items iterate as the literal text
 // they were written as.
 //
 // A list whose expansion fails is kept as written, which is what the rest of
@@ -490,7 +490,10 @@ func expandQueueItems(cfg *config.Config, text string, from bool) []string {
 		expanded = text
 	}
 	if from {
-		return []string{expanded}
+		// parse_queue_args skips whitespace in front of the row, in the
+		// isspace sense, which is wider than the blanks and tabs the
+		// column split trims: `from ($()\r0)` is the row `0`.
+		return []string{strings.TrimLeft(expanded, " \t\n\v\f\r")}
 	}
 	return config.SplitQueueItems(expanded)
 }

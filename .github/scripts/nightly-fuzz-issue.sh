@@ -92,6 +92,15 @@ for t in $FAILED_TARGETS; do
 		echo "### $t"
 		echo
 		if [ -f "$log" ]; then
+			# The tests that failed, first: a failure among the committed
+			# seeds can be far above the end of the log.
+			fails="$(grep -aE '^[[:space:]]*--- FAIL' "$log" | head -n 40 || true)"
+			if [ -n "$fails" ]; then
+				echo '```'
+				echo "$fails"
+				echo '```'
+				echo
+			fi
 			echo '```'
 			tail -n 120 "$log" | head -c 12000
 			echo

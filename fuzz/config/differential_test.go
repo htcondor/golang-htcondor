@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/htcondor/golang-htcondor/fuzz/config/oracle"
+	"github.com/htcondor/golang-htcondor/fuzz/internal/unparse"
 )
 
 // requireOracle skips when the C++ oracle is not linked (i.e. the test was not
@@ -84,112 +85,105 @@ func (c *divergenceClass) accepts(input string, res divergenceResult) bool {
 	return c.match != nil || c.input != nil
 }
 
-// selectorSpacing is the unparser difference recorded against
-// `0=$EVAL({0 .A})`: C++ writes a selector on a numeric literal with no space
-// before the dot, producing text its own lexer then rejects, and Go keeps the
-// space. Every input that reaches an expression of this shape -- and the
-// fuzzer reaches a fresh one most nights, since one character of mutation is
-// enough -- produces the same two tables modulo that space.
-var selectorSpacing = divergenceClass{
-	name: "C++ drops the space before a selector dot",
+// selectorRaw is how C++ writes an attribute selection: the dot and the name,
+// with neither the blank that separates a numeric base from the dot nor the
+// quotes a name needs when it is not an identifier. See
+// unparse.SelectorWrittenRaw.
+//
+// The fuzzer reaches a fresh spelling of it most nights, and either half can
+// appear with the other, so the two are one class.
+//
+// Recorded rather than matched: C++'s own parser rejects most of what this
+// produces (`0.A`, `A.0`, `A.`) and silently reads `A.x-y` as a subtraction.
+// Matching it would make Unparse emit text Parse cannot read back.
+var selectorRaw = divergenceClass{
+	name:  "C++ writes a selector's attribute name raw",
+	input: func(in string) bool { return strings.Contains(in, ".") },
 	match: func(goTable, cppTable string) bool {
-		return goTable != cppTable && cppDropsSpaceBeforeDot(goTable, cppTable)
+		// attrNameEscaping can show in the same expression, so its escapes
+		// are allowed for. An escape alone is that class's to accept.
+		return !cppEscapesSomeNonPrintables(goTable, cppTable) &&
+			unparse.SelectorWrittenRawWith(goTable, cppTable, escapeLenFor)
 	},
 }
 
-// cppDropsSpaceBeforeDot reports whether the C++ table is the Go table with
-// blanks deleted at SOME of the places where Go wrote them before a '.'. Some
-// rather than all is the point: a value can carry a dot the unparser never
-// touches, as `0=0 .$EVAL({0 .A})` does, where both sides keep the space
-// outside the expression and only C++ drops the one inside it.
+// selectorMacro is selectorRaw reaching the macro scanner. A name such as the
+// one in `$EVAL({A.'$EVAL('})` is itself the start of a macro call, and the
+// result of `$EVAL` is scanned for macros again. Go's copy of the name is
+// quoted and C++'s is not, so the two calls get different arguments and nothing
+// after the name need agree.
 //
-// Nothing else may differ, and the blanks may only go missing on the C++ side,
-// so the reverse shape -- C++ keeping a space Go drops -- is a divergence this
-// class does not recognize, and is reported.
-func cppDropsSpaceBeforeDot(goTable, cppTable string) bool {
-	i, j := 0, 0
-	for i < len(goTable) && j < len(cppTable) {
-		if goTable[i] == cppTable[j] {
-			i++
-			j++
-			continue
-		}
-		k := i
-		for k < len(goTable) && (goTable[k] == ' ' || goTable[k] == '\t') {
-			k++
-		}
-		if k == i || k == len(goTable) || goTable[k] != '.' {
+// Everything before the name still has to, and every other row.
+var selectorMacro = divergenceClass{
+	name:  "C++ writes a selector's attribute name raw, and it is a macro call",
+	input: selectsMacroName,
+	match: func(goTable, cppTable string) bool {
+		goRows, cppRows := tableRows(goTable), tableRows(cppTable)
+		if len(goRows) != len(cppRows) {
 			return false
 		}
-		i = k
-	}
-	return i == len(goTable) && j == len(cppTable)
-}
-
-// selectorUnquoting is the unparser difference recorded against
-// `0=$EVAL({A.'0'})`: C++ writes the attribute name after a selector dot
-// RAW, so the quotes that made it a name are gone and `A.'0'` comes back
-// as `A.0`.
-//
-// ClassAdUnParser::UnparseAux (sink.cpp) is explicit about it -- with a
-// base expression it does `buffer += '.' + attrName` and never reaches the
-// quoting path a bare reference goes through, which is why `{'0'}` keeps
-// its quotes and `{A.'0'}` does not.
-//
-// C++'s own parser cannot read most of what that produces: `A.0`, `A.a b`
-// and `A.` are all parse errors, and `A.x-y` comes back as the SUBTRACTION
-// `A.x - y`. Go quotes the name, which round-trips. So this is recorded
-// rather than matched, the same trade as selectorSpacing and
-// attrNameEscaping above -- matching it would make Unparse emit text Parse
-// rejects or silently reads as a different expression.
-var selectorUnquoting = divergenceClass{
-	name: "C++ drops the quotes around a selector attribute name",
-	input: func(in string) bool {
-		return strings.Contains(in, "'") && strings.Contains(in, ".")
-	},
-	match: func(goTable, cppTable string) bool {
-		return goTable != cppTable && cppUnquotesSelectorNames(goTable, cppTable)
-	},
-}
-
-// cppUnquotesSelectorNames reports whether the C++ table is the Go table
-// with the quotes stripped from SOME of the names Go wrote after a '.'.
-// Some rather than all, exactly as in cppDropsSpaceBeforeDot: a quote
-// elsewhere in the value reaches both tables untouched.
-//
-// Nothing else may differ, and the quotes may only go missing on the C++
-// side.
-func cppUnquotesSelectorNames(goTable, cppTable string) bool {
-	unquoted := false
-	i, j := 0, 0
-	for i < len(goTable) && j < len(cppTable) {
-		if goTable[i] == cppTable[j] {
-			i++
-			j++
-			continue
-		}
-		// The only difference allowed is a quote Go opened right after a
-		// selector dot and C++ left out.
-		if goTable[i] != '\'' || i == 0 || goTable[i-1] != '.' {
-			return false
-		}
-		// The name itself must cross unchanged, and then Go's closing
-		// quote goes missing too.
-		k := i + 1
-		for k < len(goTable) && goTable[k] != '\'' {
-			if j >= len(cppTable) || goTable[k] != cppTable[j] {
+		differ := false
+		for name, goVal := range goRows {
+			cppVal, ok := cppRows[name]
+			if !ok {
 				return false
 			}
-			k++
-			j++
+			if goVal == cppVal {
+				continue
+			}
+			before, _, quoted := strings.Cut(goVal, ".'")
+			if !quoted || !startsWithRawSelector(cppVal, before+".") {
+				return false
+			}
+			differ = true
 		}
-		if k == len(goTable) {
+		return differ
+	},
+}
+
+// startsWithRawSelector reports whether cpp starts with goPrefix, or with it as
+// C++ writes it.
+func startsWithRawSelector(cpp, goPrefix string) bool {
+	if strings.HasPrefix(cpp, goPrefix) {
+		return true
+	}
+	for i := range len(cpp) {
+		if cpp[i] == '.' && unparse.SelectorWrittenRaw(goPrefix, cpp[:i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// selectsMacroName reports whether the input selects a quoted name that holds
+// a macro call.
+func selectsMacroName(in string) bool {
+	for {
+		_, rest, ok := strings.Cut(in, ".")
+		if !ok {
 			return false
 		}
-		unquoted = true
-		i = k + 1
+		in = rest
+		rest, ok = strings.CutPrefix(strings.TrimLeft(rest, " \t\v\f\r"), "'")
+		if !ok {
+			continue
+		}
+		name, closed := quotedName(rest)
+		if dollar := strings.IndexByte(name, '$'); closed && dollar >= 0 && strings.Contains(name[dollar:], "(") {
+			return true
+		}
 	}
-	return unquoted && i == len(goTable) && j == len(cppTable)
+}
+
+// quotedName returns the text up to the quote that closes the name s is the
+// inside of, passing over escaped ones.
+func quotedName(s string) (name string, closed bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' && (i == 0 || s[i-1] != '\\') {
+			return s[:i], true
+		}
+	}
+	return s, false
 }
 
 // attrNameEscaping is the unparser difference recorded against
@@ -205,7 +199,7 @@ func cppUnquotesSelectorNames(goTable, cppTable string) bool {
 // seen from the other side.
 //
 // Go's output round-trips and C++'s does not, so this is recorded rather
-// than matched, for the same reason as selectorSpacing above.
+// than matched, for the same reason as selectorRaw above.
 var attrNameEscaping = divergenceClass{
 	name: "C++ octal-escapes a non-printable byte in a quoted attribute name",
 	input: func(in string) bool {
@@ -219,7 +213,7 @@ var attrNameEscaping = divergenceClass{
 // cppEscapesSomeNonPrintables reports whether the C++ table is the Go table
 // with SOME of its non-printable bytes replaced by the escape C++ writes for
 // them. Some rather than all is the point, exactly as in
-// cppDropsSpaceBeforeDot: a byte outside the expression reaches both tables
+// unparse.SelectorWrittenRaw: a byte outside the expression reaches both tables
 // untouched, as `0=\xde$EVAL({'\xde'})` does, where only the one inside the
 // quoted name is escaped.
 //
@@ -361,7 +355,7 @@ var unaryMinusFold = divergenceClass{
 // operator instead: an EXTRA space, then the sign, then the digits -- and an
 // integer zero that Go writes unsigned where C++ keeps the sign.
 //
-// Some rather than all is the point, as it is in cppDropsSpaceBeforeDot.
+// Some rather than all is the point, as it is in unparse.SelectorWrittenRaw.
 // A NEGATIVE LITERAL is spelled `-10` by both sides, and inside a list it
 // sits after the `{ ` that both sides write, so `{ -10 }` is identical on
 // both. Rewriting every space-before-a-signed-number -- which is what the
@@ -458,21 +452,28 @@ var nestingDepth = divergenceClass{
 	input: hasDeepNesting,
 	match: func(goTable, cppTable string) bool {
 		return cppDroppedTheMacroResult(goTable, cppTable) ||
-			cppUsedTheMacroBody(goTable, cppTable)
+			cppPutInPlace(goTable, cppTable, hasDeepNesting) ||
+			cppPutInPlace(goTable, cppTable, isErrorValue)
 	},
 }
 
-// cppUsedTheMacroBody is the other half of that fallback: every row the two
-// tables disagree about is the Go row with one run replaced by a run that is
-// itself deeply nested.
+// isErrorValue accepts the third way the evaluator's cap shows. The other two
+// are what is left when evaluation FAILS; when the level past the cap is under
+// an attribute selection, the selection turns the failure into an ERROR value
+// and `$EVAL` returns that. 400 `!`s before `A.'00'` do it.
+func isErrorValue(run string) bool { return run == "error" }
+
+// cppPutInPlace reports whether every row the two tables disagree about is the
+// Go row with one run replaced by a run that accepted approves of.
 //
-// That is the shape of `$EVAL` handing back its macro-expanded body in place
-// of a value -- the body IS the deep expression, so the text C++ put where
-// Go's result was carries the nesting with it. Requiring that of the
+// With hasDeepNesting it is the other half of the fallback above: `$EVAL`
+// handing back its macro-expanded body in place of a value. The body IS the
+// deep expression, so the text C++ put where Go's result was carries the
+// nesting with it. Requiring that of the
 // substituted run is what keeps this from reading as "the two sides disagree
 // somewhere in the middle of a value", which is most disagreements: an
 // ordinary wrong value does not arrive with 400 stacked operators in it.
-func cppUsedTheMacroBody(goTable, cppTable string) bool {
+func cppPutInPlace(goTable, cppTable string, accepted func(run string) bool) bool {
 	goRows, cppRows := tableRows(goTable), tableRows(cppTable)
 	substituted := false
 	for name, goVal := range goRows {
@@ -483,7 +484,7 @@ func cppUsedTheMacroBody(goTable, cppTable string) bool {
 		if goVal == cppVal {
 			continue
 		}
-		if !hasDeepNesting(replacedRun(goVal, cppVal)) {
+		if !accepted(replacedRun(goVal, cppVal)) {
 			return false
 		}
 		substituted = true
@@ -495,7 +496,7 @@ func cppUsedTheMacroBody(goTable, cppTable string) bool {
 // else: cpp with the two values' common prefix and common suffix removed.
 //
 // Every pair of distinct strings has such a stretch, so this describes the
-// difference rather than testing it -- cppUsedTheMacroBody is what decides,
+// difference rather than testing it -- cppPutInPlace is what decides,
 // by asking whether what C++ put there is a deeply nested expression. A pure
 // deletion leaves it empty, which is cppDroppedTheMacroResult's shape and
 // never deeply nested.
@@ -817,7 +818,7 @@ var seeds = []seedCase{
 			"from an expression this config language cannot write: `(0).A` " +
 			"unparses to `0.A`, which Go's parser then rejects. That belongs in " +
 			"the ClassAd library, not here.)",
-		class: &selectorSpacing,
+		class: &selectorRaw,
 	},
 	{
 		// Found by FuzzConfigParseExpand, after the class above was recorded:
@@ -825,8 +826,8 @@ var seeds = []seedCase{
 		// neither side rewrites. Kept as a seed so the class is pinned against
 		// the shape where C++ drops one space and keeps another.
 		input:  "0=0 .$EVAL({0 .A})",
-		reason: "selectorSpacing, reached with a dot outside the expression",
-		class:  &selectorSpacing,
+		reason: "selectorRaw, reached with a dot outside the expression",
+		class:  &selectorRaw,
 	},
 	{
 		// Found by FuzzConfigParseExpand.
@@ -839,16 +840,76 @@ var seeds = []seedCase{
 			"rejects most of the result -- `A.0`, `A.a b` and `A.` are parse " +
 			"errors -- and silently re-reads `A.x-y` as the subtraction " +
 			"`A.x - y`. Go quotes the name, which round-trips, so this is " +
-			"recorded rather than matched, the same trade as selectorSpacing.",
-		class: &selectorUnquoting,
+			"recorded rather than matched, the same trade as selectorRaw.",
+		class: &selectorRaw,
 	},
 	{
 		// The same class reached by a name that cannot be an identifier at
 		// all. `A.'if'` does NOT belong here: Go writes a keyword bare too,
 		// so the two agree.
 		input:  "0=$EVAL({A.'a b'})",
-		reason: "selectorUnquoting, reached by a name holding a space",
-		class:  &selectorUnquoting,
+		reason: "selectorRaw, reached by a name holding a space",
+		class:  &selectorRaw,
+	},
+	{
+		// Found by FuzzConfigParseExpand: Go escapes the backslash inside
+		// the quotes, and C++ writes the name as it is.
+		input:  `0=$EVAL({A.'\0'})`,
+		reason: "selectorRaw, reached by a name holding a backslash",
+		class:  &selectorRaw,
+	},
+	{
+		// Found by FuzzConfigParseExpand: both halves on one selector.
+		input:  "0=$EVAL({.0.''})",
+		reason: "selectorRaw, reached by an empty name selected from a number",
+		class:  &selectorRaw,
+	},
+	{
+		// Found by FuzzConfigParseExpand: the name is itself the start of a
+		// macro call, which cuts the value off before the closing quote.
+		input:  "0=$EVAL({A.'$EVAL('}))",
+		reason: "selectorMacro, with the value cut off at the name",
+		class:  &selectorMacro,
+	},
+	{
+		// Found by FuzzConfigParseExpand: with attrNameEscaping's byte in
+		// the same expression.
+		input:  "0=$EVAL({A.''%'\xc4'})",
+		reason: "selectorRaw, beside a name with a non-printable byte",
+		class:  &selectorRaw,
+	},
+	{
+		// Found by FuzzConfigParseExpand: the name selected from a number.
+		input:  "0=$EVAL({.0.'$EVAL('}))",
+		reason: "selectorMacro, with the blank missing as well",
+		class:  &selectorMacro,
+	},
+	{
+		// Found by FuzzConfigParseExpand: a backslash is not itself escaped
+		// by one, so the second quote here does not close the name.
+		input:  "0=$EVAL({A.'\\\\'$EVAL('}))",
+		reason: "selectorMacro, with backslashes and a quote in the name",
+		class:  &selectorMacro,
+	},
+	{
+		// Found by FuzzConfigParseExpand: a blank before the name, and an
+		// escaped quote inside it.
+		input:  "0=$EVAL({A. '\\'$EVAL('}))",
+		reason: "selectorMacro, with an escaped quote in the name",
+		class:  &selectorMacro,
+	},
+	{
+		// Found by FuzzConfigParseExpand: the same, with a quote after both.
+		input:  "0=$EVAL({A.'$EVAL('}))'",
+		reason: "selectorMacro, with text after the call",
+		class:  &selectorMacro,
+	},
+	{
+		// Found by FuzzConfigParseExpand: the same, with a quote after the
+		// call that gives Go's copy a well-formed argument.
+		input:  "0=$EVAL({A.'$EVAL('})')",
+		reason: "selectorMacro, with the inner call evaluated",
+		class:  &selectorMacro,
 	},
 	{
 		// Found by FuzzConfigParseExpand.
@@ -864,7 +925,7 @@ var seeds = []seedCase{
 			"literal-backslash spelling of this seed AGREES with Go, which is " +
 			"that collision seen from the other side. Go writes the byte, which " +
 			"round-trips, so this is recorded rather than matched -- the same " +
-			"trade as selectorSpacing above.",
+			"trade as selectorRaw above.",
 		class: &attrNameEscaping,
 	},
 	{
@@ -1053,6 +1114,14 @@ var seeds = []seedCase{
 		// recognize until this one was reported as a new finding.
 		input:  "0=$EVAL(" + strings.Repeat("!", 401) + "'$x')",
 		reason: "nestingDepth, with the macro-expanded body used as the value",
+		class:  &nestingDepth,
+	},
+	{
+		// Found by FuzzConfigParseExpand: the third outcome. The level past
+		// the cap is the selection's own operand, and C++ answers `error`
+		// where Go answers `undefined`.
+		input:  "0=$EVAL(" + strings.Repeat("!", 400) + "A.'00')",
+		reason: "nestingDepth, reported as an error value",
 		class:  &nestingDepth,
 	},
 
@@ -1487,6 +1556,13 @@ func TestDivergenceClassesRejectOtherShapes(t *testing.T) {
 		{"a quote dropped somewhere other than a selector", `A=$EVAL({'0',0.5})`, "A\x1f{ '0',0.5 }\n", "A\x1f{ 0,0.5 }\n"},
 		{"the name itself also changed", `A=$EVAL({B.'0'})`, "A\x1f{ B.'0' }\n", "A\x1f{ B.1 }\n"},
 		{"only the opening quote went", `A=$EVAL({B.'0'})`, "A\x1f{ B.'0' }\n", "A\x1f{ B.0' }\n"},
+		{"the escape itself changed", `A=$EVAL({B.'\\0'})`, "A\x1f{ B.'\\\\0' }\n", "A\x1f{ B.\\\\0 }\n"},
+		{"a macro name, but the text before it changed", `A=$EVAL({B.'$EVAL('})`, "A\x1f{ B.'x\n", "A\x1f{ C.\n"},
+		{"a macro name, but another row changed", `A=$EVAL({B.'$EVAL('})`, "A\x1f{ B.'\nC\x1f1\n", "A\x1f{ B.\nC\x1f2\n"},
+		{"cut off at a name that is not a macro", `A=$EVAL({B.'x'})`, "A\x1f{ B.'\n", "A\x1f{ B.\n"},
+		// An error where Go has a value, with nothing nested in sight.
+		{"an ordinary error", "A=$EVAL(1.0/0)", "A\x1f1\n", "A\x1ferror\n"},
+		{"deep nesting, and a value that is not an error", "A=$EVAL(" + strings.Repeat("!", 500) + "0)", "A\x1fundefined\n", "A\x1ffalse\n"},
 		// Two quotes are not three: the input predicate of the
 		// triple-quote class must not reach an ordinary quoted value.
 		{"a plain quoted string", `A="x"`, "A\x1f\n", "A\x1fx\n"},
@@ -1606,32 +1682,4 @@ func withTraits(have map[string]bool) func() {
 	saved := oracleHas
 	oracleHas = have
 	return func() { oracleHas = saved }
-}
-
-// TestCppDropsSpaceBeforeDot pins the walk selectorSpacing is built on.
-func TestCppDropsSpaceBeforeDot(t *testing.T) {
-	cases := []struct {
-		goTable  string
-		cppTable string
-		want     bool
-	}{
-		{"{ 0 .B }", "{ 0.B }", true},
-		{"{ 0   .B }", "{ 0.B }", true},
-		{"{ 0   .B }", "{ 0 .B }", true}, // part of the run, not all of it
-		{"{ 0\t.B }", "{ 0.B }", true},
-		{"0 .{ 0 .A }", "0 .{ 0.A }", true}, // only the dot inside the expression
-		{"{ 0 .B }{ 0 .C }", "{ 0.B }{ 0.C }", true},
-		{"{ 0.B }", "{ 0 .B }", false}, // the space is ours to drop, not theirs
-		{"a b", "ab", false},           // a blank not before a dot
-		{"a .b", "a .c", false},        // a real difference alongside
-		{"a .b", "a .b", true},         // identical: the caller rules this out
-		{"", "", true},
-		{"a .b", "", false},
-	}
-	for _, tc := range cases {
-		if got := cppDropsSpaceBeforeDot(tc.goTable, tc.cppTable); got != tc.want {
-			t.Errorf("cppDropsSpaceBeforeDot(%q, %q) = %v, want %v",
-				tc.goTable, tc.cppTable, got, tc.want)
-		}
-	}
 }

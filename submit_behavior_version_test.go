@@ -13,7 +13,12 @@ func TestSubmitBehaviorForKnownReleases(t *testing.T) {
 		OmitLocalAndSchedulerResourceDefaults: true,
 		OmitRemoteIOKeywords:                  true, OmitContainerIsCommonAttr: true,
 		CommonContainerVanillaOnly: true, ContainerSourceIsATransferMethod: true,
+		CommonContainerPathIsCatalogRef: true, ContainerImageInPlace: true,
 	}
+	// The 26.x feature line before 26.3.1 added the two container changes.
+	before2631 := newest
+	before2631.CommonContainerPathIsCatalogRef = false
+	before2631.ContainerImageInPlace = false
 	// The backported changes: HTCONDOR-3932, which covers the
 	// Requirements clauses, the container image's source as a transfer
 	// method, and container_is_common's attribute,
@@ -27,6 +32,8 @@ func TestSubmitBehaviorForKnownReleases(t *testing.T) {
 		OmitContainerIsCommonAttr: true, CommonContainerVanillaOnly: true,
 		ContainerSourceIsATransferMethod: true,
 	}
+	backportedWith3968 := backportedOnly
+	backportedWith3968.CommonContainerPathIsCatalogRef = true
 
 	cases := map[string]SubmitBehavior{
 		"25.14.1":                             {},             // what the pinned fuzz oracle is
@@ -37,18 +44,21 @@ func TestSubmitBehaviorForKnownReleases(t *testing.T) {
 		"25.0.99":                             {},             // ...however far it goes
 		"26.0.1":                              {},             // 26 LTS, before its boundary
 		"26.0.2":                              backportedOnly, // 26 LTS release that got the backports
-		"26.0.99":                             backportedOnly, // LTS stays without the main-only ones
-		"26.1.0":                              backportedOnly, // cut AFTER the backports, despite the number
-		"26.1.9":                              backportedOnly, // later on that line
-		"26.2.0":                              newest,         // everything lands here
-		"26.3.0":                              newest,         // later on that line
-		"27.0.0":                              newest,         // a line opened after the changes
-		"28.4.1":                              newest,         //
-		"$CondorVersion: 26.2.0 Nov 7 2026 $": newest,         // a daemon's own banner
-		"26.2":                                newest,         // two components is enough
-		"":                                    {},             // unparseable falls back to the oldest
-		"garbage":                             {},             //
-		"v26.2.0":                             {},             // not HTCondor's spelling
+		"26.0.3":                              backportedOnly, // tagged without HTCONDOR-3968
+		"26.0.4":                              backportedWith3968,
+		"26.0.99":                             backportedWith3968, // LTS stays without the main-only ones
+		"26.1.0":                              backportedOnly,     // cut AFTER the backports, despite the number
+		"26.1.9":                              backportedOnly,     // later on that line
+		"26.2.0":                              before2631,         // everything but the 26.3.1 container changes
+		"26.3.0":                              before2631,         // later on that line
+		"26.3.1":                              newest,
+		"27.0.0":                              newest,     // a line opened after the changes
+		"28.4.1":                              newest,     //
+		"$CondorVersion: 26.2.0 Nov 7 2026 $": before2631, // a daemon's own banner
+		"26.2":                                before2631, // two components is enough
+		"":                                    {},         // unparseable falls back to the oldest
+		"garbage":                             {},         //
+		"v26.2.0":                             {},         // not HTCondor's spelling
 	}
 	for version, want := range cases {
 		if got := SubmitBehaviorFor(version); got != want {
@@ -68,7 +78,8 @@ func TestSubmitBehaviorForIsMonotonicWithinASeries(t *testing.T) {
 			b.OmitVanillaDiskClause, b.OmitTransferVersionCheck,
 			b.OmitLocalAndSchedulerMachineChecks, b.OmitLocalAndSchedulerResourceDefaults,
 			b.OmitRemoteIOKeywords, b.OmitContainerIsCommonAttr,
-			b.CommonContainerVanillaOnly,
+			b.CommonContainerVanillaOnly, b.CommonContainerPathIsCatalogRef,
+			b.ContainerImageInPlace,
 		} {
 			if set {
 				n++
@@ -79,8 +90,8 @@ func TestSubmitBehaviorForIsMonotonicWithinASeries(t *testing.T) {
 	for _, line := range [][]string{
 		{"25.0.1", "25.0.16", "25.0.99"},
 		{"25.1.0", "25.14.1", "25.15.16", "25.16.0"},
-		{"26.0.0", "26.0.2", "26.0.99"},
-		{"26.1.0", "26.2.0", "26.9.9"},
+		{"26.0.0", "26.0.2", "26.0.4", "26.0.99"},
+		{"26.1.0", "26.2.0", "26.3.1", "26.9.9"},
 	} {
 		prev := -1
 		for _, v := range line {

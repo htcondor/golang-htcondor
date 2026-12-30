@@ -77,6 +77,10 @@ func Compare(cpp, goAds Ads) (fresh []Divergence, seenKnown map[string]bool) {
 			switch {
 			case !present:
 				record(&fresh, seenKnown, universe, Divergence{Ad: key, Attr: n, Cpp: cv, Kind: "only-cpp"})
+			case n == "requirements" && circularRequestClause(g, cv, gv):
+				// Known; see circularRequestClause.
+			case staleStdFile(cpp, key, n, cv, gv):
+				// Known; see staleStdFile.
 			case !sameValue(cv, gv):
 				record(&fresh, seenKnown, universe, Divergence{Ad: key, Attr: n, Cpp: cv, Go: gv, Kind: "value"})
 			}
@@ -90,6 +94,23 @@ func Compare(cpp, goAds Ads) (fresh []Divergence, seenKnown map[string]bool) {
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].String() < fresh[j].String() })
 	return fresh, seenKnown
+}
+
+// staleStdFile reports whether a later proc that names no standard file shows
+// the first proc's in C++ and the null file here, as proc 1 of
+// `queue input, A from (0\n,\n)` does.
+//
+// SetStdin asks for the file only when the ad does not already carry one, and
+// by proc 1 the cluster ad does. TestStdFileTransferMatchesOracle records the
+// same stale state for the Transfer attributes.
+func staleStdFile(cpp Ads, key AdKey, attr, cppVal, goVal string) bool {
+	switch attr {
+	case "in", "out", "err":
+	default:
+		return false
+	}
+	first, ok := lookupFold(cpp.ByKey[AdKey{Cluster: key.Cluster}], attr)
+	return ok && key.Proc > 0 && goVal == `"/dev/null"` && cppVal == first
 }
 
 // universeJava is CONDOR_UNIVERSE_JAVA (condor_includes/condor_universe.h).

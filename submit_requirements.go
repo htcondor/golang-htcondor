@@ -591,7 +591,9 @@ func (sf *SubmitFile) appendTransferRequirements(ad *classad.ClassAd, refs map[s
 	// itself, as setTransferPluginMethods worked them out.
 	if !refs["hasfiletransferpluginmethods"] {
 		for _, m := range sf.wantTransferMethods {
-			answer += fmt.Sprintf(" && stringListIMember(%q,TARGET.HasFileTransferPluginMethods)", m)
+			// Pasted in unescaped, as condor_submit does: %q would write a
+			// tab as `\t`, which is two characters to this parser.
+			answer += ` && stringListIMember("` + m + `",TARGET.HasFileTransferPluginMethods)`
 		}
 	}
 

@@ -44,6 +44,7 @@ func TestParseSizeWithUnits(t *testing.T) {
 		// Whitespace between number and suffix is allowed.
 		{"space before suffix", "100 MB", unitMiB, 100, true},
 		{"leading whitespace", "  8G", unitMiB, 8192, true},
+		{"a carriage return is whitespace", "\r8\v G\f", unitMiB, 8192, true},
 
 		// Fractions, with the result rounded UP to whole base units.
 		{"fraction 2.5G", "2.5G", unitMiB, 2560, true},

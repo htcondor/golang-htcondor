@@ -134,6 +134,9 @@ type SubmitFile struct {
 	// supported any more".
 	universeRaw   string
 	universeKnown bool
+	// universeSettled is set once a job ad has been built, after which
+	// later procs keep the universe; see settleUniverse.
+	universeSettled bool
 	// localAccess is SubmitParseOptions.AllowLocalAccess, kept because a
 	// few of condor_submit's keywords read the submitting process's
 	// ENVIRONMENT rather than the submit file -- `use_scitokens` falls
@@ -373,14 +376,11 @@ func ParseSubmitFileWithOptions(r io.Reader, opts SubmitParseOptions) (*SubmitFi
 		behavior:    opts.Behavior,
 	}
 
-	// Set universe if specified. Read through submitCommand like every
-	// other submit command: there is no UNIVERSE knob in param_info
-	// today, but relying on that would make a future upstream addition
-	// silently change every job's universe.
-	if univ, ok := sf.submitCommand("universe"); ok {
-		sf.universeRaw = univ
-		sf.universe, sf.universeKnown = parseUniverse(univ)
-		if err := sf.checkUniverse(); err != nil {
+	// The universe as far as the file alone settles it, so that a universe
+	// nothing can run is refused here. One that names a loop variable has no
+	// value until a row is bound, and is left to MakeJobAd.
+	if !sf.universeDependsOnRow(queueStmt) {
+		if err := sf.resolveUniverse(); err != nil {
 			return nil, err
 		}
 	}
@@ -389,12 +389,23 @@ func ParseSubmitFileWithOptions(r io.Reader, opts SubmitParseOptions) (*SubmitFi
 	if queueStmt != nil {
 		// An inline item list is expanded here, before it is cut into
 		// items, because that is the order condor_submit does it in -- see
-		// expandQueueItems. A list continued onto following lines is left
-		// alone, for the reason given there. The statement itself is left
-		// as parsed.
+		// expandQueueItems. Of a list continued onto following lines, only
+		// what stands on the queue line itself is expanded, for the reason
+		// given there. The statement itself is left as parsed.
 		expandedStmt := *queueStmt
-		if queueStmt.ItemsInline {
+		switch {
+		case queueStmt.ItemsInline:
 			expandedStmt.Items = expandQueueItems(cfg, queueStmt.ItemsText, queueStmt.ItemsFrom)
+		case queueStmt.ItemsText != "":
+			onQueueLine := 1
+			if !queueStmt.ItemsFrom {
+				onQueueLine = len(config.SplitQueueItems(queueStmt.ItemsText))
+			}
+			expanded := expandQueueItems(cfg, queueStmt.ItemsText, queueStmt.ItemsFrom)
+			if queueStmt.ItemsFrom && expanded[0] == "" {
+				expanded = nil // nothing left on the queue line is no row
+			}
+			expandedStmt.Items = slices.Concat(expanded, queueStmt.Items[onQueueLine:])
 		}
 		iterator, err := createIteratorFromQueue(&expandedStmt, queueFileAccess{
 			allowAny: opts.AllowLocalAccess,
@@ -535,6 +546,72 @@ func isSupportedUniverse(n int) bool {
 	return false
 }
 
+// resolveUniverse sets the job's universe from the macros currently bound,
+// or refuses one that names nothing condor_submit can run.
+//
+// Read through submitCommandAlt like every other submit command: there is no
+// UNIVERSE knob in param_info today, but relying on that would make a future
+// upstream addition silently change every job's universe.
+func (sf *SubmitFile) resolveUniverse() error {
+	sf.universeRaw = ""
+	sf.universe, sf.universeKnown = UniverseVanilla, true
+	if univ, ok := sf.submitCommandAlt("universe", "JobUniverse"); ok {
+		sf.universeRaw = univ
+		sf.universe, sf.universeKnown = parseUniverse(univ)
+	}
+	return sf.checkUniverse()
+}
+
+// universeDependsOnRow reports whether the universe comes from a variable the
+// queue statement binds, as it does for `universe = $(u)` under
+// `queue u in (local)` and for `queue universe in (local)`.
+func (sf *SubmitFile) universeDependsOnRow(stmt *config.QueueStatement) bool {
+	if stmt == nil {
+		return false
+	}
+	names := stmt.VarNames
+	if len(names) == 0 {
+		names = []string{"Item"}
+	}
+	// A variable named after the command IS the command.
+	if containsNameFold(names, "universe") || containsNameFold(names, "JobUniverse") {
+		return true
+	}
+	for _, key := range []string{"universe", "JobUniverse"} {
+		if _, assigned := sf.cfgAssigned[strings.ToUpper(key)]; !assigned {
+			continue
+		}
+		raw, ok := sf.cfg.RawValue(key)
+		if !ok {
+			continue
+		}
+		_, pending, err := sf.cfg.SelectiveExpand(raw, func(name string) bool {
+			return containsNameFold(names, name)
+		})
+		if err == nil && pending > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// settleUniverse resolves the universe for the job being built. Called with
+// that job's macros bound.
+//
+// condor_submit sets the universe once per cluster, from the first proc
+// (SubmitHash::make_job_ad): `queue universe in (local, vanilla)` makes two
+// local jobs. A later proc therefore keeps what the first settled on.
+func (sf *SubmitFile) settleUniverse(proc int) error {
+	if proc > 0 && sf.universeSettled {
+		return nil
+	}
+	if err := sf.resolveUniverse(); err != nil {
+		return err
+	}
+	sf.universeSettled = true
+	return nil
+}
+
 // checkUniverse is the two errors SetUniverse ends with, for a job whose
 // universe it never recognized or can no longer run.
 //
@@ -544,12 +621,12 @@ func isSupportedUniverse(n int) bool {
 // `universe = standard` produced a JobUniverse no shadow has been able to
 // run for years.
 //
-// Called from the parse rather than from MakeJobAd, which is earlier than
+// The parse calls it as well as MakeJobAd, which is earlier than
 // condor_submit decides it: there the universe is checked while the job ad
 // is being built. A file that names a universe nothing can run is not going
 // to become valid later, so the error may as well come from the call that
-// read the file. A file with no universe command at all never reaches here
-// and is vanilla.
+// read the file. The exception is a universe that names a loop variable; see
+// universeDependsOnRow.
 func (sf *SubmitFile) checkUniverse() error {
 	if !sf.universeKnown {
 		return fmt.Errorf("unknown universe %q", strings.TrimSpace(sf.universeRaw))
@@ -611,6 +688,16 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	// here and read at the end.
 	sf.boolErr = nil
 
+	// Apply live macro substitutions using a macro context
+	// This implements HTCondor's "live" macros that change per-job.
+	// First, because the universe can be one of them.
+	sf.pushMacroContext(jobID, queueVars)
+	defer sf.popMacroContext()
+	if err := sf.settleUniverse(jobID.Proc); err != nil {
+		return nil, err
+	}
+	sf.setNodeMacro()
+
 	// Set basic job identifiers
 	_ = ad.Set("ClusterId", jobID.Cluster)
 	_ = ad.Set("ProcId", jobID.Proc)
@@ -645,11 +732,6 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	// comment for format rationale.
 	_ = ad.Set("SubmitVersion", submitVersionString)
 	_ = ad.Set("CondorPlatform", condorPlatformString)
-
-	// Apply live macro substitutions using a macro context
-	// This implements HTCondor's "live" macros that change per-job
-	sf.pushMacroContext(jobID, queueVars)
-	defer sf.popMacroContext()
 
 	// Set executable
 	if err := sf.setExecutable(ad); err != nil {
@@ -746,15 +828,8 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	}
 
 	// Set universe-specific parameters
-	switch sf.universe {
-	case UniverseGrid:
-		if err := sf.setGridParams(ad); err != nil {
-			return nil, err
-		}
-	case UniverseVM:
-		if err := sf.setVMParams(ad); err != nil {
-			return nil, err
-		}
+	if err := sf.setUniverseParams(ad); err != nil {
+		return nil, err
 	}
 
 	if err := sf.setUngatedFamilies(ad); err != nil {
@@ -814,6 +889,17 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	}
 
 	return sf.finishJobAd(ad)
+}
+
+// setUniverseParams sets the attributes only one universe has.
+func (sf *SubmitFile) setUniverseParams(ad *classad.ClassAd) error {
+	switch sf.universe {
+	case UniverseGrid:
+		return sf.setGridParams(ad)
+	case UniverseVM:
+		return sf.setVMParams(ad)
+	}
+	return nil
 }
 
 // finishJobAd is the tail of condor_submit's sequence: the forced
@@ -1794,7 +1880,7 @@ func (sf *SubmitFile) setFileTransfer(ad *classad.ClassAd) error {
 	// condor_submit decides to transfer it, it goes on the end of this
 	// list, after whatever the submit file named. Without it the job
 	// reaches the execute node with no image to run.
-	imageAdded, err := sf.processContainerInputFiles(ad, &inFileList)
+	imageAdded, err := sf.processContainerInputFiles(ad, &inFileList, should)
 	if err != nil {
 		return err
 	}
@@ -1976,8 +2062,7 @@ func (sf *SubmitFile) setContainerSettings(ad *classad.ClassAd) error {
 // has already folded it into VANILLA by the time the ad is built, so the
 // spelling is the only thing left to read it from.
 func (sf *SubmitFile) isDockerUniverse() bool {
-	univ, ok := sf.submitCommand("universe")
-	return ok && strings.EqualFold(strings.TrimSpace(univ), "docker")
+	return strings.EqualFold(strings.TrimSpace(sf.universeRaw), "docker")
 }
 
 // containerImageKind classifies a container_image the way HTCondor's
@@ -2787,14 +2872,15 @@ func readSizeNumber(p string) (val int64, frac float64, next int, ok bool) {
 // stops at the first non-digit and reports no error, so "4GB" parsed as
 // a silent 4.
 func parseSizeWithUnits(s string, base int64) (int64, bool) {
-	p := strings.TrimLeft(s, " \t")
+	// Whitespace is isspace's throughout, a carriage return included.
+	p := strings.TrimLeft(s, " \t\n\v\f\r")
 
 	val, frac, i, ok := readSizeNumber(p)
 	if !ok {
 		return 0, false
 	}
 
-	for i < len(p) && (p[i] == ' ' || p[i] == '\t') {
+	for i < len(p) && isSpaceByte(p[i]) {
 		i++
 	}
 
@@ -2820,7 +2906,7 @@ func parseSizeWithUnits(s string, base int64) (int64, bool) {
 		}
 	}
 
-	for i < len(p) && (p[i] == ' ' || p[i] == '\t') {
+	for i < len(p) && isSpaceByte(p[i]) {
 		i++
 	}
 	if i != len(p) {
@@ -3131,9 +3217,11 @@ func (sf *SubmitFile) setGridParams(ad *classad.ClassAd) error {
 	if batchQueue, ok := sf.submitCommandAlt("batch_queue", "BatchQueue"); ok {
 		_ = ad.Set("BatchQueue", batchQueue)
 	}
+	// An expression, like the four above: `60 * 60` is an hour. A value that
+	// is not one refuses the submission, as condor_submit does.
 	if batchRuntime, ok := sf.submitCommandAlt("batch_runtime", "BatchRuntime"); ok {
-		if intRuntime, err := parseInt(batchRuntime); err == nil {
-			_ = ad.Set("BatchRuntime", intRuntime)
+		if err := setExprAttr(ad, "BatchRuntime", "batch_runtime", batchRuntime); err != nil {
+			return err
 		}
 	}
 
@@ -3411,7 +3499,7 @@ func (sf *SubmitFile) assignedWithPrefix(prefixes ...string) []string {
 	var keys []string
 	for _, name := range sf.assigned {
 		for _, prefix := range prefixes {
-			if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+			if len(name) >= len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
 				keys = append(keys, name)
 				break
 			}
@@ -4920,17 +5008,6 @@ func (sf *SubmitFile) pushMacroContext(jobID JobID, queueVars map[string]string)
 	sf.cfg.Set("ProcId", strconv.Itoa(jobID.Proc))       // Alias for Process
 	sf.cfg.Set("ClusterId", strconv.Itoa(jobID.Cluster)) // Alias for Cluster
 
-	// $(Node) is NOT the proc. condor_submit leaves it unset except under
-	// the two universes that run a job across several nodes, where it is a
-	// placeholder the starter substitutes per node, not a number submit
-	// knows (SubmitHash::make_job_ad).
-	switch sf.universe {
-	case UniverseParallel:
-		sf.cfg.Set("Node", "#pArAlLeLnOdE#")
-	case UniverseMPI:
-		sf.cfg.Set("Node", "#MpInOdE#")
-	}
-
 	// The submission's clock, under the names HTCondor's submit macro table
 	// gives them. $(Day), $(Month) and $(Year) are the calendar date, NOT
 	// the SECOND/MINUTE/HOUR/DAY time constants a configuration file has --
@@ -5027,6 +5104,24 @@ func (sf *SubmitFile) pushMacroContext(jobID JobID, queueVars map[string]string)
 		sf.cfg.Set("Row", itemIndex)
 	} else {
 		sf.cfg.Set("Row", strconv.Itoa(jobID.Proc))
+	}
+}
+
+// setNodeMacro binds $(Node), which needs the universe settled first.
+//
+// $(Node) is NOT the proc. condor_submit leaves it unset except under
+// the two universes that run a job across several nodes, where it is a
+// placeholder the starter substitutes per node, not a number submit
+// knows (SubmitHash::make_job_ad). A loop variable of that name wins.
+func (sf *SubmitFile) setNodeMacro() {
+	if sf.boundLoopVars["NODE"] {
+		return
+	}
+	switch sf.universe {
+	case UniverseParallel:
+		sf.cfg.Set("Node", "#pArAlLeLnOdE#")
+	case UniverseMPI:
+		sf.cfg.Set("Node", "#MpInOdE#")
 	}
 }
 

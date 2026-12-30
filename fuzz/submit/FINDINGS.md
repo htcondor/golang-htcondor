@@ -2049,3 +2049,87 @@ days while the nightly passed: a 5-minute run reaches this only when it
 happens to generate a real that the two formats disagree about, and several
 values coincide at 16 significant digits. A green run was never evidence the
 bug had gone.
+
+## The universe came from the file, not from the first row
+
+`universe = $(u)` with `queue u in (local)` made a vanilla job here and a local
+one under condor_submit. `queue universe in (local)` did the same, and the
+nightly reported that form.
+
+The parser resolved the universe once, while reading the file, before any row
+was bound. `SubmitHash::make_job_ad` resolves it for the first proc and keeps it
+for the cluster, so `queue universe in (local, vanilla)` is two local jobs.
+`MakeJobAd` now does the same, and `$(Node)` and the docker and container roles
+follow it. A universe that does not depend on the row is still refused by the
+parse. `JobUniverse = 7` was ignored as well and is now read.
+
+## `batch_runtime` kept only its leading digits
+
+`batch_runtime = 60 * 60` asked for 60 seconds, and `JobPrio * 60` for nothing at
+all. condor_submit stores the expression. A value that is not an expression,
+such as `3600 seconds`, now refuses the submission, as it does there.
+
+## A common container's path is a reference to its catalog
+
+HTCONDOR-3968 made `ContainerImageFullPath` name the `_x_catalog_container_*`
+attribute for a `container_is_common` image, where it had repeated the path.
+Both evaluate to the same string. `SubmitBehavior.CommonContainerPathIsCatalogRef`
+selects the form, and a trait probes the oracle for it.
+
+## A container image used in place
+
+HTCONDOR-4153 lets a container job set `should_transfer_files = NO`, which
+condor_submit used to refuse. The image keeps its path and its source is
+`local`. `SubmitBehavior.ContainerImageInPlace` selects this. With it off, a
+job condor_submit would refuse is still built here.
+
+## Whitespace in front of a one-line `from` row
+
+`queue B from ($()\r0)` binds `0` in condor_submit and bound `\r0` here.
+`parse_queue_args` skips every `isspace` character in front of the row after
+expanding it; the column split trims only blanks and tabs.
+
+## The first line of a continued item list was not expanded
+
+condor_submit expands the whole queue line before it looks for the list on it.
+With `two = a b`, `queue B in ($(two)` continued onto more lines starts with the
+rows `a` and `b`; here it started with the text `$(two`, because the
+reference's `)` was taken for the end of the list. The lines after the first are
+literal text on both sides.
+
+Also on the queue line: a keyword ends at whitespace or `(`, so
+`queue in, x in (0)` has a variable called `in`. Text after `endif` or `else` is
+ignored even when it is a queue statement.
+
+## A size with a carriage return in it
+
+`parse_int64_bytes` skips `isspace` characters around a size, and this parser
+skipped blanks and tabs. `request_disk = 0,\r0` differed.
+
+## A tab in a transfer method
+
+The method is pasted into Requirements as it stands. It was written with Go's
+`%q`, which spelled a tab as a backslash and a `t`.
+
+## The null file on a later proc
+
+`queue input, A from (0\n,\n)` leaves proc 1 with proc 0's `In` in
+condor_submit and `/dev/null` here. `SetStdin` skips an unset file once the
+cluster ad has one, the same stale state recorded for `TransferIn`.
+`staleStdFile` recognizes it.
+
+## A resource request that refers to itself
+
+`request_gpus = RequestGpus % queue` gets a `TARGET.GPUs >= RequestGPUs` clause
+from condor_submit and none here. A circular reference is `undefined` in
+libclassad and `error` in the Go ClassAd library, by choice, and only an
+undefined request keeps its clause. `circularRequestClause` recognizes it.
+
+## Two spellings that are not differences
+
+- `requestmemory = +---- 0 % queue`: C++ prints all four signs and the ClassAd
+  library three, having folded one into the zero. `sameValue` drops the sign
+  from an integer zero before comparing.
+- `0 .queue`: C++ prints `0.queue`, which no ClassAd parser reads back.
+  `sameValue` accepts that spelling only when C++'s text does not parse. The
+  config target already recorded it, and both now use `fuzz/internal/unparse`.

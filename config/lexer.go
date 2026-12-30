@@ -46,8 +46,8 @@ type TokenInfo struct {
 	// ')' on the line, a ')' anywhere else is an ordinary character, and
 	// quotes are not special.
 	Items []string
-	// ItemsText is that same list before the split, and ItemsInline says
-	// the whole of it was written on the queue line itself. See ItemList.
+	// ItemsText is what the queue line itself holds of that list, before the
+	// split, and ItemsInline says that is the whole of it. See ItemList.
 	ItemsText   string
 	ItemsInline bool
 }
@@ -63,10 +63,10 @@ type TokenInfo struct {
 // to nothing or to several words changes how many members there are.
 //
 // Inline distinguishes a list written on the queue line from one continued
-// onto following lines. Only the first kind is expanded: the continuation
-// lines are read by getline_trim after the queue line's own expansion is
-// done, and nothing expands them afterwards, so `queue in (\n$(X)\n)`
-// iterates the literal text `$(X)`.
+// onto following lines, where Text is only the part on the queue line. Only
+// that part is expanded: the continuation lines are read by getline_trim after
+// the queue line's own expansion is done, and nothing expands them afterwards,
+// so `queue in (\n$(X)\n)` iterates the literal text `$(X)`.
 type ItemList struct {
 	Values []string
 	Text   string
@@ -637,7 +637,7 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 	first := strings.TrimRight(l.readUntilNewline(), " \t\r")
 	body := first
 	singleLine := false
-	if len(first) >= 2 && strings.HasSuffix(first, ")") {
+	if len(first) >= 2 && strings.HasSuffix(first, ")") && !endsInMacroRef(first) {
 		body = first[1 : len(first)-1]
 		singleLine = true
 	}
@@ -679,13 +679,30 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 			// Comments inside the list are skipped, and unlike a blank
 			// line they do not contribute an item.
 		case strings.HasPrefix(line, ")"):
-			return ItemList{Values: items}, true
+			return ItemList{Values: items, Text: body}, true
 		case from:
 			// Every line is one item, blank lines included.
 			items = append(items, line)
 		default:
 			items = append(items, splitQueueItems(line)...)
 		}
+	}
+}
+
+// endsInMacroRef reports whether the last character of s closes a macro
+// reference. condor_submit expands the queue line before it looks for the
+// list's closing ')', and the reference is gone by then: `queue in ($(A)` goes
+// on to the next line.
+func endsInMacroRef(s string) bool {
+	for {
+		ref := nextConfigMacro(s, isConfigMacro, nil)
+		if ref.id == macroNone {
+			return false
+		}
+		if ref.bodyEnd == len(s)-1 {
+			return true
+		}
+		s = s[ref.bodyEnd+1:]
 	}
 }
 
@@ -1082,9 +1099,11 @@ func (l *Lexer) NextToken() *TokenInfo {
 				tok.Token = ILLEGAL
 				return tok
 			}
-			// Check if it's a keyword
+			// Check if it's a keyword. On a queue line a keyword ends at
+			// whitespace or '(' (queue_token_scan), so in `queue in, x in 0`
+			// the first `in` is a loop variable.
 			kw, ok := keywords[strings.ToLower(tok.Lit)]
-			if ok && !l.queueVarName(kw) && (!atStmtStart || !l.keywordIsName(kw)) {
+			if ok && (!l.inQueue || l.ch != ',') && !l.queueVarName(kw) && (!atStmtStart || !l.keywordIsName(kw)) {
 				tok.Token = kw
 				// Set flags for special keyword handling
 				switch kw {
@@ -1100,6 +1119,10 @@ func (l *Lexer) NextToken() *TokenInfo {
 					}
 				case IF, ELIF:
 					l.afterIfOrElif = true
+				case ENDIF, ELSE:
+					// The rest of the line is ignored, whatever it says
+					// (ConfigIfStack::line_is_if).
+					l.readUntilNewline()
 				case QUEUE:
 					l.inQueue = true
 				case IN:
