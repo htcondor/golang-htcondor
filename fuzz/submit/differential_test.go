@@ -1079,9 +1079,9 @@ func untrimmedFinalLine(src string) bool {
 // bracketed `from` forms at all, which is the measure of how long the
 // shape had gone unasked.
 //
-// This parser does not hang: it expands the reference to nothing and
-// queues the row, which is why the skip is on the oracle's account and
-// not a divergence to record.
+// This parser does not hang: it refuses the file when a command uses the
+// variable, and check then never calls the oracle. The skip covers the
+// files it accepts.
 //
 // Narrow on purpose, because every input this accepts is one the fuzzer
 // stops comparing. Only a `from` list, only a row that names one of the

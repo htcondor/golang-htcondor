@@ -1991,12 +1991,11 @@ Not fixed here, and not ours: `queue a, b from (\nx1 $(b)\n)` hangs
 condor_submit 26.2.0 for ever. Not a crash and not an error -- a spin. The
 row supplies `b` and expands `b` at the same time. `queue a from (\n$(a)\n)`
 does it too; a row naming the OTHER column's variable is fine, as is a
-reference to a variable the statement does not bind, and the `in` form is
-unaffected because its items are not rows.
+reference to a variable the statement does not bind. An `in` list continued
+onto following lines is affected as well.
 
-This parser expands the reference to nothing and queues the row, so the
-divergence is an oracle that never comes back rather than two answers to
-compare. `selfReferentialItemRow` in differential_test.go skips the shape,
+HTCondor 26.0.3 and 26.2.2 bound the expansion (HTCONDOR-3982); see "A row
+that names its own variable" below. `selfReferentialItemRow` in differential_test.go skips the shape,
 narrowly, and TestSelfReferentialItemRowIsNarrow pins the edges. Found within
 minutes of teaching the generator bracketed `from` lists, which is the measure
 of how long the shape had gone unasked.
@@ -2133,3 +2132,27 @@ undefined request keeps its clause. `circularRequestClause` recognizes it.
 - `0 .queue`: C++ prints `0.queue`, which no ClassAd parser reads back.
   `sameValue` accepts that spelling only when C++'s text does not parse. The
   config target already recorded it, and both now use `fuzz/internal/unparse`.
+
+## A row that names its own variable
+
+`arguments = $(B)` with
+
+    queue B in (
+    0 $(B)0
+    )
+
+gave the second job `00` here, the previous row's value having been substituted
+into the new one, and with `queue 2` the value grew with every job. A row's text
+is now bound as it stands, so the reference is circular and the submission is
+refused. The same goes for any command whose macros form a circle, which used to
+reach the job as the unexpanded text.
+
+condor_submit reports `iteration limit exceeded (circular reference?)`, exits 0
+and submits both jobs, the second with the first one's `Args`. That is not
+matched. A file one side refuses is not compared, and a circular row that no
+command uses is accepted by both.
+
+## A loop variable called queue
+
+`queue queue in 0 00` is two jobs. It was read as two queue statements, and the
+first made one job.

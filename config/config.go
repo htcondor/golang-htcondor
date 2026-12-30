@@ -571,6 +571,16 @@ func (c *Config) Set(key, value string) {
 	}
 }
 
+// SetLive sets a value the way HTCondor binds a queue statement's loop
+// variables (set_live_submit_variable): the text is stored exactly as given.
+// Unlike Set, a reference to key inside value is not replaced by the previous
+// value, so expanding key then fails with ErrMacroLoop.
+func (c *Config) SetLive(key, value string) {
+	c.recordAssigned(key)
+	c.putValue(key, value)
+	c.recordOrigin(key)
+}
+
 // Keys returns all configuration keys
 func (c *Config) Keys() []string {
 	keys := make([]string, 0, len(c.values))

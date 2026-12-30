@@ -1,0 +1,2 @@
+go test fuzz v1
+string("eXeCutABle=0$(Item)\nqueue in(\n0 0$(Item)\n)")
