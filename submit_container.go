@@ -28,8 +28,7 @@ func (sf *SubmitFile) dockerImageParam() (string, bool) {
 // the vanilla universe rather than a universe of its own, so by the time
 // parseUniverse is done the spelling is the only record of it.
 func (sf *SubmitFile) isContainerUniverse() bool {
-	univ, ok := sf.submitCommand("universe")
-	return ok && strings.EqualFold(strings.TrimSpace(univ), "container")
+	return strings.EqualFold(strings.TrimSpace(sf.universeRaw), "container")
 }
 
 // containerJobRoles is SubmitHash::SetUniverse's IsDockerJob /
@@ -259,7 +258,7 @@ func (sf *SubmitFile) setContainerServices(ad *classad.ClassAd, isDocker, isCont
 // each proc's own input list. Writing the submit-side path into
 // ContainerImage instead -- which is what the Go parser did -- tells the
 // starter to run a path the sandbox does not have.
-func (sf *SubmitFile) processContainerInputFiles(ad *classad.ClassAd, inputFiles *[]string) (bool, error) {
+func (sf *SubmitFile) processContainerInputFiles(ad *classad.ClassAd, inputFiles *[]string, should shouldTransferFiles) (bool, error) {
 	_, isContainer, err := sf.containerJobRoles()
 	if err != nil {
 		return false, err
@@ -308,8 +307,15 @@ func (sf *SubmitFile) processContainerInputFiles(ad *classad.ClassAd, inputFiles
 		}
 	}
 
+	// A job that transfers nothing runs the image from where it is.
+	if should == stfNo && sf.behavior.ContainerImageInPlace {
+		_ = ad.Set("ContainerImageSource", "local")
+		return false, nil
+	}
+
+	catalogAttr := ""
 	if sf.containerImageIsCommon(image) {
-		sf.addCommonContainerCatalog(ad, image)
+		catalogAttr = sf.addCommonContainerCatalog(ad, image)
 	} else {
 		*inputFiles = append(*inputFiles, image)
 	}
@@ -319,7 +325,13 @@ func (sf *SubmitFile) processContainerInputFiles(ad *classad.ClassAd, inputFiles
 	// directory's name rather than nothing.
 	trimmed := strings.TrimSuffix(image, "/")
 	_ = ad.Set("ContainerImage", condorBasename(trimmed))
-	_ = ad.Set("ContainerImageFullPath", image)
+	if catalogAttr != "" && sf.behavior.CommonContainerPathIsCatalogRef {
+		if err := setExprAttr(ad, "ContainerImageFullPath", "container_image", catalogAttr); err != nil {
+			return false, err
+		}
+	} else {
+		_ = ad.Set("ContainerImageFullPath", image)
+	}
 	if colon := strings.IndexByte(trimmed, ':'); colon < 0 {
 		_ = ad.Set("ContainerImageSource", "cedar")
 	} else {
@@ -373,13 +385,14 @@ func (sf *SubmitFile) containerImageIsCommon(image string) bool {
 
 // addCommonContainerCatalog records a common image as an input CATALOG
 // rather than as an input file: the execute node is told which cached
-// image to use, and nothing is transferred.
+// image to use, and nothing is transferred. It returns the name of the
+// attribute holding the image's path.
 //
 // The catalog is named after a hash of the image's full path rather than
 // after the image, because two DAG nodes in one pool may use different
 // images with the same basename and a collision would give one of them
 // the other's image.
-func (sf *SubmitFile) addCommonContainerCatalog(ad *classad.ClassAd, image string) {
+func (sf *SubmitFile) addCommonContainerCatalog(ad *classad.ClassAd, image string) string {
 	hashKey := image
 	if !isSubmitURL(image) {
 		if iwd, err := sf.jobIwd(); err == nil {
@@ -388,14 +401,16 @@ func (sf *SubmitFile) addCommonContainerCatalog(ad *classad.ClassAd, image strin
 	}
 	sum := sha256.Sum256([]byte(hashKey))
 	catalog := "container_" + hex.EncodeToString(sum[:])[:8]
-	_ = ad.Set("_x_catalog_"+catalog, image)
+	catalogAttr := "_x_catalog_" + catalog
+	_ = ad.Set(catalogAttr, image)
 
 	existing, _ := ad.EvaluateAttrString("CommonInputCatalogs")
 	if strings.Contains(existing, catalog) {
-		return
+		return catalogAttr
 	}
 	if existing != "" {
 		existing += ", "
 	}
 	_ = ad.Set("CommonInputCatalogs", existing+catalog)
+	return catalogAttr
 }

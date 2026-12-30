@@ -86,10 +86,10 @@ type QueueStatement struct {
 	// whitespace, `from` keeps each line whole as a row of columns -- and
 	// nothing downstream can tell them apart from Items alone.
 	ItemsFrom bool
-	// ItemsText is Items before the split, and ItemsInline says the whole
-	// list was written on the queue line itself rather than continuing
-	// onto following lines. Only an inline list is macro-expanded, and it
-	// is expanded whole rather than member by member -- see ItemList.
+	// ItemsText is what the queue line itself holds of Items, before the
+	// split, and ItemsInline says that is the whole list rather than one
+	// continuing onto following lines. Only this text is macro-expanded,
+	// and whole rather than member by member -- see ItemList.
 	ItemsText   string
 	ItemsInline bool
 	// Matching says the statement is the `matching` form, so File holds a

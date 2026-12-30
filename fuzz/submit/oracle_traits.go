@@ -42,6 +42,12 @@ type oracleFacts struct {
 	// for a common container image, which is the shape HTCONDOR-4003
 	// changed: before it, the request was honoured in any universe.
 	localCommonContainer map[string]string
+	// commonContainer is the same request in the vanilla universe, where
+	// every HTCondor honors it.
+	commonContainer map[string]string
+	// inPlaceContainer is a container job that turned file transfer off.
+	// HTCondor refused one before HTCONDOR-4153.
+	inPlaceContainer oracle.Result
 	// keyword is the oracle's own submit-keyword table, keyed by the
 	// lower-cased keyword.
 	keyword map[string]oracle.Keyword
@@ -129,6 +135,19 @@ var oracleTraits = []oracleTrait{
 		},
 	},
 	{
+		ticket: "HTCONDOR-3968",
+		what:   "a common container's ContainerImageFullPath refers to its catalog",
+		probe: func(f oracleFacts) bool {
+			path, ok := lookupFold(f.commonContainer, "ContainerImageFullPath")
+			return ok && !strings.HasPrefix(path, `"`)
+		},
+	},
+	{
+		ticket: "HTCONDOR-4153",
+		what:   "a container job that transfers nothing uses its image in place",
+		probe:  func(f oracleFacts) bool { return f.inPlaceContainer.OK },
+	},
+	{
 		ticket: "HTCONDOR-3932-container",
 		what:   "container_is_common is parsed specially and targets no attribute",
 		probe: func(f oracleFacts) bool {
@@ -143,11 +162,15 @@ var oracleTraits = []oracleTrait{
 // echo of the file.
 const probeMinimal = "executable = /bin/true\nqueue\n"
 
+const probeInPlaceContainer = "container_image = /x/foo.sif\n" +
+	"should_transfer_files = NO\n" + probeMinimal
+
 // probeLocalCommonContainer asks for a common container image in a
 // universe that is not vanilla. An absolute path is used so the answer
 // does not depend on the directory the probe runs in.
-const probeLocalCommonContainer = "universe = local\n" +
-	"container_image = /x/foo.sif\n" +
+const probeLocalCommonContainer = "universe = local\n" + probeCommonContainer
+
+const probeCommonContainer = "container_image = /x/foo.sif\n" +
 	"container_is_common = true\n" +
 	probeMinimal
 
@@ -182,6 +205,11 @@ func gatherOracleFacts() (oracleFacts, error) {
 	if f.localCommonContainer, err = adOf(probeLocalCommonContainer); err != nil {
 		return f, err
 	}
+	if f.commonContainer, err = adOf(probeCommonContainer); err != nil {
+		return f, err
+	}
+
+	f.inPlaceContainer = oracle.MakeAds(probeInPlaceContainer, oracle.ModeAds, 1)
 
 	kws := oracle.Keywords()
 	if len(kws) == 0 {
@@ -416,7 +444,9 @@ func goBehaviorFor(have map[string]bool) htcondor.SubmitBehavior {
 		OmitRemoteIOKeywords:      have["HTCONDOR-3998-remoteio"],
 		OmitContainerIsCommonAttr: have["HTCONDOR-3932-container"],
 
-		CommonContainerVanillaOnly: have["HTCONDOR-4003"],
+		CommonContainerVanillaOnly:      have["HTCONDOR-4003"],
+		CommonContainerPathIsCatalogRef: have["HTCONDOR-3968"],
+		ContainerImageInPlace:           have["HTCONDOR-4153"],
 	}
 }
 

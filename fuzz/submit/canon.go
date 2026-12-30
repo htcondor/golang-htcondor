@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PelicanPlatform/classad/ast"
 	"github.com/PelicanPlatform/classad/classad"
+
+	"github.com/htcondor/golang-htcondor/fuzz/internal/unparse"
 )
 
 // AdKey identifies one ad in a submission. Proc is -1 for the cluster ad.
@@ -132,14 +135,89 @@ func namesFold(attrs map[string]string) []string {
 // spacing inside an expression). Both are parsed as ClassAd expressions and
 // compared structurally; text comparison is the fallback for anything that does
 // not parse.
-func sameValue(a, b string) bool {
-	if a == b {
+func sameValue(cpp, goVal string) bool {
+	if cpp == goVal {
 		return true
 	}
-	ea, erra := classad.ParseExpr(a)
-	eb, errb := classad.ParseExpr(b)
+	ea, erra := classad.ParseExpr(cpp)
+	eb, errb := classad.ParseExpr(goVal)
+	if erra != nil && errb == nil {
+		// C++ wrote text no ClassAd parser reads. That is expected of a
+		// selection such as `0 .A`, which it writes as `0.A`; anything else
+		// is a difference. A text that does parse is never excused here, so
+		// two strings that differ by a blank are still reported.
+		return unparse.SelectorWrittenRaw(goVal, cpp)
+	}
 	if erra != nil || errb != nil || ea == nil || eb == nil {
 		return false
 	}
-	return ea.Equal(eb)
+	return ea.Equal(eb) || equalBarNegatedZero(cpp, goVal)
+}
+
+// equalBarNegatedZero compares two expressions with every minus sign on an
+// integer zero taken off.
+//
+// C++ keeps the zero of `- 0` and of `-0` apart: the first is a negation and
+// prints its sign, the second is the literal 0. The Go library holds both as a
+// negation and prints 0, so `---- 0` comes out with one sign fewer. An integer
+// zero has no sign, so the expressions are the same.
+func equalBarNegatedZero(a, b string) bool {
+	parse := func(s string) *classad.Expr {
+		// Inside a list, so that a zero at the top has a parent to be
+		// replaced in. The expression is this function's own to change.
+		e, err := classad.ParseExpr("{ " + s + " }")
+		if err != nil {
+			return nil
+		}
+		dropNegatedZeros(e.AST())
+		return e
+	}
+	ea, eb := parse(a), parse(b)
+	return ea != nil && eb != nil && ea.Equal(eb)
+}
+
+// dropNegatedZeros replaces each negated integer zero under e with the zero,
+// and returns what e itself becomes.
+func dropNegatedZeros(e ast.Expr) ast.Expr {
+	switch v := e.(type) {
+	case *ast.UnaryOp:
+		v.Expr = dropNegatedZeros(v.Expr)
+		operand := v.Expr
+		for {
+			paren, ok := operand.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			operand = paren.Inner
+		}
+		if zero, ok := operand.(*ast.IntegerLiteral); ok && v.Op == "-" && zero.Value == 0 {
+			return zero
+		}
+	case *ast.BinaryOp:
+		v.Left, v.Right = dropNegatedZeros(v.Left), dropNegatedZeros(v.Right)
+	case *ast.ConditionalExpr:
+		v.Condition = dropNegatedZeros(v.Condition)
+		v.TrueExpr, v.FalseExpr = dropNegatedZeros(v.TrueExpr), dropNegatedZeros(v.FalseExpr)
+	case *ast.ElvisExpr:
+		v.Left, v.Right = dropNegatedZeros(v.Left), dropNegatedZeros(v.Right)
+	case *ast.SubscriptExpr:
+		v.Container, v.Index = dropNegatedZeros(v.Container), dropNegatedZeros(v.Index)
+	case *ast.SelectExpr:
+		v.Record = dropNegatedZeros(v.Record)
+	case *ast.ParenExpr:
+		v.Inner = dropNegatedZeros(v.Inner)
+	case *ast.ListLiteral:
+		for i := range v.Elements {
+			v.Elements[i] = dropNegatedZeros(v.Elements[i])
+		}
+	case *ast.FunctionCall:
+		for i := range v.Args {
+			v.Args[i] = dropNegatedZeros(v.Args[i])
+		}
+	case *ast.RecordLiteral:
+		for _, attr := range v.ClassAd.Attributes {
+			attr.Value = dropNegatedZeros(attr.Value)
+		}
+	}
+	return e
 }

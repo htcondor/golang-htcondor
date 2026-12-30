@@ -118,6 +118,16 @@ var containerFiles = []string{
 	"universe = container\ncontainer_image = /stash/img/foo.sif\ncontainer_service_names = web web2\nweb_container_port = 80\nweb2_container_port = 81\nexecutable = /bin/sleep\nqueue\n",
 }
 
+// inPlaceContainerFiles turn file transfer off, which condor_submit refused
+// for a container job before HTCONDOR-4153.
+var inPlaceContainerFiles = []string{
+	"universe = container\ncontainer_image = ./img.sif\nshould_transfer_files = NO\nexecutable = /bin/sleep\nqueue\n",
+	"universe = local\ncontainer_image = ./img.sif\nshould_transfer_files = NO\nexecutable = /bin/sleep\nqueue\n",
+	"universe = container\ncontainer_image = osdf:///x/foo.sif\nshould_transfer_files = NO\nexecutable = /bin/sleep\nqueue\n",
+	"universe = container\ncontainer_image = docker://busybox\nshould_transfer_files = NO\nexecutable = /bin/sleep\nqueue\n",
+	"universe = container\ncontainer_image = /x/foo.sif\ncontainer_is_common = true\nshould_transfer_files = NO\nexecutable = /bin/sleep\nqueue\n",
+}
+
 // TestContainerAdsMatchOracle compares the family attribute by
 // attribute, and works out part of the list from the ads themselves:
 // two of the attributes at stake are named after something the submit
@@ -132,7 +142,11 @@ var containerFiles = []string{
 func TestContainerAdsMatchOracle(t *testing.T) {
 	requireOracle(t)
 
-	for _, src := range containerFiles {
+	files := containerFiles
+	if goBehavior.ContainerImageInPlace {
+		files = append(files[:len(files):len(files)], inPlaceContainerFiles...)
+	}
+	for _, src := range files {
 		t.Run(strings.ReplaceAll(containerCaseName(src), " ", "_"), func(t *testing.T) {
 			cpp := oracle.MakeAds(src, oracle.ModeAds, MaxProcs)
 			if !cpp.OK {

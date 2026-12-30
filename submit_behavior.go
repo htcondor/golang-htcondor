@@ -148,6 +148,24 @@ type SubmitBehavior struct {
 	// attribute that check reads.
 	CommonContainerVanillaOnly bool
 
+	// CommonContainerPathIsCatalogRef writes ContainerImageFullPath for a
+	// COMMON container image as a reference to the attribute holding its
+	// path in the catalog, rather than as the path itself.
+	//
+	// HTCONDOR-3968 added it. Late materialization adds a string
+	// ContainerImageFullPath to each job's input list, so a common image was
+	// transferred per job after all; a reference tells it the image comes
+	// from a catalog. Either way the attribute evaluates to the path.
+	CommonContainerPathIsCatalogRef bool
+
+	// ContainerImageInPlace leaves a container image where it is for a job
+	// that turned file transfer off, and records its source as "local".
+	//
+	// HTCONDOR-4153 added it, for an access point and an execution point
+	// that share a filesystem. Before it condor_submit refused the job.
+	// With this off the job is still built, with the image on its input list.
+	ContainerImageInPlace bool
+
 	// OmitLeaveJobInQueueDefault writes no LeaveJobInQueue for a job whose
 	// submit file does not set one.
 	//

@@ -110,6 +110,18 @@ var submitBehaviorReleases = []struct {
 		apply:  func(b *SubmitBehavior) { b.CommonContainerVanillaOnly = true },
 	},
 	{
+		// 26.0.3 was tagged without it, although the 26.0 branch still
+		// said 26.0.3 when it landed.
+		ticket: "HTCONDOR-3968",
+		since:  []string{"26.0.4", "26.3.1"},
+		apply:  func(b *SubmitBehavior) { b.CommonContainerPathIsCatalogRef = true },
+	},
+	{
+		ticket: "HTCONDOR-4153",
+		since:  []string{"26.3.1"},
+		apply:  func(b *SubmitBehavior) { b.ContainerImageInPlace = true },
+	},
+	{
 		ticket: "HTCONDOR-3932-container",
 		since:  []string{"25.15.16", "26.0.2", "26.1.0", "26.2.0"},
 		apply:  func(b *SubmitBehavior) { b.OmitContainerIsCommonAttr = true },

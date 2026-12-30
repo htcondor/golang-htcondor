@@ -1,0 +1,2 @@
+go test fuzz v1
+string("universe=9A00\ngridresourCe=eC2 0\neXeCutABle=0\neC2_ACCess_keY_id=FROM INSTANCE\neC2_Ami_id=0\neC2_pArAmeter_=queue")
