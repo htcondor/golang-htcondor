@@ -828,15 +828,8 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	}
 
 	// Set universe-specific parameters
-	switch sf.universe {
-	case UniverseGrid:
-		if err := sf.setGridParams(ad); err != nil {
-			return nil, err
-		}
-	case UniverseVM:
-		if err := sf.setVMParams(ad); err != nil {
-			return nil, err
-		}
+	if err := sf.setUniverseParams(ad); err != nil {
+		return nil, err
 	}
 
 	if err := sf.setUngatedFamilies(ad); err != nil {
@@ -896,6 +889,17 @@ func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*clas
 	}
 
 	return sf.finishJobAd(ad)
+}
+
+// setUniverseParams sets the attributes only one universe has.
+func (sf *SubmitFile) setUniverseParams(ad *classad.ClassAd) error {
+	switch sf.universe {
+	case UniverseGrid:
+		return sf.setGridParams(ad)
+	case UniverseVM:
+		return sf.setVMParams(ad)
+	}
+	return nil
 }
 
 // finishJobAd is the tail of condor_submit's sequence: the forced
