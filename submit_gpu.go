@@ -426,7 +426,7 @@ func (sf *SubmitFile) customAttrValue(name string) (string, bool) {
 		if !ok || !strings.EqualFold(attr, name) {
 			continue
 		}
-		if v, ok := sf.cfg.Get(key); ok {
+		if v, ok := sf.expandedValue(key); ok {
 			return v, true
 		}
 	}

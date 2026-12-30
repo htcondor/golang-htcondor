@@ -111,6 +111,9 @@ type SubmitFile struct {
 	// boolean, mirroring condor_submit's abort_code: the submission is
 	// refused over it. Reset by every MakeJobAd.
 	boolErr error
+	// macroErr is the first submit command whose value could not be
+	// expanded because its macros refer to each other in a circle.
+	macroErr error
 
 	// cudaClause records that finalizeCUDAVersion converted a cuda_version
 	// into the integer the startd compares against, which is the same
@@ -681,6 +684,17 @@ func (sf *SubmitFile) stampSubmitTime() int64 {
 // This is the main transformation from submit file to job ClassAd
 // queueVars contains variable substitutions from the queue statement
 func (sf *SubmitFile) MakeJobAd(jobID JobID, queueVars map[string]string) (*classad.ClassAd, error) {
+	sf.macroErr = nil
+	ad, err := sf.makeJobAd(jobID, queueVars)
+	// First, because a command that could not be expanded read as empty, and
+	// may have been refused for that instead.
+	if sf.macroErr != nil {
+		return nil, sf.macroErr
+	}
+	return ad, err
+}
+
+func (sf *SubmitFile) makeJobAd(jobID JobID, queueVars map[string]string) (*classad.ClassAd, error) {
 	ad := sf.newJobAd()
 
 	// condor_submit's abort_code: a boolean submit command whose value is
@@ -2661,7 +2675,7 @@ func (sf *SubmitFile) setCustomAttributes(ad *classad.ClassAd) error {
 
 		// Get expands $(...) macros, so $(Cluster), $(Process) and
 		// submit-file macros mean what they mean everywhere else.
-		value, ok := sf.cfg.Get(key)
+		value, ok := sf.expandedValue(key)
 		if !ok {
 			continue
 		}
@@ -5055,11 +5069,13 @@ func (sf *SubmitFile) pushMacroContext(jobID JobID, queueVars map[string]string)
 	}
 	sort.Strings(rest)
 	for _, name := range rest {
-		sf.cfg.Set(name, queueVars[name])
+		sf.cfg.SetLive(name, queueVars[name])
 	}
 	for _, name := range sf.queueVars {
 		if v, ok := queueVars[name]; ok {
-			sf.cfg.Set(name, v)
+			// As text, not as an assignment: a row that names its own
+			// variable must not pick up the previous row's value.
+			sf.cfg.SetLive(name, v)
 			if sf.boundLoopVars == nil {
 				sf.boundLoopVars = make(map[string]bool, len(sf.queueVars))
 			}
@@ -5531,7 +5547,7 @@ func (sf *SubmitFile) assignedCommand(key string) (string, bool) {
 	// file also wrote. Only once bound: before the first row there is no
 	// such macro, and cfg would answer with a macro-table default.
 	if sf.boundLoopVars[upper] {
-		return sf.cfg.Get(key)
+		return sf.expandedValue(key)
 	}
 	if _, ok := sf.assigned[upper]; !ok {
 		return "", false
@@ -5554,7 +5570,30 @@ func (sf *SubmitFile) assignedCommand(key string) (string, bool) {
 	if _, executed := sf.cfgAssigned[upper]; !executed {
 		return "", false
 	}
-	return sf.cfg.Get(key)
+	return sf.expandedValue(key)
+}
+
+// expandedValue is cfg.Get for a value that goes into the job. One whose
+// macros refer to each other in a circle has no expansion: it reads as empty,
+// and macroErr makes MakeJobAd refuse the job.
+//
+// condor_submit reports "circular reference?" for the same file and then
+// submits it regardless, with the command missing from the job, or holding the
+// first job's value in any later one. Releases before 26.0.3 and 26.2.2 never
+// return.
+func (sf *SubmitFile) expandedValue(key string) (string, bool) {
+	value, ok, err := sf.cfg.GetChecked(key)
+	switch {
+	case errors.Is(err, config.ErrMacroLoop):
+		if sf.macroErr == nil {
+			raw, _ := sf.cfg.RawValue(key)
+			sf.macroErr = fmt.Errorf("%s = %s cannot be expanded: %w", key, raw, err)
+		}
+		return "", true
+	case err != nil:
+		return sf.cfg.Get(key)
+	}
+	return value, ok
 }
 
 // Command returns the value the submit file assigned to a submit command,

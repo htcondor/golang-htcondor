@@ -607,14 +607,15 @@ func queueTailHasQualifier(rest string) bool {
 // called "use", and `queue if in (a b)` is not a syntax error.
 //
 // The three queue keywords keep their meaning, because parse_queue_args
-// looks for them too. QUEUE itself is excluded so that the keyword opening
-// the statement is still the keyword.
+// looks for them too. QUEUE is not one of them: the one that opens the
+// statement is read before inQueue is set, so any other is a name, and
+// `queue queue in (a b)` loops over a variable called "queue".
 func (l *Lexer) queueVarName(kw int) bool {
 	if !l.inQueue || l.queueItems != queueItemsNone {
 		return false
 	}
 	switch kw {
-	case QUEUE, FROM, IN, MATCHING:
+	case FROM, IN, MATCHING:
 		return false
 	}
 	return true
