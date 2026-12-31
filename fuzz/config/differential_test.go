@@ -314,7 +314,13 @@ var tripleQuote = divergenceClass{
 
 // hasTripleQuote reports whether s contains three of the SAME quote character
 // in a row. Three mixed quotes are not a marker, and must stay reportable.
+//
+// Quotes also count as in a row when only a macro reference's ')' or an empty
+// reference stands between them, because expansion removes both: the outer
+// $EVAL of `$EVAL($EVAL(”)”)` is evaluated first, its body ends at the first
+// ')', and what is left to evaluate next is `””`.
 func hasTripleQuote(s string) bool {
+	s = strings.NewReplacer("$()", "", ")", "").Replace(s)
 	return strings.Contains(s, `"""`) || strings.Contains(s, "'''")
 }
 
@@ -984,6 +990,13 @@ var seeds = []seedCase{
 		class:  &tripleQuote,
 		oracle: &oracleReq{ticket: "HTCONDOR-3993", has: true},
 	},
+	{
+		// Found by FuzzConfigParseExpand against HTCondor main.
+		input:  `0=$EVAL($EVAL('')'')`,
+		reason: "tripleQuote, with the quotes brought together by the expansion",
+		class:  &tripleQuote,
+		oracle: &oracleReq{ticket: "HTCONDOR-3993", has: true},
+	},
 
 	{
 		// Found by FuzzConfigParseExpand against HTCondor main, and
@@ -1629,6 +1642,13 @@ func TestTripleQuoteClassIsLiveOnlyForOraclesThatHaveIt(t *testing.T) {
 		}
 		if got := recognize(`0=$EVAL('a')`, res); got == &tripleQuote {
 			t.Error("one single-quoted attribute name is not this family")
+		}
+		// Expansion can bring the quotes together.
+		if got := recognize(`0=$EVAL($EVAL('')'b')`, res); got != &tripleQuote {
+			t.Errorf("quotes that meet once a ')' is gone are the same family, got %v", got)
+		}
+		if got := recognize(`0=$EVAL($EVAL('') '')`, res); got == &tripleQuote {
+			t.Error("quotes with a space between them are not this family")
 		}
 	})
 
