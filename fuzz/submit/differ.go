@@ -81,6 +81,8 @@ func Compare(cpp, goAds Ads) (fresh []Divergence, seenKnown map[string]bool) {
 				// Known; see circularRequestClause.
 			case staleStdFile(cpp, key, n, cv, gv):
 				// Known; see staleStdFile.
+			case sameTransformBody(n, cv, gv):
+				// Known; see sameTransformBody.
 			case !sameValue(cv, gv):
 				record(&fresh, seenKnown, universe, Divergence{Ad: key, Attr: n, Cpp: cv, Go: gv, Kind: "value"})
 			}
