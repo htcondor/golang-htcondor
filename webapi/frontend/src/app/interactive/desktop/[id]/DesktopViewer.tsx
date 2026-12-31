@@ -12,7 +12,7 @@ import type RFB from '@novnc/novnc';
 
 import { jittered } from '@/lib/sessionLiveness';
 
-import { typeText, watchModifiers, type ModifierWatch } from './keys';
+import { paceKeys, typeText, watchModifiers, type KeyPacer, type ModifierWatch } from './keys';
 
 export type ViewerState = 'connecting' | 'connected' | 'disconnected';
 
@@ -60,6 +60,8 @@ export function DesktopViewer({
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
   const modifiersRef = useRef<ModifierWatch | null>(null);
+  // The live connection's key events, paced; see keys.ts.
+  const pacerRef = useRef<KeyPacer | null>(null);
   // The typing under way, to stop it.
   const typingRef = useRef<AbortController | null>(null);
 
@@ -88,11 +90,12 @@ export function DesktopViewer({
   }, [state, onStateChange]);
 
   // Modifier keys whose release the browser never delivered are let go
-  // of here; see keys.ts.
+  // of here, and those a key press says are held but were never pressed
+  // are pressed; see keys.ts.
   useEffect(() => {
     const el = screenRef.current;
     if (!el) return;
-    const watch = watchModifiers(el);
+    const watch = watchModifiers(el, { onPointerButton: () => pacerRef.current?.pointerButton() });
     modifiersRef.current = watch;
     return () => {
       modifiersRef.current = null;
@@ -127,6 +130,18 @@ export function DesktopViewer({
       if (cancelled) return;
       rfb = new RFBClass(target, wsURL, { wsProtocols: ['binary'] });
       rfbRef.current = rfb;
+      // Every key event noVNC sends, from the keyboard or from Type,
+      // goes through sendKey.
+      const pacer = paceKeys(rfb.sendKey.bind(rfb));
+      pacerRef.current = pacer;
+      rfb.sendKey = (keysym, code, down) => {
+        if (down === undefined) {
+          pacer.send(keysym, code, true);
+          pacer.send(keysym, code, false);
+        } else {
+          pacer.send(keysym, code, down);
+        }
+      };
       rfb.scaleViewport = scale;
       rfb.resizeSession = !scale;
       rfb.focusOnClick = true;
@@ -135,7 +150,7 @@ export function DesktopViewer({
         if (cancelled) return;
         setState('connected');
         setAttempt(0);
-        if (focusOnConnect) rfb?.focus();
+        if (focusOnConnect) rfb?.focus({ preventScroll: true });
       });
       // noVNC follows a security failure with a disconnect; the failure
       // is the reason worth showing.
@@ -148,6 +163,7 @@ export function DesktopViewer({
         // Closed already: disconnecting it again on the way out only
         // makes noVNC log an error.
         rfb = null;
+        pacer.clear();
         if (cancelled) return;
         const clean = (e as CustomEvent<{ clean: boolean }>).detail?.clean;
         const t = Date.now();
@@ -171,6 +187,8 @@ export function DesktopViewer({
     return () => {
       cancelled = true;
       rfbRef.current = null;
+      pacerRef.current?.clear();
+      pacerRef.current = null;
       rfb?.disconnect();
     };
     // scale is applied to the live connection below, not by reconnecting;
@@ -221,7 +239,9 @@ export function DesktopViewer({
 
   const send = useCallback(() => {
     rfbRef.current?.clipboardPasteFrom(toSend);
-    rfbRef.current?.focus();
+    // Without preventScroll the page scrolls the desktop into view, and
+    // what was under the pointer moves.
+    rfbRef.current?.focus({ preventScroll: true });
   }, [toSend]);
 
   // Types the text as key presses, for a desktop that takes no
@@ -238,7 +258,7 @@ export function DesktopViewer({
     setTyping(true);
     // A modifier left held would turn the text into shortcuts.
     modifiersRef.current?.releaseAll();
-    rfb.focus();
+    rfb.focus({ preventScroll: true });
     void typeText((keysym, code, down) => rfb.sendKey(keysym, code, down), toSend, {
       signal: ctl.signal,
     }).finally(() => {
