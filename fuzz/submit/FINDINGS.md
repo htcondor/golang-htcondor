@@ -2133,6 +2133,10 @@ undefined request keeps its clause. `circularRequestClause` recognizes it.
   `sameValue` accepts that spelling only when C++'s text does not parse. The
   config target already recorded it, and both now use `fuzz/internal/unparse`.
 
+Inside a transform body, as with `retry_request_memory = 0 .Aqueue`, the text is
+part of a string. `sameTransformBody` finds both spellings there, and the blank
+C++ writes before a negative number (`! -1` for `!-1`).
+
 ## A row that names its own variable
 
 `arguments = $(B)` with
