@@ -2156,3 +2156,19 @@ command uses is accepted by both.
 
 `queue queue in 0 00` is two jobs. It was read as two queue statements, and the
 first made one job.
+
+## A list whose shape depends on a macro
+
+condor_submit expands the whole queue line before it looks for the list's
+parentheses. This parser looked first, so with `L = (a b)`, `queue B in $(L)`
+queued the items `(a` and `b)`. The list is now read from the expanded text.
+
+Whether the list continues onto the next line still has to be decided before
+anything is expanded. When the expanded text says otherwise, as for
+`queue B in (a)$()` followed by more lines and a `)`, the file is refused.
+condor_submit refuses it too: `Extra data found after queue statement`. The
+oracle does not read past the queue statement, so it accepts the file.
+
+`queue in (0 $($()))` queued a second, empty item. The list was expanded with
+the selective expansion meant for the submit digest, which leaves a reference
+that is not valid where it stands. It is now expanded in full.

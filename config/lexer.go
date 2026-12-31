@@ -46,8 +46,8 @@ type TokenInfo struct {
 	// ')' on the line, a ')' anywhere else is an ordinary character, and
 	// quotes are not special.
 	Items []string
-	// ItemsText is what the queue line itself holds of that list, before the
-	// split, and ItemsInline says that is the whole of it. See ItemList.
+	// ItemsText is the list as the queue line has it, parentheses included,
+	// and ItemsInline says nothing was read from later lines. See ItemList.
 	ItemsText   string
 	ItemsInline bool
 }
@@ -55,12 +55,13 @@ type TokenInfo struct {
 // ItemList is a queue statement's inline item list as the lexer read it.
 //
 // Values is the list already cut into members, which is what the iteration
-// runs over. Text is the same list before the cut, which is what macro
-// expansion has to run on: condor_submit expands the whole of the queue
-// line's arguments as ONE string and only then cuts them up
-// (SubmitHash::parse_q_args), so expanding each member separately is not the
-// same thing -- a `$(X:a b)` default spans a cut, and a member that expands
-// to nothing or to several words changes how many members there are.
+// runs over. Text is what the queue line has after the keyword, parentheses
+// included, which is what macro expansion has to run on: condor_submit expands
+// the whole of the queue line's arguments as ONE string and only then looks
+// for the parentheses and cuts the list up (SubmitHash::parse_q_args). A
+// `$(X:a b)` default spans a cut, a member that expands to nothing or to
+// several words changes how many members there are, and `queue in $(L)` with
+// `L = (a b)` is a parenthesised list. ParseQueueItems reads the expanded text.
 //
 // Inline distinguishes a list written on the queue line from one continued
 // onto following lines, where Text is only the part on the queue line. Only
@@ -632,47 +633,36 @@ func (l *Lexer) queueVarName(kw int) bool {
 // ordinary character and ends up inside an item, so `queue in (a ) b)` is the
 // three items "a", ")" and "b". A list whose body then still begins with '('
 // is a multi-line list that happened to end its first line with ')'.
+//
+// condor_submit decides that after expanding the line, which is not possible
+// here. A line that ends in a macro reference is taken to continue, and the
+// submit parser checks the decision against the expanded text.
 func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 	from := mode == queueItemsFrom
 
 	first := strings.TrimRight(l.readUntilNewline(), " \t\r")
-	body := first
-	singleLine := false
-	if len(first) >= 2 && strings.HasSuffix(first, ")") && !endsInMacroRef(first) {
-		body = first[1 : len(first)-1]
-		singleLine = true
-	}
-	if strings.HasPrefix(body, "(") {
-		// A second '(' means the list spans lines; the text after it is
-		// still the start of the list.
-		body = body[1:]
-		singleLine = false
-	}
-	body = strings.TrimLeft(body, " \t\r")
-
+	body, singleLine := queueListBody(first, !endsInMacroRef(first))
+	items := queueLineItems(body, from)
 	if singleLine {
 		if from {
-			// `queue from (a b)` is one item, not two: `from` never
-			// splits a line.
-			return ItemList{Values: []string{body}, Text: body, Inline: true}, true
+			items = []string{body} // an empty row is still a row
 		}
-		return ItemList{Values: splitQueueItems(body), Text: body, Inline: true}, true
+		return ItemList{Values: items, Text: first, Inline: true}, true
 	}
 
-	items := []string{}
-	if body != "" {
-		if from {
-			items = append(items, body)
-		} else {
-			items = append(items, splitQueueItems(body)...)
-		}
-	}
+	continued := false
 	for {
 		if l.ch == '\n' {
 			l.readChar()
 		}
 		if l.ch == 0 {
-			return ItemList{}, false // end of file before the closing ')'
+			// End of file before the closing ')'. A line that ends in a
+			// macro reference, with nothing after it, may still turn out to
+			// be a whole list.
+			if !continued && endsInMacroRef(first) {
+				return ItemList{Values: items, Text: first, Inline: true}, true
+			}
+			return ItemList{}, false
 		}
 		line := strings.TrimSpace(l.readWholeLine())
 		switch {
@@ -680,14 +670,65 @@ func (l *Lexer) readQueueItemList(mode queueItemsMode) (ItemList, bool) {
 			// Comments inside the list are skipped, and unlike a blank
 			// line they do not contribute an item.
 		case strings.HasPrefix(line, ")"):
-			return ItemList{Values: items, Text: body}, true
+			return ItemList{Values: items, Text: first}, true
 		case from:
 			// Every line is one item, blank lines included.
 			items = append(items, line)
+			continued = continued || line != ""
 		default:
 			items = append(items, splitQueueItems(line)...)
+			continued = continued || line != ""
 		}
 	}
+}
+
+// queueListBody strips the parentheses from the item list on a queue line and
+// reports whether the list is complete on that line, by parse_queue_args's
+// rules. closes says whether a ')' at the end of line can close the list.
+func queueListBody(line string, closes bool) (body string, complete bool) {
+	body = line
+	if closes && strings.HasPrefix(line, "(") && strings.HasSuffix(line, ")") {
+		body = line[1 : len(line)-1]
+	}
+	// A '(' still there means the list spans lines, and the text after it is
+	// the start of the list.
+	body, open := strings.CutPrefix(body, "(")
+	return strings.TrimLeft(body, queueSpace), !open
+}
+
+// queueSpace is isspace, which parse_queue_args skips in front of a list.
+const queueSpace = " \t\n\v\f\r"
+
+// queueLineItems cuts the part of a list on the queue line into items. A
+// `from` line is never split: `queue from (a b)` is one item.
+func queueLineItems(body string, from bool) []string {
+	switch {
+	case !from:
+		return splitQueueItems(body)
+	case body == "":
+		return []string{}
+	}
+	return []string{body}
+}
+
+// ParseQueueItems reads the item list on a queue line whose macros have been
+// expanded. complete is false when the list continues onto following lines.
+func ParseQueueItems(line string, from bool) (items []string, complete bool) {
+	body, complete := queueListBody(strings.TrimLeft(line, queueSpace), true)
+	if from && complete {
+		return []string{body}, true
+	}
+	return queueLineItems(body, from), complete
+}
+
+// ContinuedItems returns the items of a list that came from the lines after
+// the queue line.
+func (q *QueueStatement) ContinuedItems() []string {
+	if q.ItemsInline {
+		return nil
+	}
+	body, _ := queueListBody(q.ItemsText, !endsInMacroRef(q.ItemsText))
+	return q.Items[len(queueLineItems(body, q.ItemsFrom)):]
 }
 
 // endsInMacroRef reports whether the last character of s closes a macro

@@ -2,10 +2,12 @@ package htcondor
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/htcondor/golang-htcondor/config"
@@ -459,43 +461,48 @@ func (a queueFileAccess) permit(path string) error {
 		"use the inline form (queue vars from (rows)) or an explicit item list instead", path)
 }
 
-// expandQueueItems expands the macros in an inline item list and cuts the
-// result into items, which is the order condor_submit does it in.
+// expandQueueItems expands the macros in a queue statement's item list and
+// cuts the result into items, which is the order condor_submit does it in.
 //
-// The list is ONE piece of text: SubmitHash::parse_q_args expands the whole
-// of the queue line's arguments and only then hands them to
-// parse_queue_args, which cuts them up. Cutting first and expanding each
-// piece afterwards is not the same thing, because expanding changes where
-// the cuts fall. A macro holding `x y` is two items there and one here; a
-// macro holding nothing is no item there and an empty one here, so
-// `queue in(0 $())` queued one job under condor_submit and two here; and a
-// `$(X:a b)` default is one macro reference there and two half-references
-// here.
+// The queue line is ONE piece of text: SubmitHash::parse_q_args expands all of
+// it and only then hands it to parse_queue_args, which looks for the list's
+// parentheses and cuts it up. Expanding changes both. A macro holding `x y` is
+// two items, a macro holding nothing is none, and `queue in $(L)` with
+// `L = (a b)` is the items `a` and `b`.
 //
 // A `from` list is cut differently but expanded the same way: its one line is
-// one row of columns, so the expanded text is returned whole and the columns
-// come out of it afterwards. Not expanding it at all left `$()` in the row,
-// where the column split then saw the space beside it as a separator.
+// one row of columns, so the expanded text stays whole and the columns come
+// out of it afterwards.
 //
-// Only text on the queue line reaches here. The lines a list is continued onto
-// are read by getline_trim after the queue line has already been expanded, and
-// nothing expands them afterwards, so their items iterate as the literal text
-// they were written as.
+// The lines a list is continued onto are read by getline_trim after the queue
+// line has been expanded, and nothing expands them, so their items iterate as
+// the literal text they were written as.
 //
-// A list whose expansion fails is kept as written, which is what the rest of
-// the parser does with a value it cannot expand.
-func expandQueueItems(cfg *config.Config, text string, from bool) []string {
-	expanded, _, err := cfg.SelectiveExpand(text, func(string) bool { return false })
-	if err != nil {
-		expanded = text
+// The parser had to decide whether the list continues before anything was
+// expanded. When the expanded text says otherwise the statement is refused,
+// as condor_submit does: the lines were either extra data after the statement
+// or are missing from it.
+func expandQueueItems(cfg *config.Config, stmt *config.QueueStatement) ([]string, error) {
+	line, err := cfg.Expand(stmt.ItemsText)
+	switch {
+	case errors.Is(err, config.ErrMacroLoop):
+		return nil, fmt.Errorf("queue item list %s cannot be expanded: %w", stmt.ItemsText, err)
+	case err != nil:
+		// A reference this parser may not evaluate, such as $ENV(), stays
+		// as written and the rest is expanded.
+		if line, _, err = cfg.SelectiveExpand(stmt.ItemsText, func(string) bool { return false }); err != nil {
+			return nil, fmt.Errorf("queue item list %s cannot be expanded: %w", stmt.ItemsText, err)
+		}
 	}
-	if from {
-		// parse_queue_args skips whitespace in front of the row, in the
-		// isspace sense, which is wider than the blanks and tabs the
-		// column split trims: `from ($()\r0)` is the row `0`.
-		return []string{strings.TrimLeft(expanded, " \t\n\v\f\r")}
+	items, complete := config.ParseQueueItems(line, stmt.ItemsFrom)
+	switch {
+	case complete && !stmt.ItemsInline:
+		return nil, fmt.Errorf("queue item list %s ends on the queue line once its macros are expanded, "+
+			"so the lines after it are not part of the statement", stmt.ItemsText)
+	case !complete && stmt.ItemsInline:
+		return nil, fmt.Errorf("queue item list %s has no closing ')' once its macros are expanded", stmt.ItemsText)
 	}
-	return config.SplitQueueItems(expanded)
+	return slices.Concat(items, stmt.ContinuedItems()), nil
 }
 
 // createIteratorFromQueue creates an appropriate iterator from a QueueStatement

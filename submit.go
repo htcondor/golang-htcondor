@@ -390,25 +390,16 @@ func ParseSubmitFileWithOptions(r io.Reader, opts SubmitParseOptions) (*SubmitFi
 
 	// Create iterator from queue statement
 	if queueStmt != nil {
-		// An inline item list is expanded here, before it is cut into
-		// items, because that is the order condor_submit does it in -- see
-		// expandQueueItems. Of a list continued onto following lines, only
-		// what stands on the queue line itself is expanded, for the reason
-		// given there. The statement itself is left as parsed.
+		// The item list is expanded here, before it is cut into items,
+		// because that is the order condor_submit does it in -- see
+		// expandQueueItems. The statement itself is left as parsed.
 		expandedStmt := *queueStmt
-		switch {
-		case queueStmt.ItemsInline:
-			expandedStmt.Items = expandQueueItems(cfg, queueStmt.ItemsText, queueStmt.ItemsFrom)
-		case queueStmt.ItemsText != "":
-			onQueueLine := 1
-			if !queueStmt.ItemsFrom {
-				onQueueLine = len(config.SplitQueueItems(queueStmt.ItemsText))
+		if queueStmt.ItemsText != "" {
+			items, err := expandQueueItems(cfg, queueStmt)
+			if err != nil {
+				return nil, err
 			}
-			expanded := expandQueueItems(cfg, queueStmt.ItemsText, queueStmt.ItemsFrom)
-			if queueStmt.ItemsFrom && expanded[0] == "" {
-				expanded = nil // nothing left on the queue line is no row
-			}
-			expandedStmt.Items = slices.Concat(expanded, queueStmt.Items[onQueueLine:])
+			expandedStmt.Items = items
 		}
 		iterator, err := createIteratorFromQueue(&expandedStmt, queueFileAccess{
 			allowAny: opts.AllowLocalAccess,

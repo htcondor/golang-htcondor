@@ -527,6 +527,12 @@ func (c *Config) GetChecked(key string) (string, bool, error) {
 	return expanded, true, nil
 }
 
+// Expand expands every macro reference in value. A reference cycle is
+// reported as ErrMacroLoop.
+func (c *Config) Expand(value string) (string, error) {
+	return c.expandMacro(value)
+}
+
 // scopedLookupKey returns the most specific map key that exists for the bare
 // parameter name, applying the Config's subsystem/local-name prefixes in
 // HTCondor precedence order (see Get). It leaves an already-qualified key (one
