@@ -6,9 +6,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DesktopViewer } from './DesktopViewer';
+import { ADDED_MODIFIER_MAX_MS } from './keys';
 
 const XK_Shift_L = 0xffe1;
 const XK_Control_L = 0xffe3;
+// Super_L or Super_R: noVNC picks by the event's location.
+const isSuper = (k: number) => k === 0xffeb || k === 0xffec;
 
 type Key = { down: boolean; keysym: number; scancode?: number };
 
@@ -113,7 +116,7 @@ class FakeVNC {
 // What the server saw, as "+name" for a press and "-name" for a release.
 function named(keys: Key[]): string[] {
   const name = (k: number) =>
-    k === XK_Shift_L ? 'Shift' : k === XK_Control_L ? 'Control' : k < 0x100 ? String.fromCharCode(k) : `0x${k.toString(16)}`;
+    k === XK_Shift_L ? 'Shift' : k === XK_Control_L ? 'Control' : isSuper(k) ? 'Super' : k < 0x100 ? String.fromCharCode(k) : `0x${k.toString(16)}`;
   return keys.map((k) => `${k.down ? '+' : '-'}${name(k.keysym)}`);
 }
 
@@ -193,6 +196,37 @@ describe('DesktopViewer with noVNC', () => {
     fireEvent.keyUp(canvas, { key: 'Shift', code: 'ShiftLeft' });
     await settle();
     expect(named(vnc.keys)).toEqual(['+Shift', '+A', '-A', '-Shift']);
+  });
+
+  it('releases a Windows key left held when focus leaves the desktop', async () => {
+    const { vnc, canvas } = await connected();
+    fireEvent.keyDown(canvas, { key: 'Meta', code: 'MetaLeft', metaKey: true, keyCode: 91 });
+    // Its keyup goes elsewhere: focus moved off the desktop.
+    fireEvent.focusOut(canvas);
+    await settle();
+    expect(named(vnc.keys)).toEqual(['+Super', '-Super']);
+  });
+
+  it('releases a Windows key press that named no code', async () => {
+    const { vnc, canvas } = await connected();
+    fireEvent.keyDown(canvas, { key: 'Meta', metaKey: true, keyCode: 91 });
+    fireEvent.focusOut(canvas);
+    await settle();
+    expect(named(vnc.keys)).toEqual(['+Super', '-Super']);
+  });
+
+  it('never leaves a Windows key it pressed held', async () => {
+    const { vnc, canvas } = await connected();
+    // Win+R as flags only, its release lost.
+    fireEvent.keyDown(canvas, { key: 'r', code: 'KeyR', metaKey: true });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, ADDED_MODIFIER_MAX_MS + 100));
+    });
+    expect(named(vnc.keys)).toEqual(['+Super', '+r', '-Super']);
+    // The key itself goes when focus does.
+    fireEvent.focusOut(canvas);
+    await settle();
+    expect(named(vnc.keys)).toEqual(['+Super', '+r', '-Super', '-r']);
   });
 
   it('sends the Shift scancode too, to a server that takes scancodes', async () => {

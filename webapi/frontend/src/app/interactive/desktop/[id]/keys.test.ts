@@ -6,6 +6,7 @@ import {
   missingModifiers,
   needsShift,
   paceKeys,
+  ADDED_MODIFIER_MAX_MS,
   POINTER_SETTLE_MS,
   releasedModifiers,
   strokesFor,
@@ -342,7 +343,19 @@ describe('watchModifiers adds modifiers', () => {
     const { canvas, seen, watch, key } = setup();
     key('keydown', { key: 'a', code: 'KeyA', ctrlKey: true });
     canvas.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-    expect(seen).toEqual(['+ControlLeft', '+KeyA', '-ControlLeft']);
+    expect(seen).toEqual(['+ControlLeft', '+KeyA', '-KeyA', '-ControlLeft']);
+    watch.dispose();
+  });
+
+  it('never leaves a modifier it pressed down when the key is never released', () => {
+    vi.useFakeTimers();
+    const { seen, watch, key } = setup();
+    // Win+R as flags only, and its release lost.
+    key('keydown', { key: 'r', code: 'KeyR', metaKey: true });
+    vi.advanceTimersByTime(ADDED_MODIFIER_MAX_MS - 1);
+    expect(seen).toEqual(['+MetaLeft', '+KeyR']);
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual(['+MetaLeft', '+KeyR', '-MetaLeft']);
     watch.dispose();
   });
 
@@ -408,5 +421,61 @@ describe('paceKeys', () => {
     pacer.clear();
     vi.advanceTimersByTime(100);
     expect(sent).toEqual([1]);
+  });
+});
+
+describe('watchModifiers releases every key', () => {
+  function setup() {
+    const el = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    el.appendChild(canvas);
+    document.body.appendChild(el);
+    const ups: string[] = [];
+    canvas.addEventListener('keyup', (e) => ups.push(`${e.code || e.key}/${e.keyCode}`));
+    const watch = watchModifiers(el);
+    const down = (init: KeyboardEventInit, keyCode = 0) => {
+      const ev = new KeyboardEvent('keydown', { bubbles: true, ...init });
+      if (keyCode) Object.defineProperty(ev, 'keyCode', { value: keyCode });
+      canvas.dispatchEvent(ev);
+    };
+    return { canvas, ups, watch, down };
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('lets go of every key it saw go down when focus leaves the desktop', () => {
+    const { canvas, ups, watch, down } = setup();
+    down({ key: 'Meta', code: 'MetaLeft', metaKey: true }, 91);
+    down({ key: 'w', code: 'KeyW', metaKey: true }, 87);
+    canvas.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(ups).toEqual(['MetaLeft/91', 'KeyW/87']);
+    // Once only.
+    canvas.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(ups.length).toBe(2);
+    watch.dispose();
+  });
+
+  it('follows a Windows key press that names no code, by its keyCode', () => {
+    const { canvas, ups, watch, down } = setup();
+    down({ key: 'Meta', metaKey: true }, 91);
+    // A click that says the Windows key is up.
+    canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(ups).toEqual(['Meta/91']);
+    watch.dispose();
+  });
+
+  it('lets go of every key when the window loses focus or the page is hidden', () => {
+    const { ups, watch, down } = setup();
+    down({ key: 'Meta', code: 'MetaLeft', metaKey: true }, 91);
+    window.dispatchEvent(new Event('blur'));
+    expect(ups).toEqual(['MetaLeft/91']);
+    down({ key: 'Alt', code: 'AltLeft', altKey: true }, 18);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+    expect(ups).toEqual(['MetaLeft/91', 'AltLeft/18']);
+    watch.dispose();
   });
 });

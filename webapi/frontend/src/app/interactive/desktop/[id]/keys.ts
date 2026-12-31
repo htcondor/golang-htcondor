@@ -243,81 +243,160 @@ export function releasedModifiers(held: Iterable<string>, e: ModifierState): str
 }
 
 export type ModifierWatch = {
-  // Let go of every modifier the desktop has been sent as held.
+  // Let go of every key the desktop has been sent as held.
   releaseAll(): void;
   dispose(): void;
 };
 
-// watchModifiers keeps track of the modifier keys pressed on the
-// canvas inside el and releases them when a later event, a move of
-// focus away from the canvas, or the page being hidden says they are
-// no longer held. It also presses the modifiers a key press says are
-// held but that were never pressed, and releases them after that key.
-// Presses and releases are key events on the canvas, so noVNC sends
-// them as it would real ones, and ignores a release for a key it does
-// not hold. onPointerButton is called on each mouse button press and
-// release.
+type Flag = 'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey';
+
+// The modifier a DOM key value names, for a key event with no code.
+const KEY_FLAGS: Record<string, Flag> = {
+  Alt: 'altKey',
+  Control: 'ctrlKey',
+  Shift: 'shiftKey',
+  Meta: 'metaKey',
+  OS: 'metaKey',
+  Super: 'metaKey',
+};
+
+const hasCode = (code: string) => code !== '' && code !== 'Unidentified';
+
+// The modifier flag a key press is for, or null.
+function modifierFlag(e: Pick<KeyboardEvent, 'code' | 'key'>): Flag | null {
+  if (e.code in MODIFIERS) return MODIFIERS[e.code].flag;
+  if (!hasCode(e.code)) return KEY_FLAGS[e.key] ?? null;
+  return null;
+}
+
+// What a key is filed under while it is down. noVNC files a key event
+// with no code under one it makes from keyCode, so a release with the
+// same keyCode reaches the same key.
+function keyID(e: Pick<KeyboardEvent, 'code' | 'keyCode'>): string {
+  return hasCode(e.code) ? e.code : `keyCode ${e.keyCode}`;
+}
+
+// A key down on the canvas: enough to send its release.
+type Pressed = { code: string; key: string; keyCode: number; location: number; flag: Flag | null };
+
+// The longest a modifier pressed here for one key stays down if that
+// key's release never comes.
+export const ADDED_MODIFIER_MAX_MS = 1000;
+
+// watchModifiers keeps track of the keys pressed on the canvas inside
+// el. It releases a modifier when a later key or mouse press says it is
+// up, and every key it saw go down when focus leaves the canvas, the
+// window loses focus, or the page is hidden. It also presses the
+// modifiers a key press says are held but that were never pressed, and
+// releases them after that key, and in any case within
+// ADDED_MODIFIER_MAX_MS. Presses and releases are key events on the
+// canvas, so noVNC sends them as it would real ones, and ignores a
+// release for a key it does not hold. onPointerButton is called on each
+// mouse button press and release.
 export function watchModifiers(
   el: HTMLElement,
   { onPointerButton }: { onPointerButton?: () => void } = {},
 ): ModifierWatch {
-  // Modifiers pressed on the canvas.
-  const held = new Set<string>();
-  // Modifiers pressed here, each with the key it was pressed for.
+  // Keys pressed on the canvas, by keyID.
+  const pressed = new Map<string, Pressed>();
+  // Modifiers pressed here, by code, each with the keyID of the key it
+  // was pressed for.
   const added = new Map<string, string>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
   // Set while this sends its own key events, which it does not watch.
   let sending = false;
 
-  const dispatch = (type: 'keydown' | 'keyup', code: string, flags: Partial<KeyState> = {}) => {
+  const later = (fn: () => void, ms: number) => {
+    const t = setTimeout(() => {
+      timers.delete(t);
+      fn();
+    }, ms);
+    timers.add(t);
+  };
+  const dispatch = (type: 'keydown' | 'keyup', init: KeyboardEventInit, keyCode = 0) => {
     const canvas = el.querySelector('canvas');
     if (!canvas) return;
+    const ev = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+    if (keyCode) {
+      Object.defineProperty(ev, 'keyCode', { value: keyCode });
+      Object.defineProperty(ev, 'which', { value: keyCode });
+    }
     sending = true;
     try {
-      canvas.dispatchEvent(
-        new KeyboardEvent(type, { code, key: MODIFIERS[code].key, bubbles: true, cancelable: true, ...flags }),
-      );
+      canvas.dispatchEvent(ev);
+    } catch {
+      // A failure in a handler must not stop the other releases.
     } finally {
       sending = false;
     }
   };
-  const release = (codes: string[]) => {
-    for (const code of codes) {
-      held.delete(code);
-      added.delete(code);
-      dispatch('keyup', code);
+  const releasePressed = (ids: string[]) => {
+    for (const id of ids) {
+      const p = pressed.get(id);
+      if (!p) continue;
+      pressed.delete(id);
+      dispatch('keyup', { code: p.code, key: p.key, location: p.location }, p.keyCode);
     }
   };
-  const releaseAll = () => release([...new Set([...held, ...added.keys()])]);
+  const releaseAdded = (codes: string[]) => {
+    for (const code of codes) {
+      if (!added.delete(code)) continue;
+      dispatch('keyup', { code, key: MODIFIERS[code].key });
+    }
+  };
+  const releaseAll = () => {
+    releasePressed([...pressed.keys()]);
+    releaseAdded([...added.keys()]);
+  };
+  // Releases the modifiers e says are up, other than the key e is for.
+  const releaseUp = (e: ModifierState, except?: string) => {
+    const altGr = e.getModifierState?.('AltGraph') ?? false;
+    const down = { altKey: e.altKey || altGr, ctrlKey: e.ctrlKey || altGr, shiftKey: e.shiftKey, metaKey: e.metaKey };
+    releasePressed([...pressed].filter(([id, p]) => id !== except && p.flag && !down[p.flag]).map(([id]) => id));
+    releaseAdded([...added.keys()].filter((code) => !down[MODIFIERS[code].flag]));
+  };
+  // The modifiers held, as codes.
+  const heldCodes = () => [
+    ...[...pressed.values()]
+      .filter((p) => p.flag)
+      .map((p) => (p.code in MODIFIERS ? p.code : FLAG_KEYS.find(([f]) => f === p.flag)![1])),
+    ...added.keys(),
+  ];
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (sending) return;
-    release(releasedModifiers(new Set([...held, ...added.keys()]), e).filter((c) => c !== e.code));
-    if (isModifier(e.code)) {
+    const id = keyID(e);
+    releaseUp(e, id);
+    const flag = modifierFlag(e);
+    pressed.set(id, { code: e.code, key: e.key, keyCode: e.keyCode, location: e.location, flag });
+    if (flag) {
       added.delete(e.code);
-      held.add(e.code);
       return;
     }
-    const press = missingModifiers([...held, ...added.keys()], e);
-    for (const code of press) {
-      added.set(code, e.code);
-      dispatch('keydown', code, {
+    for (const code of missingModifiers(heldCodes(), e)) {
+      added.set(code, id);
+      dispatch('keydown', {
+        code,
+        key: MODIFIERS[code].key,
         altKey: e.altKey,
         ctrlKey: e.ctrlKey,
         shiftKey: e.shiftKey || code === 'ShiftLeft',
         metaKey: e.metaKey,
       });
+      later(() => releaseAdded(added.get(code) === id ? [code] : []), ADDED_MODIFIER_MAX_MS);
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
     if (sending) return;
-    held.delete(e.code);
-    const mine = [...added].filter(([, forKey]) => forKey === e.code).map(([code]) => code);
+    const id = keyID(e);
+    pressed.delete(id);
+    const mine = [...added].filter(([, forKey]) => forKey === id).map(([code]) => code);
     if (mine.length === 0) return;
     // After noVNC has sent this key's release.
-    setTimeout(() => release(mine.filter((code) => added.get(code) === e.code)), 0);
+    later(() => releaseAdded(mine.filter((code) => added.get(code) === id)), 0);
   };
   const onMouseDown = (e: MouseEvent) => {
-    release(releasedModifiers(new Set([...held, ...added.keys()]), e));
+    releaseUp(e);
     onPointerButton?.();
   };
   const onMouseUp = () => onPointerButton?.();
@@ -333,6 +412,8 @@ export function watchModifiers(
   el.addEventListener('mousedown', onMouseDown, true);
   el.addEventListener('mouseup', onMouseUp, true);
   el.addEventListener('focusout', onFocusOut, true);
+  window.addEventListener('blur', releaseAll);
+  window.addEventListener('pagehide', releaseAll);
   document.addEventListener('visibilitychange', onVisibility);
 
   return {
@@ -343,7 +424,11 @@ export function watchModifiers(
       el.removeEventListener('mousedown', onMouseDown, true);
       el.removeEventListener('mouseup', onMouseUp, true);
       el.removeEventListener('focusout', onFocusOut, true);
+      window.removeEventListener('blur', releaseAll);
+      window.removeEventListener('pagehide', releaseAll);
       document.removeEventListener('visibilitychange', onVisibility);
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
     },
   };
 }
