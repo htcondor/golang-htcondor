@@ -25,8 +25,12 @@ func TestUntrimmedFinalLineIsNarrow(t *testing.T) {
 		{"tab", "executable = a\noutput = o\t", true},
 		{"a continuation that is the final line", "executable=0\\\n queue", true},
 		{"the whole file is one indented line", "   executable = a", true},
+		{"a comment that is the final line of a continued one", "executable = a\narguments = \\\n#queue", true},
+		{"the same, with blanks after the backslash", "executable = a\narguments = \\  \n#queue", true},
 
 		// What it must not.
+		{"a comment that continues nothing", "executable = a\n#queue", false},
+		{"a continued comment that ends in a newline", "arguments = \\\n#queue\n", false},
 		{"ends in a newline", "executable = a\noutput = o   \n", false},
 		{"ends in a newline, indented last line", "executable = a\n   output = o\n", false},
 		{"queue with nothing to trim", "executable = a\nqueue", false},

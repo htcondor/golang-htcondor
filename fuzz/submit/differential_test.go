@@ -50,6 +50,13 @@ var seeds = []seedCase{
 			"for both. See untrimmedFinalLine.",
 	},
 
+	{
+		input: "executable = /bin/sleep\narguments = \\\n#queue",
+		reason: "the same unterminated last line, here the continuation of the " +
+			"one before. condor_submit takes a '#' line in that place as a " +
+			"comment only when it ends in a newline. See untrimmedFinalLine.",
+	},
+
 	// --- known divergences (findings) ---
 	{input: "executable = /bin/sleep\nqueue\n"},
 	{input: "executable = /bin/sleep\narguments = $(Process)\nqueue 3\n"},
@@ -584,6 +591,10 @@ var seeds = []seedCase{
 	// where tag names are joined with ",", and a name holding a dot never
 	// matches itself in the de-duplication, so it is listed twice.
 	{input: "universe = grid\ngrid_resource = ec2 https://ec2.example.com/\nexecutable = myjob\nec2_access_key_id = FROM INSTANCE\nec2_ami_id = ami-dead\nWantNameTag = false\nec2_parameter_names = Zed foo.bar\nec2_parameter_Alpha = 1\nec2_parameter_foo.bar = 2\nqueue\n"},
+	{input: "universe = grid\ngrid_resource = ec2 https://ec2.example.com/\nexecutable = myjob\nec2_access_key_id = FROM INSTANCE\nec2_ami_id = ami-dead\nec2_parameter_Alpha =\nec2_parameter_Beta = 1\nqueue\n"},
+	{input: "universe = grid\ngrid_resource = ec2 https://ec2.example.com/\nexecutable = myjob\nec2_access_key_id = FROM INSTANCE\nec2_ami_id = ami-dead\nec2_parameter_ =\nqueue\n"},
+	// Known; see unexpandedEC2Param.
+	{input: "universe = grid\ngrid_resource = ec2 https://ec2.example.com/\nexecutable = myjob\nec2_access_key_id = FROM INSTANCE\nec2_ami_id = ami-dead\nec2_parameter_Alpha = a$(Process)\nqueue 2\n"},
 	// A gce job must name an image and a machine type. gce_metadata is
 	// re-joined from its fields, which drops the spacing.
 	{input: "universe = grid\ngrid_resource = gce https://gce.example.com/ proj zone\nexecutable = myjob\ngce_image = img\ngce_machine_type = n1-standard-1\ngce_account = acct\ngce_auth_file = auth.txt\ngce_json_file = j.json\ngce_metadata_file = md.txt\ngce_metadata = a=1, b=2\ngce_preemptible = true\nqueue\n"},
@@ -665,6 +676,27 @@ var seeds = []seedCase{
 	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = MY.Capability > 5\ngpus_minimum_capability = 7.5\nqueue\n"},
 	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = TARGET.Capability > 5\ngpus_minimum_capability = 7.5\nqueue\n"},
 	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = foo(Capability)\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = .Capability > 5\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = .GlobalMemoryMb > 5\ngpus_minimum_memory = 4G\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = [ a = .Capability ].a\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = [ a = MY.Capability ].a\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = Capability.x + Capability\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = .Capability.x\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = TARGET.x.y + Capability\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = [ b = .Capability ].a\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = { [ b = .Capability ] }[0].b\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = { [ b = .Capability ] }[0].a\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = [ a = [ b = .Capability; c = 1 ] ].a.c\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = size({ [ b = .Capability ] })\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\nrequest_gpus = 1\nrequire_gpus = .Other > 5\ngpus_minimum_capability = 7.5\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\\n=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\  \n  b=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\\r\n=1\r\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\\\\n=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\\n#cd\n=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\\n#c\\\n=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\b=1\nqueue\n"},
+	{input: "executable = /bin/sleep\n+a\\ =1\nqueue\n"},
 	// The parenthesization of that join is load-bearing: only a `||` or a
 	// ternary binds more loosely than the `&&` it is about to sit under,
 	// and parenthesizing anything else would regroup the tree.
@@ -1053,6 +1085,10 @@ func isPlausibleSubmit(src string) bool {
 // changing that lexer for every submit file, so for now the shape is skipped
 // and the seed below pins that it still reproduces.
 //
+// The test for a comment inside a continued line comes after the trim, so it is
+// skipped too: `arguments = \` followed by `#queue` gives Args "#queue", and
+// "e" once the file ends in a newline.
+//
 // Narrow on purpose. Only the final line matters, only when it is
 // unterminated, and only when trimming it would change anything -- a file
 // ending `queue` with no newline has nothing to trim and is still compared,
@@ -1061,11 +1097,15 @@ func untrimmedFinalLine(src string) bool {
 	if src == "" || strings.HasSuffix(src, "\n") {
 		return false
 	}
-	last := src
+	const space = " \t\r\v\f"
+	last, before := src, ""
 	if i := strings.LastIndexByte(src, '\n'); i >= 0 {
-		last = src[i+1:]
+		before, last = src[:i], src[i+1:]
 	}
-	return last != strings.Trim(last, " \t\r\v\f")
+	if strings.HasPrefix(last, "#") && strings.HasSuffix(strings.TrimRight(before, space), "\\") {
+		return true
+	}
+	return last != strings.Trim(last, space)
 }
 
 // selfReferentialItemRow reports whether a `queue VARS from (...)` block

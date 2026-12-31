@@ -1254,13 +1254,57 @@ func isAttrNameChar(ch rune) bool {
 }
 
 // readAttrName reads a `+Attr`/`-Attr` job attribute name.
+//
+// A backslash is an ordinary character of the name, except as the last thing on
+// the line, where it joins the next line on: `+a\` followed by `=1` sets a.
 func (l *Lexer) readAttrName() string {
 	l.buf.Reset()
-	for isAttrNameChar(l.ch) {
+	for {
+		if l.ch == '\\' && l.lastOnLine() {
+			l.joinNextLine()
+			continue
+		}
+		if !isAttrNameChar(l.ch) {
+			break
+		}
 		l.buf.WriteRune(l.ch)
 		l.readChar()
 	}
 	return l.buf.String()
+}
+
+// lastOnLine reports whether only whitespace stands between the current
+// character and the newline. It is false on a last line that has no newline.
+func (l *Lexer) lastOnLine() bool {
+	const maxPeek = 4096
+	rest, _ := l.input.Peek(maxPeek)
+	for _, ch := range string(l.nextCh) + string(rest) {
+		if ch == '\n' {
+			return true
+		}
+		if !isLineSpace(ch) {
+			return false
+		}
+	}
+	return false
+}
+
+// joinNextLine moves from the backslash that ends a line to the text of the
+// next one, past its indentation. Of a line that starts with '#' only the last
+// character counts; see readUntilNewline.
+func (l *Lexer) joinNextLine() {
+	for l.ch != '\n' {
+		l.readChar()
+	}
+	l.readChar()
+	for isLineSpace(l.ch) {
+		l.readChar()
+	}
+	if l.ch == '#' {
+		for l.ch != 0 && !l.lastOnLine() {
+			l.readChar()
+		}
+	}
 }
 
 // readParamName reads the name at the start of a statement.

@@ -3363,7 +3363,8 @@ func (sf *SubmitFile) setEC2RunInstancesParams(ad *classad.ClassAd) {
 			continue
 		}
 		name := key[len(prefix):]
-		value, ok := sf.submitCommand(key)
+		// Not submitCommand: a parameter with an empty value is still one.
+		value, ok := sf.assignedCommand(key)
 		if !ok {
 			continue
 		}

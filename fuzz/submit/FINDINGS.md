@@ -2176,3 +2176,27 @@ oracle does not read past the queue statement, so it accepts the file.
 `queue in (0 $($()))` queued a second, empty item. The list was expanded with
 the selective expansion meant for the submit digest, which leaves a reference
 that is not valid where it stands. It is now expanded in full.
+
+## A backslash that ends an attribute name
+
+`+a\` followed by a line `=1` sets `a`. The name was read up to the operator
+with no regard for the continuation, so the job got an attribute called `a\`.
+
+## An absolute reference in require_gpus
+
+`require_gpus = .Capability > 5` names the GPU's own Capability, as
+`MY.Capability` does, so condor_submit adds no `Capability >= GPUsMinCapability`
+to it. This parser did.
+
+The C++ search for references stops at a selection from a number and then
+reports none, so `Capability.x + Capability` does get the bound.
+`gpuPropertyRefs` follows it.
+
+## An EC2 parameter with an empty value
+
+`ec2_parameter_foo =` is a parameter with an empty value, written as
+`EC2Param_foo = ""` and listed in `EC2ParamNames`. It was dropped here.
+
+condor_submit also stores these values with their macros unexpanded, so
+`ec2_parameter_foo = $(Process)` sends the text `$(Process)` to EC2. This parser
+expands them, and `unexpandedEC2Param` recognizes the difference.
