@@ -81,6 +81,8 @@ func Compare(cpp, goAds Ads) (fresh []Divergence, seenKnown map[string]bool) {
 				// Known; see circularRequestClause.
 			case staleStdFile(cpp, key, n, cv, gv):
 				// Known; see staleStdFile.
+			case unexpandedEC2Param(n, cv, gv):
+				// Known; see unexpandedEC2Param.
 			case sameTransformBody(n, cv, gv):
 				// Known; see sameTransformBody.
 			case !sameValue(cv, gv):
@@ -113,6 +115,28 @@ func staleStdFile(cpp Ads, key AdKey, attr, cppVal, goVal string) bool {
 	}
 	first, ok := lookupFold(cpp.ByKey[AdKey{Cluster: key.Cluster}], attr)
 	return ok && key.Proc > 0 && goVal == `"/dev/null"` && cppVal == first
+}
+
+// unexpandedEC2Param reports whether C++ stored an ec2_parameter_* value with
+// its macros unexpanded: `ec2_parameter_foo = a$(X)` as "a$(X)".
+//
+// SetGridParams copies the value straight out of the macro table instead of
+// through submit_param, so the literal text would go to EC2. This parser
+// expands it. What stands before the first macro still has to agree.
+func unexpandedEC2Param(attr, cppVal, goVal string) bool {
+	if !strings.HasPrefix(attr, "ec2param_") {
+		return false
+	}
+	cppText, ok := stringLiteral(cppVal)
+	if !ok {
+		return false
+	}
+	goText, ok := stringLiteral(goVal)
+	if !ok {
+		return false
+	}
+	before, _, found := strings.Cut(cppText, "$")
+	return found && strings.HasPrefix(goText, before)
 }
 
 // universeJava is CONDOR_UNIVERSE_JAVA (condor_includes/condor_universe.h).

@@ -274,20 +274,10 @@ func (sf *SubmitFile) deriveRequireGPUs(ad *classad.ClassAd) error {
 	_ = props.Set("DriverVersion", 12.1)
 	_ = props.Set("MaxSupportedVersion", 12010)
 
-	covered := make(map[string]bool)
+	var covered map[string]bool
 	existing, hasExisting := ad.Lookup("RequireGPUs")
 	if hasExisting {
-		for _, name := range props.InternalRefs(existing) {
-			covered[strings.ToLower(name)] = true
-		}
-		// An explicitly MY-scoped reference is an internal reference
-		// too. GetExprReferences puts it in the same bucket as an
-		// unqualified one, and InternalRefs does not report it.
-		scratch := classad.New()
-		scratch.InsertExpr("X", existing)
-		if tree := scratch.AST(); tree != nil && len(tree.Attributes) == 1 {
-			collectMyScopeRefs(tree.Attributes[0].Value, covered)
-		}
+		covered = gpuPropertyRefs(props, existing)
 	}
 
 	var clauses []string
@@ -315,44 +305,90 @@ func (sf *SubmitFile) deriveRequireGPUs(ad *classad.ClassAd) error {
 	return setExprAttr(ad, "RequireGPUs", "require_gpus", derived)
 }
 
-// collectMyScopeRefs adds the lower-cased name of every MY-scoped
-// attribute reference in an expression to seen.
-func collectMyScopeRefs(e ast.Expr, seen map[string]bool) {
+// gpuPropertyRefs returns the lower-cased names of the properties in props that
+// expr refers to, as GetExprReferences finds them: name, MY.name or .name.
+//
+// The C++ walk gives up at a selection from something that is neither an ad nor
+// undefined, such as Capability.x, and then reports no references at all.
+func gpuPropertyRefs(props *classad.ClassAd, expr *classad.Expr) map[string]bool {
+	refs := make(map[string]bool)
+	for _, name := range props.InternalRefs(expr) {
+		refs[strings.ToLower(name)] = true
+	}
+	w := scopedRefWalk{props: props, refs: refs}
+	if !w.walk(expr.AST(), false, false) {
+		return nil
+	}
+	return refs
+}
+
+// scopedRefWalk collects the references InternalRefs does not report, those
+// scoped to the ad itself.
+type scopedRefWalk struct {
+	props *classad.ClassAd
+	refs  map[string]bool
+}
+
+// walk reports whether the C++ walk would get through e. inRecord says e is
+// inside a nested ad, where MY is that ad and .name still the outermost one.
+// isBase says e is what an attribute is selected from: of a nested ad there,
+// only the selected attribute counts.
+func (w scopedRefWalk) walk(e ast.Expr, inRecord, isBase bool) bool {
+	all := func(es ...ast.Expr) bool {
+		for _, sub := range es {
+			if !w.walk(sub, inRecord, isBase) {
+				return false
+			}
+		}
+		return true
+	}
 	switch n := e.(type) {
-	case nil:
-		return
 	case *ast.AttributeReference:
-		if n.Scope == ast.MyScope {
-			seen[strings.ToLower(n.Name)] = true
+		if n.Scope == ast.RootScope || (n.Scope == ast.MyScope && !inRecord) {
+			w.refs[strings.ToLower(n.Name)] = true
 		}
 	case *ast.BinaryOp:
-		collectMyScopeRefs(n.Left, seen)
-		collectMyScopeRefs(n.Right, seen)
+		return all(n.Left, n.Right)
 	case *ast.UnaryOp:
-		collectMyScopeRefs(n.Expr, seen)
+		return all(n.Expr)
 	case *ast.ParenExpr:
-		collectMyScopeRefs(n.Inner, seen)
+		return all(n.Inner)
 	case *ast.ConditionalExpr:
-		collectMyScopeRefs(n.Condition, seen)
-		collectMyScopeRefs(n.TrueExpr, seen)
-		collectMyScopeRefs(n.FalseExpr, seen)
+		return all(n.Condition, n.TrueExpr, n.FalseExpr)
 	case *ast.ElvisExpr:
-		collectMyScopeRefs(n.Left, seen)
-		collectMyScopeRefs(n.Right, seen)
+		return all(n.Left, n.Right)
 	case *ast.FunctionCall:
-		for _, arg := range n.Args {
-			collectMyScopeRefs(arg, seen)
-		}
+		return all(n.Args...)
 	case *ast.ListLiteral:
-		for _, el := range n.Elements {
-			collectMyScopeRefs(el, seen)
+		return all(n.Elements...)
+	case *ast.RecordLiteral:
+		if n.ClassAd == nil || isBase {
+			return true
+		}
+		for _, attr := range n.ClassAd.Attributes {
+			if !w.walk(attr.Value, true, false) {
+				return false
+			}
 		}
 	case *ast.SelectExpr:
-		collectMyScopeRefs(n.Record, seen)
+		if !w.walk(n.Record, inRecord, true) {
+			return false
+		}
+		base := w.props.EvaluateExpr(n.Record)
+		if base.IsUndefined() {
+			return true
+		}
+		record, err := base.ClassAdValue()
+		if err != nil {
+			return false
+		}
+		if selected, ok := record.Lookup(n.Attr); ok {
+			return w.walk(selected.AST(), true, isBase)
+		}
 	case *ast.SubscriptExpr:
-		collectMyScopeRefs(n.Container, seen)
-		collectMyScopeRefs(n.Index, seen)
+		return all(n.Container, n.Index)
 	}
+	return true
 }
 
 // finalizeCUDAVersion rewrites the CUDAVersion string the cuda_version
