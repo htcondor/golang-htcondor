@@ -155,6 +155,15 @@ func TestAuditReadAccess(t *testing.T) {
 		{name: "READ token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"READ"}},
 		{name: "READ token, ALLOW_AUDIT_TESTD", knobs: "ALLOW_AUDIT_TESTD = " + auditd, scopes: []string{"READ"}},
 		{name: "DAEMON token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"DAEMON"}},
+		{name: "ADMINISTRATOR token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"ADMINISTRATOR"}},
+		{name: "unlimited token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd},
+		{name: "ADVERTISE_STARTD and READ token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"ADVERTISE_STARTD", "READ"}},
+		// ALLOW_AUDIT readers with token limits need READ among them: a level
+		// that implies READ passes the command's READ check, not this one.
+		{name: "ADVERTISE_STARTD token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"ADVERTISE_STARTD"},
+			refuse: "limited to ADVERTISE_STARTD, without READ", log: map[string]string{"level": "READ", "authorization_limits": "ADVERTISE_STARTD"}},
+		{name: "WRITE token, ALLOW_AUDIT", knobs: "ALLOW_AUDIT = " + auditd, scopes: []string{"WRITE"},
+			refuse: "limited to WRITE, without READ", log: map[string]string{"level": "READ", "authorization_limits": "WRITE"}},
 		{name: "in ALLOW_DAEMON, not ALLOW_AUDIT", knobs: "ALLOW_AUDIT = other@test.domain\nALLOW_DAEMON = " + auditd, scopes: []string{"DAEMON"},
 			refuse: "ALLOW_AUDIT and DENY_AUDIT", log: map[string]string{"allow_knob": "ALLOW_AUDIT", "user": auditd}},
 		{name: "DENY_AUDIT", knobs: "ALLOW_AUDIT = *\nDENY_AUDIT = " + auditd, scopes: []string{"READ"},

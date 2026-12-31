@@ -1490,6 +1490,11 @@ identities `ALLOW_AUDIT` admits. A token limited to `READ` is enough:
 condor_token_create -identity auditd@example.org -authz READ
 ```
 
+A token with authorization limits must name `READ`, `DAEMON` or
+`ADMINISTRATOR` among them. A level that implies `READ` for other commands,
+such as `ADVERTISE_STARTD`, `NEGOTIATOR` or `WRITE`, does not admit a reader
+on its own.
+
 While `ALLOW_AUDIT` is unset, the reader must hold `DAEMON` instead, and its
 token must not be limited to lower levels. Once it is set, holding `DAEMON` or
 `ADMINISTRATOR` does not admit a reader.

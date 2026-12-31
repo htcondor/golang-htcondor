@@ -38,9 +38,11 @@ func (e *AccessError) Error() string { return e.msg }
 //   - its session is encrypted and authenticated, by a method that proves who
 //     the peer is (not ANONYMOUS or CLAIMTOBE), whatever srv's security
 //     policy for the command says;
-//   - with ALLOW_AUDIT set, ALLOW_AUDIT admits its identity and DENY_AUDIT
-//     does not refuse it. DENY_AUDIT falls back to DENY_DAEMON, then
-//     DENY_DEFAULT;
+//   - with ALLOW_AUDIT set, ALLOW_AUDIT admits its identity, DENY_AUDIT
+//     does not refuse it, and its credential, if it has authorization limits,
+//     lists READ, DAEMON or ADMINISTRATOR among them. A level that only
+//     implies READ, such as ADVERTISE_STARTD or WRITE, is not enough.
+//     DENY_AUDIT falls back to DENY_DAEMON, then DENY_DEFAULT;
 //   - with ALLOW_AUDIT unset, srv.Authorizer grants its identity DAEMON, its
 //     credential is not limited to lower levels, and DENY_AUDIT does not
 //     refuse it.
@@ -126,6 +128,14 @@ func readAccess(srv *cedarserver.Server, p *authz.Policy, c *cedarserver.Conn) *
 	}
 	switch access {
 	case authz.AuditAllowed:
+		if limits := c.AuthorizationLimits(); limits != nil && !limitsNameReader(limits) {
+			return &AccessError{
+				reason: cedaraudit.ReasonOutsideLimits,
+				level:  levelRead,
+				msg: fmt.Sprintf("%s may not read the audit journal: its credential is limited to %s, without READ",
+					user, strings.Join(limits, ", ")),
+			}
+		}
 		return nil
 	case authz.AuditByDaemon:
 		if srv.Authorizer == nil || !srv.Authorizer(levelDaemon, c.RemoteAddr, user) {
@@ -157,6 +167,27 @@ func readAccess(srv *cedarserver.Server, p *authz.Policy, c *cedarserver.Conn) *
 			msg:       fmt.Sprintf("%s may not read the audit journal: ALLOW_AUDIT and DENY_AUDIT do not admit it", user),
 		}
 	}
+}
+
+// readerLevels are the levels an ALLOW_AUDIT reader's authorization limits
+// must name, rather than merely imply, for it to read the journal: READ, what
+// htcondor-auditd's token is limited to; DAEMON, which admits a reader while
+// ALLOW_AUDIT is unset; and ADMINISTRATOR. Other levels imply READ for the
+// commands they serve (ADVERTISE_STARTD, NEGOTIATOR, WRITE, ...), not for
+// reading the journal.
+var readerLevels = []string{levelRead, levelDaemon, string(authz.PermAdministrator)}
+
+// limitsNameReader reports whether the authorization limits list one of
+// readerLevels. Levels match without regard to case, as cedar matches them.
+func limitsNameReader(limits []string) bool {
+	for _, l := range limits {
+		for _, r := range readerLevels {
+			if strings.EqualFold(strings.TrimSpace(l), r) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reportRefused reports a read refused after cedar dispatched it, as cedar
