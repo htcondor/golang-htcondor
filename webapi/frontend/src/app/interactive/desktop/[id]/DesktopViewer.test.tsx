@@ -178,21 +178,75 @@ describe('DesktopViewer', () => {
     });
     vi.useFakeTimers();
     fireEvent.click(screen.getByText('Type'));
-    expect(rfb.keys.length).toBe(2);
+    // The press at once; the release follows it, paced.
+    expect(rfb.keys).toEqual([[0x61, 'KeyA', true]]);
     fireEvent.click(screen.getByText('Stop typing'));
     await act(async () => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(rfb.keys.length).toBe(2);
+    // Stopping still lets go of the key.
+    expect(rfb.keys).toEqual([
+      [0x61, 'KeyA', true],
+      [0x61, 'KeyA', false],
+    ]);
     expect(screen.getByText('Type')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Type'));
-    expect(rfb.keys.length).toBe(4);
+    expect(rfb.keys.length).toBe(3);
     rfb.fire('disconnect', { clean: false });
     await act(async () => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(rfb.keys.length).toBe(4);
+    expect(rfb.keys.length).toBe(3);
+  });
+
+  it('paces key events, and sends what waits before a click', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    rfb.fire('connect');
+    vi.useFakeTimers();
+    // A burst, as browser automation sends one.
+    const sendKey = (rfb as unknown as { sendKey: (k: number, c: string | null, d?: boolean) => void }).sendKey;
+    sendKey(0x61, 'KeyA');
+    sendKey(0x62, 'KeyB');
+    expect(rfb.keys).toEqual([[0x61, 'KeyA', true]]);
+    await act(async () => {
+      vi.advanceTimersByTime(12);
+    });
+    expect(rfb.keys.length).toBe(2);
+    fireEvent.mouseDown(screen.getByTestId('desktop-screen'));
+    expect(rfb.keys).toEqual([
+      [0x61, 'KeyA', true],
+      [0x61, 'KeyA', false],
+      [0x62, 'KeyB', true],
+      [0x62, 'KeyB', false],
+    ]);
+  });
+
+  it('presses Control for a Ctrl+A whose Control press never came', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    rfb.fire('connect');
+    const canvas = document.createElement('canvas');
+    screen.getByTestId('desktop-screen').appendChild(canvas);
+    const seen: string[] = [];
+    canvas.addEventListener('keydown', (e) => seen.push(`+${e.code}`));
+    fireEvent.keyDown(canvas, { code: 'KeyA', key: 'a', ctrlKey: true });
+    expect(seen).toEqual(['+ControlLeft', '+KeyA']);
+  });
+
+  it('keeps the page where it is when it gives the desktop the keyboard', async () => {
+    render(<DesktopViewer wsURL={URL} />);
+    const rfb = await connection(1);
+    const opts: unknown[] = [];
+    rfb.focus = (o?: unknown) => {
+      opts.push(o);
+    };
+    rfb.fire('connect');
+    fireEvent.click(screen.getByText('Clipboard'));
+    fireEvent.change(screen.getByLabelText('Text for the desktop'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByText('Send to clipboard'));
+    expect(opts).toEqual([{ preventScroll: true }, { preventScroll: true }]);
   });
 
   it('lets go of a modifier the browser stopped holding', async () => {
