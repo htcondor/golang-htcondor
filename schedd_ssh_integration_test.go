@@ -297,13 +297,14 @@ queue
 	}
 
 	const fwdSentinel = "DIRECT-TCPIP-OK"
-	port := 34000 + (os.Getpid() % 1000)
 
 	// The listeners below outlive their SSH sessions: closing a session
 	// without a PTY does not signal the remote command, and the pool's
 	// shutdown does not reach processes sshd started in their own
 	// sessions. Tag their command lines and pkill them before the client
-	// closes; the timer in each script is the backstop if that fails.
+	// closes; the timer in each script is the backstop if that fails. It
+	// is a daemon thread so that a script that fails exits, and its
+	// error is reported, rather than living on until the timer fires.
 	marker := fmt.Sprintf("ssh-to-job-test-listener-%d-%d", os.Getpid(), time.Now().UnixNano())
 	defer func() {
 		if ks, kerr := client.NewSession(); kerr == nil {
@@ -311,7 +312,7 @@ queue
 			_ = ks.Close()
 		}
 	}()
-	const lifetimeGuard = "import os,threading\nthreading.Timer(600,lambda:os._exit(0)).start()\n"
+	const lifetimeGuard = "import os,threading\ng=threading.Timer(600,lambda:os._exit(0))\ng.daemon=True\ng.start()\n"
 
 	// The payload goes over base64 because condor_ssh_to_job_shell_setup
 	// runs `eval ${SSH_ORIGINAL_COMMAND}` with the expansion UNQUOTED: the
@@ -322,12 +323,12 @@ queue
 	// keep it to a single line with no significant whitespace.
 	script := fmt.Sprintf(`import socket
 s=socket.socket()
-s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-s.bind(("127.0.0.1",%d))
+s.bind(("127.0.0.1",0))
 s.listen(8)
+print(s.getsockname()[1],flush=True)
 while True:
     c,_=s.accept(); c.sendall(b"%s\n"); c.close()
-`, port, fwdSentinel)
+`, fwdSentinel)
 
 	// An absolute interpreter path: the job's PATH is the starter's plus
 	// /bin:/usr/bin (condor_ssh_to_job_shell_setup), which need not contain
@@ -344,30 +345,25 @@ while True:
 		t.Fatalf("NewSession (listener) failed: %v", err)
 	}
 	defer func() { _ = sess3.Close() }()
+	portOut, err := sess3.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe (listener) failed: %v", err)
+	}
 	var listenerErr strings.Builder
 	sess3.Stderr = &listenerErr
-	listenerDone := make(chan error, 1)
-	go func() { listenerDone <- sess3.Run(listenerCmd) }()
+	if err := sess3.Start(listenerCmd); err != nil {
+		t.Fatalf("starting the listener failed: %v", err)
+	}
 
-	// The listener needs a moment to bind, and Dial is the only way to ask.
-	// Retry rather than sleeping a guessed interval: a fixed wait either
-	// flakes on a slow machine or wastes time on a fast one.
-	var fwd net.Conn
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		fwd, err = client.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err == nil {
-			break
-		}
-		select {
-		case lerr := <-listenerDone:
-			t.Fatalf("in-sandbox listener exited before it could be reached: %v\nstderr:\n%s", lerr, listenerErr.String())
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("direct-tcpip to 127.0.0.1:%d never succeeded: %v", port, err)
-		}
-		time.Sleep(250 * time.Millisecond)
+	// The listener prints its port once it is listening.
+	portLine, err := bufio.NewReader(portOut).ReadString('\n')
+	if err != nil {
+		t.Fatalf("in-sandbox listener never reported its port: %v\nstderr:\n%s", err, listenerErr.String())
+	}
+	fwdAddr := net.JoinHostPort("127.0.0.1", strings.TrimSpace(portLine))
+	fwd, err := client.Dial("tcp", fwdAddr)
+	if err != nil {
+		t.Fatalf("direct-tcpip to %s failed: %v", fwdAddr, err)
 	}
 	defer func() { _ = fwd.Close() }()
 
@@ -379,7 +375,7 @@ while True:
 	if strings.TrimSpace(got) != fwdSentinel {
 		t.Fatalf("forwarded port said %q, want %q", strings.TrimSpace(got), fwdSentinel)
 	}
-	t.Logf("direct-tcpip forward to 127.0.0.1:%d returned %q", port, strings.TrimSpace(got))
+	t.Logf("direct-tcpip forward to %s returned %q", fwdAddr, strings.TrimSpace(got))
 
 	// --- Step 5: Forward to a Unix socket in the sandbox (streamlocal) ------
 	//

@@ -24,6 +24,7 @@ import (
 
 	htcondor "github.com/htcondor/golang-htcondor"
 	"github.com/htcondor/golang-htcondor/webapi/apassign"
+	"github.com/htcondor/golang-htcondor/webapi/apregistry"
 	"github.com/htcondor/golang-htcondor/webapi/dbmirror"
 	"github.com/htcondor/golang-htcondor/webapi/mcpserver"
 	"github.com/htcondor/golang-htcondor/webapi/multiap"
@@ -740,6 +741,13 @@ func (s *multiAPStack) startServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.srv, s.baseURL = srv, baseURL
+
+	// A bearer is identified by asking an AP that has passed the trust
+	// probe, which runs in the background from startup. A probe that was
+	// inconclusive runs again at the registry's next poll.
+	waitFor(t, "both APs to pass the trust probe", apregistry.DefaultInterval+30*time.Second, func() bool {
+		return len(srv.identitySchedds()) == 2
+	})
 }
 
 // submit queues one idle job on schedd and returns nothing: the test
